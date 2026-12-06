@@ -40,7 +40,13 @@ import {
 } from "../api/adminApi";
 import {
   ModelType,
+  ThinkingEffort,
+  ServiceTier,
   MODEL_TYPE_OPTIONS,
+  THINKING_EFFORT_OPTIONS,
+  SERVICE_TIER_OPTIONS,
+  FLAGSHIP_MODEL_PRESETS_2026,
+  toBackendModelType,
   resolveModelClassification,
   composeModelCapabilities,
 } from "../utils/modelCapabilities";
@@ -100,9 +106,13 @@ export function ModelConfigRoute() {
   // 类型与能力解耦状态
   const [formModelPrimaryType, setFormModelPrimaryType] = useState<ModelType>("text");
   const [formModelSupportsVision, setFormModelSupportsVision] = useState(false);
+  const [formThinkingEfforts, setFormThinkingEfforts] = useState<ThinkingEffort[]>(["off", "low", "medium", "high"]);
+  const [formDefaultThinking, setFormDefaultThinking] = useState<ThinkingEffort>("medium");
+  const [formServiceTiers, setFormServiceTiers] = useState<ServiceTier[]>(["standard", "fast"]);
+  const [formDefaultTier, setFormDefaultTier] = useState<ServiceTier>("standard");
 
-  const [formModelContextWindow, setFormModelContextWindow] = useState("128000");
-  const [formModelMaxOutput, setFormModelMaxOutput] = useState("8192");
+  const [formModelContextWindow, setFormModelContextWindow] = useState("1000000");
+  const [formModelMaxOutput, setFormModelMaxOutput] = useState("128000");
   const [formModelEnabled, setFormModelEnabled] = useState(true);
   const [modelFormError, setModelFormError] = useState<string | null>(null);
 
@@ -180,7 +190,6 @@ export function ModelConfigRoute() {
     return { total, llmCount, visionCount, specializedCount, unboundCount };
   }, [models, modelChannelsMap]);
 
-  // 打开创建模型弹窗
   const handleOpenCreateModelModal = () => {
     setEditingModel(null);
     setModelFormError(null);
@@ -189,14 +198,17 @@ export function ModelConfigRoute() {
     setFormModelTitle("");
     setTitleManuallyChanged(false);
     setFormModelPrimaryType("text");
-    setFormModelSupportsVision(false);
-    setFormModelContextWindow("128000");
-    setFormModelMaxOutput("8192");
+    setFormModelSupportsVision(true);
+    setFormThinkingEfforts(["off", "low", "medium", "high"]);
+    setFormDefaultThinking("medium");
+    setFormServiceTiers(["standard", "fast"]);
+    setFormDefaultTier("standard");
+    setFormModelContextWindow("1000000");
+    setFormModelMaxOutput("128000");
     setFormModelEnabled(true);
     setModelModalOpen(true);
   };
 
-  // 打开编辑模型弹窗
   const handleOpenEditModelModal = (m: LlmModel) => {
     setEditingModel(m);
     setModelFormError(null);
@@ -205,9 +217,15 @@ export function ModelConfigRoute() {
     setFormModelTitle(m.title);
     setTitleManuallyChanged(true);
 
-    const parsed = resolveModelClassification(m.capabilities);
+    const parsed = resolveModelClassification(m.capabilities, m.upstream_name, m.model_type);
     setFormModelPrimaryType(parsed.primaryType);
     setFormModelSupportsVision(parsed.supportsVision);
+    const effs = (m.supported_thinking_efforts?.length ? m.supported_thinking_efforts : ["off"]) as ThinkingEffort[];
+    const tiers = (m.supported_service_tiers?.length ? m.supported_service_tiers : ["standard"]) as ServiceTier[];
+    setFormThinkingEfforts(effs);
+    setFormDefaultThinking((m.default_thinking_effort as ThinkingEffort) || effs[0] || "off");
+    setFormServiceTiers(tiers);
+    setFormDefaultTier((m.default_service_tier as ServiceTier) || tiers[0] || "standard");
 
     setFormModelContextWindow(String(m.context_window || 128000));
     setFormModelMaxOutput(String(m.max_output_tokens || 8192));
@@ -240,12 +258,12 @@ export function ModelConfigRoute() {
       setModelFormError(t("admin.models.err_context_window_range") || "上下文窗口需在 1 ~ 2,000,000 Tokens 之间");
       return;
     }
-    if (!maxOutputNum || maxOutputNum < 1 || maxOutputNum > 16384) {
-      setModelFormError(t("admin.models.err_max_output_range") || "单次最大输出需在 1 ~ 16,384 Tokens 之间 (上限 16K)");
+    if (!maxOutputNum || maxOutputNum < 1 || maxOutputNum > 400000) {
+      setModelFormError("单次最大输出需在 1 ~ 400,000 Tokens 之间");
       return;
     }
-    if (maxOutputNum >= windowNum) {
-      setModelFormError(t("admin.models.err_output_less_than_window") || "单次最大输出必须小于上下文窗口大小");
+    if (maxOutputNum > windowNum) {
+      setModelFormError("单次最大输出不能大于上下文窗口大小");
       return;
     }
 
@@ -270,17 +288,26 @@ export function ModelConfigRoute() {
         }
       }
 
+      const hasReasoning = formThinkingEfforts.some((e) => e !== "off");
       const capabilities = composeModelCapabilities(
         formModelPrimaryType,
-        formModelSupportsVision
+        formModelSupportsVision,
+        hasReasoning
       );
       const isEmbedding = formModelPrimaryType === "embedding";
+      const effs = formThinkingEfforts.length > 0 ? formThinkingEfforts : (["off"] as ThinkingEffort[]);
+      const tiers = formServiceTiers.length > 0 ? formServiceTiers : (["standard"] as ServiceTier[]);
 
       const basePayload = {
         provider_id: targetProviderId,
         upstream_name: formModelUpstreamName.trim(),
         title: formModelTitle.trim(),
+        model_type: toBackendModelType(formModelPrimaryType),
         capabilities,
+        supported_thinking_efforts: effs,
+        supported_service_tiers: tiers,
+        default_thinking_effort: effs.includes(formDefaultThinking) ? formDefaultThinking : effs[0],
+        default_service_tier: tiers.includes(formDefaultTier) ? formDefaultTier : tiers[0],
         context_window: windowNum,
         max_output_tokens: maxOutputNum,
         enabled: formModelEnabled,
@@ -898,6 +925,35 @@ export function ModelConfigRoute() {
             </div>
           )}
 
+          {/* 2026.12 旗舰模型一键预设（填充后所有字段仍可自由编辑） */}
+          <div className="space-y-1.5">
+            <label className="font-semibold text-[var(--text-secondary)]">2026.12 官方旗舰快捷预设（点击填充，各项参数均可自由调整）</label>
+            <div className="flex flex-wrap gap-1.5">
+              {FLAGSHIP_MODEL_PRESETS_2026.map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => {
+                    setFormModelUpstreamName(preset.upstreamName);
+                    setFormModelTitle(preset.title);
+                    setTitleManuallyChanged(true);
+                    setFormModelPrimaryType(preset.primaryType);
+                    setFormModelSupportsVision(preset.supportsVision);
+                    setFormModelContextWindow(String(preset.contextWindow));
+                    setFormModelMaxOutput(String(preset.maxOutputTokens));
+                    setFormThinkingEfforts(preset.thinkingEfforts);
+                    setFormDefaultThinking(preset.defaultThinking);
+                    setFormServiceTiers(preset.serviceTiers);
+                    setFormDefaultTier(preset.defaultTier);
+                  }}
+                  className="rounded-lg border border-[var(--border-decorative)] bg-[var(--bg-canvas)] px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:border-[var(--action-primary)] hover:text-[var(--action-primary)] transition-colors cursor-pointer"
+                >
+                  {preset.title}
+                </button>
+              ))}
+            </div>
+          </div>
+
           {/* 上游真实模型名 */}
           <div className="space-y-1">
             <label className="font-semibold text-[var(--text-secondary)]">
@@ -1018,6 +1074,98 @@ export function ModelConfigRoute() {
             setFormModelContextWindow={setFormModelContextWindow}
             setFormModelMaxOutput={setFormModelMaxOutput}
           />
+
+          {(formModelPrimaryType === "text" || formModelPrimaryType === "decision") && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+              <div className="space-y-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-[var(--text-secondary)]">支持的思考强度档位</span>
+                  <select
+                    value={formDefaultThinking}
+                    onChange={(e) => setFormDefaultThinking(e.target.value as ThinkingEffort)}
+                    className="rounded bg-[var(--bg-surface)] border border-[var(--border-decorative)] px-1.5 py-0.5 text-[11px]"
+                    title="默认思考档位"
+                  >
+                    {formThinkingEfforts.map((eff) => (
+                      <option key={eff} value={eff}>
+                        默认：{THINKING_EFFORT_OPTIONS.find((x) => x.id === eff)?.label ?? eff}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {THINKING_EFFORT_OPTIONS.map((opt) => {
+                    const active = formThinkingEfforts.includes(opt.id);
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => {
+                          const next = active
+                            ? formThinkingEfforts.filter((x) => x !== opt.id)
+                            : [...formThinkingEfforts, opt.id];
+                          if (next.length === 0) return;
+                          setFormThinkingEfforts(next);
+                          if (!next.includes(formDefaultThinking)) setFormDefaultThinking(next[0]);
+                        }}
+                        className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold cursor-pointer transition-colors ${
+                          active
+                            ? "border-[var(--accent-gold)] bg-[var(--accent-gold-subtle)] text-[var(--accent-gold-text)]"
+                            : "border-[var(--border-decorative)] bg-[var(--bg-surface)] text-[var(--text-muted)]"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="space-y-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-[var(--text-secondary)]">支持的服务速度档位</span>
+                  <select
+                    value={formDefaultTier}
+                    onChange={(e) => setFormDefaultTier(e.target.value as ServiceTier)}
+                    className="rounded bg-[var(--bg-surface)] border border-[var(--border-decorative)] px-1.5 py-0.5 text-[11px]"
+                    title="默认速度档位"
+                  >
+                    {formServiceTiers.map((tier) => (
+                      <option key={tier} value={tier}>
+                        默认：{SERVICE_TIER_OPTIONS.find((x) => x.id === tier)?.label ?? tier}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {SERVICE_TIER_OPTIONS.map((opt) => {
+                    const active = formServiceTiers.includes(opt.id);
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => {
+                          const next = active
+                            ? formServiceTiers.filter((x) => x !== opt.id)
+                            : [...formServiceTiers, opt.id];
+                          if (next.length === 0) return;
+                          setFormServiceTiers(next);
+                          if (!next.includes(formDefaultTier)) setFormDefaultTier(next[0]);
+                        }}
+                        className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold cursor-pointer transition-colors ${
+                          active
+                            ? "border-[var(--action-primary)] bg-[var(--action-primary)] text-[var(--action-on-primary)]"
+                            : "border-[var(--border-decorative)] bg-[var(--bg-surface)] text-[var(--text-muted)]"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
 
           {/* Enabled Checkbox */}
           <div className="flex items-center gap-2 pt-2">

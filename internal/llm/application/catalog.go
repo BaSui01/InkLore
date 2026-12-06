@@ -410,7 +410,7 @@ func (s *Catalog) validate(ctx context.Context, tenant string, kind d.Kind, old 
 		}
 		window, _ := data["context_window"].(float64)
 		output, _ := data["max_output_tokens"].(float64)
-		if output < 1 || output > 128000 || window < 1 || window > 2000000 || output > window {
+		if output < 1 || output > 400000 || window < 1 || window > 2000000 || output > window {
 			return d.ErrCapability
 		}
 		if efforts, ok := data["supported_thinking_efforts"].([]any); ok && len(efforts) > 0 {

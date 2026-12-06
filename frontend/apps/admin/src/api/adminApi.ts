@@ -39,7 +39,12 @@ export interface LlmModel {
   provider_id: string;
   upstream_name: string;
   title: string;
+  model_type?: string;
   capabilities: string[];
+  supported_thinking_efforts?: string[];
+  supported_service_tiers?: string[];
+  default_thinking_effort?: string;
+  default_service_tier?: string;
   context_window: number;
   max_output_tokens: number;
   embedding_dimensions?: number | null;
