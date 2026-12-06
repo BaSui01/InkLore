@@ -338,7 +338,8 @@ func TestResendHTTPSDeliveryUsesFixedEndpointAndIdempotency(t *testing.T) {
 		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 			t.Errorf("decode Resend payload: %v", err)
 		}
-		if payload.From != "InkLore <sender@inklore.test>" ||
+		parsedFrom, parseErr := stdmail.ParseAddress(payload.From)
+		if parseErr != nil || parsedFrom.Name != "InkLore" || parsedFrom.Address != "sender@inklore.test" ||
 			len(payload.To) != 1 || payload.To[0] != "recipient@inklore.test" ||
 			payload.Subject != "InkLore verification code" ||
 			!strings.Contains(payload.Text, "123456") || payload.HTML != "" {
