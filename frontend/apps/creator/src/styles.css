@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "./features/agent-workbench/workbench.css";
 
 @layer base {
   :root {
@@ -20,8 +21,11 @@
     --action-hover: #244539;
     --focus-ring: #42715f;
     --status-success: #246342;
+    --status-success-bg: #e6f2ea;
     --status-warning: #8f571c;
+    --status-warning-bg: #fdf3e3;
     --status-danger: #a63830;
+    --status-danger-bg: #f9e7e5;
     --status-info: #2f5748;
     --diff-add-bg: #e6f2ea;
     --diff-remove-bg: #f9e7e5;
@@ -45,8 +49,11 @@
     --action-hover: #b2d4b8;
     --focus-ring: #9bc2a2;
     --status-success: #8cc999;
+    --status-success-bg: #1d3526;
     --status-warning: #e5ba7e;
+    --status-warning-bg: #362a19;
     --status-danger: #e8968e;
+    --status-danger-bg: #432826;
     --status-info: #9bc2a2;
     --accent-gold: #efce8f;
     --accent-gold-subtle: #332b1d;
@@ -89,14 +96,13 @@
   letter-spacing: 0.02em;
 }
 
-/* TipTap 编辑器通用样式定制 */
 .tiptap {
   outline: none;
 }
 
 .tiptap p {
   margin-bottom: 1.25em;
-  text-indent: 2em; /* 首行缩进两字符标准网文习惯 */
+  text-indent: var(--editor-indent, 2em);
 }
 
 .tiptap p.is-editor-empty:first-child::before {
@@ -109,7 +115,6 @@
   text-indent: 0;
 }
 
-/* 柔和滚动条（与 Admin 保持统一） */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
