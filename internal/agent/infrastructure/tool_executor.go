@@ -37,10 +37,15 @@ type ToolExecutor struct {
 
 type builtinHandler struct {
 	tool d.BuiltinTool
-	run  func(context.Context) (map[string]any, error)
+	run  func(context.Context, json.RawMessage) (map[string]any, error)
 }
 
 func NewToolExecutor(repo d.GovernanceRepository) *ToolExecutor {
+	return NewToolExecutorWithWebSearch(repo, WebSearchConfig{})
+}
+
+func NewToolExecutorWithWebSearch(repo d.GovernanceRepository, searchCfg WebSearchConfig) *ToolExecutor {
+	searchRunner := newWebSearchRunner(searchCfg)
 	return &ToolExecutor{repo: repo, handlers: map[string]builtinHandler{
 		platformUTCNowKey: {
 			tool: d.BuiltinTool{
@@ -48,12 +53,20 @@ func NewToolExecutor(repo d.GovernanceRepository) *ToolExecutor {
 				ExecutionStatus: d.ToolExecutionNotBound, SideEffect: string(d.SideEffectReadOnly),
 				InputSchema: json.RawMessage(PlatformUTCNowInputSchema), OutputSchema: json.RawMessage(PlatformUTCNowOutputSchema),
 			},
-			run: func(ctx context.Context) (map[string]any, error) {
+			run: func(ctx context.Context, _ json.RawMessage) (map[string]any, error) {
 				if err := ctx.Err(); err != nil {
 					return nil, err
 				}
 				return map[string]any{"utc_now": time.Now().UTC().Format(time.RFC3339Nano)}, nil
 			},
+		},
+		webSearchToolKey: {
+			tool: d.BuiltinTool{
+				ToolKey: webSearchToolKey, Title: "联网事实检索", Description: "通过 SearXNG / Tavily / Firecrawl / DuckDuckGo 检索外部事实与考据资料。",
+				ExecutionStatus: d.ToolExecutionNotBound, SideEffect: string(d.SideEffectReadOnly),
+				InputSchema: json.RawMessage(WebSearchInputSchema), OutputSchema: json.RawMessage(WebSearchOutputSchema),
+			},
+			run: searchRunner.Execute,
 		},
 	}}
 }
@@ -95,11 +108,12 @@ func (e *ToolExecutor) ToolExecutionStatus(ctx context.Context, tenantID string,
 		}
 		return d.ToolExecutionNotBound
 	}
-	if handler, registered := e.handlers[view.ToolKey]; !registered || handler.run == nil {
+	handler, registered := e.handlers[view.ToolKey]
+	if !registered || handler.run == nil {
 		return d.ToolExecutionNotBound
 	}
-	if view.ToolKey != platformUTCNowKey || !sameSchema(view.InputSchema, PlatformUTCNowInputSchema) ||
-		!sameSchema(view.OutputSchema, PlatformUTCNowOutputSchema) {
+	if !sameSchema(view.InputSchema, string(handler.tool.InputSchema)) ||
+		!sameSchema(view.OutputSchema, string(handler.tool.OutputSchema)) {
 		return d.ToolExecutionNotBound
 	}
 	return d.ToolExecutionAvailable
@@ -177,7 +191,7 @@ func (e *ToolExecutor) ExecuteTool(ctx context.Context, input d.ToolCallInput) (
 	handler := e.handlers[input.ToolKey].run
 	limited, cancel := context.WithTimeout(ctx, time.Duration(version.TimeoutSeconds)*time.Second)
 	defer cancel()
-	result, err := handler(limited)
+	result, err := handler(limited, input.Arguments)
 	if err != nil {
 		return nil, err
 	}

@@ -88,6 +88,25 @@ func (g *AgentTaskModelGateway) Generate(ctx context.Context, input agentdomain.
 	if strings.TrimSpace(input.UserInstruction) != "" {
 		request.Messages = append(request.Messages, llmdomain.ChatMessage{Role: llmdomain.ChatMessageRoleUser, Content: input.UserInstruction})
 	}
+	for _, msg := range input.Messages {
+		chatMsg := llmdomain.ChatMessage{
+			Role:       msg.Role,
+			Content:    msg.Content,
+			ToolCallID: msg.ToolCallID,
+			Name:       msg.ToolName,
+		}
+		for _, tc := range msg.ToolCalls {
+			chatMsg.ToolCalls = append(chatMsg.ToolCalls, llmdomain.ToolCall{
+				ID:   tc.ID,
+				Type: "function",
+				Function: llmdomain.ToolCallFunction{
+					Name:      tc.Name,
+					Arguments: tc.Arguments,
+				},
+			})
+		}
+		request.Messages = append(request.Messages, chatMsg)
+	}
 	for _, tool := range input.Tools {
 		request.Tools = append(request.Tools, llmdomain.Tool{
 			Type: "function",

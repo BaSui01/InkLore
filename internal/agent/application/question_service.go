@@ -18,7 +18,8 @@ import (
 // question. Answers remain untrusted context; no authoritative source is changed.
 type nodeCheckpoint struct {
 	UserModel      string            `json:"user_model,omitempty"`
-	Observation    string            `json:"observation"`
+	Observation    string            `json:"observation,omitempty"`
+	Messages       []d.ModelMessage  `json:"messages,omitempty"`
 	CallHistory    []string          `json:"call_history,omitempty"`
 	QuestionID     string            `json:"question_id,omitempty"`
 	Clarifications []json.RawMessage `json:"clarifications,omitempty"`

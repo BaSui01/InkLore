@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"sort"
 	"strings"
 	"time"
 
@@ -694,7 +695,13 @@ func (r *ProviderRouter) anthropicStream(ctx context.Context, target upstreamTar
 			}
 		}
 		if event == "message_stop" {
-			for _, b := range toolBuilders {
+			indices := make([]int, 0, len(toolBuilders))
+			for idx := range toolBuilders {
+				indices = append(indices, idx)
+			}
+			sort.Ints(indices)
+			for _, idx := range indices {
+				b := toolBuilders[idx]
 				_ = onEvent(domain.StreamEvent{
 					Type:       domain.StreamEventToolCall,
 					ToolCallID: b.id,
@@ -943,9 +950,17 @@ func (r *ProviderRouter) responsesStream(ctx context.Context, target upstreamTar
 		}
 
 		var payload struct {
-			Delta    string            `json:"delta"`
-			CallID   string            `json:"call_id"`
-			Name     string            `json:"name"`
+			Delta  string `json:"delta"`
+			ItemID string `json:"item_id"`
+			CallID string `json:"call_id"`
+			Name   string `json:"name"`
+			Item   struct {
+				ID        string `json:"id"`
+				Type      string `json:"type"`
+				CallID    string `json:"call_id"`
+				Name      string `json:"name"`
+				Arguments string `json:"arguments"`
+			} `json:"item"`
 			Response responsesResponse `json:"response"`
 		}
 		if json.Unmarshal(data, &payload) != nil {
@@ -966,24 +981,42 @@ func (r *ProviderRouter) responsesStream(ctx context.Context, target upstreamTar
 				}
 			}
 		case "response.function_call_arguments.delta":
-			if payload.CallID != "" {
-				b, exists := toolCallArgs[payload.CallID]
+			key := payload.CallID
+			if key == "" {
+				key = payload.ItemID
+			}
+			if key != "" {
+				b, exists := toolCallArgs[key]
 				if !exists {
 					b = &strings.Builder{}
-					toolCallArgs[payload.CallID] = b
+					toolCallArgs[key] = b
 				}
 				b.WriteString(payload.Delta)
 			}
 		case "response.output_item.done":
-			if payload.CallID != "" {
-				args := ""
-				if b, exists := toolCallArgs[payload.CallID]; exists {
-					args = b.String()
+			callID := payload.Item.CallID
+			if callID == "" {
+				callID = payload.CallID
+			}
+			name := payload.Item.Name
+			if name == "" {
+				name = payload.Name
+			}
+			if callID != "" && (payload.Item.Type == "" || payload.Item.Type == "function_call") {
+				args := payload.Item.Arguments
+				if args == "" {
+					if b, exists := toolCallArgs[callID]; exists {
+						args = b.String()
+					} else if payload.Item.ID != "" {
+						if b, exists := toolCallArgs[payload.Item.ID]; exists {
+							args = b.String()
+						}
+					}
 				}
 				_ = onEvent(domain.StreamEvent{
 					Type:       domain.StreamEventToolCall,
-					ToolCallID: payload.CallID,
-					ToolName:   payload.Name,
+					ToolCallID: callID,
+					ToolName:   name,
 					ToolArgs:   args,
 				})
 			}
