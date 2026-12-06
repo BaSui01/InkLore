@@ -1,16 +1,22 @@
-<div align="center">
+<p align="center">
+  <img src="docs/assets/inklore-banner.svg" alt="InkLore · 墨境" width="100%" />
+</p>
 
-[docs/assets/inklore-banner.svg]
+<p align="center">
+  <a href="go.mod"><img src="https://img.shields.io/badge/Go-1.27-2F5748?style=flat-square&amp;logo=go&amp;logoColor=white" alt="Go 1.27" /></a>
+  <a href="frontend/package.json"><img src="https://img.shields.io/badge/React-19-2F5748?style=flat-square&amp;logo=react&amp;logoColor=white" alt="React 19" /></a>
+  <a href="frontend/package.json"><img src="https://img.shields.io/badge/Vite-8.4-C6923A?style=flat-square&amp;logo=vite&amp;logoColor=white" alt="Vite 8.4" /></a>
+  <a href="migrations"><img src="https://img.shields.io/badge/PostgreSQL-17-2F5748?style=flat-square&amp;logo=postgresql&amp;logoColor=white" alt="PostgreSQL 17" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-5F6A62?style=flat-square" alt="MIT License" /></a>
+</p>
 
-[[https://img.shields.io/badge/Go-1.27-2F5748?style=flat-square&logo=go&logoColor=white]](go.mod)
-[[https://img.shields.io/badge/React-19-2F5748?style=flat-square&logo=react&logoColor=white]](frontend/package.json)
-[[https://img.shields.io/badge/Vite-8.4-C6923A?style=flat-square&logo=vite&logoColor=white]](frontend/package.json)
-[[https://img.shields.io/badge/PostgreSQL-17-2F5748?style=flat-square&logo=postgresql&logoColor=white]](migrations)
-[[https://img.shields.io/badge/License-MIT-5F6A62?style=flat-square]](LICENSE)
-
-[设计规范](DESIGN.md) · [系统架构](docs/architecture.md) · [开发指南](docs/development-guide.md) · [Issues](https://github.com/BaSui01/InkLore/issues) · [贡献指南](CONTRIBUTING.md)
-
-</div>
+<p align="center">
+  <a href="DESIGN.md">设计规范</a> ·
+  <a href="docs/architecture.md">系统架构</a> ·
+  <a href="docs/development-guide.md">开发指南</a> ·
+  <a href="https://github.com/BaSui01/InkLore/issues">Issues</a> ·
+  <a href="CONTRIBUTING.md">贡献指南</a>
+</p>
 
 ## 项目简介
 
@@ -28,7 +34,9 @@
 
 ## 系统架构
 
-[docs/assets/inklore-architecture.svg]
+<p align="center">
+  <img src="docs/assets/inklore-architecture.svg" alt="InkLore 统一单架构全景" width="100%" />
+</p>
 
 | 子系统 | 默认端口 | 职责 |
 | --- | --- | --- |
