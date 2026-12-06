@@ -16,6 +16,8 @@ import {
   Download,
   Minus,
   X,
+  Maximize2,
+  Minimize2,
 } from "lucide-react";
 import {
   Button,
@@ -126,19 +128,6 @@ export function EditorRoute({ novelId, onBack }: EditorRouteProps) {
   );
   const [sidebarWidth, setSidebarWidth] = useState<number>(readStoredSidebarWidth);
   const [zenMode, setZenMode] = useState(false);
-
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "z") {
-        e.preventDefault();
-        setZenMode((prev) => !prev);
-      } else if (e.key === "Escape" && zenMode) {
-        setZenMode(false);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [zenMode]);
   const [isResizingSidebar, setIsResizingSidebar] = useState(false);
   const [mobileTab, setMobileTab] = useState<MobileTab>("writing");
 
@@ -733,7 +722,7 @@ export function EditorRoute({ novelId, onBack }: EditorRouteProps) {
     }
   }, [api, getRecoveryRepo, novelId]);
 
-  // Global Ctrl/Cmd + S shortcut when no modal or workbench is intercepting
+  // Global Ctrl/Cmd + S and Zen Mode shortcuts when no modal or workbench is intercepting
   useEffect(() => {
     const onWindowKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return;
@@ -748,11 +737,22 @@ export function EditorRoute({ novelId, onBack }: EditorRouteProps) {
       ) {
         return;
       }
+      if (isComposingRef.current || isImeComposing(event)) {
+        return;
+      }
+      if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === "z") {
+        event.preventDefault();
+        setZenMode((prev) => !prev);
+        return;
+      }
+      if (event.key === "Escape" && zenMode) {
+        event.preventDefault();
+        setZenMode(false);
+        return;
+      }
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
         event.preventDefault();
-        if (!isComposingRef.current && !isImeComposing(event)) {
-          void handleAutoSave(bodyTextRef.current);
-        }
+        void handleAutoSave(bodyTextRef.current);
       }
     };
     window.addEventListener("keydown", onWindowKeyDown);
@@ -765,6 +765,7 @@ export function EditorRoute({ novelId, onBack }: EditorRouteProps) {
     createChapterModalOpen,
     recoveryDiffOpen,
     workbenchOpen,
+    zenMode,
     handleAutoSave,
   ]);
 
@@ -1100,7 +1101,7 @@ export function EditorRoute({ novelId, onBack }: EditorRouteProps) {
 
   const complianceBlocked = !activeChapter || !isChapterLoaded;
   const complianceDisabledReason = !activeChapter
-    ? "请先选择章节"
+    ? t("editor.selectChapterFirst")
     : !isChapterLoaded
       ? t("editor.bodyUnavailable")
       : undefined;
@@ -1125,31 +1126,33 @@ export function EditorRoute({ novelId, onBack }: EditorRouteProps) {
                 onBack();
               }
             }}
-            aria-label="返回书架与首页"
-            title="返回书架与首页"
+            aria-label={t("editor.backHomeTitle")}
+            title={t("editor.backHomeTitle")}
             className="h-8 w-8 shrink-0"
           >
             <ArrowLeft className="w-4 h-4" />
           </Button>
 
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            onClick={() => setSidebarOpen((prev) => !prev)}
-            aria-label={sidebarOpen ? "收起章节侧栏" : "展开章节侧栏"}
-            title={sidebarOpen ? "收起章节侧栏" : "展开章节侧栏"}
-            className="hidden md:inline-flex h-8 w-8 shrink-0"
-          >
-            <PanelLeft className="w-4 h-4" />
-          </Button>
+          {!zenMode && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              onClick={() => setSidebarOpen((prev) => !prev)}
+              aria-label={sidebarOpen ? t("editor.sidebarCollapse") : t("editor.sidebarExpand")}
+              title={sidebarOpen ? t("editor.sidebarCollapse") : t("editor.sidebarExpand")}
+              className="hidden md:inline-flex h-8 w-8 shrink-0"
+            >
+              <PanelLeft className="w-4 h-4" />
+            </Button>
+          )}
 
           <div className="hidden md:block h-4 w-px bg-[var(--border-subtle)] mx-0.5 shrink-0" />
 
           <div className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-[var(--bg-subtle)]/70 border border-[var(--border-subtle)] font-medium min-w-0 max-w-[160px] sm:max-w-[240px]">
             <BookOpen className="w-3.5 h-3.5 text-[var(--action-primary)] shrink-0" />
             <span className="truncate text-[var(--text-primary)]">
-              {novel?.title || "未命名作品"}
+              {novel?.title || t("editor.untitledNovel")}
             </span>
           </div>
         </div>
@@ -1161,16 +1164,23 @@ export function EditorRoute({ novelId, onBack }: EditorRouteProps) {
             variant={zenMode ? "primary" : "ghost"}
             size="sm"
             onClick={() => setZenMode((prev) => !prev)}
-            title="专注写作模式 (Ctrl/⌘ + Shift + Z)"
+            title={t("editor.zenTitle")}
+            icon={zenMode ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
             className="hidden md:inline-flex h-7 px-2 text-xs"
           >
-            {zenMode ? "退出专注" : "专注模式"}
+            {zenMode ? t("editor.zenExit") : t("editor.zenEnter")}
           </Button>
           {/* Metrics & Save Status */}
           <div className="hidden lg:flex items-center gap-2.5">
             <span
               aria-hidden="true"
-              title={saveStatus === "saving" ? "正在保存" : saveStatus === "saved" ? "已同步" : "有未保存修改"}
+              title={
+                saveStatus === "saving"
+                  ? t("editor.statusSyncing")
+                  : saveStatus === "saved"
+                    ? t("editor.statusSynced")
+                    : t("editor.statusUnsaved")
+              }
               className={`h-2 w-2 rounded-full shrink-0 ${
                 saveStatus === "saving"
                   ? "bg-[var(--action-primary)] inklore-pulse-dot"
@@ -1180,7 +1190,7 @@ export function EditorRoute({ novelId, onBack }: EditorRouteProps) {
               }`}
             />
             <span className="font-mono text-[var(--text-primary)] font-medium tabular-nums">
-              {isChapterLoaded ? wordCount.toLocaleString() : "—"} 字
+              {isChapterLoaded ? wordCount.toLocaleString() : "—"} {t("common.words")}
             </span>
             <span className="flex items-center gap-1 text-[var(--text-muted)] font-mono tabular-nums">
               <Edit3 className="w-3 h-3" />
@@ -1219,7 +1229,7 @@ export function EditorRoute({ novelId, onBack }: EditorRouteProps) {
           <div
             className="hidden sm:inline-flex items-center rounded-full border border-[var(--border-decorative)] bg-[var(--bg-subtle)]/70 p-0.5"
             role="group"
-            aria-label="正文字号"
+            aria-label={t("editor.fontSizeGroup")}
           >
             <Button
               type="button"
@@ -1227,8 +1237,8 @@ export function EditorRoute({ novelId, onBack }: EditorRouteProps) {
               size="icon"
               onClick={() => setFontSize((prev) => Math.max(14, prev - 1))}
               disabled={fontSize <= 14}
-              aria-label="减小字号"
-              title="减小字号"
+              aria-label={t("editor.fontSizeDown")}
+              title={t("editor.fontSizeDown")}
               className="h-6 w-6 rounded-full"
             >
               <Minus className="w-3 h-3" />
@@ -1242,8 +1252,8 @@ export function EditorRoute({ novelId, onBack }: EditorRouteProps) {
               size="icon"
               onClick={() => setFontSize((prev) => Math.min(24, prev + 1))}
               disabled={fontSize >= 24}
-              aria-label="增大字号"
-              title="增大字号"
+              aria-label={t("editor.fontSizeUp")}
+              title={t("editor.fontSizeUp")}
               className="h-6 w-6 rounded-full"
             >
               <Plus className="w-3 h-3" />
@@ -1257,9 +1267,9 @@ export function EditorRoute({ novelId, onBack }: EditorRouteProps) {
             disabled={!novel || saveStatus === "saving"}
             disabledReason={
               !novel
-                ? "作品数据加载中"
+                ? t("editor.loadingNovel")
                 : saveStatus === "saving"
-                  ? "正在保存草稿，请稍候"
+                  ? t("editor.savingDraftWait")
                   : undefined
             }
             onClick={() => setExportOpen(true)}
@@ -1276,11 +1286,11 @@ export function EditorRoute({ novelId, onBack }: EditorRouteProps) {
             loading={saveStatus === "saving"}
             disabled={saveBlocked}
             disabledReason={saveDisabledReason}
-            title={saveBlocked ? undefined : "保存草稿 (Ctrl/⌘ + S)"}
+            title={saveBlocked ? undefined : t("editor.saveTitle")}
             onClick={() => void handleAutoSave(bodyText)}
             icon={<Save className="w-3.5 h-3.5" />}
           >
-            <span>保存</span>
+            <span>{t("editor.saveAction")}</span>
             <kbd className="hidden xl:inline-block ml-1 rounded bg-[var(--action-on-primary)]/18 px-1 py-0.5 font-mono text-[10px] font-normal">
               ⌘S
             </kbd>
@@ -1290,7 +1300,7 @@ export function EditorRoute({ novelId, onBack }: EditorRouteProps) {
             (activeChapter.status === "confirmed" ? (
               <Badge size="sm" variant="success" className="shrink-0">
                 <CheckCircle2 className="w-3.5 h-3.5" />
-                <span>已定稿</span>
+                <span>{t("editor.confirmedBadge")}</span>
               </Badge>
             ) : (
               <Button
@@ -1300,12 +1310,12 @@ export function EditorRoute({ novelId, onBack }: EditorRouteProps) {
                 onClick={() => setConfirmModalOpen(true)}
                 disabled={confirmBlocked}
                 disabledReason={confirmDisabledReason}
-                title={confirmBlocked ? undefined : "确认本章正文并写入世界观事实账本"}
+                title={confirmBlocked ? undefined : t("editor.confirmTitle")}
                 icon={<CheckCircle2 className="w-3.5 h-3.5 text-[var(--status-success)]" />}
                 className="shrink-0"
               >
-                <span className="hidden sm:inline">定稿入账</span>
-                <span className="sm:hidden">定稿</span>
+                <span className="hidden sm:inline">{t("editor.confirmAction")}</span>
+                <span className="sm:hidden">{t("editor.confirmActionShort")}</span>
               </Button>
             ))}
         </div>

@@ -86,26 +86,28 @@ function getChapterScenes(
     .sort((a, b) => sceneSortKey(a) - sceneSortKey(b));
 }
 
-function nodeLevelLabel(level: OutlineNodeRecord["level"]): string {
+type TranslateFn = (key: string, ...args: (string | number)[]) => string;
+
+function nodeLevelLabel(level: OutlineNodeRecord["level"], t: TranslateFn): string {
   switch (level) {
     case "volume":
-      return "卷纲";
+      return t("outline.level.volume");
     case "chapter":
-      return "章纲";
+      return t("outline.level.chapter");
     default:
-      return "总纲";
+      return t("outline.level.master");
   }
 }
 
-function nodeStatusLabel(status?: OutlineNodeRecord["status"]): string {
+function nodeStatusLabel(status: OutlineNodeRecord["status"] | undefined, t: TranslateFn): string {
   switch (status) {
     case "ready":
-      return "已定稿";
+      return t("outline.status.ready");
     case "archived":
-      return "已归档";
+      return t("outline.status.archived");
     case "draft":
     default:
-      return "规划中";
+      return t("outline.status.draft");
   }
 }
 
@@ -320,7 +322,7 @@ export function OutlineRoute({ novelId: initialNovelId, onOpenChapter }: Outline
             : item
         )
       );
-      toast.success("已更新场景卡片", { description: updated.title || editSceneTitle.trim() });
+      toast.success(t("outline.toast.sceneUpdated"), { description: updated.title || editSceneTitle.trim() });
       setEditingScene(null);
     } catch (err) {
       reportSafeDiagnostic("creator.update_scene_failed", err);
@@ -338,7 +340,7 @@ export function OutlineRoute({ novelId: initialNovelId, onOpenChapter }: Outline
     try {
       await api.outline.deleteScene(deletingScene.id, deletingScene.revision ?? 1);
       setScenes((prev) => prev.filter((item) => item.id !== deletingScene.id));
-      toast.success("已删除场景卡片", { description: deletingScene.title });
+      toast.success(t("outline.toast.sceneDeleted"), { description: deletingScene.title });
       setDeletingScene(null);
     } catch (err) {
       reportSafeDiagnostic("creator.delete_scene_failed", err);
@@ -363,7 +365,7 @@ export function OutlineRoute({ novelId: initialNovelId, onOpenChapter }: Outline
       setNodes((prev) =>
         prev.map((item) => (item.id === editingNode.id ? { ...item, ...updated } : item))
       );
-      toast.success("已更新大纲节点", { description: updated.title || editNodeTitle.trim() });
+      toast.success(t("outline.toast.nodeUpdated"), { description: updated.title || editNodeTitle.trim() });
       setEditingNode(null);
     } catch (err) {
       reportSafeDiagnostic("creator.update_outline_node_failed", err);
@@ -422,7 +424,7 @@ export function OutlineRoute({ novelId: initialNovelId, onOpenChapter }: Outline
           )
         );
       }
-      toast.success("已更新大纲节点排序");
+      toast.success(t("outline.toast.nodesReordered"));
     } catch (err) {
       setNodes(prevNodes);
       setChapters(prevChapters);
@@ -465,7 +467,7 @@ export function OutlineRoute({ novelId: initialNovelId, onOpenChapter }: Outline
           )
         );
       }
-      toast.success("已更新场景排序");
+      toast.success(t("outline.toast.scenesReordered"));
     } catch (err) {
       setScenes(prevScenes);
       setNodes(prevNodes);
@@ -485,8 +487,8 @@ export function OutlineRoute({ novelId: initialNovelId, onOpenChapter }: Outline
       let volId = volumeFilter !== "all" ? volumeFilter : volumes[0]?.id;
       if (!volId) {
         const createdVol = await api.content.createVolume(currentNovelId, {
-          title: "第一卷 正文卷",
-          summary: "长篇主线第一卷",
+          title: t("outline.defaultVolumeTitle"),
+          summary: t("outline.defaultVolumeSummary"),
         });
         setVolumes([createdVol]);
         volId = createdVol.id;
@@ -496,7 +498,7 @@ export function OutlineRoute({ novelId: initialNovelId, onOpenChapter }: Outline
         title: newChapterTitle.trim(),
       });
       setChapters((prev) => [...prev, created]);
-      toast.success("已创建章节卡片", { description: created.title });
+      toast.success(t("outline.toast.chapterCreated"), { description: created.title });
       closeChapterModal();
     } catch (err) {
       reportSafeDiagnostic("creator.create_chapter_failed", err);
@@ -520,7 +522,7 @@ export function OutlineRoute({ novelId: initialNovelId, onOpenChapter }: Outline
         order_index: scenes.filter((s) => s.chapter_id === activeChapterForScene).length + 1,
       });
       setScenes((prev) => [...prev, created]);
-      toast.success("已添加场景卡片", { description: created.title });
+      toast.success(t("outline.toast.sceneCreated"), { description: created.title });
       closeSceneModal();
     } catch (err) {
       reportSafeDiagnostic("creator.create_scene_failed", err);
@@ -587,14 +589,14 @@ export function OutlineRoute({ novelId: initialNovelId, onOpenChapter }: Outline
 
   const volumeFilterOptions = useMemo(
     () => [
-      { label: "全部卷纲", value: "all", count: chapters.length },
+      { label: t("outline.allVolumeOutlines"), value: "all", count: chapters.length },
       ...volumes.map((v) => ({
         label: v.title,
         value: v.id,
         count: chapters.filter((c) => c.volume_id === v.id).length,
       })),
     ],
-    [volumes, chapters]
+    [volumes, chapters, t]
   );
 
   const hasActiveFilter = Boolean(searchQuery.trim() || volumeFilter !== "all");
@@ -604,9 +606,9 @@ export function OutlineRoute({ novelId: initialNovelId, onOpenChapter }: Outline
       <div className="flex-1 flex flex-col items-center justify-center p-8 bg-[var(--bg-canvas)] text-[var(--text-muted)]">
         <BookOpen className="w-12 h-12 text-[var(--text-muted)]/50 mb-4" />
         <h3 className="text-base font-semibold text-[var(--text-primary)] mb-1">
-          暂无选中的创作作品
+          {t("outline.noNovelTitle")}
         </h3>
-        <p className="text-xs text-[var(--text-muted)] mb-4">请先在书架创建或打开一部作品进行大纲规划</p>
+        <p className="text-xs text-[var(--text-muted)] mb-4">{t("outline.noNovelDesc")}</p>
       </div>
     );
   }
@@ -618,14 +620,15 @@ export function OutlineRoute({ novelId: initialNovelId, onOpenChapter }: Outline
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-xl font-bold text-[var(--text-primary)] truncate">
-              {novel ? `《${novel.title}》大纲蓝图` : "大纲与剧情节拍"}
+              {novel ? t("outline.headerTitle", novel.title) : t("outline.headerFallback")}
             </h2>
             <Badge variant="outline" size="sm" className="tabular-nums">
-              共 {chapters.length} 章 · {scenes.length} 场景{nodes.length > 0 ? ` · ${nodes.length} 节点` : ""}
+              {t("outline.headerStats", chapters.length, scenes.length)}
+              {nodes.length > 0 ? t("outline.headerStatsNodes", nodes.length) : ""}
             </Badge>
           </div>
           <p className="text-xs text-[var(--text-muted)] mt-0.5">
-            三级大纲架构：总纲 (全书策略) → 卷纲 (阶段冲突) → 章节蓝图与微观场景规划
+            {t("outline.headerSubtitle")}
           </p>
         </div>
 
@@ -635,12 +638,12 @@ export function OutlineRoute({ novelId: initialNovelId, onOpenChapter }: Outline
             variant="outline"
             icon={<Sparkles className="w-3.5 h-3.5 text-[var(--action-primary)]" />}
             onClick={() =>
-              toast.info("Agent 大纲推演", {
-                description: "请在作品编辑器内打开 AI 创作副驾以启动上下文协同推演。",
+              toast.info(t("outline.aiDeduceToastTitle"), {
+                description: t("outline.aiDeduceToastDesc"),
               })
             }
           >
-            AI 蓝图推演
+            {t("outline.aiDeduceBtn")}
           </Button>
           <Button
             size="sm"
@@ -648,7 +651,7 @@ export function OutlineRoute({ novelId: initialNovelId, onOpenChapter }: Outline
             icon={<Plus className="w-3.5 h-3.5" />}
             onClick={() => setCreateChapterModalOpen(true)}
           >
-            新建章节卡片
+            {t("outline.newChapterBtn")}
           </Button>
         </div>
       </div>
@@ -657,13 +660,13 @@ export function OutlineRoute({ novelId: initialNovelId, onOpenChapter }: Outline
       <FilterToolbar
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
-        searchPlaceholder="搜索章节标题、场景或节拍关键词..."
+        searchPlaceholder={t("outline.boardSearchPlaceholder")}
         filters={
           volumes.length > 0 && viewMode === "board"
             ? [
                 {
                   id: "volume",
-                  label: "卷次",
+                  label: t("outline.filter.volume"),
                   value: volumeFilter,
                   options: volumeFilterOptions,
                   onChange: setVolumeFilter,
@@ -676,12 +679,12 @@ export function OutlineRoute({ novelId: initialNovelId, onOpenChapter }: Outline
             ? [
                 {
                   value: "board",
-                  label: "章节场景板",
+                  label: t("outline.view.board"),
                   icon: <LayoutGrid className="w-3.5 h-3.5" />,
                 },
                 {
                   value: "nodes",
-                  label: "大纲节点树",
+                  label: t("outline.view.nodes"),
                   icon: <GitBranch className="w-3.5 h-3.5" />,
                 },
               ]
@@ -711,7 +714,7 @@ export function OutlineRoute({ novelId: initialNovelId, onOpenChapter }: Outline
             <div className="w-full flex flex-col items-center justify-center p-12 text-center text-[var(--text-muted)] border border-dashed border-[var(--border-decorative)] bg-[var(--bg-surface)] rounded-2xl">
               <Layers className="w-8 h-8 text-[var(--text-muted)]/60 mb-2" />
               <p className="text-sm font-medium text-[var(--text-secondary)] mb-1">
-                没有匹配的大纲节点
+                {t("outline.nodesEmpty")}
               </p>
               <Button
                 size="sm"
@@ -810,7 +813,7 @@ export function OutlineRoute({ novelId: initialNovelId, onOpenChapter }: Outline
                   <div className="flex items-start gap-2.5 min-w-0 flex-1">
                     {canReorderNode && (
                       <span
-                        title="拖拽调整同级节点顺序"
+                        title={t("outline.nodeDragHint")}
                         className="mt-0.5 text-[var(--text-muted)] cursor-grab active:cursor-grabbing shrink-0"
                         aria-hidden="true"
                       >
@@ -820,7 +823,7 @@ export function OutlineRoute({ novelId: initialNovelId, onOpenChapter }: Outline
                     <div className="min-w-0 flex-1 space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <Badge variant="outline" size="sm">
-                          {nodeLevelLabel(node.level)}
+                          {nodeLevelLabel(node.level, t)}
                         </Badge>
                         <h3 className="text-sm font-semibold text-[var(--text-primary)] truncate">
                           {node.title}
@@ -829,14 +832,14 @@ export function OutlineRoute({ novelId: initialNovelId, onOpenChapter }: Outline
                           variant={node.status === "ready" ? "success" : "secondary"}
                           size="sm"
                         >
-                          {nodeStatusLabel(node.status)}
+                          {nodeStatusLabel(node.status, t)}
                         </Badge>
                         <span className="text-[11px] font-mono tabular-nums text-[var(--text-muted)]">
                           rev.{node.revision}
                         </span>
                       </div>
                       <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-                        {nodeSummaryText(node) || "暂无节点剧情梗概"}
+                        {nodeSummaryText(node) || t("outline.nodeNoSummary")}
                       </p>
                     </div>
                   </div>
@@ -848,8 +851,8 @@ export function OutlineRoute({ novelId: initialNovelId, onOpenChapter }: Outline
                           type="button"
                           onClick={() => moveNodeBy(-1)}
                           disabled={!canReorderNode || siblingIndex <= 0}
-                          aria-label={`上移节点 ${node.title}`}
-                          title="上移节点"
+                          aria-label={t("outline.nodeMoveUpAria", node.title)}
+                          title={t("outline.nodeMoveUpTitle")}
                           className="p-1.5 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-35 disabled:pointer-events-none cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
                         >
                           <ChevronUp className="w-4 h-4" />
@@ -858,8 +861,8 @@ export function OutlineRoute({ novelId: initialNovelId, onOpenChapter }: Outline
                           type="button"
                           onClick={() => moveNodeBy(1)}
                           disabled={!canReorderNode || siblingIndex >= siblings.length - 1}
-                          aria-label={`下移节点 ${node.title}`}
-                          title="下移节点"
+                          aria-label={t("outline.nodeMoveDownAria", node.title)}
+                          title={t("outline.nodeMoveDownTitle")}
                           className="p-1.5 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-35 disabled:pointer-events-none cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
                         >
                           <ChevronDown className="w-4 h-4" />
@@ -869,8 +872,8 @@ export function OutlineRoute({ novelId: initialNovelId, onOpenChapter }: Outline
                     <button
                       type="button"
                       onClick={() => openEditNodeModal(node)}
-                      aria-label={`编辑节点 ${node.title}`}
-                      title="编辑大纲节点"
+                      aria-label={t("outline.nodeEditAria", node.title)}
+                      title={t("outline.nodeEditTitle")}
                       className="p-1.5 rounded-lg text-[var(--text-muted)] hover:text-[var(--action-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
                     >
                       <Pencil className="w-4 h-4" />
@@ -894,10 +897,10 @@ export function OutlineRoute({ novelId: initialNovelId, onOpenChapter }: Outline
           <div className="w-full flex flex-col items-center justify-center p-12 text-center text-[var(--text-muted)] border border-dashed border-[var(--border-decorative)] bg-[var(--bg-surface)] rounded-2xl">
             <Layers className="w-8 h-8 text-[var(--text-muted)]/60 mb-2" />
             <p className="text-sm font-medium text-[var(--text-secondary)] mb-1">
-              当前作品尚未创建章节与大纲场景
+              {t("outline.emptyChaptersTitle")}
             </p>
             <p className="text-xs text-[var(--text-muted)] mb-4">
-              点击下方按钮建立第一章剧情卡片
+              {t("outline.emptyChaptersDesc")}
             </p>
             <Button
               size="sm"
@@ -905,17 +908,17 @@ export function OutlineRoute({ novelId: initialNovelId, onOpenChapter }: Outline
               icon={<Plus className="w-3.5 h-3.5" />}
               onClick={() => setCreateChapterModalOpen(true)}
             >
-              新建第一章
+              {t("outline.createFirstChapter")}
             </Button>
           </div>
         ) : filteredChapters.length === 0 ? (
           <div className="w-full flex flex-col items-center justify-center p-12 text-center text-[var(--text-muted)] border border-dashed border-[var(--border-decorative)] bg-[var(--bg-surface)] rounded-2xl">
             <Layers className="w-8 h-8 text-[var(--text-muted)]/60 mb-2" />
             <p className="text-sm font-medium text-[var(--text-secondary)] mb-1">
-              没有匹配的章节或场景
+              {t("outline.emptyFilteredTitle")}
             </p>
             <p className="text-xs text-[var(--text-muted)] mb-4">
-              试试调整搜索关键词或切换卷次筛选
+              {t("outline.emptyFilteredDesc")}
             </p>
             <Button
               size="sm"
@@ -1032,7 +1035,7 @@ export function OutlineRoute({ novelId: initialNovelId, onOpenChapter }: Outline
                     <div className="flex items-center gap-1.5 font-semibold text-sm text-[var(--text-primary)] min-w-0">
                       {canReorderChapterNode && (
                         <span
-                          title="拖拽调整章节节点顺序"
+                          title={t("outline.chapterDragHint")}
                           className="text-[var(--text-muted)] cursor-grab active:cursor-grabbing shrink-0"
                           aria-hidden="true"
                         >
@@ -1040,18 +1043,18 @@ export function OutlineRoute({ novelId: initialNovelId, onOpenChapter }: Outline
                         </span>
                       )}
                       <span className="tabular-nums truncate">
-                        第 {chapterNumber || idx + 1} 章 · {chap.title}
+                        {t("outline.chapterHeading", chapterNumber || idx + 1, chap.title)}
                       </span>
                     </div>
                     <span className="text-[11px] font-mono tabular-nums text-[var(--text-muted)] shrink-0">
-                      {totalWords.toLocaleString()} 字
+                      {totalWords.toLocaleString()} {t("common.words")}
                     </span>
                   </div>
 
                   {chapNode && (
                     <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
                       <span className="truncate">
-                        {nodeSummaryText(chapNode) || "已关联章纲节点"}
+                        {nodeSummaryText(chapNode) || t("outline.chapterLinkedNode")}
                       </span>
                       <div className="flex items-center gap-0.5 shrink-0">
                         {chapParentNode && (
@@ -1060,8 +1063,8 @@ export function OutlineRoute({ novelId: initialNovelId, onOpenChapter }: Outline
                               type="button"
                               onClick={() => moveChapterNodeBy(-1)}
                               disabled={!canReorderChapterNode || chapNodeIndex <= 0}
-                              aria-label={`前移章节 ${chap.title}`}
-                              title="前移章节"
+                              aria-label={t("outline.chapterMovePrevAria", chap.title)}
+                              title={t("outline.chapterMovePrevTitle")}
                               className="p-1 rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-35 disabled:pointer-events-none cursor-pointer transition-colors"
                             >
                               <ChevronLeft className="w-3.5 h-3.5" />
@@ -1073,8 +1076,8 @@ export function OutlineRoute({ novelId: initialNovelId, onOpenChapter }: Outline
                                 !canReorderChapterNode ||
                                 chapNodeIndex >= siblingChapterNodes.length - 1
                               }
-                              aria-label={`后移章节 ${chap.title}`}
-                              title="后移章节"
+                              aria-label={t("outline.chapterMoveNextAria", chap.title)}
+                              title={t("outline.chapterMoveNextTitle")}
                               className="p-1 rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-35 disabled:pointer-events-none cursor-pointer transition-colors"
                             >
                               <ChevronRight className="w-3.5 h-3.5" />
@@ -1084,8 +1087,8 @@ export function OutlineRoute({ novelId: initialNovelId, onOpenChapter }: Outline
                         <button
                           type="button"
                           onClick={() => openEditNodeModal(chapNode)}
-                          aria-label={`编辑章纲节点 ${chap.title}`}
-                          title="编辑章纲节点"
+                          aria-label={t("outline.chapterNodeEditAria", chap.title)}
+                          title={t("outline.chapterNodeEditTitle")}
                           className="p-1 rounded-md text-[var(--text-muted)] hover:text-[var(--action-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer transition-colors"
                         >
                           <Pencil className="w-3.5 h-3.5" />
@@ -1099,7 +1102,7 @@ export function OutlineRoute({ novelId: initialNovelId, onOpenChapter }: Outline
                 <div className="flex-1 overflow-y-auto p-3 space-y-3">
                   {chapScenes.length === 0 ? (
                     <div className="p-4 text-center text-xs text-[var(--text-muted)]">
-                      暂无细分场景
+                      {t("outline.scenesEmpty")}
                     </div>
                   ) : (
                     chapScenes.map((scene, sceneIdx) => {
@@ -1192,7 +1195,7 @@ export function OutlineRoute({ novelId: initialNovelId, onOpenChapter }: Outline
                             <div className="flex items-center gap-1 min-w-0 flex-1">
                               {canReorderScenes && (
                                 <span
-                                  title="拖拽调整场景顺序"
+                                  title={t("outline.sceneDragHint")}
                                   className="text-[var(--text-muted)] cursor-grab active:cursor-grabbing shrink-0"
                                   aria-hidden="true"
                                 >
@@ -1213,11 +1216,11 @@ export function OutlineRoute({ novelId: initialNovelId, onOpenChapter }: Outline
                                 type="button"
                                 onClick={() => moveSceneBy(-1)}
                                 disabled={!canReorderScenes || sceneIdx === 0}
-                                aria-label={`上移场景 ${scene.title}`}
+                                aria-label={t("outline.sceneMoveUpAria", scene.title)}
                                 title={
                                   sceneParentNode
-                                    ? "上移场景"
-                                    : "当前章节未绑定大纲节点，暂不支持排序"
+                                    ? t("outline.sceneMoveUpTitle")
+                                    : t("outline.sceneReorderDisabled")
                                 }
                                 className="p-1 rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-30 disabled:pointer-events-none cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
                               >
@@ -1227,11 +1230,11 @@ export function OutlineRoute({ novelId: initialNovelId, onOpenChapter }: Outline
                                 type="button"
                                 onClick={() => moveSceneBy(1)}
                                 disabled={!canReorderScenes || sceneIdx === chapScenes.length - 1}
-                                aria-label={`下移场景 ${scene.title}`}
+                                aria-label={t("outline.sceneMoveDownAria", scene.title)}
                                 title={
                                   sceneParentNode
-                                    ? "下移场景"
-                                    : "当前章节未绑定大纲节点，暂不支持排序"
+                                    ? t("outline.sceneMoveDownTitle")
+                                    : t("outline.sceneReorderDisabled")
                                 }
                                 className="p-1 rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-30 disabled:pointer-events-none cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
                               >
@@ -1240,8 +1243,8 @@ export function OutlineRoute({ novelId: initialNovelId, onOpenChapter }: Outline
                               <button
                                 type="button"
                                 onClick={() => openEditSceneModal(scene)}
-                                aria-label={`编辑场景 ${scene.title}`}
-                                title="编辑场景"
+                                aria-label={t("outline.sceneEditAria", scene.title)}
+                                title={t("outline.sceneEditTitle")}
                                 className="p-1 rounded-md text-[var(--text-muted)] hover:text-[var(--action-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
                               >
                                 <Pencil className="w-3.5 h-3.5" />
@@ -1249,8 +1252,8 @@ export function OutlineRoute({ novelId: initialNovelId, onOpenChapter }: Outline
                               <button
                                 type="button"
                                 onClick={() => setDeletingScene(scene)}
-                                aria-label={`删除场景 ${scene.title}`}
-                                title="删除场景"
+                                aria-label={t("outline.sceneDeleteAria", scene.title)}
+                                title={t("outline.sceneDeleteTitle")}
                                 className="p-1 rounded-md text-[var(--text-muted)] hover:text-[var(--status-danger)] hover:bg-[var(--bg-subtle)] cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
@@ -1264,7 +1267,7 @@ export function OutlineRoute({ novelId: initialNovelId, onOpenChapter }: Outline
                             className="w-full text-left cursor-pointer block focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] rounded"
                           >
                             <p className="text-xs text-[var(--text-secondary)] line-clamp-3 leading-relaxed">
-                              {scene.summary || "暂无场景描述"}
+                              {scene.summary || t("outline.sceneNoSummary")}
                             </p>
                           </button>
 
@@ -1275,10 +1278,14 @@ export function OutlineRoute({ novelId: initialNovelId, onOpenChapter }: Outline
                                 <span className="truncate">{scene.beats}</span>
                               </span>
                             ) : (
-                              <span>{scene.status === "written" ? "已撰写" : "待撰写"}</span>
+                              <span>
+                                {scene.status === "written"
+                                  ? t("outline.sceneStatus.written")
+                                  : t("outline.sceneStatus.planned")}
+                              </span>
                             )}
                             <span className="font-mono tabular-nums shrink-0">
-                              {scene.word_count || 0} 字
+                              {scene.word_count || 0} {t("common.words")}
                             </span>
                           </div>
                         </div>
@@ -1295,7 +1302,7 @@ export function OutlineRoute({ novelId: initialNovelId, onOpenChapter }: Outline
                     className="w-full min-h-[38px] py-2 border border-dashed border-[var(--border-decorative)] rounded-xl text-xs text-[var(--text-muted)] hover:text-[var(--action-primary)] hover:border-[var(--action-primary)] transition-colors flex items-center justify-center gap-1 cursor-pointer"
                   >
                     <Plus className="w-3.5 h-3.5" />
-                    <span>添加场景</span>
+                    <span>{t("outline.addSceneBtn")}</span>
                   </button>
                 </div>
               </div>
@@ -1311,7 +1318,7 @@ export function OutlineRoute({ novelId: initialNovelId, onOpenChapter }: Outline
             className="w-80 shrink-0 h-40 border-2 border-dashed border-[var(--border-decorative)] rounded-2xl flex flex-col items-center justify-center text-[var(--text-muted)] hover:text-[var(--action-primary)] hover:border-[var(--action-primary)] transition-all gap-2 cursor-pointer"
           >
             <Plus className="w-6 h-6" />
-            <span className="text-sm font-medium">添加新章节卡片</span>
+            <span className="text-sm font-medium">{t("outline.addChapterCard")}</span>
           </button>
         )}
       </div>
@@ -1322,11 +1329,11 @@ export function OutlineRoute({ novelId: initialNovelId, onOpenChapter }: Outline
         open={createChapterModalOpen}
         onClose={closeChapterModal}
         dirty={newChapterTitle.trim().length > 0}
-        title="添加章节规划"
+        title={t("outline.modal.createChapterTitle")}
         footer={
           <>
             <Button variant="ghost" onClick={closeChapterModal} disabled={creatingChapter}>
-              取消
+              {t("common.cancel")}
             </Button>
             <Button
               variant="primary"
@@ -1334,7 +1341,7 @@ export function OutlineRoute({ novelId: initialNovelId, onOpenChapter }: Outline
               disabled={!newChapterTitle.trim()}
               onClick={handleCreateChapter}
             >
-              确认添加
+              {t("outline.modal.confirmAdd")}
             </Button>
           </>
         }
@@ -1347,13 +1354,13 @@ export function OutlineRoute({ novelId: initialNovelId, onOpenChapter }: Outline
             htmlFor="outline-new-chapter-title"
             className="block text-xs font-medium text-[var(--text-secondary)]"
           >
-            章节标题
+            {t("outline.modal.chapterTitleLabel")}
           </label>
           <Input
             id="outline-new-chapter-title"
             value={newChapterTitle}
             onChange={(e) => setNewChapterTitle(e.target.value)}
-            placeholder="例如：万宝楼竞拍玄灵草..."
+            placeholder={t("outline.modal.chapterTitlePh")}
           />
         </div>
       </Modal>
@@ -1363,11 +1370,11 @@ export function OutlineRoute({ novelId: initialNovelId, onOpenChapter }: Outline
         open={createSceneModalOpen}
         onClose={closeSceneModal}
         dirty={newSceneTitle.trim().length > 0 || newSceneSummary.trim().length > 0}
-        title="添加细分场景"
+        title={t("outline.modal.createSceneTitle")}
         footer={
           <>
             <Button variant="ghost" onClick={closeSceneModal} disabled={creatingScene}>
-              取消
+              {t("common.cancel")}
             </Button>
             <Button
               variant="primary"
@@ -1375,7 +1382,7 @@ export function OutlineRoute({ novelId: initialNovelId, onOpenChapter }: Outline
               disabled={!newSceneTitle.trim()}
               onClick={handleCreateScene}
             >
-              确认添加
+              {t("outline.modal.confirmAdd")}
             </Button>
           </>
         }
@@ -1389,13 +1396,13 @@ export function OutlineRoute({ novelId: initialNovelId, onOpenChapter }: Outline
               htmlFor="outline-new-scene-title"
               className="block text-xs font-medium text-[var(--text-secondary)] mb-1"
             >
-              场景标题
+              {t("outline.modal.sceneTitleLabel")}
             </label>
             <Input
               id="outline-new-scene-title"
               value={newSceneTitle}
               onChange={(e) => setNewSceneTitle(e.target.value)}
-              placeholder="例如：绝壁遇伏..."
+              placeholder={t("outline.modal.sceneTitlePh")}
             />
           </div>
           <div>
@@ -1403,14 +1410,14 @@ export function OutlineRoute({ novelId: initialNovelId, onOpenChapter }: Outline
               htmlFor="outline-new-scene-summary"
               className="block text-xs font-medium text-[var(--text-secondary)] mb-1"
             >
-              核心剧情走向 / 事件概括
+              {t("outline.modal.sceneSummaryLabel")}
             </label>
             <Textarea
               id="outline-new-scene-summary"
               value={newSceneSummary}
               onChange={(e) => setNewSceneSummary(e.target.value)}
               rows={4}
-              placeholder="本场景发生什么事件？有哪些人物登场？"
+              placeholder={t("outline.modal.sceneSummaryPh")}
             />
           </div>
         </div>
@@ -1425,11 +1432,11 @@ export function OutlineRoute({ novelId: initialNovelId, onOpenChapter }: Outline
               editSceneSummary !== (editingScene.summary || "") ||
               editSceneStatus !== (editingScene.status ?? "planned"))
         )}
-        title="编辑场景卡片"
+        title={t("outline.modal.editSceneTitle")}
         footer={
           <>
             <Button variant="ghost" onClick={closeEditSceneModal} disabled={savingSceneEdit}>
-              取消
+              {t("common.cancel")}
             </Button>
             <Button
               variant="primary"
@@ -1437,7 +1444,7 @@ export function OutlineRoute({ novelId: initialNovelId, onOpenChapter }: Outline
               disabled={!editSceneTitle.trim()}
               onClick={handleUpdateScene}
             >
-              保存修改
+              {t("outline.modal.saveChanges")}
             </Button>
           </>
         }
@@ -1449,13 +1456,13 @@ export function OutlineRoute({ novelId: initialNovelId, onOpenChapter }: Outline
               htmlFor="outline-edit-scene-title"
               className="block text-xs font-medium text-[var(--text-secondary)] mb-1"
             >
-              场景标题
+              {t("outline.modal.sceneTitleLabel")}
             </label>
             <Input
               id="outline-edit-scene-title"
               value={editSceneTitle}
               onChange={(e) => setEditSceneTitle(e.target.value)}
-              placeholder="输入场景标题..."
+              placeholder={t("outline.modal.editSceneTitlePh")}
             />
           </div>
           <div>
@@ -1463,25 +1470,25 @@ export function OutlineRoute({ novelId: initialNovelId, onOpenChapter }: Outline
               htmlFor="outline-edit-scene-summary"
               className="block text-xs font-medium text-[var(--text-secondary)] mb-1"
             >
-              核心剧情走向 / 事件概括
+              {t("outline.modal.sceneSummaryLabel")}
             </label>
             <Textarea
               id="outline-edit-scene-summary"
               value={editSceneSummary}
               onChange={(e) => setEditSceneSummary(e.target.value)}
               rows={4}
-              placeholder="描述场景核心冲突与关键事件..."
+              placeholder={t("outline.modal.editSceneSummaryPh")}
             />
           </div>
           <div>
             <span className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
-              场景状态
+              {t("outline.modal.sceneStatusLabel")}
             </span>
             <div className="flex items-center gap-2">
               {(
                 [
-                  { value: "planned", label: "待撰写" },
-                  { value: "written", label: "已撰写" },
+                  { value: "planned", label: t("outline.sceneStatus.planned") },
+                  { value: "written", label: t("outline.sceneStatus.written") },
                 ] as const
               ).map((option) => (
                 <button
@@ -1513,11 +1520,11 @@ export function OutlineRoute({ novelId: initialNovelId, onOpenChapter }: Outline
               editNodeSummary !== nodeSummaryText(editingNode) ||
               editNodeStatus !== (editingNode.status ?? "draft"))
         )}
-        title="编辑大纲节点"
+        title={t("outline.modal.editNodeTitle")}
         footer={
           <>
             <Button variant="ghost" onClick={closeEditNodeModal} disabled={savingNodeEdit}>
-              取消
+              {t("common.cancel")}
             </Button>
             <Button
               variant="primary"
@@ -1525,7 +1532,7 @@ export function OutlineRoute({ novelId: initialNovelId, onOpenChapter }: Outline
               disabled={!editNodeTitle.trim()}
               onClick={handleUpdateNode}
             >
-              保存节点
+              {t("outline.modal.saveNode")}
             </Button>
           </>
         }
@@ -1537,13 +1544,13 @@ export function OutlineRoute({ novelId: initialNovelId, onOpenChapter }: Outline
               htmlFor="outline-edit-node-title"
               className="block text-xs font-medium text-[var(--text-secondary)] mb-1"
             >
-              节点标题
+              {t("outline.modal.nodeTitleLabel")}
             </label>
             <Input
               id="outline-edit-node-title"
               value={editNodeTitle}
               onChange={(e) => setEditNodeTitle(e.target.value)}
-              placeholder="输入大纲节点标题..."
+              placeholder={t("outline.modal.nodeTitlePh")}
             />
           </div>
           <div>
@@ -1551,26 +1558,26 @@ export function OutlineRoute({ novelId: initialNovelId, onOpenChapter }: Outline
               htmlFor="outline-edit-node-summary"
               className="block text-xs font-medium text-[var(--text-secondary)] mb-1"
             >
-              节点剧情梗概
+              {t("outline.modal.nodeSummaryLabel")}
             </label>
             <Textarea
               id="outline-edit-node-summary"
               value={editNodeSummary}
               onChange={(e) => setEditNodeSummary(e.target.value)}
               rows={4}
-              placeholder="概述该层级节点的核心脉络..."
+              placeholder={t("outline.modal.nodeSummaryPh")}
             />
           </div>
           <div>
             <span className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
-              节点状态
+              {t("outline.modal.nodeStatusLabel")}
             </span>
             <div className="flex items-center gap-2">
               {(
                 [
-                  { value: "draft", label: "规划中" },
-                  { value: "ready", label: "已定稿" },
-                  { value: "archived", label: "已归档" },
+                  { value: "draft", label: t("outline.status.draft") },
+                  { value: "ready", label: t("outline.status.ready") },
+                  { value: "archived", label: t("outline.status.archived") },
                 ] as const
               ).map((option) => (
                 <button
@@ -1601,14 +1608,14 @@ export function OutlineRoute({ novelId: initialNovelId, onOpenChapter }: Outline
         onConfirm={handleDeleteScene}
         variant="danger"
         loading={deletingScenePending}
-        title="确认删除场景卡片"
+        title={t("outline.modal.deleteSceneTitle")}
         description={
           deletingScene
-            ? `确定要删除场景「${deletingScene.title}」吗？此操作将从当前章节大纲中移除该场景规划。`
+            ? t("outline.modal.deleteSceneDesc", deletingScene.title)
             : undefined
         }
-        confirmText="确认删除"
-        cancelText="取消"
+        confirmText={t("outline.modal.deleteSceneConfirm")}
+        cancelText={t("common.cancel")}
       />
     </div>
   );
