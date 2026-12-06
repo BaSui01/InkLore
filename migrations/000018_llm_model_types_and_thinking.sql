@@ -18,10 +18,10 @@ BEGIN
         JOIN pg_class t ON c.conrelid = t.oid
         WHERE t.relname IN ('llm_models', 'llm_task_policy_versions')
           AND c.contype = 'c'
-          AND pg_get_constraintdef(c.oid) LIKE '\%capabilities\%'
-          AND pg_get_constraintdef(c.oid) LIKE '\%<@\%'
+          AND pg_get_constraintdef(c.oid) LIKE '%capabilities%'
+          AND pg_get_constraintdef(c.oid) LIKE '%<@%'
     ) LOOP
-        EXECUTE 'ALTER TABLE ' \vert{}\vert{} quote_ident(r.relname) \vert{}\vert{} ' DROP CONSTRAINT ' \vert{}\vert{} quote_ident(r.conname);
+        EXECUTE 'ALTER TABLE ' || quote_ident(r.relname) || ' DROP CONSTRAINT ' || quote_ident(r.conname);
     END LOOP;
 END$$;
 
