@@ -134,7 +134,30 @@ func (s *Service) Authenticate(ctx context.Context, bearerToken, audience string
 	if audience != "either" && claims.Audience != audience {
 		return Principal{}, forbidden()
 	}
-	return s.Authorize(ctx, Principal{UserID: claims.Subject, TenantID: claims.TenantID, Audience: claims.Audience, SessionID: claims.SessionID})
+	now := time.Now()
+	if s.cache != nil {
+		cached, hit, revoked := s.cache.get(ctx, claims.SessionID, claims.Audience, now)
+		if revoked {
+			return Principal{}, unauthenticated()
+		}
+		if hit && cached.UserID == claims.Subject && cached.TenantID == claims.TenantID {
+			return cached, nil
+		}
+	}
+	principal, err := s.Authorize(ctx, Principal{UserID: claims.Subject, TenantID: claims.TenantID, Audience: claims.Audience, SessionID: claims.SessionID})
+	if err != nil {
+		return Principal{}, err
+	}
+	if s.cache != nil && !uow.InTransaction(ctx) {
+		ttl := authCacheTTL
+		if remaining := time.Until(time.Unix(claims.Expires, 0)); remaining < ttl {
+			ttl = remaining
+		}
+		if ttl > 0 {
+			s.cache.set(ctx, principal, now.Add(ttl), now)
+		}
+	}
+	return principal, nil
 }
 
 // Authorize joins an existing command UoW and retains row share locks until its

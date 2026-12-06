@@ -255,9 +255,11 @@ func (a *App) registerIdentityRoutes(engine *gin.Engine) {
 				return
 			}
 			csrf := c.GetHeader("X-CSRF-Token")
-			if csrf == "" || len(csrf) > 128 {
-				response.Fail(c, platformerr.Contract(403, "auth.forbidden", nil))
-				return
+			if operation == "logout" || csrf != "" {
+				if csrf == "" || len(csrf) > 128 {
+					response.Fail(c, platformerr.Contract(403, "auth.forbidden", nil))
+					return
+				}
 			}
 			cookie, err := c.Cookie(refreshCookieName(input.Audience))
 			if err != nil && operation != "logout" {
@@ -274,7 +276,15 @@ func (a *App) registerIdentityRoutes(engine *gin.Engine) {
 				response.OK(c, 200, result)
 				return
 			}
-			result, err := service.Refresh(c.Request.Context(), cookie, input.Audience, csrf)
+			var result identity.Session
+			if csrf != "" {
+				result, err = service.Refresh(c.Request.Context(), cookie, input.Audience, csrf)
+			} else if c.GetHeader("Origin") != "" || c.GetHeader("Sec-Fetch-Site") == "same-origin" {
+				result, err = service.RefreshTrustedOrigin(c.Request.Context(), cookie, input.Audience)
+			} else {
+				response.Fail(c, platformerr.Contract(403, "auth.forbidden", nil))
+				return
+			}
 			if err != nil {
 				a.setRefreshCookie(c, input.Audience, "", time.Time{})
 				response.Fail(c, err)

@@ -508,21 +508,10 @@ func normalizeEstimate(estimate CandidateEstimate) CandidateEstimate {
 	return estimate
 }
 
-func strategyScore(estimate CandidateEstimate, strategy RoutingStrategyCode, req GenerationRouteRequirement) float64 {
-	return resolveRoutingStrategy(strategy).Score(estimate, req)
-}
-
 func deterministicDraw(fingerprint string, version int) float64 {
 	sum := sha256.Sum256([]byte(fmt.Sprintf("%s:%d", strings.TrimSpace(fingerprint), version)))
 	value := binary.BigEndian.Uint64(sum[:8])
 	return float64(value) / float64(^uint64(0))
-}
-
-func maxInt(value, fallback int) int {
-	if value > fallback {
-		return value
-	}
-	return fallback
 }
 
 // PlanningScheduler 隔离模型、策略和候选集合的轮询状态；不以请求 ID 分组，

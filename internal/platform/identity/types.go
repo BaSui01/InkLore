@@ -5,6 +5,8 @@ import (
 	"InkLore/internal/platform/uow"
 	"context"
 	"time"
+
+	"github.com/redis/go-redis/v9"
 )
 
 type Principal struct {
@@ -74,6 +76,7 @@ type Options struct {
 	JWTKey  []byte
 	CSRFKey []byte
 	Limiter LoginLimiter
+	Cache   redis.UniversalClient
 	OnEvent func(context.Context, Event) error
 }
 type Service struct {
@@ -81,6 +84,7 @@ type Service struct {
 	jwtKey, csrfKey []byte
 	limiter         LoginLimiter
 	memory          *memoryLimiter
+	cache           *authCache
 	dummyHash       []byte
 	onEvent         func(context.Context, Event) error
 	emailDelivery   EmailDelivery

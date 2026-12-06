@@ -82,10 +82,8 @@ func (r *ProviderRouter) GenerateImage(ctx context.Context, req domain.ImageGene
 	switch protocol {
 	case protocolOpenAI:
 		return r.generateImageOpenAI(ctx, target, req, model)
-	case protocolGemini:
+	case protocolGemini, protocolGeminiInteractions:
 		return r.generateImageGeminiNative(ctx, target, req, model)
-	case protocolGeminiInteractions:
-		return domain.ImageGenerationResponse{}, unsupportedImageProtocol("Gemini Interactions 图片适配器尚未实现")
 	case protocolGeminiOpenAI:
 		return domain.ImageGenerationResponse{}, unsupportedImageProtocol("Gemini OpenAI 兼容 transport 未验收图片能力")
 	default:
@@ -417,7 +415,9 @@ func imageFilenameExtension(mimeType string) string {
 }
 
 func geminiImageEndpoint(baseURL, model, action, apiKey string) string {
-	base := strings.TrimRight(baseURL, "/")
+	base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	base = strings.TrimSuffix(base, "/interactions")
+	base = strings.TrimRight(base, "/")
 	prefix := ""
 	if !strings.HasSuffix(base, "/v1beta") && !strings.HasSuffix(base, "/v1") {
 		prefix = "/v1beta"

@@ -72,6 +72,7 @@ func (s *Service) ChangePassword(ctx context.Context, p Principal, input ChangeP
 		return LogoutResult{}, err
 	}
 	var out LogoutResult
+	var revokedSessionIDs []string
 	err := s.manager.Within(ctx, func(txctx context.Context) error {
 		if err := s.AuthorizePasswordChange(txctx, p); err != nil {
 			return err
@@ -109,7 +110,7 @@ func (s *Service) ChangePassword(ctx context.Context, p Principal, input ChangeP
 		}
 		// No tenant/audience filter: changing the global password revokes every session
 		// of the account. Refresh rows remain as immutable replay evidence.
-		q = db.Exec("UPDATE platform_sessions SET revoked_at=clock_timestamp(),revision=revision+1,updated_at=clock_timestamp() WHERE user_id=? AND revoked_at IS NULL", p.UserID)
+		q = db.Raw("UPDATE platform_sessions SET revoked_at=clock_timestamp(),revision=revision+1,updated_at=clock_timestamp() WHERE user_id=? AND revoked_at IS NULL RETURNING id::text", p.UserID).Scan(&revokedSessionIDs)
 		if q.Error != nil {
 			return q.Error
 		}
@@ -125,6 +126,8 @@ func (s *Service) ChangePassword(ctx context.Context, p Principal, input ChangeP
 	if err != nil {
 		return LogoutResult{}, err
 	}
+	s.invalidateSessions(ctx, revokedSessionIDs)
+	s.invalidateUser(ctx, "", p.UserID)
 	return out, nil
 }
 func passwordConflict(revision int64) error {

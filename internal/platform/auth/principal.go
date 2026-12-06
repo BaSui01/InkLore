@@ -8,16 +8,14 @@ import (
 )
 
 const (
-	PrincipalSourceAuthCenter     = "auth_center"
-	PrincipalSourceLocal          = "local"
-	PrincipalSourceGatewayAPIKey  = "gateway_api_key"
-	PrincipalSourceSystem         = "system"
-	PrincipalSourceAnonymous      = "anonymous"
-	PrincipalSourceInputUpload    = "input_image_upload"
-	PrincipalSourceWorkflowAsset  = "workflow_asset"
-	PrincipalSourceApproval       = "approval"
-	PrincipalSourceLegacyWorkflow = "legacy_workflow"
-	PrincipalSourceLegacyTask     = "legacy_task"
+	PrincipalSourceAuthCenter    = "auth_center"
+	PrincipalSourceLocal         = "local"
+	PrincipalSourceGatewayAPIKey = "gateway_api_key"
+	PrincipalSourceSystem        = "system"
+	PrincipalSourceAnonymous     = "anonymous"
+	PrincipalSourceInputUpload   = "input_image_upload"
+	PrincipalSourceWorkflowAsset = "workflow_asset"
+	PrincipalSourceApproval      = "approval"
 
 	defaultOrgProjectionMaxAge = 30 * time.Minute
 )

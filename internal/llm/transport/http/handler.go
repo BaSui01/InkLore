@@ -41,8 +41,7 @@ func NewHandler(o HTTPOptions) (*Handler, error) {
 	}
 	return &Handler{o}, nil
 }
-func bad() error         { return pe.Contract(400, "platform.validation_failed", nil) }
-func unavailable() error { return pe.Contract(503, "llm.policy_unavailable", nil) }
+func bad() error { return pe.Contract(400, "platform.validation_failed", nil) }
 
 // logCatalogStep emits only server-owned stage names and the Gin route template.
 func logCatalogStep(c *gin.Context, step string) {

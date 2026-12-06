@@ -10,10 +10,6 @@ import (
 	"sync"
 )
 
-type routeParamChannelProvider interface {
-	SelectChannelWithRouteParams(modelOrProvider string, region string, params map[string]interface{}) (*Channel, *ChannelKey, error)
-}
-
 // Pool API 池，基于渠道管理
 // 特性：
 // 1. 从 channel_keys 表读取密钥

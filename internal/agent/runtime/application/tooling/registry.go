@@ -1,13 +1,10 @@
 package enginetooling
 
 import (
-	"context"
-	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
 	"sync"
-	"time"
 
 	agentdomain "InkLore/internal/agent/domain"
 	ai "InkLore/internal/llm/domain"
@@ -57,17 +54,6 @@ func (r *UnifiedToolRegistry) Register(tool agentdomain.Tool) {
 		Parallelizable:      capability.Parallelizable,
 		SuspendsRun:         capability.SuspendsRun,
 		ExemptFromApproval:  capability.ExemptFromApproval,
-	})
-}
-
-// RegisterEntry 兼容注册旧版 ToolEntry
-func (r *UnifiedToolRegistry) RegisterEntry(entry ToolEntry) {
-	if entry.Definition.Function.Name == "" {
-		return
-	}
-	r.Register(&toolEntryAdapter{
-		entry:        entry,
-		capabilities: r.capabilities,
 	})
 }
 
@@ -148,73 +134,4 @@ func (r *UnifiedToolRegistry) CollectToolGuidelines(allowed []string) []string {
 		}
 	}
 	return guidelines
-}
-
-// toolEntryAdapter 将 ToolEntry 适配为 agentdomain.Tool
-type toolEntryAdapter struct {
-	entry        ToolEntry
-	capabilities *ToolCapabilityRegistry
-}
-
-func (a *toolEntryAdapter) Name() string {
-	return a.entry.Definition.Function.Name
-}
-
-func (a *toolEntryAdapter) Description() string {
-	return a.entry.Definition.Function.Description
-}
-
-func (a *toolEntryAdapter) Parameters() any {
-	return a.entry.Definition.Function.Parameters
-}
-
-func (a *toolEntryAdapter) PromptGuidelines() string {
-	return ""
-}
-
-func (a *toolEntryAdapter) Capability() agentdomain.ToolCapability {
-	if a.capabilities != nil {
-		if capability, ok := a.capabilities.Get(a.Name()); ok {
-			return agentdomain.ToolCapability{
-				Name:                capability.Name,
-				Type:                capability.Type,
-				RiskLevel:           capability.RiskLevel,
-				ApprovalPolicy:      capability.ApprovalPolicy,
-				AuditLevel:          capability.AuditLevel,
-				SideEffectLevel:     capability.SideEffectLevel,
-				RequiredPermissions: capability.RequiredPermissions,
-				RequiredActions:     capability.RequiredActions,
-				Timeout:             capability.Timeout,
-				Parallelizable:      capability.Parallelizable,
-				SuspendsRun:         capability.SuspendsRun,
-				ExemptFromApproval:  capability.ExemptFromApproval,
-			}
-		}
-	}
-	return agentdomain.ToolCapability{
-		Name:           a.Name(),
-		Type:           "builtin",
-		RiskLevel:      CapabilityRiskLow,
-		ApprovalPolicy: ApprovalNever,
-		Timeout:        60 * time.Second,
-	}
-}
-
-func (a *toolEntryAdapter) Execute(ctx context.Context, rc *agentdomain.RuntimeContext, rawArgs json.RawMessage) (*agentdomain.ToolResult, error) {
-	if a.entry.Handler == nil {
-		return nil, fmt.Errorf("handler is nil for tool %s", a.Name())
-	}
-	rawStr, err := a.entry.Handler(ctx, rawArgs)
-	if err != nil {
-		return &agentdomain.ToolResult{
-			ToolName: a.Name(),
-			Content:  err.Error(),
-			IsError:  true,
-		}, err
-	}
-	return &agentdomain.ToolResult{
-		ToolName: a.Name(),
-		Content:  rawStr,
-		Raw:      rawStr,
-	}, nil
 }

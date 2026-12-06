@@ -210,32 +210,6 @@ func (r *ProviderRouter) generateNative(ctx context.Context, req domain.Generate
 	return domain.GenerateResult{Content: response.Content, Model: response.Model, Usage: usage}, nil
 }
 
-func (r *ProviderRouter) generateNativeStream(ctx context.Context, req domain.GenerateRequest, onEvent domain.StreamEventHandler) (err error) {
-	target, err := r.resolveUpstream(ctx)
-	if err != nil {
-		return err
-	}
-	model := req.Model
-	if model == "" || strings.HasPrefix(model, "novel-") {
-		model = r.config.ActiveModel
-	}
-	if model == "" {
-		model = defaultModelForProtocol(r.protocol, true)
-	}
-	var usage domain.GenerationUsage
-	startedAt := time.Now()
-	defer func() {
-		r.recordUpstream(target, err)
-		r.recordUsage(ctx, req.RequestID, req.TaskKey, model, target, startedAt, usage.InputTokens, usage.OutputTokens, err)
-	}()
-	return r.nativeStream(ctx, target, nativeRequest(req, model), func(event domain.StreamEvent) error {
-		if event.Usage != nil {
-			usage = *event.Usage
-		}
-		return onEvent(event)
-	})
-}
-
 type nativeTextRequest struct {
 	Model             string
 	SystemPrompt      string

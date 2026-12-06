@@ -34,5 +34,5 @@ func (s *Service) newSession(ctx context.Context, p Principal) (Session, error) 
 	if err != nil {
 		return Session{}, err
 	}
-	return Session{AccessToken: access, ExpiresIn: 900, CSRFToken: csrf, Principal: p, RefreshToken: refresh, RefreshExpiresAt: expiry}, nil
+	return Session{AccessToken: access, ExpiresIn: int(AccessLifetime.Seconds()), CSRFToken: csrf, Principal: p, RefreshToken: refresh, RefreshExpiresAt: expiry}, nil
 }
