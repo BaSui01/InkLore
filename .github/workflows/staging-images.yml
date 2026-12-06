@@ -4,11 +4,9 @@ on:
   pull_request:
     paths:
       - 'deploy/staging/**'
-      - 'frontend/**'
-      - 'cmd/server/**'
-      - 'internal/**'
       - 'go.mod'
       - 'go.sum'
+      - 'frontend/pnpm-lock.yaml'
       - '.github/workflows/staging-images.yml'
   workflow_dispatch:
 

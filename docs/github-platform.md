@@ -40,10 +40,8 @@
 
 ## 4. Actions 与 Insights
 
-- [Actions](https://github.com/BaSui01/InkLore/actions) 中 CI、发布、Qodana 与受限自动合并各自有独立职责。Qodana 失败必须查看真实日志，不把未配置 Token 等同代码存在缺陷。
-- [Repository Health Snapshot](https://github.com/BaSui01/InkLore/actions/workflows/repository-health.yml)：每周一北京时间 10:21 汇总过去七天 Issue / PR 的计数至 **Job Summary**，只读、无部署密钥、无自动修改。支持手动触发。
-- **GitHub Schedule 仅在默认分支生效**；该工作流需随 `dev` 发布到 `private` 后才会定时执行。
-- [Insights / Pulse](https://github.com/BaSui01/InkLore/pulse) 与 [Traffic](https://github.com/BaSui01/InkLore/graphs/traffic) 是 GitHub 原生分析；仓库可见性与套餐会影响可用图表，生成的周报不替代这些官方指标。
+- [Actions](https://github.com/BaSui01/InkLore/actions) 仅保留核心门禁（`ci.yml`）、隔离数据库集成验收（`isolated-integration.yml`）、E2E 验收（`creator-admin-agent-e2e.yml`）以及发布/环境预检工作流，避免重复空跑与噪音。
+- [Insights / Pulse](https://github.com/BaSui01/InkLore/pulse) 与 [Traffic](https://github.com/BaSui01/InkLore/graphs/traffic) 是 GitHub 原生分析；仓库可见性与套餐会影响可用图表。
 
 ## 5. Wiki
 
@@ -56,9 +54,6 @@
 - GitHub Projects 控制台：https://github.com/users/BaSui01/projects/1。字段 `Track` / `Priority` / `Gate` / `Target` 和各个视图属于协作展示层，不替代 Issue 中的实际验收证据。
 - **自动收录首选 GitHub 原生 Auto-add**：打开 Projects → 顶部菜单 → Workflows → Auto-add to project → Edit，仓库选 `BaSui01/InkLore`，过滤条件 `is:open`，点 `Save and turn on workflow`。启用后新建或更新的符合条件 Issue/PR 才会自动进入项目；既有项不自动补录，需要单独导入。此设置无法通过当前 GitHub 官方 Projects GraphQL/CLI 写入，不得用广权限 PAT 充当临时替代。
 - **CI 实时事实**：PR 的 [Checks](https://github.com/BaSui01/InkLore/pulls)、分支的 [Actions](https://github.com/BaSui01/InkLore/actions) 及 GitHub branch protection 是权威源。Project 的 `Gate` 由维护者记录审核步骤，`Verified` 不表示自动读取了 GitHub Check Run，也不代表真实业务验收通过。
-- **只读 CI 摘要工作流**：[InkLore CI Status Overview](https://github.com/BaSui01/InkLore/actions/workflows/ci-status-overview.yml)（源文件 [ci-status-overview.yml](../.github/workflows/ci-status-overview.yml)）：默认分支发布后支持手动运行、每六小时轮询，以及在 CI/Isolated Integration 完成后生成 Job Summary。展示 `private` / `dev` 分支头的 CI、隔离验收、Qodana 与 CodeQL 最近可观察状态，最多 25 个开放 PR 的独立检查入口。超过最近 100 个 Runs、PR 合成合并 SHA 或尚无记录时，明确标记 `Not observed` / `STALE`，**不得当作绿色检查**。
-- 工作流所有权限均为只读；不检出 PR 代码、不执行外部提交、不读 Secret、不写 Projects、不合并 PR、不部署服务。GitHub 原生 Project Auto-add 不需要创建新的 PAT 或在 Actions 中储存项目级 Token。
-- 提交此配置到 `dev` **不会立刻激活 schedule/workflow_run**，需要独立验收后通过受保护的发布 PR 进入默认 `private` 才能开始定时运行。不得为激活周报绕过发布安全门禁。
 - [代码扫描](https://github.com/BaSui01/InkLore/security/code-scanning)、[Dependabot 告警](https://github.com/BaSui01/InkLore/security/dependabot) 和 [Security Policy](../SECURITY.md) 由 GitHub 管理；静态扫描、无告警均不等价于历史凭据已吊销或 Agent/LLM/多租户已完成独立运行验收。
 
-只读周报的权限取舍、误报防护及默认分支生效约束见 [INK-253 工程笔记](../.agents/notes/proposed/process/2026-11-03-ci-status-observability.md)。
+只读周报的历史权限取舍与默认分支生效约束记录见 [INK-253 工程笔记](../.agents/notes/proposed/process/2026-11-03-ci-status-observability.md)。
