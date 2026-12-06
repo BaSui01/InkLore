@@ -30,16 +30,10 @@ func FetchUpstreamModels(ctx context.Context, q d.UpstreamModelsQuery) ([]d.Upst
 
 	if baseURL == "" {
 		switch protocol {
-		case "anthropic":
-			baseURL = "https://api.anthropic.com/v1"
-		case "gemini", "gemini_interactions":
-			baseURL = "https://generativelanguage.googleapis.com/v1beta"
-		case "gemini_openai":
-			baseURL = "https://generativelanguage.googleapis.com/v1beta/openai"
-		case "ollama":
-			baseURL = "http://localhost:11434"
-		default: // openai, openai_responses, deepseek, etc.
-			baseURL = "https://api.openai.com/v1"
+		case protocolDeepSeek:
+			baseURL = defaultOpenAIBaseURL
+		default:
+			baseURL = defaultBaseURLForProtocol(protocol)
 		}
 	}
 
