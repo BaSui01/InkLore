@@ -454,7 +454,8 @@ func (r *RunRepositoryPostgres) TerminateRun(
 		UPDATE agent_runs
 		SET status = ?, finished_at = now(), revision = revision + 1,
 		    error_code = NULLIF(?, ''), terminal_reason = NULLIF(?, ''),
-		    retryable = ?, usage_receipt_ids = ?, updated_at = now()
+		    retryable = ?, usage_receipt_ids = ARRAY(SELECT DISTINCT receipt_id
+		      FROM unnest(usage_receipt_ids || ?::uuid[]) AS receipt_id ORDER BY receipt_id), updated_at = now()
 		WHERE tenant_id = ? AND id = ? AND revision = ?
 		  AND status NOT IN ('succeeded', 'failed', 'cancelled')
 		  AND deleted_at IS NULL

@@ -99,6 +99,17 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
     panel.current?.focus();
     return () => previous?.focus();
   }, [props.open]);
+  useEffect(() => {
+    if (!props.open || review) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.isComposing && !ime.isComposingRef.current && !ime.justEndedRef.current) {
+        event.preventDefault();
+        props.onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [props.open, review, props.onClose, ime]);
 
   const definition = catalog.definitions.find(item => item.id === definitionId);
   const policies = catalog.policies.filter(item => item.task_kinds.some(kind => ["chapter_draft", "chapter_rewrite"].includes(kind) && definition?.task_kinds.includes(kind)));
