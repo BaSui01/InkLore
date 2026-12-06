@@ -249,6 +249,7 @@ jobs:
           echo "Real Go API health, dependencies and unknown-route checks passed."
           E2E_ALLOW_DISPOSABLE_DB=1 python3 scripts/ci/content_writing_acceptance.py
           python3 scripts/ci/content_delivery_acceptance.py
+          E2E_AGENT_UI_PG_TEST=1 python3 scripts/ci/agent_ui_acceptance.py
           E2E_MAIL_UI_PG_TEST=1 python3 scripts/ci/mail_ui_acceptance.py
       - name: Verify real two-tenant routing and concurrent Run policy publication
         env:
