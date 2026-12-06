@@ -17,12 +17,16 @@ import (
 // nodeCheckpoint is resumed without repeating the Think call which asked the
 // question. Answers remain untrusted context; no authoritative source is changed.
 type nodeCheckpoint struct {
-	UserModel      string            `json:"user_model,omitempty"`
-	Observation    string            `json:"observation,omitempty"`
-	Messages       []d.ModelMessage  `json:"messages,omitempty"`
-	CallHistory    []string          `json:"call_history,omitempty"`
-	QuestionID     string            `json:"question_id,omitempty"`
-	Clarifications []json.RawMessage `json:"clarifications,omitempty"`
+	UserModel       string            `json:"user_model,omitempty"`
+	ThinkingEnabled *bool             `json:"thinking_enabled,omitempty"`
+	ReasoningEffort string            `json:"reasoning_effort,omitempty"`
+	ServiceTier     string            `json:"service_tier,omitempty"`
+	FastMode        bool              `json:"fast_mode,omitempty"`
+	Observation     string            `json:"observation,omitempty"`
+	Messages        []d.ModelMessage  `json:"messages,omitempty"`
+	CallHistory     []string          `json:"call_history,omitempty"`
+	QuestionID      string            `json:"question_id,omitempty"`
+	Clarifications  []json.RawMessage `json:"clarifications,omitempty"`
 }
 
 // Each answer travels with the immutable question which gave its value meaning.

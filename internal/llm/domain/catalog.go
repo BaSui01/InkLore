@@ -65,30 +65,77 @@ type Provider struct {
 	Enabled   bool   `json:"enabled"`
 }
 
+const (
+	ModelTypeLLM       = "llm"
+	ModelTypeImage     = "image"
+	ModelTypeEmbedding = "embedding"
+	ModelTypeRerank    = "rerank"
+	ModelTypeDecision  = "decision"
+	ModelTypeAudio     = "audio"
+	ModelTypeVideo     = "video"
+)
+
+func IsValidModelType(t string) bool {
+	switch strings.TrimSpace(t) {
+	case ModelTypeLLM, ModelTypeImage, ModelTypeEmbedding, ModelTypeRerank, ModelTypeDecision, ModelTypeAudio, ModelTypeVideo:
+		return true
+	default:
+		return false
+	}
+}
+
+func IsValidThinkingEffort(v string) bool {
+	switch strings.TrimSpace(v) {
+	case "off", "low", "medium", "high", "xhigh":
+		return true
+	default:
+		return false
+	}
+}
+
+func IsValidServiceTier(v string) bool {
+	switch strings.TrimSpace(v) {
+	case "standard", "fast", "ultrafast":
+		return true
+	default:
+		return false
+	}
+}
+
 type ModelInput struct {
-	ProviderID          string   `json:"provider_id"`
-	UpstreamName        string   `json:"upstream_name"`
-	Title               string   `json:"title"`
-	Capabilities        []string `json:"capabilities"`
-	ContextWindow       int64    `json:"context_window"`
-	MaxOutputTokens     int64    `json:"max_output_tokens"`
-	EmbeddingDimensions *int64   `json:"embedding_dimensions"`
-	Enabled             bool     `json:"enabled"`
+	ProviderID               string   `json:"provider_id"`
+	UpstreamName             string   `json:"upstream_name"`
+	Title                    string   `json:"title"`
+	ModelType                string   `json:"model_type,omitempty"`
+	Capabilities             []string `json:"capabilities"`
+	SupportedThinkingEfforts []string `json:"supported_thinking_efforts,omitempty"`
+	SupportedServiceTiers    []string `json:"supported_service_tiers,omitempty"`
+	DefaultThinkingEffort    string   `json:"default_thinking_effort,omitempty"`
+	DefaultServiceTier       string   `json:"default_service_tier,omitempty"`
+	ContextWindow            int64    `json:"context_window"`
+	MaxOutputTokens          int64    `json:"max_output_tokens"`
+	EmbeddingDimensions      *int64   `json:"embedding_dimensions"`
+	Enabled                  bool     `json:"enabled"`
 }
 
 type Model struct {
-	ID                  string   `json:"id"`
-	Revision            int64    `json:"revision"`
-	CreatedAt           string   `json:"created_at"`
-	UpdatedAt           string   `json:"updated_at"`
-	ProviderID          string   `json:"provider_id"`
-	UpstreamName        string   `json:"upstream_name"`
-	Title               string   `json:"title"`
-	Capabilities        []string `json:"capabilities"`
-	ContextWindow       int64    `json:"context_window"`
-	MaxOutputTokens     int64    `json:"max_output_tokens"`
-	EmbeddingDimensions *int64   `json:"embedding_dimensions"`
-	Enabled             bool     `json:"enabled"`
+	ID                       string   `json:"id"`
+	Revision                 int64    `json:"revision"`
+	CreatedAt                string   `json:"created_at"`
+	UpdatedAt                string   `json:"updated_at"`
+	ProviderID               string   `json:"provider_id"`
+	UpstreamName             string   `json:"upstream_name"`
+	Title                    string   `json:"title"`
+	ModelType                string   `json:"model_type,omitempty"`
+	Capabilities             []string `json:"capabilities"`
+	SupportedThinkingEfforts []string `json:"supported_thinking_efforts,omitempty"`
+	SupportedServiceTiers    []string `json:"supported_service_tiers,omitempty"`
+	DefaultThinkingEffort    string   `json:"default_thinking_effort,omitempty"`
+	DefaultServiceTier       string   `json:"default_service_tier,omitempty"`
+	ContextWindow            int64    `json:"context_window"`
+	MaxOutputTokens          int64    `json:"max_output_tokens"`
+	EmbeddingDimensions      *int64   `json:"embedding_dimensions"`
+	Enabled                  bool     `json:"enabled"`
 }
 
 type ChannelModelBindingInput struct {

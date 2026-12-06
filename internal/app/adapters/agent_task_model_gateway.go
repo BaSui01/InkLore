@@ -74,6 +74,10 @@ func (g *AgentTaskModelGateway) Generate(ctx context.Context, input agentdomain.
 		ModelID:           modelID,
 		Model:             modelToUse,
 		SystemPrompt:      input.SystemInstruction,
+		ThinkingEnabled:   input.ThinkingEnabled,
+		ReasoningEffort:   input.ReasoningEffort,
+		ServiceTier:       input.ServiceTier,
+		FastMode:          input.FastMode,
 		MaxTokens:         maxTokens,
 		Temperature:       policy.Temperature,
 		TaskKey:           policy.TaskKey,
@@ -128,6 +132,10 @@ func (g *AgentTaskModelGateway) Generate(ctx context.Context, input agentdomain.
 	}
 	if err != nil {
 		return result, err
+	}
+	if response.Thinking != "" {
+		thinking := response.Thinking
+		result.ReasoningSummary = &thinking
 	}
 	if response.Content != "" {
 		text := response.Content

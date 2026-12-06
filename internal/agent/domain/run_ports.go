@@ -63,6 +63,10 @@ type ModelGenerateInput struct {
 	Tools             []ToolView
 	ToolChoice        any
 	ParallelToolCalls *bool
+	ThinkingEnabled   *bool
+	ReasoningEffort   string
+	ServiceTier       string
+	FastMode          bool
 	MaxOutputTokens   int
 	Temperature       float64
 }

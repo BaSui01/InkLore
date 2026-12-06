@@ -306,9 +306,68 @@ type ImageGateway interface {
 	GenerateImage(ctx context.Context, req ImageGenerationRequest) (ImageGenerationResponse, error)
 }
 
-// CallMetric 是一次上游调用的指标样本（模型 / 渠道维度）。
+// RerankRequest 是检索重排模型请求契约。
+type RerankRequest struct {
+	Model           string   `json:"model"`
+	Query           string   `json:"query"`
+	Documents       []string `json:"documents"`
+	TopN            int      `json:"top_n,omitempty"`
+	ReturnDocuments bool     `json:"return_documents,omitempty"`
+	RequestID       string   `json:"request_id,omitempty"`
+	TaskKey         string   `json:"task_key,omitempty"`
+}
+
+// RerankDocumentResult 是单条文档的重排打分结果。
+type RerankDocumentResult struct {
+	Index          int     `json:"index"`
+	RelevanceScore float64 `json:"relevance_score"`
+	Document       string  `json:"document,omitempty"`
+}
+
+// RerankResult 是重排模型的批量返回。
+type RerankResult struct {
+	Model   string                 `json:"model"`
+	Results []RerankDocumentResult `json:"results"`
+	Usage   *TokenUsage            `json:"usage,omitempty"`
+}
+
+// RerankGateway 是可选的检索重排能力接口。
+type RerankGateway interface {
+	Rerank(ctx context.Context, req RerankRequest) (RerankResult, error)
+}
+
+var ErrRerankUnavailable = errors.New("rerank is not available on the current gateway")
+
+// DecisionRequest 是轻量决策/路由/分类模型请求契约。
+type DecisionRequest struct {
+	Model      string   `json:"model"`
+	Prompt     string   `json:"prompt"`
+	Context    string   `json:"context,omitempty"`
+	Candidates []string `json:"candidates"`
+	RequestID  string   `json:"request_id,omitempty"`
+	TaskKey    string   `json:"task_key,omitempty"`
+}
+
+// DecisionResult 是决策模型的结构化判定结果。
+type DecisionResult struct {
+	Model      string      `json:"model"`
+	Selected   string      `json:"selected"`
+	Confidence float64     `json:"confidence"`
+	Reason     string      `json:"reason,omitempty"`
+	Usage      *TokenUsage `json:"usage,omitempty"`
+}
+
+// DecisionGateway 是可选的决策路由能力接口。
+type DecisionGateway interface {
+	Decide(ctx context.Context, req DecisionRequest) (DecisionResult, error)
+}
+
+var ErrDecisionUnavailable = errors.New("decision gateway is not available on the current gateway")
+
+// CallMetric 是一次上游调用的指标样本（模型 / 渠道 / 模型类型维度）。
 type CallMetric struct {
 	Model        string
+	ModelType    string
 	Channel      string
 	ChannelID    int64
 	Status       string

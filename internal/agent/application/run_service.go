@@ -265,9 +265,15 @@ func (s *RunService) CreateRun(ctx context.Context, p identity.Principal, in d.C
 		userModel = strings.TrimSpace(*in.ModelKey)
 	}
 	checkpointBytes := []byte("{}")
-	if userModel != "" {
-		cpMap := map[string]string{"user_model": userModel}
-		if b, err := json.Marshal(cpMap); err == nil {
+	initCP := nodeCheckpoint{
+		UserModel:       userModel,
+		ThinkingEnabled: in.ThinkingEnabled,
+		ReasoningEffort: strings.TrimSpace(in.ReasoningEffort),
+		ServiceTier:     strings.TrimSpace(in.ServiceTier),
+		FastMode:        in.FastMode,
+	}
+	if initCP.UserModel != "" || initCP.ThinkingEnabled != nil || initCP.ReasoningEffort != "" || initCP.ServiceTier != "" || initCP.FastMode {
+		if b, err := json.Marshal(initCP); err == nil {
 			checkpointBytes = b
 		}
 	}

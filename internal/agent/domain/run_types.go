@@ -483,8 +483,12 @@ type CreateRunInput struct {
 	Instruction         string       `json:"instruction"`
 	DefinitionID        string       `json:"definition_id"`
 	WorkflowID          *string      `json:"workflow_id,omitempty"`
-	ModelID             *string      `json:"-"`
-	ModelKey            *string      `json:"-"`
+	ModelID             *string      `json:"model_id,omitempty"`
+	ModelKey            *string      `json:"model_key,omitempty"`
+	ThinkingEnabled     *bool        `json:"thinking_enabled,omitempty"`
+	ReasoningEffort     string       `json:"reasoning_effort,omitempty"`
+	ServiceTier         string       `json:"service_tier,omitempty"`
+	FastMode            bool         `json:"fast_mode,omitempty"`
 }
 
 type CancelRunInput struct {

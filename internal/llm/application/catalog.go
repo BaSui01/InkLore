@@ -400,12 +400,48 @@ func (s *Catalog) validate(ctx context.Context, tenant string, kind d.Kind, old 
 		if _, err := get(d.Providers, str("provider_id")); err != nil {
 			return err
 		}
-		window, _ := data["context_window"].(float64)
-		output, _ := data["max_output_tokens"].(float64)
-		if output < 1 || output > 16384 || window < 1 || window > 2000000 || output >= window {
+		modelType := str("model_type")
+		if modelType == "" {
+			modelType = d.ModelTypeLLM
+			data["model_type"] = modelType
+		}
+		if !d.IsValidModelType(modelType) {
 			return d.ErrCapability
 		}
-		embedding := false
+		window, _ := data["context_window"].(float64)
+		output, _ := data["max_output_tokens"].(float64)
+		if output < 1 || output > 128000 || window < 1 || window > 2000000 || output > window {
+			return d.ErrCapability
+		}
+		if efforts, ok := data["supported_thinking_efforts"].([]any); ok && len(efforts) > 0 {
+			for _, item := range efforts {
+				s, ok := item.(string)
+				if !ok || !d.IsValidThinkingEffort(s) {
+					return d.ErrCapability
+				}
+			}
+			if str("default_thinking_effort") == "" {
+				data["default_thinking_effort"] = efforts[0]
+			}
+		} else {
+			data["supported_thinking_efforts"] = []string{"off"}
+			data["default_thinking_effort"] = "off"
+		}
+		if tiers, ok := data["supported_service_tiers"].([]any); ok && len(tiers) > 0 {
+			for _, item := range tiers {
+				s, ok := item.(string)
+				if !ok || !d.IsValidServiceTier(s) {
+					return d.ErrCapability
+				}
+			}
+			if str("default_service_tier") == "" {
+				data["default_service_tier"] = tiers[0]
+			}
+		} else {
+			data["supported_service_tiers"] = []string{"standard"}
+			data["default_service_tier"] = "standard"
+		}
+		embedding := modelType == d.ModelTypeEmbedding
 		caps, _ := data["capabilities"].([]any)
 		for _, c := range caps {
 			if c == "embedding" {

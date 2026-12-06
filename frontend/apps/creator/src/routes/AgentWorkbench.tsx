@@ -282,27 +282,24 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
         },
       ];
     }
-    return props.models.map((m) => {
-      const lower = `${m.id} ${m.name ?? ''}`.toLowerCase();
-      const isFlash = lower.includes('flash') || lower.includes('mini') || lower.includes('haiku');
-      const isDeepSeek = lower.includes('r1') || lower.includes('reasoner');
-      const isGeminiPro = lower.includes('gemini') && lower.includes('pro');
+    const chatModels = props.models.filter(
+      (m) => !m.model_type || m.model_type === 'llm' || m.model_type === 'decision'
+    );
+    const list = chatModels.length > 0 ? chatModels : props.models;
+    const fmtK = (n?: number) => (n && n >= 1000 ? `${Math.round(n / 1000)}K` : n ? String(n) : '');
+    return list.map((m) => {
+      const ctxStr = fmtK(m.context_window);
+      const outStr = fmtK(m.max_output_tokens);
+      const specLine = [ctxStr ? `上下文 ${ctxStr}` : '', outStr ? `输出 ${outStr}` : ''].filter(Boolean).join(' · ');
+      const backendThink = m.supported_thinking_efforts?.length ? m.supported_thinking_efforts : null;
+      const backendTiers = m.supported_service_tiers?.length ? m.supported_service_tiers : null;
+      const hasReasoningCap = m.capabilities?.includes('reasoning');
       return {
         id: m.id,
-        label: m.name || m.id,
-        description: m.provider || m.id,
-        supportedThinkingEfforts: isFlash
-          ? ['off']
-          : isDeepSeek
-            ? ['medium', 'high', 'xhigh']
-            : isGeminiPro
-              ? ['low', 'medium', 'high', 'xhigh']
-              : ['off', 'low', 'medium', 'high'],
-        supportedServiceTiers: isDeepSeek
-          ? ['standard']
-          : isFlash || isGeminiPro
-            ? ['standard', 'fast', 'ultrafast']
-            : ['standard', 'fast'],
+        label: m.title || m.name || m.id,
+        description: specLine || m.provider || m.id,
+        supportedThinkingEfforts: backendThink ?? (hasReasoningCap ? ['off', 'low', 'medium', 'high'] : ['off']),
+        supportedServiceTiers: backendTiers ?? ['standard'],
       };
     });
   }, [props.models, props.selectedModelId]);
@@ -555,6 +552,11 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
             instruction: instruction.trim(),
             definition_id: definition!.id,
             ...(workflowId ? { workflow_id: workflowId } : {}),
+            ...(activeModelId && activeModelId !== 'default' ? { model_id: activeModelId } : {}),
+            thinking_enabled: prefs.thinkingEffort !== 'off',
+            reasoning_effort: prefs.thinkingEffort,
+            service_tier: prefs.serviceTier,
+            fast_mode: prefs.serviceTier === 'fast' || prefs.serviceTier === 'ultrafast',
           },
         };
       }

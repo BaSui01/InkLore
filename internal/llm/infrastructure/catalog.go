@@ -190,7 +190,7 @@ func columns(kind d.Kind) []string {
 	case d.Providers:
 		return strings.Fields("code title protocol enabled")
 	case d.Models:
-		return strings.Fields("provider_id upstream_name title capabilities context_window max_output_tokens embedding_dimensions enabled")
+		return strings.Fields("provider_id upstream_name title model_type capabilities supported_thinking_efforts supported_service_tiers default_thinking_effort default_service_tier context_window max_output_tokens embedding_dimensions enabled")
 	case d.Channels:
 		return strings.Fields("provider_id model_id title base_url upstream_model priority weight rpm concurrency enabled")
 	case d.Keys:
