@@ -20,7 +20,11 @@ import (
 	d "InkLore/internal/agent/domain"
 	infra "InkLore/internal/agent/infrastructure"
 	agenthttp "InkLore/internal/agent/transport/http"
+	"InkLore/internal/app/adapters"
+	llmapp "InkLore/internal/llm/application"
 	llminfra "InkLore/internal/llm/infrastructure"
+	llmhttp "InkLore/internal/llm/transport/http"
+	"InkLore/internal/platform/cursor"
 	"InkLore/internal/platform/idempotency"
 	"InkLore/internal/platform/identity"
 	"InkLore/internal/platform/jobs"
@@ -37,6 +41,7 @@ import (
 // PostgreSQL transactions, platform identity/scope, Job leases, HTTP and SSE.
 // They are not evidence of a paid model or Content authoring integration.
 type questionTestGateway struct {
+	*adapters.AgentTaskModelGateway
 	store           *llminfra.Store
 	mu              sync.Mutex
 	calls           map[string][]d.ModelGenerateInput
@@ -53,11 +58,6 @@ func (g *questionTestGateway) RecordPolicyVersionReference(ctx context.Context, 
 		return fmt.Errorf("injected question pin failure")
 	}
 	return g.store.RecordPolicyVersionReference(ctx, tenant, version, kind, id)
-}
-func (g *questionTestGateway) RecoverUsage(context.Context, string, string) (*d.ModelGenerateOutput, error) {
-	// This upstream fixture never creates an LLM charge. Actual gateway receipt
-	// recovery is exercised separately with PostgreSQL/Redis and HTTP dispatch.
-	return nil, nil
 }
 func (g *questionTestGateway) Generate(_ context.Context, in d.ModelGenerateInput) (*d.ModelGenerateOutput, error) {
 	g.mu.Lock()
@@ -121,21 +121,23 @@ func (questionTestJobResource) CancelJob(context.Context, identity.Principal, jo
 }
 
 type questionFixture struct {
-	db          *gorm.DB
-	manager     *uow.Manager
-	repo        *infra.RunRepositoryPostgres
-	gov         *infra.Repository
-	jobs        *infra.JobsAdapter
-	jobsService *jobs.Service
-	identity    *identity.Service
-	runs        *a.RunService
-	gateway     *questionTestGateway
-	token       string
-	principal   identity.Principal
-	resource    string
-	definition  string
-	toolVersion string
-	server      *httptest.Server
+	db            *gorm.DB
+	manager       *uow.Manager
+	repo          *infra.RunRepositoryPostgres
+	gov           *infra.Repository
+	jobs          *infra.JobsAdapter
+	jobsService   *jobs.Service
+	identity      *identity.Service
+	runs          *a.RunService
+	gateway       *questionTestGateway
+	token         string
+	principal     identity.Principal
+	resource      string
+	definition    string
+	toolVersion   string
+	policyVersion string
+	catalog       *llmapp.Catalog
+	server        *httptest.Server
 }
 
 func newQuestionFixture(t *testing.T) *questionFixture {
@@ -221,7 +223,15 @@ func newQuestionFixture(t *testing.T) *questionFixture {
 	if e != nil {
 		t.Fatal(e)
 	}
-	gateway := &questionTestGateway{store: store, calls: map[string][]d.ModelGenerateInput{}}
+	secrets, e := adapters.NewLLMSecrets()
+	if e != nil {
+		t.Fatal(e)
+	}
+	catalog, e := llmapp.NewCatalog(llmapp.CatalogOptions{Repository: store, UoW: m, Identity: adapters.LLMAuthorizer{Service: id}, Secrets: secrets, OnMutation: func(context.Context, llmapp.Mutation) error { return nil }})
+	if e != nil {
+		t.Fatal(e)
+	}
+	gateway := &questionTestGateway{AgentTaskModelGateway: adapters.NewAgentTaskModelGateway(nil, catalog), store: store, calls: map[string][]d.ModelGenerateInput{}}
 	runs, e := a.NewRunService(repo, gov, ja, gateway, questionTestResource{id: id, scope: scope.New(m)}, m)
 	if e != nil {
 		t.Fatal(e)
@@ -236,11 +246,17 @@ func newQuestionFixture(t *testing.T) *questionFixture {
 	}
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	h := &agenthttp.Handler{HTTPOptions: agenthttp.HTTPOptions{Runs: runs, Identity: id, Idempotency: idem, Events: events}}
+	codec, e := cursor.New(bytes.Repeat([]byte{4}, 32))
+	if e != nil {
+		t.Fatal(e)
+	}
+	h := &agenthttp.Handler{HTTPOptions: agenthttp.HTTPOptions{Runs: runs, Identity: id, Idempotency: idem, Events: events, Cursor: codec}}
 	h.RegisterRoutes(router)
+	llmHandler := &llmhttp.Handler{HTTPOptions: llmhttp.HTTPOptions{Catalog: catalog, Identity: id, Idempotency: idem, Cursor: codec}}
+	llmHandler.Register(router)
 	server := httptest.NewServer(router)
 	t.Cleanup(server.Close)
-	return &questionFixture{db: db, manager: m, repo: repo, gov: gov, jobs: ja, jobsService: js, identity: id, runs: runs, gateway: gateway, token: session.AccessToken, principal: session.Principal, resource: resource, definition: definition, toolVersion: toolVersion, server: server}
+	return &questionFixture{db: db, manager: m, repo: repo, gov: gov, jobs: ja, jobsService: js, identity: id, runs: runs, gateway: gateway, token: session.AccessToken, principal: session.Principal, resource: resource, definition: definition, toolVersion: toolVersion, policyVersion: policyVersion, catalog: catalog, server: server}
 }
 func (f *questionFixture) request(method, path, key string, body any) (int, []byte, nethttp.Header, error) {
 	var reader io.Reader
@@ -270,7 +286,7 @@ func (f *questionFixture) request(method, path, key string, body any) (int, []by
 }
 func (f *questionFixture) newWaiting(t *testing.T) (d.RunView, d.Question) {
 	t.Helper()
-	in := d.CreateRunInput{TaskKind: "outline_suggest", TaskKey: "question_test", Resource: &d.ResourceRef{ResourceID: f.resource, ResourceType: "novel", SourceRevision: 1, NovelID: &f.resource}, Instruction: "Test author input", DefinitionID: f.definition}
+	in := d.CreateRunInput{TaskKind: "outline_suggest", TaskPolicyVersionID: f.policyVersion, Resource: &d.ResourceRef{ResourceID: f.resource, ResourceType: "novel", SourceRevision: 1, NovelID: &f.resource}, Instruction: "Test author input", DefinitionID: f.definition}
 	status, raw, _, e := f.request("POST", "/v1/agents/runs", uuid.NewString(), in)
 	if e != nil || status != 202 {
 		t.Fatalf("create: %d %s %v", status, raw, e)
@@ -601,7 +617,7 @@ func sameJSON(a, b []byte) bool {
 func TestQuestionRollbackAndUnknownWorkerRecoveryPG(t *testing.T) {
 	f := newQuestionFixture(t)
 	f.gateway.failQuestionPin = true
-	in := d.CreateRunInput{TaskKind: "outline_suggest", TaskKey: "question_test", Resource: &d.ResourceRef{ResourceID: f.resource, ResourceType: "novel", SourceRevision: 1, NovelID: &f.resource}, Instruction: "Test atomic question failure", DefinitionID: f.definition}
+	in := d.CreateRunInput{TaskKind: "outline_suggest", TaskPolicyVersionID: f.policyVersion, Resource: &d.ResourceRef{ResourceID: f.resource, ResourceType: "novel", SourceRevision: 1, NovelID: &f.resource}, Instruction: "Test atomic question failure", DefinitionID: f.definition}
 	run, err := f.runs.CreateRun(context.Background(), f.principal, in, uuid.NewString())
 	if err != nil {
 		t.Fatal(err)
