@@ -225,6 +225,14 @@ export const adminModelZhCN: Record<string, string> = {
   "admin.providers.confirm_delete": "确定要注销供应商 \"{0}\" 吗？",
   "admin.channels.test_rtt_success": "网络探测成功（往返延迟: {0}ms），端点连通正常",
   "admin.channels.test_probe_failed": "网络连通性探测失败: {0}",
+  "admin.models.stats_total": "在册模型",
+  "admin.models.stats_llm": "文本/对话模型",
+  "admin.models.stats_vision": "支持视觉识别",
+  "admin.models.stats_unbound": "未接入渠道",
+  "admin.models.token_approx": " (约 {0})",
+  "admin.models.token_max_cap_hint": "(上限 16K)",
+  "admin.models.token_over_limit": "超过上限 16,384",
+  "admin.models.token_16k_max": "16K (最大)",
 };
 
 export const adminModelEnUS: Record<string, string> = {
@@ -449,4 +457,12 @@ export const adminModelEnUS: Record<string, string> = {
   "admin.providers.confirm_delete": "Are you sure you want to deregister provider \"{0}\"?",
   "admin.channels.test_rtt_success": "Network probe succeeded (RTT: {0}ms), endpoint is reachable",
   "admin.channels.test_probe_failed": "Network connectivity probe failed: {0}",
+  "admin.models.stats_total": "Registered Models",
+  "admin.models.stats_llm": "Text / Chat Models",
+  "admin.models.stats_vision": "Vision Supported",
+  "admin.models.stats_unbound": "Unbound Channels",
+  "admin.models.token_approx": " (~{0})",
+  "admin.models.token_max_cap_hint": "(Cap 16K)",
+  "admin.models.token_over_limit": "Exceeds 16,384 cap",
+  "admin.models.token_16k_max": "16K (Max)",
 };

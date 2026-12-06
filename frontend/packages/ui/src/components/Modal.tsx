@@ -198,7 +198,7 @@ export function Modal({
       {/* Backdrop */}
       <div
         className={cn(
-          "fixed inset-0 bg-[#141915]/55 backdrop-blur-xs",
+          "fixed inset-0 bg-[var(--overlay-backdrop)] backdrop-blur-xs",
           closing ? "inklore-backdrop-exit opacity-0 transition-opacity duration-[190ms]" : "inklore-backdrop-enter"
         )}
         onClick={requestClose}

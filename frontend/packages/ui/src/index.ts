@@ -14,6 +14,7 @@ export * from "./components/Input";
 export * from "./components/Badge";
 export * from "./components/Modal";
 export * from "./components/Drawer";
+export * from "./components/CommandPalette";
 export * from "./components/Toast";
 export * from "./components/SegmentedControl";
 export * from "./components/Skeleton";

@@ -112,7 +112,7 @@ export function ConfirmDialog({
     >
       {/* Backdrop */}
       <div
-        className="fixed inset-0 bg-[#141915]/55 backdrop-blur-xs inklore-backdrop-enter"
+        className="fixed inset-0 bg-[var(--overlay-backdrop)] backdrop-blur-xs inklore-backdrop-enter"
         onClick={() => {
           if (!loading) onClose();
         }}

@@ -63,7 +63,7 @@ function getStatusBadgeClass(status: string): string {
     case "retry_wait":
       return "bg-[var(--status-warning)]/15 text-[var(--status-warning)] border-[var(--status-warning)]/30";
     case "running":
-      return "bg-[var(--action-primary)]/15 text-[var(--action-primary)] border-[var(--action-primary)]/30";
+      return "bg-[var(--accent-gold-subtle)] text-[var(--accent-gold-text)] border-[var(--accent-gold)]/45";
     default:
       return "bg-[var(--bg-canvas)] text-[var(--text-secondary)] border-[var(--border-decorative)]";
   }
@@ -155,8 +155,7 @@ export function RunInspector(props: RunInspectorProps) {
         <div className="flex flex-wrap items-center gap-2 text-sm font-semibold min-w-0">
           {isRunning ? (
             <span className="relative flex h-2.5 w-2.5 shrink-0" aria-hidden="true">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[var(--action-primary)] opacity-75 motion-reduce:animate-none" />
-              <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-[var(--action-primary)]" />
+              <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-[var(--accent-gold)] inklore-pulse-gold" />
             </span>
           ) : (
             <Terminal size={16} className="text-[var(--text-secondary)] shrink-0" />

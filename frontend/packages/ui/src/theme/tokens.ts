@@ -26,8 +26,12 @@ export interface ColorTokens {
   statusWarning: string;
   statusDanger: string;
   statusInfo: string;
+  accentGold: string;
+  accentGoldSubtle: string;
+  accentGoldText: string;
   diffAddBg: string;
   diffRemoveBg: string;
+  overlayBackdrop: string;
 }
 
 export const THEME_TOKENS: Record<Audience, Record<ThemeMode, ColorTokens>> = {
@@ -51,8 +55,12 @@ export const THEME_TOKENS: Record<Audience, Record<ThemeMode, ColorTokens>> = {
       statusWarning: "#8F571C",
       statusDanger: "#A63830",
       statusInfo: "#2F5748",
+      accentGold: "#C6923A",
+      accentGoldSubtle: "#FBF4E4",
+      accentGoldText: "#7A5212",
       diffAddBg: "#E6F2EA",
       diffRemoveBg: "#F9E7E5",
+      overlayBackdrop: "rgba(20, 25, 21, 0.54)",
     },
     dark: {
       bgCanvas: "#171A18",
@@ -73,8 +81,12 @@ export const THEME_TOKENS: Record<Audience, Record<ThemeMode, ColorTokens>> = {
       statusWarning: "#E5BA7E",
       statusDanger: "#E8968E",
       statusInfo: "#9BC2A2",
+      accentGold: "#EFCE8F",
+      accentGoldSubtle: "#332B1D",
+      accentGoldText: "#F3D9A4",
       diffAddBg: "#1D3526",
       diffRemoveBg: "#432826",
+      overlayBackdrop: "rgba(10, 13, 11, 0.68)",
     },
   },
   admin: {
@@ -97,8 +109,12 @@ export const THEME_TOKENS: Record<Audience, Record<ThemeMode, ColorTokens>> = {
       statusWarning: "#8F571C",
       statusDanger: "#A63830",
       statusInfo: "#2F5748",
+      accentGold: "#C6923A",
+      accentGoldSubtle: "#FBF4E4",
+      accentGoldText: "#7A5212",
       diffAddBg: "#E6F2EA",
       diffRemoveBg: "#F9E7E5",
+      overlayBackdrop: "rgba(20, 25, 21, 0.54)",
     },
     dark: {
       bgCanvas: "#161A17",
@@ -119,8 +135,12 @@ export const THEME_TOKENS: Record<Audience, Record<ThemeMode, ColorTokens>> = {
       statusWarning: "#E5BA7E",
       statusDanger: "#E8968E",
       statusInfo: "#9BC2A2",
+      accentGold: "#EFCE8F",
+      accentGoldSubtle: "#332B1D",
+      accentGoldText: "#F3D9A4",
       diffAddBg: "#1D3526",
       diffRemoveBg: "#432826",
+      overlayBackdrop: "rgba(10, 13, 11, 0.68)",
     },
   },
 };

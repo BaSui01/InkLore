@@ -537,7 +537,7 @@ export function UnifiedPagination({
           aria-modal="true"
         >
           <div
-            className="fixed inset-0 bg-[#141915]/50 backdrop-blur-xs"
+            className="fixed inset-0 bg-[var(--overlay-backdrop)] backdrop-blur-xs"
             onClick={() => setMobileModalOpen(false)}
           />
           <div className="inklore-sheet-enter relative z-10 w-full rounded-t-2xl bg-[var(--bg-surface)] border-t border-[var(--border-decorative)] p-4 pb-6 space-y-4 shadow-2xl text-[var(--text-primary)]">

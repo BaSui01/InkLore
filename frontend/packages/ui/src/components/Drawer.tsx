@@ -327,7 +327,7 @@ export function Drawer({
       {/* Backdrop */}
       <div
         className={cn(
-          "fixed inset-0 bg-[#141915]/55 backdrop-blur-xs",
+          "fixed inset-0 bg-[var(--overlay-backdrop)] backdrop-blur-xs",
           backdropAnimClass
         )}
         onClick={attemptClose}

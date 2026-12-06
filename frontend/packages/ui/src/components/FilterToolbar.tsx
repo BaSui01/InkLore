@@ -203,7 +203,7 @@ function FilterPopover({ filter }: FilterPopoverProps) {
         <>
           {/* Mobile backdrop (<640px) */}
           <div
-            className="sm:hidden fixed inset-0 z-40 bg-[#141915]/45 backdrop-blur-xs"
+            className="sm:hidden fixed inset-0 z-40 bg-[var(--overlay-backdrop)] backdrop-blur-xs"
             onClick={() => setOpen(false)}
           />
 

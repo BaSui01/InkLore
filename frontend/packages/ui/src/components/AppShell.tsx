@@ -1019,7 +1019,7 @@ export function AppShell({
           <div className="fixed inset-0 z-50 flex md:hidden" role="dialog" aria-modal="true">
             <div
               style={{ opacity: drawerProgress }}
-              className="fixed inset-0 bg-[#141915]/50 backdrop-blur-xs transition-opacity"
+              className="fixed inset-0 bg-[var(--overlay-backdrop)] backdrop-blur-xs transition-opacity"
               onClick={() => setMobileNavOpen(false)}
             />
             <aside
