@@ -2,12 +2,19 @@ name: Isolated Integration
 
 on:
   push:
-    branches: [dev, private]
+    branches: [dev]
+    paths-ignore:
+      - '**/*.md'
+      - '.agents/**'
+      - 'docs/**'
+      - 'frontend/**'
   pull_request:
     branches: [dev, private]
     paths-ignore:
       - '**/*.md'
-      - '.agents/notes/**'
+      - '.agents/**'
+      - 'docs/**'
+      - 'frontend/**'
   workflow_dispatch:
 
 permissions:
@@ -89,6 +96,7 @@ jobs:
           psql -v ON_ERROR_STOP=1 -Atc "SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname='pg_trgm')" | grep -qx t
           test "$(psql -X -Atc 'SELECT count(*) FROM schema_migrations_extensions')" -ge 2
           psql -v ON_ERROR_STOP=1 -Atc "SELECT to_regclass('llm_policy_version_references') IS NOT NULL" | grep -qx t
+          psql -X -v ON_ERROR_STOP=1 -v expected_migrations="$migration_count" -f scripts/ci/ink228_schema.sql
       - name: Reapply and verify migration idempotence
         run: |
           go run ./cmd/migrate -cmd up -timeout 180s
@@ -242,6 +250,10 @@ jobs:
           E2E_ALLOW_DISPOSABLE_DB=1 python3 scripts/ci/content_writing_acceptance.py
           python3 scripts/ci/content_delivery_acceptance.py
           E2E_MAIL_UI_PG_TEST=1 python3 scripts/ci/mail_ui_acceptance.py
+      - name: Verify real two-tenant routing and concurrent Run policy publication
+        env:
+          INK228_CI_ONLY: '1'
+        run: go run ./cmd/ink228verify
 
   agent-question-pg:
     name: Agent 问答与澄清恢复验收 (-race)

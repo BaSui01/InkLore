@@ -6,8 +6,6 @@ on:
     workflows: [CI]
     types: [completed]
     branches: [dev]
-  schedule:
-    - cron: '17 * * * *'
   workflow_dispatch:
 
 concurrency:

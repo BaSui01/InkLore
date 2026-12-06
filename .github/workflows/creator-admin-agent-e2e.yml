@@ -1,17 +1,16 @@
 name: Creator Admin Agent E2E
 
 on:
-  pull_request:
+  push:
     branches: [private, dev]
     paths-ignore:
       - '**/*.md'
-      - '.agents/notes/**'
-  push:
-    branches: [private, dev]
+      - '.agents/**'
+      - 'docs/**'
   workflow_dispatch:
   schedule:
-    # Twice weekly, UTC; only runs on GitHub default branch.
-    - cron: '43 2 * * 1,4'
+    # Weekly, UTC; only runs on GitHub default branch.
+    - cron: '43 2 * * 1'
 
 permissions:
   contents: read
