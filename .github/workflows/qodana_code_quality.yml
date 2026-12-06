@@ -12,6 +12,10 @@ on:
       - private
       - dev
 
+concurrency:
+  group: qodana-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   qodana:
     runs-on: ubuntu-latest
@@ -20,10 +24,6 @@ jobs:
       pull-requests: write
       checks: write
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          fetch-depth: 0
       - name: 'Check Qodana token availability'
         id: token_gate
         env:
@@ -35,6 +35,11 @@ jobs:
           else
             echo "available=false" >> "$GITHUB_OUTPUT"
           fi
+      - uses: actions/checkout@v4
+        if: ${{ steps.token_gate.outputs.available == 'true' }}
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
 
       - name: 'Qodana Scan'
         if: ${{ steps.token_gate.outputs.available == 'true' }}

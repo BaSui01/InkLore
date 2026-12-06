@@ -11,6 +11,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: render-free-staging-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   free-blueprint:
     name: Render free-only blueprint and Go container
@@ -60,8 +64,16 @@ jobs:
           PY
       - name: Check staging entrypoint shell syntax
         run: sh -n deploy/render/entrypoint.sh
+      - uses: docker/setup-buildx-action@v4
       - name: Build Go API image without secrets
-        run: docker build --progress=plain -f deploy/render/Dockerfile.api -t inklore-render-api:ci .
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/render/Dockerfile.api
+          load: true
+          tags: inklore-render-api:ci
+          cache-from: type=gha,scope=render-api
+          cache-to: type=gha,mode=max,scope=render-api
       - name: Verify image refuses missing secrets
         shell: bash
         run: |
