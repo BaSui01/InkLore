@@ -1,7 +1,7 @@
 import React, { useRef, useState } from "react";
 import { Bot } from "lucide-react";
 import { useTranslation } from "@inklore/i18n";
-import { isImeComposing } from "@inklore/ui";
+import { Button, isImeComposing } from "@inklore/ui";
 
 export interface PlainTextEditorProps {
   value: string;
@@ -13,7 +13,15 @@ export interface PlainTextEditorProps {
   placeholder?: string;
 }
 
-export function PlainTextEditor({ value, onChange, onSave, onOpenWorkbench, fontSize, disabled = false, placeholder }: PlainTextEditorProps) {
+export function PlainTextEditor({
+  value,
+  onChange,
+  onSave,
+  onOpenWorkbench,
+  fontSize,
+  disabled = false,
+  placeholder,
+}: PlainTextEditorProps) {
   const { t } = useTranslation();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const isComposingRef = useRef(false);
@@ -43,22 +51,47 @@ export function PlainTextEditor({ value, onChange, onSave, onOpenWorkbench, font
       const start = element.selectionStart;
       const end = element.selectionEnd;
       onChange(value.slice(0, start) + "  " + value.slice(end));
-      requestAnimationFrame(() => { element.selectionStart = element.selectionEnd = start + 2; });
+      requestAnimationFrame(() => {
+        element.selectionStart = element.selectionEnd = start + 2;
+      });
     }
   };
 
   return (
     <div className="relative flex min-h-[500px] w-full flex-col">
-      {selection && <div className="absolute z-40 flex items-center gap-2 rounded-xl border border-stone-700 bg-stone-900 px-2.5 py-1.5 text-xs font-medium text-white shadow-2xl">
-        <span className="border-r border-stone-700 px-1 pr-2 font-mono text-[11px] text-stone-400">{t("agentWorkbench.selectionCount", Array.from(selection.text).length)}</span>
-        <button type="button" onClick={() => onOpenWorkbench(selection.text, selection.start, selection.end)} className="flex items-center gap-1 rounded bg-amber-600 px-2 py-1 font-semibold hover:bg-amber-500"><Bot className="h-3 w-3" /><span>{t("agentWorkbench.open")}</span></button>
-      </div>}
-      <textarea ref={textareaRef} value={value} disabled={disabled} onChange={(event) => onChange(event.target.value)} onSelect={handleSelect} onKeyDown={handleKeyDown}
-        onCompositionStart={() => { isComposingRef.current = true; }} onCompositionEnd={() => { isComposingRef.current = false; }}
-        placeholder={placeholder || t("agentWorkbench.editorPlaceholder")} style={{ fontSize: `${fontSize}px`, lineHeight: 1.85 }}
-        className="novel-reading-font min-h-[550px] w-full flex-1 resize-none border-none bg-transparent p-4 tracking-wide text-stone-800 outline-none placeholder:text-stone-400 focus:outline-none selection:bg-amber-200 dark:text-stone-200 dark:placeholder:text-stone-600 dark:selection:bg-amber-900/60" />
+      {selection && (
+        <div className="sticky top-2 z-30 mb-2 self-start flex items-center gap-2 rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-surface)]/95 px-2.5 py-1.5 text-xs font-medium text-[var(--text-primary)] shadow-lg backdrop-blur-md">
+          <span className="border-r border-[var(--border-subtle)] pr-2.5 font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
+            {t("agentWorkbench.selectionCount", Array.from(selection.text).length)}
+          </span>
+          <Button
+            type="button"
+            size="sm"
+            variant="primary"
+            icon={<Bot className="h-3.5 w-3.5" />}
+            onClick={() => onOpenWorkbench(selection.text, selection.start, selection.end)}
+          >
+            {t("agentWorkbench.open")}
+          </Button>
+        </div>
+      )}
+      <textarea
+        ref={textareaRef}
+        value={value}
+        disabled={disabled}
+        onChange={(event) => onChange(event.target.value)}
+        onSelect={handleSelect}
+        onKeyDown={handleKeyDown}
+        onCompositionStart={() => {
+          isComposingRef.current = true;
+        }}
+        onCompositionEnd={() => {
+          isComposingRef.current = false;
+        }}
+        placeholder={placeholder || t("agentWorkbench.editorPlaceholder")}
+        style={{ fontSize: `${fontSize}px`, lineHeight: 1.9 }}
+        className="novel-reading-font min-h-[550px] w-full flex-1 resize-none border-none bg-transparent p-4 sm:p-6 tracking-wide text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)]/75 focus:outline-none selection:bg-[var(--action-primary)]/20 caret-[var(--action-primary)]"
+      />
     </div>
   );
 }
-
-

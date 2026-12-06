@@ -1,14 +1,37 @@
 /**
  * @inklore/admin-console - 系统治理端主入口
  * 严格遵循 Dual-App Strict Isolation 与 Zero Hardcoding Contract
- * 全面接入纯净国际化体系与 HTML5 History API 路径路由 (无 # 号)
+ * 全面接入纯净国际化体系、统一 AppShell 与 HTML5 History API 路径路由 (无 # 号)
  */
 
-import React, { useState, useEffect, useCallback } from "react";
-import { ThemeProvider } from "@inklore/ui";
+import React, { useState, useEffect, useCallback, useMemo } from "react";
+import {
+  Activity,
+  Bot,
+  Cpu,
+  Feather,
+  Globe,
+  Layers,
+  LogIn,
+  LogOut,
+  Mail,
+  Moon,
+  ShieldCheck,
+  Sun,
+  Terminal,
+  Users,
+} from "lucide-react";
+import {
+  AppShell,
+  type AppNavItem,
+  ThemeProvider,
+  ToastProvider,
+  useAppShell,
+  useTheme,
+} from "@inklore/ui";
 import { I18nProvider, useTranslation, LoadingSpinner } from "@inklore/i18n";
 import { AdminSessionProvider, useAdminSession } from "./context/AdminSessionContext";
-import { AdminSidebar } from "./components/AdminSidebar";
+import { AdminShellProvider, useAdminShell } from "./components/AdminShellContext";
 import { AdminLoginRoute } from "./routes/AdminLoginRoute";
 import { LlmDashboardRoute } from "./routes/LlmDashboardRoute";
 import { ChannelsRoute } from "./routes/ChannelsRoute";
@@ -30,13 +53,235 @@ import {
   normalizeAdminLocation,
 } from "./navigation";
 
+function AdminSidebarFooter() {
+  const { t, locale, setLocale } = useTranslation();
+  const { mode, setMode } = useTheme();
+  const { isAuthenticated, snapshot, logout, setLoginModalOpen } = useAdminSession();
+  const { collapsed, mobileNavOpen } = useAppShell();
+
+  const isCompact = collapsed && !mobileNavOpen;
+  const toggleLanguage = () => setLocale(locale.startsWith("zh") ? "en-US" : "zh-CN");
+  const toggleTheme = () => setMode(mode === "dark" ? "light" : "dark");
+
+  const displayName =
+    snapshot.principal?.display_name ||
+    snapshot.principal?.user_id ||
+    t("admin.sidebar.session_authenticated");
+  const avatarInitial = Array.from(displayName)[0]?.toUpperCase() || "A";
+  const themeLabel = mode === "dark" ? t("auth.theme_light") : t("auth.theme_dark");
+
+  if (isCompact) {
+    return (
+      <div className="flex flex-col items-center gap-1.5">
+        <button
+          type="button"
+          onClick={toggleTheme}
+          className="p-2 rounded-lg bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-decorative)] transition-colors cursor-pointer w-full flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+          title={themeLabel}
+          aria-label={themeLabel}
+        >
+          {mode === "dark" ? (
+            <Moon className="w-3.5 h-3.5 text-[var(--action-primary)]" />
+          ) : (
+            <Sun className="w-3.5 h-3.5 text-[var(--status-warning)]" />
+          )}
+        </button>
+        <button
+          type="button"
+          onClick={toggleLanguage}
+          className="p-2 rounded-lg bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-decorative)] transition-colors cursor-pointer w-full flex items-center justify-center font-mono text-[10px] font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+          title={t("admin.sidebar.lang_switch")}
+          aria-label={t("admin.sidebar.lang_switch")}
+        >
+          {locale.startsWith("zh") ? "EN" : "中"}
+        </button>
+        {isAuthenticated ? (
+          <button
+            type="button"
+            onClick={() => logout()}
+            className="p-2 rounded-lg text-[var(--text-muted)] hover:text-[var(--status-danger)] hover:bg-[var(--status-danger)]/10 transition-colors cursor-pointer w-full flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+            title={t("admin.sidebar.logout_btn")}
+            aria-label={t("admin.sidebar.logout_btn")}
+          >
+            <LogOut className="w-3.5 h-3.5" />
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setLoginModalOpen(true)}
+            className="p-2 rounded-lg text-[var(--action-primary)] hover:bg-[var(--bg-subtle)] transition-colors cursor-pointer w-full flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+            title={t("admin.sidebar.login_btn")}
+            aria-label={t("admin.sidebar.login_btn")}
+          >
+            <LogIn className="w-3.5 h-3.5" />
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <>
+      <div className="grid grid-cols-2 gap-1.5">
+        <button
+          type="button"
+          onClick={toggleTheme}
+          className="flex items-center justify-center gap-1.5 h-8 px-2 rounded-lg bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-decorative)] text-xs font-medium transition-colors cursor-pointer min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+          title={themeLabel}
+          aria-label={themeLabel}
+        >
+          {mode === "dark" ? (
+            <Moon className="w-3.5 h-3.5 text-[var(--action-primary)] shrink-0" />
+          ) : (
+            <Sun className="w-3.5 h-3.5 text-[var(--status-warning)] shrink-0" />
+          )}
+          <span className="truncate">{themeLabel}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={toggleLanguage}
+          className="flex items-center justify-center gap-1.5 h-8 px-2 rounded-lg bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-decorative)] text-xs font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+          title={t("admin.sidebar.lang_switch")}
+          aria-label={t("admin.sidebar.lang_switch")}
+        >
+          <Globe className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
+          <span className="font-mono">{locale.startsWith("zh") ? "EN" : "中"}</span>
+        </button>
+      </div>
+
+      <div className="px-2.5 py-2 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-decorative)] flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="w-6 h-6 rounded-full bg-[var(--action-primary)]/14 text-[var(--action-primary)] text-[11px] font-bold flex items-center justify-center shrink-0">
+            {avatarInitial}
+          </span>
+          <div className="min-w-0">
+            <div className="text-xs text-[var(--text-primary)] truncate font-medium leading-tight">
+              {isAuthenticated ? displayName : t("admin.sidebar.session_anonymous")}
+            </div>
+            <div className="flex items-center gap-1 text-[10px] text-[var(--text-muted)] leading-tight mt-0.5">
+              <span
+                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                  isAuthenticated ? "bg-[var(--status-success)]" : "bg-[var(--status-warning)]"
+                }`}
+              />
+              <span>
+                {isAuthenticated
+                  ? t("admin.sidebar.session_authenticated")
+                  : t("admin.sidebar.session_anonymous")}
+              </span>
+            </div>
+          </div>
+        </div>
+        {isAuthenticated ? (
+          <button
+            type="button"
+            onClick={() => logout()}
+            className="text-[var(--text-muted)] hover:text-[var(--status-danger)] transition-colors p-1.5 rounded-lg hover:bg-[var(--status-danger)]/10 cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+            title={t("admin.sidebar.logout_btn")}
+            aria-label={t("admin.sidebar.logout_btn")}
+          >
+            <LogOut className="w-3.5 h-3.5" />
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setLoginModalOpen(true)}
+            className="text-[var(--action-primary)] hover:opacity-80 transition-colors flex items-center gap-1 text-xs font-semibold cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+            title={t("admin.sidebar.login_btn")}
+            aria-label={t("admin.sidebar.login_btn")}
+          >
+            <LogIn className="w-3.5 h-3.5" />
+            <span>{t("admin.sidebar.login_btn")}</span>
+          </button>
+        )}
+      </div>
+    </>
+  );
+}
+
+function AdminAuthenticatedShell({
+  currentView,
+  onNavigate,
+}: {
+  currentView: AdminView;
+  onNavigate: (view: AdminView) => void;
+}) {
+  const { t } = useTranslation();
+  const { snapshot } = useAdminSession();
+  const { setHeaderLeftEl, setHeaderActionsEl } = useAdminShell();
+
+  const isSuperAdmin = Boolean(snapshot.principal?.global_roles?.includes("super_admin"));
+
+  const navItems = useMemo<AppNavItem[]>(() => {
+    const base: AppNavItem[] = [
+      { id: "dashboard", label: t("admin.sidebar.nav_dashboard"), icon: <Activity className="w-4 h-4" /> },
+      { id: "channels", label: t("admin.sidebar.nav_channels"), icon: <Layers className="w-4 h-4" /> },
+      { id: "models", label: t("admin.sidebar.nav_models"), icon: <Cpu className="w-4 h-4" /> },
+      { id: "users", label: t("admin.sidebar.nav_users"), icon: <Users className="w-4 h-4" /> },
+      { id: "agents", label: t("admin.sidebar.nav_agents"), icon: <Bot className="w-4 h-4" /> },
+      { id: "audit", label: t("admin.sidebar.nav_audit"), icon: <ShieldCheck className="w-4 h-4" /> },
+      { id: "project-logs", label: t("admin.sidebar.nav_project_logs"), icon: <Terminal className="w-4 h-4" /> },
+    ];
+    if (isSuperAdmin) {
+      base.push({ id: "mail-settings", label: t("mail.title"), icon: <Mail className="w-4 h-4" /> });
+    }
+    return base;
+  }, [t, isSuperAdmin]);
+
+  return (
+    <AppShell
+      audience="admin"
+      storageKeyPrefix="inklore_admin"
+      reorderable={true}
+      navItems={navItems}
+      activeNavId={currentView}
+      onSelectNav={(id) => onNavigate(id as AdminView)}
+      brandTitle={
+        <span className="inklore-brand-serif font-bold tracking-[0.08em]">
+          {t("admin.sidebar.brand")}
+        </span>
+      }
+      brandSubtitle={t("admin.sidebar.brand_subtitle")}
+      brandIcon={
+        <span className="w-8 h-8 rounded-[4px_12px_4px_12px] bg-[var(--text-primary)] flex items-center justify-center text-[var(--bg-paper)] shadow-xs">
+          <Feather className="w-4 h-4" strokeWidth={1.6} />
+        </span>
+      }
+      onBrandClick={() => onNavigate("dashboard")}
+      navSectionTitle={t("admin.sidebar.section_title")}
+      headerTitle={
+        <div ref={setHeaderLeftEl} className="flex items-center gap-2.5 min-w-0 flex-wrap" />
+      }
+      headerActions={
+        <div ref={setHeaderActionsEl} className="flex items-center gap-2 flex-wrap" />
+      }
+      sidebarFooter={<AdminSidebarFooter />}
+      mainClassName="flex-1 min-w-0 flex flex-col"
+    >
+      <div
+        key={snapshot.principal?.tenant_id || "anonymous"}
+        className="flex-1 flex flex-col min-w-0 min-h-0 bg-[var(--bg-canvas)]"
+      >
+        {currentView === "dashboard" && <LlmDashboardRoute />}
+        {currentView === "channels" && <ChannelsRoute />}
+        {currentView === "models" && <ModelConfigRoute />}
+        {currentView === "users" && <UserManagementRoute />}
+        {currentView === "agents" && <AgentGovernanceRoute />}
+        {currentView === "audit" && <AuditTrailRoute />}
+        {currentView === "project-logs" && <ProjectLogsRoute />}
+        {currentView === "mail-settings" && <MailSettingsRoute />}
+      </div>
+    </AppShell>
+  );
+}
+
 function AdminRouter() {
   const { t } = useTranslation();
   const { isAuthenticated, snapshot } = useAdminSession();
   const [currentView, setCurrentView] = useState<AnyAdminView>(() => readAdminLocation().view);
   const [returnToView, setReturnToView] = useState<AdminView | undefined>(() => readAdminLocation().returnTo);
 
-  // 监听浏览器 URL 变化 (PopState 与导航事件)
   useEffect(() => {
     const handleLocationChange = () => {
       const loc = readAdminLocation();
@@ -51,30 +296,26 @@ function AdminRouter() {
     return subscribeAdminLocation(handleLocationChange);
   }, []);
 
-  // 路由跳转辅助
   const navigateTo = useCallback((view: AnyAdminView, returnTo?: AdminView, replace = false) => {
     navigateAdmin(view, returnTo, replace);
   }, []);
 
-  // 核心鉴权守卫：当未登录且尝试访问受保护页面时，强重定向至登录页并保留 returnTo 目标
   useEffect(() => {
     if (snapshot.status === "bootstrapping") return;
 
     if (!isAuthenticated) {
       if (!AUTH_ADMIN_VIEWS.includes(currentView as AdminAuthView)) {
-        const targetToReturn = VALID_ADMIN_VIEWS.includes(currentView as AdminView) ? (currentView as AdminView) : undefined;
+        const targetToReturn = VALID_ADMIN_VIEWS.includes(currentView as AdminView)
+          ? (currentView as AdminView)
+          : undefined;
         navigateTo("login", targetToReturn, true);
       }
-    } else {
-      // 已登录状态下如果还在 auth 路由，自动跳转到 returnToView 或默认 dashboard
-      if (AUTH_ADMIN_VIEWS.includes(currentView as AdminAuthView)) {
-        const nextView = returnToView || "dashboard";
-        navigateTo(nextView, undefined, true);
-      }
+    } else if (AUTH_ADMIN_VIEWS.includes(currentView as AdminAuthView)) {
+      const nextView = returnToView || "dashboard";
+      navigateTo(nextView, undefined, true);
     }
   }, [isAuthenticated, snapshot.status, currentView, returnToView, navigateTo]);
 
-  // 会话初始化引导中：展示居中优雅加载指示器，避免白屏或未鉴权闪烁
   if (snapshot.status === "bootstrapping") {
     return (
       <div className="h-screen w-screen flex flex-col items-center justify-center bg-[var(--bg-canvas)] text-[var(--text-secondary)]">
@@ -84,9 +325,10 @@ function AdminRouter() {
     );
   }
 
-  // 未登录或处于鉴权路由：直接渲染全屏鉴权登录/注册/找回密码页面
   if (!isAuthenticated || AUTH_ADMIN_VIEWS.includes(currentView as AdminAuthView)) {
-    const authMode = (AUTH_ADMIN_VIEWS.includes(currentView as AdminAuthView) ? currentView : "login") as AdminAuthView;
+    const authMode = (
+      AUTH_ADMIN_VIEWS.includes(currentView as AdminAuthView) ? currentView : "login"
+    ) as AdminAuthView;
     return (
       <AdminLoginRoute
         mode={authMode}
@@ -99,32 +341,17 @@ function AdminRouter() {
     );
   }
 
-  // 已登录受控治理大盘：渲染左侧导航侧栏与对应业务路由
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)] select-none transition-colors">
-      {/* Left Admin Navigation Sidebar */}
-      <AdminSidebar
+    <AdminShellProvider>
+      <AdminAuthenticatedShell
         currentView={currentView as AdminView}
-        onSelectView={(v) => navigateTo(v)}
+        onNavigate={(v) => navigateTo(v)}
       />
-
-      {/* Main Governance View */}
-      <div key={snapshot.principal?.tenant_id || "anonymous"} className="flex-1 flex flex-col min-w-0 h-full overflow-hidden bg-[var(--bg-canvas)]">
-        {currentView === "dashboard" && <LlmDashboardRoute />}
-        {currentView === "channels" && <ChannelsRoute />}
-        {currentView === "models" && <ModelConfigRoute />}
-        {currentView === "users" && <UserManagementRoute />}
-        {currentView === "agents" && <AgentGovernanceRoute />}
-        {currentView === "audit" && <AuditTrailRoute />}
-        {currentView === "project-logs" && <ProjectLogsRoute />}
-        {currentView === "mail-settings" && <MailSettingsRoute />}
-      </div>
-    </div>
+    </AdminShellProvider>
   );
 }
 
 export function AdminApp() {
-  // 初次装载时执行自动迁移/规范化（将带有 #/ 的链接无缝转换为普通路径）
   useEffect(() => {
     normalizeAdminLocation();
   }, []);
@@ -133,7 +360,9 @@ export function AdminApp() {
     <I18nProvider defaultLocale="zh-CN">
       <AdminSessionProvider>
         <ThemeProvider audience="admin" defaultMode="light">
-          <AdminRouter />
+          <ToastProvider>
+            <AdminRouter />
+          </ToastProvider>
         </ThemeProvider>
       </AdminSessionProvider>
     </I18nProvider>

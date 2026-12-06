@@ -1,9 +1,8 @@
 import React, { useState, useEffect } from "react";
-import { Modal, Button, Badge, ErrorPresenter } from "@inklore/ui";
-import { useTranslation } from "@inklore/i18n";
-import { getApiSDK, reportSafeDiagnostic, safeErrorText } from "@inklore/transport";
+import { Modal, Button, Badge, ErrorPresenter, useToast } from "@inklore/ui";
+import { getApiSDK, reportSafeDiagnostic } from "@inklore/transport";
 import { Chapter, ConfirmChapterResponse } from "@inklore/contracts";
-import { CheckCircle2, ShieldCheck, AlertCircle } from "lucide-react";
+import { ShieldCheck } from "lucide-react";
 
 export interface ConfirmChapterModalProps {
   open: boolean;
@@ -20,8 +19,8 @@ export function ConfirmChapterModal({
   onClose,
   onSuccess,
 }: ConfirmChapterModalProps) {
-  const { t } = useTranslation();
   const api = getApiSDK();
+  const toast = useToast();
 
   const [loading, setLoading] = useState(false);
   const [worldRevision, setWorldRevision] = useState<number | null>(null);
@@ -69,6 +68,7 @@ export function ConfirmChapterModal({
         expected_world_revision: worldRevision,
         fact_proposals: [], // 确认当前正文为正式版，若无冲突事实则空提议推进世界观修订
       });
+      toast.success("章节已定稿并写入世界观事实账本");
       onSuccess(res);
       onClose();
     } catch (err) {
@@ -82,10 +82,12 @@ export function ConfirmChapterModal({
   return (
     <Modal
       open={open}
-      onClose={onClose}
+      onClose={() => {
+        if (!loading) onClose();
+      }}
       title="确认本章正文 (Chapter Confirmation)"
       footer={
-        <div className="flex items-center justify-between w-full">
+        <div className="flex items-center justify-between w-full gap-2">
           <Button variant="ghost" onClick={onClose} disabled={loading}>
             取消
           </Button>
@@ -93,6 +95,13 @@ export function ConfirmChapterModal({
             variant="primary"
             loading={loading}
             disabled={fetchingRevision || worldRevision === null}
+            disabledReason={
+              fetchingRevision
+                ? "正在获取最新世界观版本"
+                : worldRevision === null
+                  ? "世界观版本不可用，请重试"
+                  : undefined
+            }
             onClick={handleConfirm}
             icon={<ShieldCheck className="w-3.5 h-3.5" />}
           >
@@ -101,36 +110,58 @@ export function ConfirmChapterModal({
         </div>
       }
     >
-      <div className="space-y-4 max-h-[60vh] overflow-y-auto p-1 text-xs">
-        <div className="p-3.5 rounded-xl bg-amber-50/60 dark:bg-amber-950/20 border border-amber-200/80 dark:border-amber-800/40 space-y-2">
-          <div className="flex items-center gap-2 font-semibold text-amber-900 dark:text-amber-200">
-            <ShieldCheck className="w-4 h-4 text-amber-600" />
+      <div className="space-y-4 max-h-[60vh] overflow-y-auto p-0.5 text-xs">
+        <div className="p-3.5 rounded-xl bg-[var(--status-warning)]/10 border border-[var(--status-warning)]/30 space-y-2">
+          <div className="flex items-center gap-2 font-semibold text-[var(--text-primary)]">
+            <ShieldCheck className="w-4 h-4 text-[var(--status-warning)] shrink-0" />
             <span>跨域事务：确认正文与事实落账</span>
           </div>
-          <p className="text-neutral-600 dark:text-neutral-400 leading-relaxed">
-            确认操作将在同一原子事务中锁定章节正文快照，将状态从 <code>draft</code> 迁移至 <code>confirmed</code>，并将本章确立的设定与事实永久写入世界观事实账本。
+          <p className="text-[var(--text-secondary)] leading-relaxed">
+            确认操作将在同一原子事务中锁定章节正文快照，将状态从{" "}
+            <code className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--text-primary)] border border-[var(--border-subtle)]">
+              draft
+            </code>{" "}
+            迁移至{" "}
+            <code className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--text-primary)] border border-[var(--border-subtle)]">
+              confirmed
+            </code>
+            ，并将本章确立的设定与事实永久写入世界观事实账本。
           </p>
         </div>
 
         <div className="space-y-2">
-          <div className="flex items-center justify-between p-2.5 rounded-lg border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900">
-            <span className="text-neutral-500">章节标题</span>
-            <span className="font-semibold text-neutral-800 dark:text-neutral-200">{chapter.title}</span>
-          </div>
-          <div className="flex items-center justify-between p-2.5 rounded-lg border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900">
-            <span className="text-neutral-500">期望章节修订号 (expected_revision)</span>
-            <span className="font-mono font-semibold text-neutral-800 dark:text-neutral-200">rev.{chapter.revision}</span>
-          </div>
-          <div className="flex items-center justify-between p-2.5 rounded-lg border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900">
-            <span className="text-neutral-500">世界观账本版本 (expected_world_revision)</span>
-            <span className="font-mono font-semibold text-neutral-800 dark:text-neutral-200">
-              {fetchingRevision ? "读取中..." : worldRevision !== null ? `rev.${worldRevision}` : "不可用"}
+          <div className="flex items-center justify-between gap-3 p-3 rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-subtle)]/40">
+            <span className="text-[var(--text-secondary)]">章节标题</span>
+            <span className="font-semibold text-[var(--text-primary)] truncate max-w-[60%] text-right">
+              {chapter.title}
             </span>
+          </div>
+          <div className="flex items-center justify-between gap-3 p-3 rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-subtle)]/40">
+            <span className="text-[var(--text-secondary)]">期望章节修订号 (expected_revision)</span>
+            <Badge size="sm" variant="info" className="font-mono tabular-nums">
+              rev.{chapter.revision}
+            </Badge>
+          </div>
+          <div className="flex items-center justify-between gap-3 p-3 rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-subtle)]/40">
+            <span className="text-[var(--text-secondary)]">世界观账本版本 (expected_world_revision)</span>
+            {fetchingRevision ? (
+              <Badge size="sm" variant="secondary">
+                读取中...
+              </Badge>
+            ) : worldRevision !== null ? (
+              <Badge size="sm" variant="success" className="font-mono tabular-nums">
+                rev.{worldRevision}
+              </Badge>
+            ) : (
+              <Badge size="sm" variant="danger">
+                不可用
+              </Badge>
+            )}
           </div>
         </div>
 
         {confirmError != null && (
-          <div className="pt-2">
+          <div className="pt-1">
             <ErrorPresenter
               error={confirmError}
               context={{ operationLabel: "章节确认事务" }}

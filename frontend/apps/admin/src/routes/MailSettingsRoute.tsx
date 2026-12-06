@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Mail, RefreshCw } from "lucide-react";
-import { Button, Card, Input } from "@inklore/ui";
+import { KeyRound, Mail, RefreshCw, Send } from "lucide-react";
+import { Badge, Button, Card, Input } from "@inklore/ui";
 import { useTranslation } from "@inklore/i18n";
 import { ApiError } from "@inklore/contracts";
 import { useAdminSession } from "../context/AdminSessionContext";
@@ -8,7 +8,7 @@ import { AdminHeader } from "../components/AdminHeader";
 import { AdminNotice } from "../components/AdminNotice";
 import { getMailSettings, saveMailSettings, testMailSettings, MailSettings, MailSettingsInput } from "../api/mailApi";
 
-const selectStyle = "w-full rounded-lg border border-[var(--border-control)] bg-[var(--bg-surface)] px-3 py-2 text-sm text-[var(--text-primary)]";
+const selectStyle = "w-full h-9 rounded-lg border border-[var(--border-decorative)] bg-[var(--bg-paper)] px-3 text-sm text-[var(--text-primary)] hover:border-[var(--border-control)] focus:outline-none focus:border-[var(--action-primary)] focus:ring-2 focus:ring-[var(--focus-ring)]/20 transition-colors cursor-pointer";
 
 export function MailSettingsRoute() {
   const { t } = useTranslation();
@@ -74,47 +74,216 @@ export function MailSettingsRoute() {
     } finally { setBusy(false); }
   };
 
-  return <div className="flex h-full min-h-0 flex-col">
-    <AdminHeader title={t("mail.title")} subtitle={t("mail.subtitle")} actions={allowed && <Button variant="outline" onClick={() => void load()} disabled={busy || loading}><RefreshCw className="mr-2 h-4 w-4" />{t("common.refresh")}</Button>} />
-    <AdminNotice error={error} success={success} onDismiss={dismiss} />
-    {!allowed ? <p className="p-6 text-sm text-[var(--text-secondary)]" role="alert">{t("mail.super_admin_only")}</p> : <div className="flex-1 overflow-y-auto p-6">
-      {loading && <p className="text-sm text-[var(--text-muted)]">{t("common.loading")}</p>}
-      {form && settings && <form onSubmit={save} className="mx-auto max-w-3xl space-y-5">
-        <Card className="space-y-5 p-5">
-          <h3 className="flex items-center gap-2 font-semibold"><Mail className="h-5 w-5" />{t("mail.transport")}</h3>
-          <p className="text-sm text-[var(--text-secondary)]">{t("mail.scope_hint")}</p>
-          <fieldset disabled={busy} className="space-y-4">
-            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.enabled} onChange={(e) => edit({ enabled: e.target.checked })} />{t("mail.enabled")}</label>
-            <label className="block space-y-1 text-sm">{t("mail.provider")}
-              <select className={selectStyle} value={form.provider} onChange={(e) => { edit({ provider: e.target.value as MailSettingsInput["provider"] }); setCredentialMode("encrypted"); setCredential(""); }}>
-                <option value="disabled" disabled>{t("mail.unconfigured")}</option><option value="smtp">SMTP</option><option value="resend">{t("mail.resend_provider")}</option>
-              </select>
-            </label>
-            {form.provider === "smtp" && <div className="grid gap-4 sm:grid-cols-2">
-              <label className="space-y-1 text-sm">{t("mail.smtp_host")}<Input value={form.smtp_host} maxLength={253} required={form.enabled} onChange={(e) => edit({ smtp_host: e.target.value })} /></label>
-              <label className="space-y-1 text-sm">{t("mail.security")}<select className={selectStyle} value={form.smtp_security} onChange={(e) => edit({ smtp_security: e.target.value as "implicit_tls" | "starttls", smtp_port: e.target.value === "implicit_tls" ? 465 : 587 })}><option value="implicit_tls">{t("mail.implicit_tls")}</option><option value="starttls">{t("mail.starttls")}</option></select></label>
-              <label className="space-y-1 text-sm sm:col-span-2">{t("mail.smtp_username")}<Input value={form.smtp_username} autoComplete="off" maxLength={254} required={form.enabled} onChange={(e) => edit({ smtp_username: e.target.value })} /></label>
-            </div>}
-            <div className="grid gap-4 sm:grid-cols-2">
-              <label className="space-y-1 text-sm">{t("mail.sender_email")}<Input type="email" value={form.sender_email} maxLength={254} required={form.enabled} onChange={(e) => edit({ sender_email: e.target.value })} /></label>
-              <label className="space-y-1 text-sm">{t("mail.sender_name")}<Input value={form.sender_name} maxLength={120} onChange={(e) => edit({ sender_name: e.target.value })} /></label>
+  return (
+    <div className="flex h-full min-h-0 flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+      <AdminHeader
+        title={t("mail.title")}
+        subtitle={t("mail.subtitle")}
+        badge={
+          settings && (
+            <Badge size="sm" variant={settings.enabled ? "success" : "secondary"}>
+              {settings.enabled ? t("admin.components.status_enabled") : t("admin.components.status_disabled")}
+            </Badge>
+          )
+        }
+        actions={
+          allowed && (
+            <Button
+              size="sm"
+              variant="outline"
+              icon={<RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />}
+              onClick={() => void load()}
+              disabled={busy || loading}
+            >
+              {t("common.refresh")}
+            </Button>
+          )
+        }
+      />
+      <AdminNotice error={error} success={success} onDismiss={dismiss} />
+      {!allowed ? (
+        <div className="p-6">
+          <Card className="mx-auto max-w-2xl p-6 text-sm text-[var(--text-secondary)]" role="alert">
+            {t("mail.super_admin_only")}
+          </Card>
+        </div>
+      ) : (
+        <div className="flex-1 overflow-y-auto p-4 sm:p-6">
+          {loading && !form && (
+            <p className="mx-auto max-w-4xl text-sm text-[var(--text-muted)]">{t("common.loading")}</p>
+          )}
+          {form && settings && (
+            <div className="mx-auto max-w-4xl grid grid-cols-1 lg:grid-cols-[1.5fr_1fr] gap-5 items-start">
+              <form onSubmit={save} className="space-y-5">
+                <Card className="overflow-hidden">
+                  <div className="px-5 py-3.5 border-b border-[var(--border-subtle)] bg-[var(--bg-paper)] flex items-center justify-between">
+                    <h3 className="flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)]">
+                      <Mail className="h-4 w-4 text-[var(--action-primary)]" />
+                      <span>{t("mail.transport")}</span>
+                    </h3>
+                    <span className="text-[11px] font-mono text-[var(--text-muted)]">
+                      {t("mail.revision", settings.revision)}
+                    </span>
+                  </div>
+                  <div className="p-5 space-y-4">
+                    <p className="text-xs text-[var(--text-secondary)] leading-relaxed">{t("mail.scope_hint")}</p>
+                    <fieldset disabled={busy} className="space-y-4">
+                      <label className="flex items-center gap-2.5 p-3 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-sm font-medium cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={form.enabled}
+                          onChange={(e) => edit({ enabled: e.target.checked })}
+                          className="h-4 w-4 rounded accent-[var(--action-primary)] cursor-pointer"
+                        />
+                        <span>{t("mail.enabled")}</span>
+                      </label>
+                      <label className="block space-y-1.5 text-xs font-medium text-[var(--text-secondary)]">
+                        <span>{t("mail.provider")}</span>
+                        <select
+                          className={selectStyle}
+                          value={form.provider}
+                          onChange={(e) => {
+                            edit({ provider: e.target.value as MailSettingsInput["provider"] });
+                            setCredentialMode("encrypted");
+                            setCredential("");
+                          }}
+                        >
+                          <option value="disabled" disabled>{t("mail.unconfigured")}</option>
+                          <option value="smtp">SMTP</option>
+                          <option value="resend">{t("mail.resend_provider")}</option>
+                        </select>
+                      </label>
+                      {form.provider === "smtp" && (
+                        <div className="grid gap-3.5 sm:grid-cols-2">
+                          <label className="space-y-1.5 text-xs font-medium text-[var(--text-secondary)]">
+                            <span>{t("mail.smtp_host")}</span>
+                            <Input value={form.smtp_host} maxLength={253} required={form.enabled} onChange={(e) => edit({ smtp_host: e.target.value })} />
+                          </label>
+                          <label className="space-y-1.5 text-xs font-medium text-[var(--text-secondary)]">
+                            <span>{t("mail.security")}</span>
+                            <select
+                              className={selectStyle}
+                              value={form.smtp_security}
+                              onChange={(e) =>
+                                edit({
+                                  smtp_security: e.target.value as "implicit_tls" | "starttls",
+                                  smtp_port: e.target.value === "implicit_tls" ? 465 : 587,
+                                })
+                              }
+                            >
+                              <option value="implicit_tls">{t("mail.implicit_tls")}</option>
+                              <option value="starttls">{t("mail.starttls")}</option>
+                            </select>
+                          </label>
+                          <label className="space-y-1.5 text-xs font-medium text-[var(--text-secondary)] sm:col-span-2">
+                            <span>{t("mail.smtp_username")}</span>
+                            <Input value={form.smtp_username} autoComplete="off" maxLength={254} required={form.enabled} onChange={(e) => edit({ smtp_username: e.target.value })} />
+                          </label>
+                        </div>
+                      )}
+                      <div className="grid gap-3.5 sm:grid-cols-2">
+                        <label className="space-y-1.5 text-xs font-medium text-[var(--text-secondary)]">
+                          <span>{t("mail.sender_email")}</span>
+                          <Input type="email" value={form.sender_email} maxLength={254} required={form.enabled} onChange={(e) => edit({ sender_email: e.target.value })} />
+                        </label>
+                        <label className="space-y-1.5 text-xs font-medium text-[var(--text-secondary)]">
+                          <span>{t("mail.sender_name")}</span>
+                          <Input value={form.sender_name} maxLength={120} onChange={(e) => edit({ sender_name: e.target.value })} />
+                        </label>
+                      </div>
+                    </fieldset>
+                  </div>
+                </Card>
+
+                <Card className="overflow-hidden">
+                  <div className="px-5 py-3.5 border-b border-[var(--border-subtle)] bg-[var(--bg-paper)] flex items-center justify-between">
+                    <h3 className="flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)]">
+                      <KeyRound className="h-4 w-4 text-[var(--action-primary)]" />
+                      <span>{t("mail.credential")}</span>
+                    </h3>
+                    <Badge size="sm" variant={settings.has_credential ? "success" : "secondary"}>
+                      {settings.has_credential ? t("mail.credential_present") : t("mail.credential_absent")}
+                    </Badge>
+                  </div>
+                  <div className="p-5 space-y-4">
+                    <fieldset disabled={busy} className="space-y-4">
+                      <label className="block space-y-1.5 text-xs font-medium text-[var(--text-secondary)]">
+                        <span>{t("mail.credential_action")}</span>
+                        <select
+                          className={selectStyle}
+                          value={credentialMode}
+                          onChange={(e) => {
+                            setCredentialMode(e.target.value as typeof credentialMode);
+                            setCredential("");
+                            saveKey.current = null;
+                          }}
+                        >
+                          {settings.has_credential && form.provider === settings.provider && (
+                            <option value="keep">{t("mail.keep_credential")}</option>
+                          )}
+                          <option value="encrypted">{t("mail.encrypted_credential")}</option>
+                          <option value="env">{t("mail.env_credential")}</option>
+                        </select>
+                      </label>
+                      {credentialMode !== "keep" && (
+                        <label className="block space-y-1.5 text-xs font-medium text-[var(--text-secondary)]">
+                          <span>
+                            {credentialMode === "env"
+                              ? t("mail.env_locator")
+                              : t(form.provider === "resend" ? "mail.resend_api_key" : "mail.new_secret")}
+                          </span>
+                          <Input
+                            type={credentialMode === "env" ? "text" : "password"}
+                            value={credential}
+                            autoComplete="new-password"
+                            required={form.enabled}
+                            maxLength={credentialMode === "env" ? 96 : 8192}
+                            onChange={(e) => {
+                              setCredential(e.target.value);
+                              saveKey.current = null;
+                            }}
+                          />
+                        </label>
+                      )}
+                      <p className="text-xs text-[var(--text-muted)] leading-relaxed">{t("mail.secret_hint")}</p>
+                    </fieldset>
+                  </div>
+                  <div className="px-5 py-3.5 border-t border-[var(--border-subtle)] bg-[var(--bg-paper)] flex flex-wrap items-center justify-between gap-3">
+                    <span className="text-xs font-mono text-[var(--text-muted)]">
+                      {t("mail.revision", settings.revision)}
+                    </span>
+                    <Button type="submit" variant="primary" size="sm" disabled={busy || loading}>
+                      {busy ? t("auth.submitting") : t("common.save")}
+                    </Button>
+                  </div>
+                </Card>
+              </form>
+
+              <Card className="overflow-hidden">
+                <div className="px-5 py-3.5 border-b border-[var(--border-subtle)] bg-[var(--bg-paper)]">
+                  <h3 className="flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)]">
+                    <Send className="h-4 w-4 text-[var(--action-primary)]" />
+                    <span>{t("mail.test_title")}</span>
+                  </h3>
+                </div>
+                <div className="p-5 space-y-4">
+                  <p className="text-xs text-[var(--text-secondary)] leading-relaxed">{t("mail.test_hint")}</p>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={!settings.enabled || busy}
+                    onClick={() => void test()}
+                    icon={<Send className="h-3.5 w-3.5" />}
+                  >
+                    {t("mail.test_send")}
+                  </Button>
+                </div>
+              </Card>
             </div>
-          </fieldset>
-        </Card>
-        <Card className="space-y-4 p-5">
-          <h3 className="font-semibold">{t("mail.credential")}</h3>
-          <p className="text-sm text-[var(--text-secondary)]">{settings.has_credential ? t("mail.credential_present") : t("mail.credential_absent")}</p>
-          <fieldset disabled={busy} className="space-y-4">
-            <label className="block space-y-1 text-sm">{t("mail.credential_action")}<select className={selectStyle} value={credentialMode} onChange={(e) => { setCredentialMode(e.target.value as typeof credentialMode); setCredential(""); saveKey.current = null; }}>
-              {settings.has_credential && form.provider === settings.provider && <option value="keep">{t("mail.keep_credential")}</option>}<option value="encrypted">{t("mail.encrypted_credential")}</option><option value="env">{t("mail.env_credential")}</option>
-            </select></label>
-            {credentialMode !== "keep" && <label className="block space-y-1 text-sm">{credentialMode === "env" ? t("mail.env_locator") : t(form.provider === "resend" ? "mail.resend_api_key" : "mail.new_secret")}<Input type={credentialMode === "env" ? "text" : "password"} value={credential} autoComplete="new-password" required={form.enabled} maxLength={credentialMode === "env" ? 96 : 8192} onChange={(e) => { setCredential(e.target.value); saveKey.current = null; }} /></label>}
-            <p className="text-xs text-[var(--text-muted)]">{t("mail.secret_hint")}</p>
-          </fieldset>
-          <div className="flex flex-wrap items-center gap-3"><Button type="submit" disabled={busy || loading}>{busy ? t("auth.submitting") : t("common.save")}</Button><span className="text-xs text-[var(--text-muted)]">{t("mail.revision", settings.revision)}</span></div>
-        </Card>
-        <Card className="space-y-3 p-5"><h3 className="font-semibold">{t("mail.test_title")}</h3><p className="text-sm text-[var(--text-secondary)]">{t("mail.test_hint")}</p><Button type="button" variant="outline" disabled={!settings.enabled || busy} onClick={() => void test()}>{t("mail.test_send")}</Button></Card>
-      </form>}
-    </div>}
-  </div>;
+          )}
+        </div>
+      )}
+    </div>
+  );
 }

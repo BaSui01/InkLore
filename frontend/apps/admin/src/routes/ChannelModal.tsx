@@ -1,9 +1,8 @@
 /**
- * @inklore/admin-console - 渠道创建与编辑弹窗组件 (ChannelModal)
+ * @inklore/admin-console - 渠道创建与编辑抽屉组件 (ChannelModal)
  * 严格遵循 Zero Hardcoding Contract、No Emoji Policy 与零硬编码色彩主题
  * 协议自适应 (OpenAI Chat, OpenAI Responses, Anthropic, Gemini, Ollama)
  * 页面集成 API Key 输入并支持从上游真实接口动态拉取与导入模型列表
- * 精简界面：移除供应商选择与调度策略配置，删除说明小字，保留渠道名称与协议等必要核心项
  */
 
 import { useState, useEffect, useMemo } from "react";
@@ -21,9 +20,8 @@ import {
   Eye,
   EyeOff,
   CloudDownload,
-  RefreshCw,
 } from "lucide-react";
-import { Button, Modal, Input, isImeComposing } from "@inklore/ui";
+import { Button, Drawer, Input, isImeComposing, useToast } from "@inklore/ui";
 import { safeErrorText } from "@inklore/transport";
 import { useTranslation } from "@inklore/i18n";
 import {
@@ -45,7 +43,6 @@ import {
   MODEL_TYPE_OPTIONS,
 } from "../utils/modelCapabilities";
 
-// 预设接口协议选项
 export interface ProtocolOption {
   id: string;
   labelKey: string;
@@ -80,7 +77,6 @@ export const PROTOCOL_OPTIONS: ProtocolOption[] = [
   },
 ];
 
-// 协议默认端点映射辅助函数
 export function getDefaultBaseUrl(protocol?: string): string {
   switch (protocol?.toLowerCase()) {
     case "gemini":
@@ -97,7 +93,6 @@ export function getDefaultBaseUrl(protocol?: string): string {
   }
 }
 
-// 模型能力与窗口参数智能推导辅助函数
 export function inferModelRegistration(modelName: string): {
   capabilities: string[];
   context_window: number;
@@ -191,11 +186,6 @@ export function inferModelRegistration(modelName: string): {
   };
 }
 
-/**
- * 根据协议标识查找最匹配的已在册供应商
- * 1. 优先按 code 匹配（如 openai_responses、openai、deepseek 等）
- * 2. 其次按 protocol 通信协议匹配
- */
 export function findProviderForProtocol(
   proto: string,
   providersList: LlmProvider[]
@@ -218,6 +208,14 @@ interface ChannelModalProps {
   onSuccess: () => Promise<void>;
 }
 
+interface ChannelFormSnapshot {
+  protocol: string;
+  title: string;
+  baseUrl: string;
+  enabled: boolean;
+  models: string[];
+}
+
 export function ChannelModal({
   open,
   onClose,
@@ -227,6 +225,7 @@ export function ChannelModal({
   onSuccess,
 }: ChannelModalProps) {
   const { t } = useTranslation();
+  const toast = useToast();
 
   // 基础字段与协议状态
   const [formProtocol, setFormProtocol] = useState("openai");
@@ -243,6 +242,15 @@ export function ChannelModal({
   const [modelSearchQuery, setModelSearchQuery] = useState("");
   const [modelCapabilityFilter, setModelCapabilityFilter] = useState("all");
 
+  // 初始表单快照（用于脏状态守卫）
+  const [initialSnapshot, setInitialSnapshot] = useState<ChannelFormSnapshot>({
+    protocol: "openai",
+    title: "",
+    baseUrl: "",
+    enabled: true,
+    models: [],
+  });
+
   // 从上游获取模型状态
   const [fetchingUpstream, setFetchingUpstream] = useState(false);
   const [upstreamModels, setUpstreamModels] = useState<UpstreamModelItem[]>([]);
@@ -256,14 +264,12 @@ export function ChannelModal({
   const [testResult, setTestResult] = useState<{ success: boolean; message: string } | null>(null);
   const [testing, setTesting] = useState(false);
 
-  // 映射字典
   const providerMap = useMemo(() => {
     const map = new Map<string, LlmProvider>();
     providers.forEach((p) => map.set(p.id, p));
     return map;
   }, [providers]);
 
-  // 当前协议/供应商下的在册模型
   const currentProviderModels = useMemo(() => {
     let effectiveId = formProviderId;
     if (!effectiveId) {
@@ -274,7 +280,6 @@ export function ChannelModal({
     return models.filter((m) => m.provider_id === effectiveId);
   }, [models, formProviderId, formProtocol, providers]);
 
-  // 初始化表单
   useEffect(() => {
     if (!open) return;
 
@@ -290,17 +295,8 @@ export function ChannelModal({
     setShowApiKey(false);
 
     if (editingChannel) {
-      // 编辑已有渠道
       const p = providerMap.get(editingChannel.provider_id);
       const proto = p?.protocol || "openai";
-      setFormProtocol(proto);
-      setFormProviderId(editingChannel.provider_id);
-      setFormTitle(editingChannel.title);
-      setFormBaseUrl(editingChannel.base_url);
-      setFormApiKey("");
-      setFormEnabled(editingChannel.enabled);
-
-      // 真实多模型回显：优先提取关联的映射列表与模型名称
       const names: string[] = [];
       if (editingChannel.models && editingChannel.models.length > 0) {
         editingChannel.models.forEach((b) => {
@@ -319,25 +315,77 @@ export function ChannelModal({
       } else if (editingChannel.upstream_model) {
         names.push(editingChannel.upstream_model);
       }
-      setSelectedModelNames(Array.from(new Set(names)));
+      const uniqueNames = Array.from(new Set(names));
+
+      setFormProtocol(proto);
+      setFormProviderId(editingChannel.provider_id);
+      setFormTitle(editingChannel.title);
+      setFormBaseUrl(editingChannel.base_url);
+      setFormApiKey("");
+      setFormEnabled(editingChannel.enabled);
+      setSelectedModelNames(uniqueNames);
+
+      setInitialSnapshot({
+        protocol: proto,
+        title: editingChannel.title,
+        baseUrl: editingChannel.base_url,
+        enabled: editingChannel.enabled,
+        models: uniqueNames,
+      });
     } else {
-      // 新建渠道
       const defaultProto = "openai";
       const matchedProv = findProviderForProtocol(defaultProto, providers) || providers[0];
       const provId = matchedProv?.id || "";
+      const initProto =
+        matchedProv?.code === "openai_responses"
+          ? "openai_responses"
+          : matchedProv?.protocol || defaultProto;
+      const initTitle = matchedProv
+        ? matchedProv.title || matchedProv.code
+        : t("admin.protocols.openai_chat");
+      const initBaseUrl = getDefaultBaseUrl(matchedProv?.protocol || defaultProto);
 
-      setFormProtocol(matchedProv?.code === "openai_responses" ? "openai_responses" : (matchedProv?.protocol || defaultProto));
+      setFormProtocol(initProto);
       setFormProviderId(provId);
-      setFormTitle(matchedProv ? matchedProv.title || matchedProv.code : t("admin.protocols.openai_chat"));
-      setFormBaseUrl(getDefaultBaseUrl(matchedProv?.protocol || defaultProto));
+      setFormTitle(initTitle);
+      setFormBaseUrl(initBaseUrl);
       setFormApiKey("");
       setFormEnabled(true);
-
       setSelectedModelNames([]);
-    }
-  }, [open, editingChannel, providers, providerMap, t]);
 
-  // 切换接口协议下拉
+      setInitialSnapshot({
+        protocol: initProto,
+        title: initTitle,
+        baseUrl: initBaseUrl,
+        enabled: true,
+        models: [],
+      });
+    }
+  }, [open, editingChannel, providers, providerMap, models, t]);
+
+  const isDirty = useMemo(() => {
+    if (!open) return false;
+    return (
+      formProtocol !== initialSnapshot.protocol ||
+      formTitle !== initialSnapshot.title ||
+      formBaseUrl !== initialSnapshot.baseUrl ||
+      formEnabled !== initialSnapshot.enabled ||
+      formApiKey.trim() !== "" ||
+      customModelInput.trim() !== "" ||
+      JSON.stringify(selectedModelNames) !== JSON.stringify(initialSnapshot.models)
+    );
+  }, [
+    open,
+    formProtocol,
+    formTitle,
+    formBaseUrl,
+    formEnabled,
+    formApiKey,
+    customModelInput,
+    selectedModelNames,
+    initialSnapshot,
+  ]);
+
   const handleProtocolChange = (nextProto: string) => {
     setFormProtocol(nextProto);
     setTestResult(null);
@@ -378,7 +426,6 @@ export function ChannelModal({
     return baseUrl;
   };
 
-  // 从上游获取模型列表
   const handleFetchUpstreamModels = async () => {
     setFormError(null);
     setTestResult(null);
@@ -419,7 +466,6 @@ export function ChannelModal({
     }
   };
 
-  // 导入上游勾选的模型
   const handleImportSelectedUpstream = () => {
     if (selectedUpstreamIds.length === 0) return;
     const combined = Array.from(new Set([...selectedModelNames, ...selectedUpstreamIds]));
@@ -428,7 +474,6 @@ export function ChannelModal({
     setFormError(null);
   };
 
-  // 添加自定义模型
   const handleAddCustomModel = () => {
     const raw = customModelInput.trim();
     if (!raw) return;
@@ -451,13 +496,11 @@ export function ChannelModal({
     setFormError(null);
   };
 
-  // 移除已选模型
   const handleRemoveModel = (name: string) => {
     setFormError(null);
     setSelectedModelNames(selectedModelNames.filter((m) => m !== name));
   };
 
-  // 勾选/反选在册模型
   const handleToggleRegisteredModel = (upstreamName: string) => {
     if (selectedModelNames.includes(upstreamName)) {
       handleRemoveModel(upstreamName);
@@ -467,7 +510,6 @@ export function ChannelModal({
     }
   };
 
-  // 全选在册模型
   const handleSelectAllRegistered = () => {
     const allNames = currentProviderModels.map((m) => m.upstream_name);
     const combined = Array.from(new Set([...selectedModelNames, ...allNames]));
@@ -475,12 +517,10 @@ export function ChannelModal({
     setFormError(null);
   };
 
-  // 清空已选
   const handleClearSelected = () => {
     setSelectedModelNames([]);
   };
 
-  // 测试配置校验与网络探测
   const handleTestConfiguration = async () => {
     setFormError(null);
     setTestResult(null);
@@ -504,12 +544,12 @@ export function ChannelModal({
     const startMs = performance.now();
     try {
       if (formApiKey.trim() || formProtocol === "ollama") {
-        const models = await fetchUpstreamModels({
+        const fetched = await fetchUpstreamModels({
           protocol: formProtocol,
           base_url: upstreamBaseUrl(),
           api_key: formApiKey.trim(),
         });
-        if (!models || models.length === 0) {
+        if (!fetched || fetched.length === 0) {
           setTestResult({
             success: false,
             message: t("admin.channels.fetch_models_empty"),
@@ -547,11 +587,9 @@ export function ChannelModal({
     }
   };
 
-  // 提交表单
   const handleSubmit = async () => {
     const title = formTitle.trim();
     const baseUrl = formBaseUrl.trim();
-    // 调度参数沿用渠道既有值或推荐默认值（UI不再向用户暴露调度策略）
     const priority = editingChannel?.priority ?? 0;
     const weight = editingChannel?.weight ?? 50;
     const rpm = editingChannel?.rpm ?? 600;
@@ -603,7 +641,6 @@ export function ChannelModal({
         }
       }
 
-      // 批量确保所选模型均在系统中登记注册
       const resolvedModels: LlmModel[] = [];
       for (const modelName of selectedModelNames) {
         let model = models.find(
@@ -641,7 +678,6 @@ export function ChannelModal({
       }));
 
       if (editingChannel) {
-        // 编辑模式：一次性原子更新渠道与全部模型映射
         await updateLlmChannel(editingChannel.id, {
           expected_revision: editingChannel.revision,
           provider_id: providerId || editingChannel.provider_id,
@@ -655,7 +691,6 @@ export function ChannelModal({
           models: channelModels,
         });
       } else {
-        // 新建模式：单次请求创建渠道实体并绑定多个模型
         await createLlmChannel({
           provider_id: providerId,
           title,
@@ -669,6 +704,7 @@ export function ChannelModal({
         });
       }
 
+      toast.success(t("common.success"));
       onClose();
       await onSuccess();
     } catch (err: unknown) {
@@ -678,7 +714,6 @@ export function ChannelModal({
     }
   };
 
-  // 过滤在册模型 (支持主分类与视觉识别能力过滤)
   const filteredProviderModels = useMemo(() => {
     return currentProviderModels.filter((m) => {
       const parsed = resolveModelClassification(m.capabilities);
@@ -701,29 +736,66 @@ export function ChannelModal({
   }, [currentProviderModels, modelSearchQuery, modelCapabilityFilter]);
 
   return (
-    <Modal
+    <Drawer
       open={open}
       onClose={() => !submitting && onClose()}
+      size="lg"
+      dirty={isDirty}
       title={
-        <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-xl bg-[var(--action-primary)]/10 flex items-center justify-center text-[var(--action-primary)]">
+        <span className="inline-flex items-center gap-2.5">
+          <span className="w-7 h-7 rounded-lg bg-[var(--action-primary)]/10 flex items-center justify-center text-[var(--action-primary)] shrink-0">
             <Layers className="w-4 h-4" />
-          </div>
-          <div>
-            <h2 className="font-semibold text-sm md:text-base text-[var(--text-primary)] leading-tight">
-              {editingChannel
-                ? t("admin.channels.modal_edit_title")
-                : t("admin.channels.modal_create_title")}
-            </h2>
+          </span>
+          <span>
+            {editingChannel
+              ? t("admin.channels.modal_edit_title")
+              : t("admin.channels.modal_create_title")}
+          </span>
+        </span>
+      }
+      footer={
+        <div className="w-full flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            loading={testing}
+            icon={<Wrench className="w-3.5 h-3.5" />}
+            onClick={handleTestConfiguration}
+            disabled={submitting}
+          >
+            {t("admin.channels.test_btn")}
+          </Button>
+
+          <div className="flex items-center gap-2 justify-end">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={onClose}
+              disabled={submitting}
+            >
+              {t("admin.channels.modal_cancel")}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="primary"
+              loading={submitting}
+              onClick={handleSubmit}
+            >
+              {!editingChannel && selectedModelNames.length > 1
+                ? t("admin.channels.submit_batch", String(selectedModelNames.length))
+                : t("admin.channels.modal_submit")}
+            </Button>
           </div>
         </div>
       }
-      maxWidth="2xl"
     >
-      <div className="space-y-4 text-xs text-[var(--text-primary)] max-h-[75vh] overflow-y-auto pr-1">
+      <div className="space-y-4 text-xs text-[var(--text-primary)]">
         {/* 错误提示 */}
         {formError && (
-          <div className="p-3 rounded-xl bg-[var(--status-danger)]/10 border border-[var(--status-danger)]/30 text-[var(--status-danger)] font-medium flex items-center justify-between gap-2 animate-in fade-in duration-200">
+          <div className="p-3 rounded-xl bg-[var(--status-danger)]/10 border border-[var(--status-danger)]/30 text-[var(--status-danger)] font-medium flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <AlertCircle className="w-4 h-4 shrink-0" />
               <span>{formError}</span>
@@ -731,6 +803,7 @@ export function ChannelModal({
             <button
               type="button"
               onClick={() => setFormError(null)}
+              aria-label={t("common.close")}
               className="text-[var(--status-danger)] hover:opacity-75 cursor-pointer p-0.5"
             >
               <X className="w-3.5 h-3.5" />
@@ -740,7 +813,7 @@ export function ChannelModal({
 
         {/* 上游模型获取成功提示 */}
         {upstreamNotice && (
-          <div className="p-3 rounded-xl bg-[var(--action-primary)]/10 border border-[var(--action-primary)]/30 text-[var(--action-primary)] font-medium flex items-center justify-between gap-2 animate-in fade-in duration-200">
+          <div className="p-3 rounded-xl bg-[var(--action-primary)]/10 border border-[var(--action-primary)]/30 text-[var(--action-primary)] font-medium flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <CheckCircle2 className="w-4 h-4 shrink-0" />
               <span>{upstreamNotice}</span>
@@ -748,6 +821,7 @@ export function ChannelModal({
             <button
               type="button"
               onClick={() => setUpstreamNotice(null)}
+              aria-label={t("common.close")}
               className="text-[var(--action-primary)] hover:opacity-75 cursor-pointer p-0.5"
             >
               <X className="w-3.5 h-3.5" />
@@ -758,7 +832,7 @@ export function ChannelModal({
         {/* 测试连通性结果反馈 */}
         {testResult && (
           <div
-            className={`p-3 rounded-xl font-medium flex items-center justify-between gap-2 animate-in fade-in duration-200 ${
+            className={`p-3 rounded-xl font-medium flex items-center justify-between gap-2 ${
               testResult.success
                 ? "bg-[var(--status-success)]/10 border border-[var(--status-success)]/30 text-[var(--status-success)]"
                 : "bg-[var(--status-danger)]/10 border border-[var(--status-danger)]/30 text-[var(--status-danger)]"
@@ -775,6 +849,7 @@ export function ChannelModal({
             <button
               type="button"
               onClick={() => setTestResult(null)}
+              aria-label={t("common.close")}
               className="hover:opacity-75 cursor-pointer p-0.5"
             >
               <X className="w-3.5 h-3.5" />
@@ -782,19 +857,18 @@ export function ChannelModal({
           </div>
         )}
 
-        {/* 模块 1：网关与基础配置（精简为渠道名称、接口协议、端点及密钥） */}
-        <div className="space-y-4 p-4 sm:p-5 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-decorative)]/80 shadow-sm transition-all">
+        {/* 模块 1：网关与基础配置 */}
+        <div className="space-y-4 p-4 sm:p-5 rounded-2xl bg-[var(--bg-paper)] border border-[var(--border-decorative)] shadow-xs">
           <div className="flex items-center justify-between pb-3 border-b border-[var(--border-decorative)]">
             <div className="flex items-center gap-2">
               <div className="w-6 h-6 rounded-lg bg-[var(--action-primary)]/10 flex items-center justify-center text-[var(--action-primary)]">
                 <Globe className="w-3.5 h-3.5" />
               </div>
               <span className="font-semibold text-xs text-[var(--text-primary)]">
-                {t("admin.channels.section_gw_config") || "网关与协议配置"}
+                {t("admin.channels.section_gw_config")}
               </span>
             </div>
 
-            {/* 启用渠道切换开关 */}
             <div className="flex items-center gap-2">
               <input
                 type="checkbox"
@@ -812,9 +886,7 @@ export function ChannelModal({
             </div>
           </div>
 
-          {/* 接口协议 与 渠道名称（用户明确要求：渠道名称和接口协议就好了） */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {/* 接口协议 */}
             <div className="space-y-1.5">
               <label className="font-medium text-xs text-[var(--text-secondary)] block">
                 {t("admin.channels.protocol_label")}
@@ -832,10 +904,9 @@ export function ChannelModal({
               </select>
             </div>
 
-            {/* 渠道名称 */}
             <div className="space-y-1.5">
               <label className="font-medium text-xs text-[var(--text-secondary)] block">
-                {t("admin.channels.col_title") || t("admin.channels.modal_title_label")}
+                {t("admin.channels.col_title")}
               </label>
               <Input
                 value={formTitle}
@@ -848,9 +919,7 @@ export function ChannelModal({
             </div>
           </div>
 
-          {/* 网关 Base URL 与 API Key 输入 */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {/* 网关 Base URL */}
             <div className="space-y-1.5">
               <label className="font-medium text-xs text-[var(--text-secondary)] block">
                 {t("admin.channels.modal_base_url")}
@@ -865,7 +934,6 @@ export function ChannelModal({
               />
             </div>
 
-            {/* API Key 输入框 */}
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
                 <label className="font-medium text-xs text-[var(--text-secondary)] flex items-center gap-1.5">
@@ -877,11 +945,7 @@ export function ChannelModal({
                   onClick={() => setShowApiKey(!showApiKey)}
                   className="text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)] flex items-center gap-1 cursor-pointer transition-colors"
                 >
-                  {showApiKey ? (
-                    <EyeOff className="w-3 h-3" />
-                  ) : (
-                    <Eye className="w-3 h-3" />
-                  )}
+                  {showApiKey ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
                   <span>{showApiKey ? t("admin.channels.hide_key") : t("admin.channels.show_key")}</span>
                 </button>
               </div>
@@ -903,7 +967,7 @@ export function ChannelModal({
         <p className="text-xs text-[var(--text-muted)]">{t("admin.channels.keys_after_create")}</p>
 
         {/* 模块 2：支持模型与路由映射 */}
-        <div className="space-y-4 p-4 sm:p-5 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-decorative)]/80 shadow-sm transition-all">
+        <div className="space-y-4 p-4 sm:p-5 rounded-2xl bg-[var(--bg-paper)] border border-[var(--border-decorative)] shadow-xs">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-3 border-b border-[var(--border-decorative)] gap-2">
             <div className="flex items-center gap-2">
               <div className="w-6 h-6 rounded-lg bg-[var(--action-primary)]/10 flex items-center justify-center text-[var(--action-primary)]">
@@ -912,35 +976,25 @@ export function ChannelModal({
               <span className="font-semibold text-xs text-[var(--text-primary)]">
                 {t("admin.channels.section_models")}
               </span>
-              <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-[var(--action-primary)]/10 text-[var(--action-primary)]">
+              <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-[var(--action-primary)]/10 text-[var(--action-primary)] tabular-nums">
                 {t("admin.channels.models_selected", String(selectedModelNames.length))}
               </span>
             </div>
 
             <div className="flex items-center gap-2">
-              {/* 从上游获取模型按钮 */}
               <Button
                 type="button"
                 size="sm"
                 variant="outline"
                 loading={fetchingUpstream}
-                icon={
-                  fetchingUpstream ? (
-                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <CloudDownload className="w-3.5 h-3.5 text-[var(--action-primary)]" />
-                  )
-                }
+                icon={<CloudDownload className="w-3.5 h-3.5 text-[var(--action-primary)]" />}
                 onClick={handleFetchUpstreamModels}
               >
-                {fetchingUpstream
-                  ? t("admin.channels.fetching_upstream_models")
-                  : t("admin.channels.fetch_upstream_models_btn")}
+                {t("admin.channels.fetch_upstream_models_btn")}
               </Button>
             </div>
           </div>
 
-          {/* 上游拉取模型选择面板 */}
           <UpstreamModelPicker
             open={showUpstreamPanel}
             upstreamModels={upstreamModels}
@@ -961,7 +1015,7 @@ export function ChannelModal({
           {/* 已选模型徽章区域 */}
           <div className="space-y-2">
             <div className="flex items-center justify-between">
-              <span className="text-[11px] text-[var(--text-secondary)] font-medium">
+              <span className="text-[11px] text-[var(--text-secondary)] font-medium tabular-nums">
                 {t("admin.channels.modal_model")} ({selectedModelNames.length})
               </span>
               <div className="flex items-center gap-2 text-[11px]">
@@ -983,7 +1037,6 @@ export function ChannelModal({
               </div>
             </div>
 
-            {/* 已选标签列表 */}
             <div className="min-h-[44px] p-2.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-decorative)] flex flex-wrap gap-1.5 items-center">
               {selectedModelNames.length === 0 ? (
                 <span className="text-[var(--text-muted)] text-[11px] px-1">
@@ -999,6 +1052,7 @@ export function ChannelModal({
                     <button
                       type="button"
                       onClick={() => handleRemoveModel(name)}
+                      aria-label={t("common.delete")}
                       className="hover:opacity-75 cursor-pointer"
                     >
                       <X className="w-3 h-3" />
@@ -1042,20 +1096,25 @@ export function ChannelModal({
           {/* 在册模型列表快速搜索与勾选 */}
           {currentProviderModels.length > 0 && (
             <div className="space-y-2 pt-2 border-t border-[var(--border-decorative)]">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-medium text-[var(--text-secondary)]">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] font-medium text-[var(--text-secondary)] tabular-nums">
                   {t("admin.models.tab_models")} ({filteredProviderModels.length})
                 </span>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
                   <select
                     value={modelCapabilityFilter}
                     onChange={(e) => setModelCapabilityFilter(e.target.value)}
+                    aria-label={t("admin.models.filter_type")}
                     className="px-2 py-1 text-[11px] rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-decorative)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--action-primary)] cursor-pointer"
                   >
-                    <option value="all">{t("admin.models.filter_type")} (全部)</option>
+                    <option value="all">{t("admin.models.filter_type")}</option>
                     <option value="text">{t("admin.models.type_text")}</option>
-                    <option value="text_vision">{t("admin.models.type_text")} - {t("admin.models.vision_supported")}</option>
-                    <option value="text_only">{t("admin.models.type_text")} - {t("admin.models.vision_unsupported")}</option>
+                    <option value="text_vision">
+                      {t("admin.models.type_text")} - {t("admin.models.vision_supported")}
+                    </option>
+                    <option value="text_only">
+                      {t("admin.models.type_text")} - {t("admin.models.vision_unsupported")}
+                    </option>
                     <option value="image">{t("admin.models.type_image")}</option>
                     <option value="embedding">{t("admin.models.type_embedding")}</option>
                     <option value="rerank">{t("admin.models.type_rerank")}</option>
@@ -1084,18 +1143,20 @@ export function ChannelModal({
                   return (
                     <label
                       key={m.id}
-                      className="flex items-center justify-between px-2.5 py-1.5 rounded-lg hover:bg-[var(--bg-subtle)] cursor-pointer text-xs transition-colors"
+                      className="flex items-center justify-between px-2.5 py-1.5 rounded-lg hover:bg-[var(--bg-subtle)] cursor-pointer text-xs transition-colors gap-2"
                     >
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
                         <input
                           type="checkbox"
                           checked={isChecked}
                           onChange={() => handleToggleRegisteredModel(m.upstream_name)}
-                          className="rounded accent-[var(--action-primary)] cursor-pointer h-3.5 w-3.5"
+                          className="rounded accent-[var(--action-primary)] cursor-pointer h-3.5 w-3.5 shrink-0"
                         />
-                        <span className="font-medium text-[var(--text-primary)]">{m.title}</span>
+                        <span className="font-medium text-[var(--text-primary)] truncate">
+                          {m.title}
+                        </span>
                       </div>
-                      <div className="flex items-center gap-1.5 flex-wrap">
+                      <div className="flex items-center gap-1.5 flex-wrap shrink-0">
                         <span className="font-mono text-[10px] text-[var(--text-muted)] mr-1">
                           {m.upstream_name}
                         </span>
@@ -1106,7 +1167,7 @@ export function ChannelModal({
                           <span
                             className={`px-1.5 py-0.5 rounded text-[9px] font-medium border ${
                               parsed.supportsVision
-                                ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20"
+                                ? "bg-[var(--status-success)]/10 text-[var(--status-success)] border-[var(--status-success)]/20"
                                 : "bg-[var(--bg-subtle)] text-[var(--text-muted)] border-[var(--border-decorative)]"
                             }`}
                           >
@@ -1123,46 +1184,7 @@ export function ChannelModal({
             </div>
           )}
         </div>
-
-        {/* 底部操作工具栏 */}
-        <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-3 border-t border-[var(--border-decorative)]">
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            icon={<Wrench className={testing ? "w-3.5 h-3.5 animate-spin" : "w-3.5 h-3.5"} />}
-            onClick={handleTestConfiguration}
-            disabled={testing || submitting}
-          >
-            {testing
-              ? t("admin.channels.modal_testing") || "..."
-              : t("admin.channels.test_btn")}
-          </Button>
-
-          <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={onClose}
-              disabled={submitting}
-            >
-              {t("admin.channels.modal_cancel")}
-            </Button>
-            <Button
-              size="sm"
-              variant="primary"
-              onClick={handleSubmit}
-              disabled={submitting}
-            >
-              {submitting
-                ? t("common.saving")
-                : !editingChannel && selectedModelNames.length > 1
-                ? t("admin.channels.submit_batch", String(selectedModelNames.length))
-                : t("admin.channels.modal_submit")}
-            </Button>
-          </div>
-        </div>
       </div>
-    </Modal>
+    </Drawer>
   );
 }

@@ -3,9 +3,10 @@
  * 纯净排版与零 Emoji 铁律，100% 面向个人作者定位
  */
 
-import React, { createContext, useContext, useState, useEffect, useCallback } from "react";
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from "react";
 import { SessionSnapshot, UserPrincipal } from "@inklore/contracts";
 import { getApiSDK, AuthSession, LoginCredentials, EmailResetData, EmailCapabilities, EmailChallenge, EmailPurpose, RegisterData, reportSafeDiagnostic } from "@inklore/transport";
+import { RecoveryRepository } from "@inklore/recovery";
 import { AuthMode } from "@inklore/ui";
 import { AUTH_VIEWS, authPath, navigateCreator, readCreatorLocation } from "../navigation";
 
@@ -30,6 +31,7 @@ const CreatorSessionContext = createContext<CreatorSessionContextValue | null>(n
 export function CreatorSessionProvider({ children }: { children: React.ReactNode }) {
   const sdk = getApiSDK();
   const session = sdk.getSession() || new AuthSession({ audience: "creator" });
+  const recoveryRepoRef = useRef<RecoveryRepository | null>(null);
 
   const [snapshot, setSnapshot] = useState<SessionSnapshot>(() => session.getSnapshot());
 
@@ -84,7 +86,24 @@ export function CreatorSessionProvider({ children }: { children: React.ReactNode
   const resetPassword = useCallback((data: EmailResetData) => session.resetPassword(data), [session]);
 
   const logout = useCallback(async () => {
-    await session.logout();
+    const currentPrincipal = session.getPrincipal();
+    try {
+      await session.logout();
+    } finally {
+      if (currentPrincipal?.tenant_id && currentPrincipal?.user_id) {
+        try {
+          if (!recoveryRepoRef.current) {
+            recoveryRepoRef.current = new RecoveryRepository();
+          }
+          await recoveryRepoRef.current.clearSubject(
+            currentPrincipal.tenant_id,
+            currentPrincipal.user_id
+          );
+        } catch (err) {
+          reportSafeDiagnostic("creator.recovery_clear_subject_failed", err);
+        }
+      }
+    }
   }, [session]);
 
   const value: CreatorSessionContextValue = {

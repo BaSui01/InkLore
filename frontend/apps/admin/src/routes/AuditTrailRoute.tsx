@@ -1,11 +1,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Copy, Clock3, Download, FileText, Filter, RefreshCw, Search, ShieldCheck } from "lucide-react";
-import { Badge, Button, Input, Modal } from "@inklore/ui";
+import { Download, Eye, FileText, RefreshCw, Search, ShieldCheck } from "lucide-react";
+import {
+  Badge,
+  Button,
+  CopyButton,
+  Drawer,
+  Input,
+  Modal,
+  SkeletonCard,
+  SkeletonTableRows,
+  UnifiedPagination,
+  useToast,
+} from "@inklore/ui";
 import { useTranslation } from "@inklore/i18n";
 import { useAdminSession } from "../context/AdminSessionContext";
 import { AdminHeader } from "../components/AdminHeader";
-import { AdminPagination } from "../components/AdminPagination";
 import { AdminNotice } from "../components/AdminNotice";
+import { EmptyState } from "../components/EmptyState";
 import { AuditEvent, AuditQueryOptions, exportAuditEventsNDJSON, fetchAuditEvents, fetchPlatformMembers } from "../api/adminApi";
 
 // datetime-local is interpreted as a Beijing wall clock, never as the browser's local timezone.
@@ -24,6 +35,7 @@ const uuidPattern = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 
 export function AuditTrailRoute() {
   const { t, locale } = useTranslation();
+  const toast = useToast();
   const { isAuthenticated, snapshot } = useAdminSession();
   const tenantId = snapshot.principal?.tenant_id;
   const requestSerial = useRef(0);
@@ -52,7 +64,6 @@ export function AuditTrailRoute() {
   const [appliedFilters, setAppliedFilters] = useState<AuditQueryOptions>({});
   const [pageSearch, setPageSearch] = useState("");
   const [selectedEvent, setSelectedEvent] = useState<AuditEvent | null>(null);
-  const [copyError, setCopyError] = useState(false);
   const dismissNotice = useCallback(() => {
     setExportError(null);
     setLoadError(null);
@@ -202,6 +213,7 @@ export function AuditTrailRoute() {
       URL.revokeObjectURL(url);
       setExportOpen(false);
       setExportComplete(true);
+      toast.success(t("admin.audit.export_complete"));
     } catch (error) {
       setExportError(error);
     } finally {
@@ -276,7 +288,7 @@ export function AuditTrailRoute() {
   ] as const : [];
 
   return (
-    <div className="flex-1 flex flex-col h-full min-h-0 w-full overflow-hidden bg-[var(--bg-surface)] text-[var(--text-primary)]">
+    <div className="flex-1 flex flex-col h-full min-h-0 w-full overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
       <AdminNotice
         error={exportError ?? loadError ?? filterError ?? null}
         success={exportComplete ? t("admin.audit.export_complete") : null}
@@ -287,73 +299,162 @@ export function AuditTrailRoute() {
         title={t("admin.audit.title")}
         badge={<Badge size="sm" variant="secondary"><ShieldCheck className="w-3.5 h-3.5 mr-1" />{t("admin.audit.read_only")}</Badge>}
         actions={<>
-          <Button size="sm" variant="outline" icon={<Download className="w-4 h-4" />} onClick={openExport}>{t("admin.audit.btn_export")}</Button>
-          <Button size="sm" variant="outline" icon={<RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} />} onClick={resetToFirstPage}>{t("admin.audit.btn_refresh")}</Button>
+          <Button size="sm" variant="outline" icon={<Download className="w-3.5 h-3.5" />} onClick={openExport}>{t("admin.audit.btn_export")}</Button>
+          <Button size="sm" variant="outline" icon={<RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />} onClick={resetToFirstPage}>{t("admin.audit.btn_refresh")}</Button>
         </>}
-        className="px-6 py-3.5 bg-[var(--bg-surface)] border-b border-[var(--border-decorative)]"
       />
 
-      <div className="shrink-0 px-6 py-2.5 border-b border-[var(--border-decorative)] bg-[var(--bg-subtle)]/40 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-3 flex-1 min-w-[320px]">
-          <div className="w-48 max-w-xs">
-            <Input value={filterAction} onChange={(event) => setFilterAction(event.target.value)} placeholder={t("admin.audit.filter_action_all")} />
+      <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+        <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 space-y-4">
+          <div className="p-3 rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-surface)] shadow-[0_1px_2px_rgba(24,32,26,0.03)] flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-[280px]">
+              <div className="w-48 max-w-xs">
+                <Input value={filterAction} onChange={(event) => setFilterAction(event.target.value)} placeholder={t("admin.audit.filter_action_all")} />
+              </div>
+              <div className="w-44">
+                <input type="datetime-local" value={filterFrom} onChange={(event) => setFilterFrom(event.target.value)} className="w-full h-9 px-2.5 text-xs rounded-lg bg-[var(--bg-paper)] border border-[var(--border-decorative)] text-[var(--text-primary)] hover:border-[var(--border-control)] focus:outline-none focus:border-[var(--action-primary)] cursor-pointer" />
+              </div>
+              <div className="w-44">
+                <input type="datetime-local" value={filterTo} onChange={(event) => setFilterTo(event.target.value)} className="w-full h-9 px-2.5 text-xs rounded-lg bg-[var(--bg-paper)] border border-[var(--border-decorative)] text-[var(--text-primary)] hover:border-[var(--border-control)] focus:outline-none focus:border-[var(--action-primary)] cursor-pointer" />
+              </div>
+              <Button type="button" size="sm" variant="primary" onClick={applyFilters}>{t("admin.audit.apply_filters")}</Button>
+              {filterError && <span className="text-xs text-[var(--status-danger)]">{filterError}</span>}
+            </div>
+            <div className="w-full sm:w-64">
+              <Input value={pageSearch} onChange={(event) => setPageSearch(event.target.value)} placeholder={t("admin.audit.search_current_page")} prefixIcon={<Search className="w-3.5 h-3.5" />} aria-label={t("admin.audit.search_current_page")} />
+            </div>
           </div>
-          <div className="w-44">
-            <input type="datetime-local" value={filterFrom} onChange={(event) => setFilterFrom(event.target.value)} className="w-full h-8 px-2 text-xs rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-decorative)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--action-primary)] cursor-pointer" />
-          </div>
-          <div className="w-44">
-            <input type="datetime-local" value={filterTo} onChange={(event) => setFilterTo(event.target.value)} className="w-full h-8 px-2 text-xs rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-decorative)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--action-primary)] cursor-pointer" />
-          </div>
-          <Button type="button" size="sm" variant="primary" onClick={applyFilters}>{t("admin.audit.apply_filters")}</Button>
-          {filterError && <span className="text-xs text-[var(--status-danger)]">{filterError}</span>}
-        </div>
-        <div className="w-64">
-          <Input value={pageSearch} onChange={(event) => setPageSearch(event.target.value)} placeholder={t("admin.audit.search_current_page")} prefixIcon={<Search className="w-4 h-4" />} aria-label={t("admin.audit.search_current_page")} />
-        </div>
-      </div>
 
-      <div className="flex-1 min-h-0 overflow-auto bg-[var(--bg-surface)]" aria-busy={loading}>
-        <table className="w-full min-w-[760px] text-left text-xs">
-          <thead className="bg-[var(--bg-subtle)]/90 text-[var(--text-secondary)] text-xs border-b border-[var(--border-decorative)] sticky top-0 z-10 font-mono">
-            <tr>
-              <th scope="col" className="px-6 py-3 font-medium whitespace-nowrap">{t("admin.audit.col_action")}</th>
-              <th scope="col" className="px-4 py-3 font-medium whitespace-nowrap">{t("admin.audit.col_resource")}</th>
-              <th scope="col" className="px-4 py-3 font-medium whitespace-nowrap">{t("admin.audit.col_actor")}</th>
-              <th scope="col" className="px-4 py-3 font-medium whitespace-nowrap">{t("admin.audit.col_time")}</th>
-              <th scope="col" className="px-4 py-3 font-medium whitespace-nowrap">{t("admin.audit.col_status")}</th>
-              <th scope="col" className="px-6 py-3 font-medium whitespace-nowrap">{t("admin.audit.detail_title")}</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-[var(--border-decorative)]">
-            {filteredEvents.map((event) => (
-              <tr key={event.id} className="hover:bg-[var(--bg-subtle)]/50 transition-colors">
-                <td className="px-6 py-3.5 font-medium text-[var(--text-primary)]">{actionLabel(event.action)}</td>
-                <td className="px-4 py-3.5 text-[var(--text-secondary)]">{resourceLabel(event)}</td>
-                <td className="px-4 py-3.5 text-[var(--text-secondary)] max-w-[190px] truncate" title={safeValue(resolveActor(event))}>{safeValue(resolveActor(event))}</td>
-                <td className="px-4 py-3.5 text-[var(--text-secondary)] whitespace-nowrap tabular-nums">{formatTime(event.created_at)}</td>
-                <td className="px-4 py-3.5"><Badge variant={outcomeVariant(event.outcome)} size="sm">{outcomeLabel(event.outcome)}</Badge></td>
-                <td className="px-6 py-3.5"><Button size="sm" variant="outline" onClick={() => { setCopyError(false); setSelectedEvent(event); }}>{t("admin.audit.view_details")}</Button></td>
-              </tr>
-            ))}
-            {filteredEvents.length === 0 && <tr><td colSpan={6} className="px-6 py-28 text-center text-[var(--text-muted)]">
-              {loading ? t("common.loading") : loadError ? t("admin.audit.load_failed") : visibleEvents.length ? t("admin.audit.no_matches_on_page") : t("admin.audit.empty")}
-            </td></tr>}
-          </tbody>
-        </table>
-      </div>
+          {/* 移动端结构化汇总卡片 (<640px) */}
+          <div className="sm:hidden space-y-3" aria-busy={loading}>
+            {!hasLoaded && loading ? (
+              Array.from({ length: 4 }).map((_, idx) => (
+                <SkeletonCard key={idx} showFooter lines={2} />
+              ))
+            ) : filteredEvents.length === 0 ? (
+              <EmptyState
+                icon={<FileText className="w-5 h-5 text-[var(--action-primary)]" />}
+                title={
+                  loading
+                    ? t("common.loading")
+                    : loadError
+                    ? t("admin.audit.load_failed")
+                    : visibleEvents.length
+                    ? t("admin.audit.no_matches_on_page")
+                    : t("admin.audit.empty")
+                }
+              />
+            ) : (
+              filteredEvents.map((event) => (
+                <div
+                  key={event.id}
+                  className="rounded-2xl border border-[var(--border-decorative)] bg-[var(--bg-surface)] p-4 space-y-3 text-xs shadow-[0_1px_2px_rgba(24,32,26,0.03)]"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-semibold text-sm text-[var(--text-primary)] truncate">
+                        {actionLabel(event.action)}
+                      </div>
+                      <div className="text-[11px] text-[var(--text-secondary)] mt-0.5">
+                        {resourceLabel(event)} · {safeValue(resolveActor(event))}
+                      </div>
+                    </div>
+                    <Badge variant={outcomeVariant(event.outcome)} size="sm" className="shrink-0">
+                      {outcomeLabel(event.outcome)}
+                    </Badge>
+                  </div>
 
-      <AdminPagination
-        page={visiblePages.length}
-        pageSize={pageSize}
-        onPageSizeChange={changePageSize}
-        pageSizeOptions={[10, 20, 50]}
-        hasMore={canContinue && !!nextCursor}
-        hasPrev={visiblePages.length > 1}
-        loading={loading}
-        onPrevPage={() => void loadPage(visiblePages[visiblePages.length - 2], visiblePages.slice(0, -1), appliedFilters, pageSize, scopeKey)}
-        onNextPage={() => nextCursor && void loadPage(nextCursor, [...visiblePages, nextCursor], appliedFilters, pageSize, scopeKey)}
-        className="px-6 py-2 bg-[var(--bg-surface)] border-t border-[var(--border-decorative)] shrink-0"
-      />
+                  <div className="text-[11px] font-mono tabular-nums text-[var(--text-muted)]">
+                    {formatTime(event.created_at)}
+                  </div>
+
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    icon={<Eye className="w-3.5 h-3.5" />}
+                    onClick={() => setSelectedEvent(event)}
+                    className="w-full min-h-[44px]"
+                  >
+                    {t("admin.audit.view_details")}
+                  </Button>
+                </div>
+              ))
+            )}
+          </div>
+
+          {/* 桌面端高密度审计表格 (>=640px) */}
+          <div className="hidden sm:block rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-surface)] overflow-hidden shadow-[0_1px_2px_rgba(24,32,26,0.03)]" aria-busy={loading}>
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[760px] text-left text-xs">
+                <thead className="bg-[var(--bg-subtle)]/90 backdrop-blur-xs text-[var(--text-secondary)] text-xs border-b border-[var(--border-decorative)] sticky top-0 z-10 font-mono">
+                  <tr>
+                    <th scope="col" className="px-5 py-3 font-semibold whitespace-nowrap">{t("admin.audit.col_action")}</th>
+                    <th scope="col" className="px-4 py-3 font-semibold whitespace-nowrap">{t("admin.audit.col_resource")}</th>
+                    <th scope="col" className="px-4 py-3 font-semibold whitespace-nowrap">{t("admin.audit.col_actor")}</th>
+                    <th scope="col" className="px-4 py-3 font-semibold whitespace-nowrap">{t("admin.audit.col_time")}</th>
+                    <th scope="col" className="px-4 py-3 font-semibold whitespace-nowrap">{t("admin.audit.col_status")}</th>
+                    <th scope="col" className="px-5 py-3 font-semibold whitespace-nowrap text-right">{t("admin.audit.detail_title")}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--border-subtle)] tabular-nums">
+                  {!hasLoaded && loading ? (
+                    <SkeletonTableRows rows={6} columns={6} />
+                  ) : (
+                    <>
+                      {filteredEvents.map((event) => (
+                        <tr
+                          key={event.id}
+                          onClick={() => setSelectedEvent(event)}
+                          className="hover:bg-[var(--bg-subtle)]/50 transition-colors cursor-pointer"
+                        >
+                          <td className="px-5 py-3.5 font-medium text-[var(--text-primary)]">{actionLabel(event.action)}</td>
+                          <td className="px-4 py-3.5 text-[var(--text-secondary)]">{resourceLabel(event)}</td>
+                          <td className="px-4 py-3.5 text-[var(--text-secondary)] max-w-[190px] truncate" title={safeValue(resolveActor(event))}>{safeValue(resolveActor(event))}</td>
+                          <td className="px-4 py-3.5 text-[var(--text-secondary)] whitespace-nowrap font-mono tabular-nums">{formatTime(event.created_at)}</td>
+                          <td className="px-4 py-3.5"><Badge variant={outcomeVariant(event.outcome)} size="sm">{outcomeLabel(event.outcome)}</Badge></td>
+                          <td className="px-5 py-3.5 text-right">
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              icon={<Eye className="w-3.5 h-3.5" />}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSelectedEvent(event);
+                              }}
+                            >
+                              {t("admin.audit.view_details")}
+                            </Button>
+                          </td>
+                        </tr>
+                      ))}
+                      {filteredEvents.length === 0 && (
+                        <tr>
+                          <td colSpan={6} className="px-6 py-20 text-center text-[var(--text-muted)]">
+                            {loading ? t("common.loading") : loadError ? t("admin.audit.load_failed") : visibleEvents.length ? t("admin.audit.no_matches_on_page") : t("admin.audit.empty")}
+                          </td>
+                        </tr>
+                      )}
+                    </>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <UnifiedPagination
+          page={visiblePages.length}
+          pageSize={pageSize}
+          onPageSizeChange={changePageSize}
+          pageSizeOptions={[10, 20, 50]}
+          hasMore={canContinue && !!nextCursor}
+          hasPrev={visiblePages.length > 1}
+          loading={loading}
+          onPrevPage={() => void loadPage(visiblePages[visiblePages.length - 2], visiblePages.slice(0, -1), appliedFilters, pageSize, scopeKey)}
+          onNextPage={() => nextCursor && void loadPage(nextCursor, [...visiblePages, nextCursor], appliedFilters, pageSize, scopeKey)}
+          className="px-4 sm:px-6 border-t border-[var(--border-decorative)] bg-[var(--bg-surface)]/95 shrink-0 mt-auto transition-colors"
+        />
+      </div>
       <Modal
         open={exportOpen}
         onClose={() => { if (!exporting) setExportOpen(false); }}
@@ -378,41 +479,180 @@ export function AuditTrailRoute() {
           {exportRangeError && <p role="alert" className="text-[var(--status-danger)]">{exportRangeError}</p>}
         </div>
       </Modal>
-      <Modal
+      <Drawer
         open={!!selectedEvent}
         onClose={() => setSelectedEvent(null)}
-        title={<span className="flex items-center gap-2"><FileText className="w-5 h-5 text-[var(--action-primary)]" />{t("admin.audit.detail_title")}</span>}
-        maxWidth="2xl"
-        footer={<Button size="sm" variant="outline" onClick={() => setSelectedEvent(null)}>{t("admin.audit.btn_close")}</Button>}
+        size="lg"
+        title={
+          <span className="flex items-center gap-2">
+            <FileText className="w-4 h-4 text-[var(--action-primary)]" />
+            <span>{t("admin.audit.detail_title")}</span>
+          </span>
+        }
+        subtitle={
+          selectedEvent
+            ? `${actionLabel(selectedEvent.action)} · ${formatTime(selectedEvent.created_at)}`
+            : undefined
+        }
+        footer={
+          <div className="flex items-center justify-between gap-2 w-full">
+            {selectedEvent && (
+              <CopyButton
+                text={JSON.stringify(selectedEvent, null, 2)}
+                size="sm"
+                variant="outline"
+              />
+            )}
+            <Button
+              size="sm"
+              variant="primary"
+              onClick={() => setSelectedEvent(null)}
+              className="min-h-[44px] sm:min-h-0 ml-auto"
+            >
+              {t("admin.audit.btn_close")}
+            </Button>
+          </div>
+        }
       >
-        {selectedEvent && <div className="space-y-5 text-sm max-h-[70vh] overflow-y-auto pr-1">
-          <div className="rounded-xl bg-[var(--bg-subtle)] p-4 border border-[var(--border-decorative)] space-y-3">
-            <div className="flex flex-wrap items-center gap-2"><span className="font-semibold text-[var(--text-primary)]">{actionLabel(selectedEvent.action)}</span><Badge size="sm" variant={outcomeVariant(selectedEvent.outcome)}>{outcomeLabel(selectedEvent.outcome)}</Badge></div>
-            <p className="text-[var(--text-secondary)]">{t("admin.audit.detail_actor")}: <span className="text-[var(--text-primary)] font-medium">{resolveActor(selectedEvent)}</span></p>
-            <p className="text-xs text-[var(--text-muted)]">{formatTime(selectedEvent.created_at)}</p>
-          </div>
-          <div className="space-y-2">
-            <h4 className="font-semibold text-[var(--text-primary)]">{t("admin.audit.detail_safe_changes")} <span className="text-[var(--text-muted)] font-normal">({selectedEvent.safe_changes?.length || 0})</span></h4>
-            {!selectedEvent.safe_changes?.length ? <div className="rounded-xl bg-[var(--bg-subtle)] p-4 text-[var(--text-muted)]">{t("admin.audit.detail_no_changes")}</div> :
-              <div className="overflow-x-auto rounded-xl border border-[var(--border-decorative)]"><table className="w-full min-w-[430px] text-left text-xs">
-                <thead className="bg-[var(--bg-subtle)] text-[var(--text-secondary)]"><tr><th className="p-3">{t("admin.audit.detail_change_field")}</th><th className="p-3">{t("admin.audit.detail_change_before")}</th><th className="p-3">{t("admin.audit.detail_change_after")}</th></tr></thead>
-                <tbody className="divide-y divide-[var(--border-decorative)]">{selectedEvent.safe_changes.map((change, index) => <tr key={index}><td className="p-3 text-[var(--text-primary)] break-words">{safeValue(change.field)}</td><td className="p-3 text-[var(--text-secondary)] break-all">{safeValue(change.before)}</td><td className="p-3 text-[var(--text-secondary)] break-all">{safeValue(change.after)}</td></tr>)}</tbody>
-              </table></div>}
-          </div>
-          <details className="rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-canvas)] p-4">
-            <summary className="cursor-pointer font-medium text-[var(--text-secondary)]">{t("admin.audit.diagnostics_title")}</summary>
-            <div className="mt-4 space-y-3">{diagnosticFields.filter(([, value]) => !!value).map(([label, value]) => <div key={label} className="flex items-start justify-between gap-3 border-b border-[var(--border-decorative)] pb-2">
-              <div className="min-w-0"><span className="block text-xs text-[var(--text-muted)]">{t(label)}</span><code className="block break-all select-all text-xs text-[var(--text-secondary)]">{value}</code></div>
-              <button type="button" aria-label={`${t("common.copy")} ${t(label)}`} className="shrink-0 text-[var(--action-primary)] p-1" onClick={() => {
-                if (!navigator.clipboard) { setCopyError(true); return; }
-                void navigator.clipboard.writeText(value || "").then(() => setCopyError(false)).catch(() => setCopyError(true));
-              }}><Copy className="w-4 h-4" /></button>
-            </div>)}
-              {copyError && <p role="alert" className="text-xs text-[var(--status-danger)]">{t("admin.audit.copy_failed")}</p>}
+        {selectedEvent && (
+          <div className="space-y-5 text-sm">
+            {/* Formatted Metadata Summary */}
+            <div className="rounded-xl bg-[var(--bg-subtle)] p-4 border border-[var(--border-decorative)] space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-semibold text-[var(--text-primary)]">
+                  {actionLabel(selectedEvent.action)}
+                </span>
+                <Badge size="sm" variant={outcomeVariant(selectedEvent.outcome)}>
+                  {outcomeLabel(selectedEvent.outcome)}
+                </Badge>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs pt-1 border-t border-[var(--border-subtle)]">
+                <div>
+                  <span className="block text-[11px] text-[var(--text-muted)]">
+                    {t("admin.audit.detail_actor")}
+                  </span>
+                  <span className="font-medium text-[var(--text-primary)]">
+                    {resolveActor(selectedEvent)}
+                  </span>
+                </div>
+                <div>
+                  <span className="block text-[11px] text-[var(--text-muted)]">
+                    {t("admin.audit.col_resource")}
+                  </span>
+                  <span className="font-medium text-[var(--text-primary)]">
+                    {resourceLabel(selectedEvent)}
+                  </span>
+                </div>
+                <div>
+                  <span className="block text-[11px] text-[var(--text-muted)]">
+                    {t("admin.audit.detail_time_bj")}
+                  </span>
+                  <span className="font-mono tabular-nums text-[var(--text-secondary)]">
+                    {formatTime(selectedEvent.created_at)}
+                  </span>
+                </div>
+                <div>
+                  <span className="block text-[11px] text-[var(--text-muted)]">
+                    {t("admin.audit.detail_audience")}
+                  </span>
+                  <span className="font-mono text-[var(--text-secondary)]">
+                    {selectedEvent.audience || "-"}
+                  </span>
+                </div>
+              </div>
             </div>
-          </details>
-        </div>}
-      </Modal>
+
+            {/* Diagnostic IDs with CopyButton */}
+            <div className="space-y-2">
+              <h4 className="font-semibold text-xs text-[var(--text-secondary)]">
+                {t("admin.audit.diagnostics_title")}
+              </h4>
+              <div className="rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-canvas)] divide-y divide-[var(--border-subtle)]">
+                {diagnosticFields
+                  .filter(([, value]) => !!value)
+                  .map(([label, value]) => (
+                    <div
+                      key={label}
+                      className="flex items-center justify-between gap-3 px-3.5 py-2.5"
+                    >
+                      <div className="min-w-0">
+                        <span className="block text-[11px] text-[var(--text-muted)]">
+                          {t(label)}
+                        </span>
+                        <code className="block break-all select-all text-xs font-mono tabular-nums text-[var(--text-primary)]">
+                          {value}
+                        </code>
+                      </div>
+                      <CopyButton
+                        text={value || ""}
+                        size="icon"
+                        variant="ghost"
+                        className="h-8 w-8 shrink-0"
+                      />
+                    </div>
+                  ))}
+              </div>
+            </div>
+
+            {/* Safe Changes */}
+            <div className="space-y-2">
+              <h4 className="font-semibold text-xs text-[var(--text-secondary)]">
+                {t("admin.audit.detail_safe_changes")}{" "}
+                <span className="text-[var(--text-muted)] font-normal tabular-nums">
+                  ({selectedEvent.safe_changes?.length || 0})
+                </span>
+              </h4>
+              {!selectedEvent.safe_changes?.length ? (
+                <div className="rounded-xl bg-[var(--bg-subtle)] p-4 text-xs text-[var(--text-muted)]">
+                  {t("admin.audit.detail_no_changes")}
+                </div>
+              ) : (
+                <div className="overflow-x-auto rounded-xl border border-[var(--border-decorative)]">
+                  <table className="w-full min-w-[430px] text-left text-xs">
+                    <thead className="bg-[var(--bg-subtle)] text-[var(--text-secondary)]">
+                      <tr>
+                        <th className="p-3">{t("admin.audit.detail_change_field")}</th>
+                        <th className="p-3">{t("admin.audit.detail_change_before")}</th>
+                        <th className="p-3">{t("admin.audit.detail_change_after")}</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[var(--border-decorative)]">
+                      {selectedEvent.safe_changes.map((change, index) => (
+                        <tr key={index}>
+                          <td className="p-3 text-[var(--text-primary)] break-words font-mono">
+                            {safeValue(change.field)}
+                          </td>
+                          <td className="p-3 text-[var(--text-secondary)] break-all font-mono">
+                            {safeValue(change.before)}
+                          </td>
+                          <td className="p-3 text-[var(--text-secondary)] break-all font-mono">
+                            {safeValue(change.after)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            {/* Formatted JSON Payload */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <h4 className="font-semibold text-xs text-[var(--text-secondary)]">JSON</h4>
+                <CopyButton
+                  text={JSON.stringify(selectedEvent, null, 2)}
+                  size="sm"
+                  variant="ghost"
+                />
+              </div>
+              <pre className="p-4 rounded-xl bg-[var(--bg-paper)] border border-[var(--border-decorative)] text-xs font-mono text-[var(--text-primary)] overflow-x-auto leading-relaxed max-h-72 tabular-nums">
+                {JSON.stringify(selectedEvent, null, 2)}
+              </pre>
+            </div>
+          </div>
+        )}
+      </Drawer>
     </div>
   );
 }

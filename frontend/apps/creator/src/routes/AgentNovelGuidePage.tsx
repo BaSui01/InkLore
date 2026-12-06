@@ -169,7 +169,7 @@ export function AgentNovelGuidePage({ initialIdea, client, offline, onBack, onCr
   return <div className="creator-home novel-guide-page">
     <header className="novel-guide-header home-container"><Button type="button" className="home-button home-button-secondary" onClick={onBack} icon={<ArrowLeft size={17} />}>{t("home.guide.back")}</Button><span className="home-footer-brand"><Feather size={17} />{t("home.brand")}</span></header>
     <main className="novel-guide-main" aria-labelledby="home-create-title">
-      <div className="novel-guide-heading"><span className="home-kicker">{t("home.guide.eyebrow")}</span><h1 id="home-create-title">{t("home.create.title")}</h1><p>{t("home.create.subtitle")}</p></div>
+      <div className="novel-guide-heading"><h1 id="home-create-title">{t("home.create.title")}</h1><p>{t("home.guide.eyebrow")} · {t("home.create.subtitle")}</p></div>
       <form className="novel-guide-form" onSubmit={confirm} aria-busy={pending}>
         {error != null && <HomeNotice error={error} retry={hasPendingGuide ? () => setRestoreAttempt(value => value + 1) : undefined} busy={restoring} />}
         {!guide && hasPendingGuide && !restoring && error instanceof ApiError && error.httpStatus === 403 && <Button type="button" className="home-button home-button-secondary" onClick={restartGuide}>{t("home.guide.restart")}</Button>}

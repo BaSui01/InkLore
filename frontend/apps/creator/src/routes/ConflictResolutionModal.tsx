@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from "react";
-import { Modal, Button, DiffView } from "@inklore/ui";
+import { AlertTriangle, RefreshCw } from "lucide-react";
+import { Modal, Button, DiffView, ErrorPresenter, Badge } from "@inklore/ui";
 import { useI18n } from "@inklore/i18n";
 import { getApiSDK, reportSafeDiagnostic } from "@inklore/transport";
 
@@ -27,6 +28,7 @@ export function ConflictResolutionModal({
   const [remoteBody, setRemoteBody] = useState<string | null>(null);
   const [remoteRevision, setRemoteRevision] = useState<number | null>(null);
   const [loadError, setLoadError] = useState<unknown>(null);
+  const [reloadTick, setReloadTick] = useState(0);
 
   useEffect(() => {
     if (!open || !chapterId) {
@@ -59,22 +61,33 @@ export function ConflictResolutionModal({
     return () => {
       active = false;
     };
-  }, [open, chapterId]);
+  }, [open, chapterId, reloadTick]);
 
   return (
     <Modal
       open={open}
       onClose={onClose}
-      title={t("editor.conflictTitle")}
+      maxWidth="4xl"
+      title={
+        <div className="flex flex-wrap items-center gap-2">
+          <span>{t("editor.conflictTitle")}</span>
+          {remoteRevision !== null && (
+            <Badge size="sm" variant="warning" className="font-mono tabular-nums">
+              rev.{remoteRevision}
+            </Badge>
+          )}
+        </div>
+      }
       footer={
-        <div className="flex items-center justify-between w-full">
+        <div className="flex flex-wrap items-center justify-between w-full gap-2">
           <Button variant="ghost" onClick={onClose}>
             {t("common.cancel")}
           </Button>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button
               variant="outline"
               disabled={loading || remoteBody === null || remoteRevision === null}
+              disabledReason={loading ? t("editor.conflictResolving") : undefined}
               onClick={() => {
                 if (remoteBody !== null && remoteRevision !== null) {
                   onUseServer(remoteBody, remoteRevision);
@@ -86,6 +99,7 @@ export function ConflictResolutionModal({
             <Button
               variant="primary"
               disabled={loading || remoteRevision === null}
+              disabledReason={loading ? t("editor.conflictResolving") : undefined}
               onClick={() => {
                 if (remoteRevision !== null) {
                   onOverwriteWithLocal(remoteRevision);
@@ -98,17 +112,38 @@ export function ConflictResolutionModal({
         </div>
       }
     >
-      <div className="space-y-4 max-h-[60vh] overflow-y-auto p-1">
+      <div className="space-y-4">
+        <div className="flex items-start gap-2.5 rounded-xl border border-[var(--status-warning)]/35 bg-[var(--status-warning)]/10 p-3 text-xs leading-relaxed text-[var(--text-secondary)]">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--status-warning)]" aria-hidden="true" />
+          <div className="space-y-1">
+            <p className="font-semibold text-[var(--text-primary)]">
+              请选择冲突解决策略（操作前请核对下方差异）
+            </p>
+            <p>
+              <strong>{t("editor.conflictUseServer")}</strong>：放弃当前未提交的本地改动，并加载服务器最新正文。
+              {" · "}
+              <strong>{t("editor.conflictKeepLocal")}</strong>：以服务器当前修订为基线，强制写入并覆盖为你的本地草稿。
+            </p>
+          </div>
+        </div>
+
         {loading && (
-          <div className="p-8 text-center text-stone-500 text-sm">
-            {t("editor.conflictResolving")}
+          <div
+            role="status"
+            className="flex items-center justify-center gap-2 rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-subtle)]/40 p-8 text-sm text-[var(--text-muted)]"
+          >
+            <RefreshCw className="h-4 w-4 animate-spin text-[var(--action-primary)]" aria-hidden="true" />
+            <span>{t("editor.conflictResolving")}</span>
           </div>
         )}
 
         {loadError != null && (
-          <div className="p-4 rounded bg-red-50 dark:bg-red-950/30 text-red-700 dark:text-red-300 text-xs">
-            {t("editor.loadFailed")}
-          </div>
+          <ErrorPresenter
+            error={loadError}
+            variant="inline"
+            context={{ operationLabel: t("editor.loadFailed") }}
+            onRetry={() => setReloadTick((n) => n + 1)}
+          />
         )}
 
         {!loading && remoteBody !== null && (

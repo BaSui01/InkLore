@@ -63,9 +63,8 @@ export function HomeIllustration() {
       </div>
 
       <div className="ih-art__copy">
-        <span className="ih-art__copy-kicker">{t("home.illustration.label")}</span>
         <h2>{t("home.illustration.title")}</h2>
-        <p>{t("home.illustration.detail")}</p>
+        <p>{t("home.illustration.label")} · {t("home.illustration.detail")}</p>
       </div>
     </aside>
   );
@@ -83,9 +82,8 @@ export function HomeFeatures({ onCreate }: HomeFeaturesProps) {
   return (
     <section className="ih-showcase" id="home-features" aria-labelledby="ih-features-title">
       <div className="ih-showcase__intro">
-        <span className="ih-showcase__eyebrow">{t("home.features.eyebrow")}</span>
         <h2 id="ih-features-title">{t("home.features.title")}</h2>
-        <p>{t("home.features.description")}</p>
+        <p>{t("home.features.eyebrow")} · {t("home.features.description")}</p>
       </div>
 
       <div className="ih-showcase__feature-grid">
@@ -128,8 +126,8 @@ export function HomeFeatures({ onCreate }: HomeFeaturesProps) {
 
       <section className="ih-journey" id="home-guide" tabIndex={-1} aria-labelledby="ih-journey-title">
         <div className="ih-journey__heading">
-          <span className="ih-showcase__eyebrow">{t("home.journey.eyebrow")}</span>
           <h2 id="ih-journey-title">{t("home.journey.title")}</h2>
+          <p className="ih-showcase__eyebrow">{t("home.journey.eyebrow")}</p>
         </div>
         <div className="ih-journey__steps">
           <article className="ih-journey__step">

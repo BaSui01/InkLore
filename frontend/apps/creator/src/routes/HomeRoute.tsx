@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { ArrowDown, ArrowRight, ArrowUpRight, BookOpen, Feather, Library, Plus, RefreshCw, Search, Sparkles, WifiOff } from "lucide-react";
-import { Button, isImeComposing } from "@inklore/ui";
+import { ArrowDown, ArrowRight, ArrowUpRight, BookOpen, Feather, Library, Plus, RefreshCw, Search, Sparkles, WifiOff, X } from "lucide-react";
+import { Button, isImeComposing, useImeComposition } from "@inklore/ui";
 import { useI18n } from "@inklore/i18n";
 import { useHomeBookshelf } from "../domains/content/useHomeBookshelf";
 import { HomeHeader, scrollHomeSection } from "../components/home/HomeHeader";
@@ -24,11 +24,35 @@ function HomePage({ onOpenNovel, onNavigate, idea, onIdeaChange }: HomeRouteProp
   const shelf = useHomeBookshelf(isAuthenticated);
   const { query, novels, filtered } = shelf;
   const [offline, setOffline] = useState(!navigator.onLine);
+  const [searchFocused, setSearchFocused] = useState(false);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const searchIme = useImeComposition();
   useEffect(() => {
     const update = () => setOffline(!navigator.onLine);
     window.addEventListener("online", update); window.addEventListener("offline", update);
     return () => { window.removeEventListener("online", update); window.removeEventListener("offline", update); };
   }, []);
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    const handleGlobalKey = (event: KeyboardEvent) => {
+      if (event.key !== "/" || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (isImeComposing(event)) return;
+      const target = event.target;
+      if (target instanceof HTMLElement) {
+        const tag = target.tagName;
+        if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable || target.closest("[contenteditable='true']")) {
+          return;
+        }
+      }
+      if (searchInputRef.current) {
+        event.preventDefault();
+        searchInputRef.current.focus();
+        searchInputRef.current.select();
+      }
+    };
+    window.addEventListener("keydown", handleGlobalKey);
+    return () => window.removeEventListener("keydown", handleGlobalKey);
+  }, [isAuthenticated]);
   const number = new Intl.NumberFormat(locale);
   const latest = isAuthenticated ? novels[0] : undefined;
   const unavailable = shelf.forbidden || (!query.data && query.isError);
@@ -75,18 +99,30 @@ function HomePage({ onOpenNovel, onNavigate, idea, onIdeaChange }: HomeRouteProp
       </section>
       <div className="home-section-divider home-container"><span>{t("home.divider")}</span><ArrowDown size={16} /></div>
       <section className="home-bookshelf home-container" aria-labelledby="home-bookshelf" aria-busy={query.isFetching}>
-        <div className="home-section-heading"><div><span className="home-kicker">{t("home.booksKicker")}</span><h2 id="home-bookshelf" tabIndex={-1}>{t("home.myBooks")}</h2><p>{t("home.booksDescription")}</p></div>
+        <div className="home-section-heading"><div><h2 id="home-bookshelf" tabIndex={-1}>{t("home.myBooks")}</h2><p>{t("home.booksKicker")} · {t("home.booksDescription")}</p></div>
           <Button className="home-button home-button-secondary" onClick={create} disabled={offline} icon={<Plus size={17} />}>{t("home.newBook")}</Button></div>
         {!isAuthenticated ? <div className="home-empty"><span className="home-empty-icon"><Library size={29} /></span><h3>{t("home.guestTitle")}</h3><p>{t("home.guestHint")}</p><Button className="home-button home-button-primary" onClick={() => openAuthPage("login")}>{t("home.login")}</Button></div> : <>
         <div className="home-shelf-toolbar"><div className="home-filter-group" role="group" aria-label={t("home.filter")}>
           <button className={shelf.status === "active" ? "is-active" : ""} aria-pressed={shelf.status === "active"} onClick={() => shelf.setStatus("active")}>{t("home.status.active")}</button>
           <button className={shelf.status === "archived" ? "is-active" : ""} aria-pressed={shelf.status === "archived"} onClick={() => shelf.setStatus("archived")}>{t("home.status.archived")}</button>
-        </div><div className="home-search-actions"><label className="home-search"><Search size={17} aria-hidden="true" /><input type="search" value={shelf.search} onChange={event => shelf.setSearch(event.target.value)} placeholder={t("home.search")} aria-label={t("home.search")} /></label>
+        </div><div className="home-search-actions"><label className="home-search"><Search size={17} aria-hidden="true" /><input ref={searchInputRef} type="text" value={shelf.search} onChange={event => shelf.setSearch(event.target.value)} onFocus={() => setSearchFocused(true)} onBlur={() => setSearchFocused(false)} onCompositionStart={searchIme.handleCompositionStart} onCompositionEnd={searchIme.handleCompositionEnd} onKeyDown={event => {
+          if (searchIme.shouldBlockKeyAction(event)) return;
+          if (event.key === "Escape" && shelf.search) {
+            event.preventDefault();
+            shelf.setSearch("");
+          }
+        }} placeholder={t("home.search")} aria-label={t("home.search")} />
+          {shelf.search ? (
+            <button type="button" className="home-search-clear" onClick={() => { shelf.setSearch(""); searchInputRef.current?.focus(); }} aria-label={t("home.clearSearch")} title={t("home.clearSearch")}><X size={15} aria-hidden="true" /></button>
+          ) : !searchFocused ? (
+            <kbd className="home-search-kbd" aria-hidden="true">/</kbd>
+          ) : null}
+        </label>
           <Button className="home-icon-button" variant="ghost" onClick={() => void query.refetch()} disabled={query.isFetching || offline} title={t("home.refresh")} aria-label={t("home.refresh")}><RefreshCw size={17} className={query.isFetching ? "home-spinning" : ""} /></Button></div></div>
         {query.isError && <HomeNotice error={query.error} stale={hasSnapshot} busy={query.isFetching} retry={() => void query.refetch()} />}
         {hasSnapshot && <div className="home-shelf-summary"><span>{t("home.loaded", number.format(novels.length))}{query.hasNextPage ? t("home.moreAvailable") : ""}</span><span>{t("home.loadedWords", number.format(novels.reduce((count, novel) => count + novel.word_count, 0)))}</span>{latest && <span>{t("home.lastUpdated", bookDate(latest.updated_at, locale))}</span>}</div>}
         {query.isPending && <div className="home-shelf-loading" role="status"><span className="home-loading-orbit" /><span>{t("home.loading")}</span></div>}
-        {hasSnapshot && filtered.length > 0 && <div className="home-book-grid">{filtered.map(novel => <BookCard key={novel.id} novel={novel} onOpen={onOpenNovel} />)}</div>}
+        {hasSnapshot && filtered.length > 0 && <div className="home-book-grid">{filtered.map((novel, index) => <div key={novel.id} className="home-book-slot inklore-stagger-item" style={{ "--stagger-index": index } as CSSProperties}><BookCard novel={novel} onOpen={onOpenNovel} /></div>)}</div>}
         {hasSnapshot && filtered.length === 0 && <div className="home-empty"><span className="home-empty-icon">{shelf.search ? <Search size={29} /> : <BookOpen size={29} />}</span>
           <h3>{t(shelf.search ? "home.searchEmpty" : shelf.status === "archived" ? "home.archiveEmpty" : "home.empty")}</h3><p>{t(shelf.search ? "home.searchEmptyHint" : "home.emptyHint")}</p>
           {shelf.search ? <Button className="home-button home-button-secondary" onClick={() => shelf.setSearch("")}>{t("home.clearSearch")}</Button> : shelf.status === "active" && <Button className="home-button home-button-primary" onClick={create} disabled={offline} icon={<Plus size={17} />}>{t("home.writeFirst")}</Button>}</div>}

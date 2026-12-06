@@ -93,13 +93,3 @@ export async function ensureVendorProvider(
   });
   return newProvider;
 }
-
-// 保持向后兼容性导出
-export const BUILTIN_PROTOCOL_PRESETS = PRESET_VENDORS.map((v) => ({
-  protocol: v.defaultProtocol,
-  code: v.code,
-  titleKey: `admin.providers.vendor_${v.code}`,
-  defaultTitle: v.name,
-}));
-
-export const ensureProtocolProvider = ensureVendorProvider;

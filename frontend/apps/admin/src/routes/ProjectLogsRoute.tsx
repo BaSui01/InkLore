@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ClipboardCopy, FileText, RefreshCw } from "lucide-react";
-import { Badge, Button, ErrorPresenter, Input } from "@inklore/ui";
+import { Badge, Button, ErrorPresenter, Input, UnifiedPagination } from "@inklore/ui";
 import { useTranslation } from "@inklore/i18n";
 import { fetchProjectLogs, type ProjectLog } from "../api/adminApi";
 import { AdminHeader } from "../components/AdminHeader";
-import { AdminPagination } from "../components/AdminPagination";
 import { useAdminSession } from "../context/AdminSessionContext";
 
 type LogFilters = { level?: string; search?: string };
@@ -109,110 +108,116 @@ function ProjectLogsContent() {
   };
 
   return (
-    <div className="flex-1 flex flex-col h-full min-h-0 w-full overflow-hidden bg-[var(--bg-surface)] text-[var(--text-primary)]">
+    <div className="flex-1 flex flex-col h-full min-h-0 w-full overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
       <AdminHeader
         title={t("admin.project_logs.title")}
         badge={<Badge size="sm" variant="secondary"><FileText className="w-3.5 h-3.5 mr-1" />{t("admin.project_logs.read_only")}</Badge>}
-        actions={<Button size="sm" variant="outline" icon={<RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} />} onClick={resetPage}>{t("admin.project_logs.refresh")}</Button>}
-        className="px-6 py-3.5 bg-[var(--bg-surface)] border-b border-[var(--border-decorative)]"
+        actions={<Button size="sm" variant="outline" icon={<RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />} onClick={resetPage}>{t("admin.project_logs.refresh")}</Button>}
       />
-      <form onSubmit={applyFilters} className="shrink-0 px-6 py-2.5 border-b border-[var(--border-decorative)] bg-[var(--bg-subtle)]/40 flex flex-wrap items-center justify-between gap-3" aria-label={t("admin.project_logs.filters_title")}>
-        <div className="flex flex-wrap items-center gap-3 flex-1 min-w-[280px]">
-          <div className="w-72 max-w-sm">
-            <Input value={search} maxLength={200} onChange={(event) => setSearch(event.target.value)} placeholder={t("admin.project_logs.filter_search_placeholder")} />
-          </div>
-          <div className="w-36">
-            <select value={level} onChange={(event) => setLevel(event.target.value)} className="w-full h-8 px-2.5 text-xs rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-decorative)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--action-primary)] cursor-pointer">
-              <option value="">{t("admin.project_logs.all_levels")}</option>
-              {["DEBUG", "INFO", "WARN", "ERROR"].map((option) => <option key={option} value={option}>{levelLabel(option)}</option>)}
-            </select>
-          </div>
-          <Button type="submit" size="sm" variant="primary">{t("admin.project_logs.apply_filters")}</Button>
-        </div>
-      </form>
 
-      {loadError != null && (
-        <div className="shrink-0 px-6 py-3 bg-red-500/5 border-b border-[var(--border-decorative)]">
-          <ErrorPresenter error={loadError} onRetry={() => setRefreshToken((previous) => previous + 1)} />
-        </div>
-      )}
+      <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+        <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 space-y-4">
+          <form onSubmit={applyFilters} className="p-3 rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-surface)] shadow-[0_1px_2px_rgba(24,32,26,0.03)] flex flex-wrap items-center justify-between gap-3" aria-label={t("admin.project_logs.filters_title")}>
+            <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-[260px]">
+              <div className="w-full sm:w-72 max-w-sm">
+                <Input value={search} maxLength={200} onChange={(event) => setSearch(event.target.value)} placeholder={t("admin.project_logs.filter_search_placeholder")} />
+              </div>
+              <div className="w-36">
+                <select value={level} onChange={(event) => setLevel(event.target.value)} className="w-full h-9 px-3 text-xs rounded-lg bg-[var(--bg-paper)] border border-[var(--border-decorative)] text-[var(--text-primary)] hover:border-[var(--border-control)] focus:outline-none focus:border-[var(--action-primary)] cursor-pointer">
+                  <option value="">{t("admin.project_logs.all_levels")}</option>
+                  {["DEBUG", "INFO", "WARN", "ERROR"].map((option) => <option key={option} value={option}>{levelLabel(option)}</option>)}
+                </select>
+              </div>
+              <Button type="submit" size="sm" variant="primary">{t("admin.project_logs.apply_filters")}</Button>
+            </div>
+          </form>
 
-      <div className="flex-1 min-h-0 overflow-auto bg-[var(--bg-surface)]" aria-busy={loading}>
-        <table className="w-full min-w-[850px] text-left text-xs">
-          <thead className="bg-[var(--bg-subtle)]/90 text-[var(--text-secondary)] text-xs border-b border-[var(--border-decorative)] sticky top-0 z-10 font-mono">
-            <tr>
-              <th scope="col" className="px-6 py-3 font-medium whitespace-nowrap">{t("admin.project_logs.col_time")}</th>
-              <th scope="col" className="px-4 py-3 font-medium whitespace-nowrap">{t("admin.project_logs.col_level")}</th>
-              <th scope="col" className="px-4 py-3 font-medium whitespace-nowrap">{t("admin.project_logs.col_event")}</th>
-              <th scope="col" className="px-4 py-3 font-medium whitespace-nowrap">{t("admin.project_logs.col_operation")}</th>
-              <th scope="col" className="px-4 py-3 font-medium whitespace-nowrap">{t("admin.project_logs.col_status")}</th>
-              <th scope="col" className="px-4 py-3 font-medium whitespace-nowrap">{t("admin.project_logs.col_duration")}</th>
-              <th scope="col" className="px-6 py-3 font-medium whitespace-nowrap">{t("admin.project_logs.col_diagnostics")}</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-[var(--border-decorative)]">
-            {entries.map((entry) => {
-              const diagnostics = [
-                ["admin.project_logs.detail_id", entry.id],
-                ["admin.project_logs.detail_request", entry.request_id],
-                ["admin.project_logs.detail_trace", entry.trace_id],
-                ["admin.project_logs.detail_time_utc", entry.created_at],
-              ] as const;
-              return <tr key={entry.id} className="hover:bg-[var(--bg-subtle)]/50 align-top transition-colors">
-                <td className="px-6 py-3.5 whitespace-nowrap text-[var(--text-secondary)] tabular-nums">{formatTime(entry.created_at)}</td>
-                <td className="px-4 py-3.5"><Badge size="sm" variant={levelVariant(entry.level)}>{levelLabel(entry.level)}</Badge></td>
-                <td className="px-4 py-3.5 font-medium break-words max-w-[200px]">{eventLabel(entry.event)}</td>
-                <td className="px-4 py-3.5 text-[var(--text-secondary)] break-words max-w-[240px]">
-                  <span>{safeOperation(entry.operation, t("admin.project_logs.not_available"))}</span>
-                </td>
-                <td className="px-4 py-3.5 text-xs text-[var(--text-secondary)] tabular-nums whitespace-nowrap">
-                  {entry.status != null && Number.isInteger(entry.status) && entry.status >= 100 && entry.status <= 599 ? entry.status : t("admin.project_logs.not_available")}
-                  {entry.error_code && entry.error_code !== "none" && <span className="block break-all text-[var(--status-danger)] font-mono">{safeCode(entry.error_code, t("admin.project_logs.not_available"))}</span>}
-                </td>
-                <td className="px-4 py-3.5 text-xs tabular-nums whitespace-nowrap text-[var(--text-secondary)]">
-                  {entry.duration_ms != null && Number.isFinite(entry.duration_ms) && entry.duration_ms >= 0 ? t("admin.project_logs.duration_value", entry.duration_ms) : t("admin.project_logs.not_available")}
-                </td>
-                <td className="px-6 py-3.5 text-xs">
-                  <details className="max-w-[230px]">
-                    <summary className="cursor-pointer text-[var(--action-primary)] font-medium">{t("admin.project_logs.diagnostics_title")}</summary>
-                    <div className="space-y-2 mt-2.5">
-                      {diagnostics.filter(([, value]) => typeof value === "string" && value.length > 0).map(([label, value]) => (
-                        <div key={label} className="flex gap-2 items-start text-xs">
-                          <div className="min-w-0">
-                            <span className="block font-medium text-[var(--text-secondary)]">{t(label)}</span>
-                            <code className="block break-all select-all text-[var(--text-primary)] font-mono">{value}</code>
+          {loadError != null && (
+            <div className="rounded-xl border border-[var(--status-danger)]/30 bg-[var(--status-danger)]/5 p-3">
+              <ErrorPresenter error={loadError} onRetry={() => setRefreshToken((previous) => previous + 1)} />
+            </div>
+          )}
+
+          <div className="rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-surface)] overflow-hidden shadow-[0_1px_2px_rgba(24,32,26,0.03)]" aria-busy={loading}>
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[850px] text-left text-xs">
+                <thead className="bg-[var(--bg-subtle)]/80 text-[var(--text-secondary)] text-xs border-b border-[var(--border-decorative)] sticky top-0 z-10 font-mono">
+                  <tr>
+                    <th scope="col" className="px-5 py-3 font-semibold whitespace-nowrap">{t("admin.project_logs.col_time")}</th>
+                    <th scope="col" className="px-4 py-3 font-semibold whitespace-nowrap">{t("admin.project_logs.col_level")}</th>
+                    <th scope="col" className="px-4 py-3 font-semibold whitespace-nowrap">{t("admin.project_logs.col_event")}</th>
+                    <th scope="col" className="px-4 py-3 font-semibold whitespace-nowrap">{t("admin.project_logs.col_operation")}</th>
+                    <th scope="col" className="px-4 py-3 font-semibold whitespace-nowrap">{t("admin.project_logs.col_status")}</th>
+                    <th scope="col" className="px-4 py-3 font-semibold whitespace-nowrap">{t("admin.project_logs.col_duration")}</th>
+                    <th scope="col" className="px-5 py-3 font-semibold whitespace-nowrap">{t("admin.project_logs.col_diagnostics")}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--border-subtle)]">
+                  {entries.map((entry) => {
+                    const diagnostics = [
+                      ["admin.project_logs.detail_id", entry.id],
+                      ["admin.project_logs.detail_request", entry.request_id],
+                      ["admin.project_logs.detail_trace", entry.trace_id],
+                      ["admin.project_logs.detail_time_utc", entry.created_at],
+                    ] as const;
+                    return <tr key={entry.id} className="hover:bg-[var(--bg-subtle)]/50 align-top transition-colors">
+                      <td className="px-5 py-3.5 whitespace-nowrap text-[var(--text-secondary)] font-mono tabular-nums">{formatTime(entry.created_at)}</td>
+                      <td className="px-4 py-3.5"><Badge size="sm" variant={levelVariant(entry.level)}>{levelLabel(entry.level)}</Badge></td>
+                      <td className="px-4 py-3.5 font-medium text-[var(--text-primary)] break-words max-w-[200px]">{eventLabel(entry.event)}</td>
+                      <td className="px-4 py-3.5 font-mono text-[var(--text-secondary)] break-words max-w-[240px]">
+                        <span>{safeOperation(entry.operation, t("admin.project_logs.not_available"))}</span>
+                      </td>
+                      <td className="px-4 py-3.5 text-xs text-[var(--text-secondary)] font-mono tabular-nums whitespace-nowrap">
+                        {entry.status != null && Number.isInteger(entry.status) && entry.status >= 100 && entry.status <= 599 ? entry.status : t("admin.project_logs.not_available")}
+                        {entry.error_code && entry.error_code !== "none" && <span className="block break-all text-[var(--status-danger)] font-mono">{safeCode(entry.error_code, t("admin.project_logs.not_available"))}</span>}
+                      </td>
+                      <td className="px-4 py-3.5 text-xs font-mono tabular-nums whitespace-nowrap text-[var(--text-secondary)]">
+                        {entry.duration_ms != null && Number.isFinite(entry.duration_ms) && entry.duration_ms >= 0 ? t("admin.project_logs.duration_value", entry.duration_ms) : t("admin.project_logs.not_available")}
+                      </td>
+                      <td className="px-5 py-3.5 text-xs">
+                        <details className="max-w-[230px]">
+                          <summary className="cursor-pointer text-[var(--action-primary)] font-medium">{t("admin.project_logs.diagnostics_title")}</summary>
+                          <div className="space-y-2 mt-2.5">
+                            {diagnostics.filter(([, value]) => typeof value === "string" && value.length > 0).map(([label, value]) => (
+                              <div key={label} className="flex gap-2 items-start text-xs">
+                                <div className="min-w-0">
+                                  <span className="block font-medium text-[var(--text-secondary)]">{t(label)}</span>
+                                  <code className="block break-all select-all text-[var(--text-primary)] font-mono">{value}</code>
+                                </div>
+                                <button type="button" className="p-1 shrink-0 text-[var(--action-primary)] hover:opacity-80 transition-opacity cursor-pointer" aria-label={`${t("admin.project_logs.copy")} ${t(label)}`} onClick={() => copyDiagnostic(entry.id, value!)}><ClipboardCopy className="w-3.5 h-3.5" /></button>
+                              </div>
+                            ))}
+                            {copyErrorId === entry.id && <p role="alert" className="text-[var(--status-danger)]">{t("admin.project_logs.copy_failed")}</p>}
                           </div>
-<button type="button" className="p-1 shrink-0 text-[var(--action-primary)] hover:opacity-80 transition-opacity cursor-pointer" aria-label={`${t("admin.project_logs.copy")} ${t(label)}`} onClick={() => copyDiagnostic(entry.id, value!)}><ClipboardCopy className="w-3.5 h-3.5" /></button>
-                        </div>
-                      ))}
-                      {copyErrorId === entry.id && <p role="alert" className="text-[var(--status-danger)]">{t("admin.project_logs.copy_failed")}</p>}
-                    </div>
-                  </details>
-                </td>
-              </tr>;
-            })}
-            {entries.length === 0 && <tr><td colSpan={7} className="px-6 py-28 text-center text-[var(--text-muted)]">
-              {loading ? t("admin.project_logs.loading") : loadError ? t("admin.project_logs.load_failed") : t("admin.project_logs.empty")}
-            </td></tr>}
-          </tbody>
-        </table>
-      </div>
+                        </details>
+                      </td>
+                    </tr>;
+                  })}
+                  {entries.length === 0 && <tr><td colSpan={7} className="px-6 py-20 text-center text-[var(--text-muted)]">
+                    {loading ? t("admin.project_logs.loading") : loadError ? t("admin.project_logs.load_failed") : t("admin.project_logs.empty")}
+                  </td></tr>}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
 
-      <AdminPagination
-        page={pageStarts.length}
-        pageSize={pageSize}
-        onPageSizeChange={(newSize) => {
-          setPageSize(newSize);
-          resetPage();
-        }}
-        pageSizeOptions={[10, 20, 50, 100]}
-        hasMore={hasMore && !!nextCursor}
-        hasPrev={pageStarts.length > 1}
-        loading={loading || !!loadError}
-        onPrevPage={() => setPageStarts((starts) => starts.slice(0, -1))}
-        onNextPage={() => nextCursor && setPageStarts((starts) => [...starts, nextCursor])}
-        className="px-6 py-2 bg-[var(--bg-surface)] border-t border-[var(--border-decorative)] shrink-0"
-      />
+        <UnifiedPagination
+          page={pageStarts.length}
+          pageSize={pageSize}
+          onPageSizeChange={(newSize) => {
+            setPageSize(newSize);
+            resetPage();
+          }}
+          pageSizeOptions={[10, 20, 50, 100]}
+          hasMore={hasMore && !!nextCursor}
+          hasPrev={pageStarts.length > 1}
+          loading={loading || !!loadError}
+          onPrevPage={() => setPageStarts((starts) => starts.slice(0, -1))}
+          onNextPage={() => nextCursor && setPageStarts((starts) => [...starts, nextCursor])}
+          className="px-4 sm:px-6 border-t border-[var(--border-decorative)] bg-[var(--bg-surface)]/95 shrink-0 mt-auto transition-colors"
+        />
+      </div>
     </div>
   );
 }

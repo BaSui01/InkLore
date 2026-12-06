@@ -65,9 +65,6 @@ export const STANDARD_FEATURE_CAPABILITIES: CapabilityMeta[] = [
   { id: "reasoning", labelKey: "admin.models.cap_reasoning" },
 ];
 
-// 兼容别名：防止前端缓存或遗留引用因 export 缺失导致 Vite 模块加载失败
-export const FEATURE_CAPABILITY_OPTIONS = STANDARD_FEATURE_CAPABILITIES;
-
 export interface ResolvedModelClassification {
   primaryType: ModelType;
   supportsVision: boolean;

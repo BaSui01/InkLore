@@ -18,14 +18,12 @@ import {
   List,
   Sparkles,
 } from "lucide-react";
-import { Button, Modal, Input, ConfirmDialog, Badge } from "@inklore/ui";
+import { Button, Modal, Input, ConfirmDialog, Badge, FilterToolbar, UnifiedPagination } from "@inklore/ui";
 import { safeErrorText } from "@inklore/transport";
 import { useTranslation } from "@inklore/i18n";
 import { AdminNotice } from "../components/AdminNotice";
 import { useAdminSession } from "../context/AdminSessionContext";
 import { AdminHeader } from "../components/AdminHeader";
-import { SearchFilterBar } from "../components/SearchFilterBar";
-import { AdminPagination } from "../components/AdminPagination";
 import { StatusBadge } from "../components/StatusBadge";
 import { EmptyState } from "../components/EmptyState";
 import {
@@ -449,7 +447,7 @@ export function ModelConfigRoute() {
   };
 
   return (
-    <div className="flex-1 flex flex-col h-full min-h-0 w-full overflow-hidden bg-[var(--bg-surface)] text-[var(--text-primary)]">
+    <div className="flex-1 flex flex-col h-full min-h-0 w-full overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
       <AdminNotice
         error={actionError ?? loadError}
         success={noticeSuccess}
@@ -462,13 +460,13 @@ export function ModelConfigRoute() {
         actions={
           <div className="flex items-center gap-2 flex-wrap">
             {/* 视图模式切换 */}
-            <div className="flex items-center p-0.5 rounded-lg bg-[var(--bg-subtle)] border border-[var(--border-decorative)] mr-1">
+            <div className="flex items-center p-0.5 rounded-lg bg-[var(--bg-subtle)] border border-[var(--border-decorative)]">
               <button
                 type="button"
                 onClick={() => handleToggleViewModel("grid")}
                 className={`p-1.5 rounded-md transition-colors cursor-pointer ${
                   viewModel === "grid"
-                    ? "bg-[var(--bg-canvas)] text-[var(--action-primary)] shadow-xs font-semibold"
+                    ? "bg-[var(--bg-surface)] text-[var(--action-primary)] shadow-xs font-semibold"
                     : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                 }`}
                 title="卡片视图"
@@ -481,7 +479,7 @@ export function ModelConfigRoute() {
                 onClick={() => handleToggleViewModel("table")}
                 className={`p-1.5 rounded-md transition-colors cursor-pointer ${
                   viewModel === "table"
-                    ? "bg-[var(--bg-canvas)] text-[var(--action-primary)] shadow-xs font-semibold"
+                    ? "bg-[var(--bg-surface)] text-[var(--action-primary)] shadow-xs font-semibold"
                     : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                 }`}
                 title="表格视图"
@@ -510,92 +508,91 @@ export function ModelConfigRoute() {
             </Button>
           </div>
         }
-        className="px-6 py-3.5 bg-[var(--bg-surface)] border-b border-[var(--border-decorative)] shrink-0"
       />
 
-      <ModelStatsOverview stats={modelStats} />
+      {/* Models Workspace */}
+      <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+        <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 space-y-4">
+          <ModelStatsOverview stats={modelStats} />
 
-      {/* Search & Filter Bar */}
-      <SearchFilterBar
-        searchQuery={modelSearchQuery}
-        onSearchChange={(val) => {
-          setModelSearchQuery(val);
-          setModelPage(1);
-        }}
-        filters={[
-          {
-            id: "provider",
-            value: selectedProviderFilter,
-            options: providerFilterOptions,
-            onChange: (val) => {
-              setSelectedProviderFilter(val);
+          {/* Search & Filter Bar */}
+          <FilterToolbar
+            searchQuery={modelSearchQuery}
+            onSearchChange={(val) => {
+              setModelSearchQuery(val);
               setModelPage(1);
-            },
-          },
-          {
-            id: "type",
-            value: selectedTypeFilter,
-            options: typeFilterOptions,
-            onChange: (val) => {
-              setSelectedTypeFilter(val);
-              setModelPage(1);
-            },
-          },
-          {
-            id: "vision",
-            value: selectedVisionFilter,
-            options: visionFilterOptions,
-            onChange: (val) => {
-              setSelectedVisionFilter(val);
-              setModelPage(1);
-            },
-          },
-          {
-            id: "status",
-            value: selectedStatusFilter,
-            options: statusFilterOptions,
-            onChange: (val) => {
-              setSelectedStatusFilter(val);
-              setModelPage(1);
-            },
-          },
-          {
-            id: "channels",
-            value: selectedChannelFilter,
-            options: channelFilterOptions,
-            onChange: (val) => {
-              setSelectedChannelFilter(val);
-              setModelPage(1);
-            },
-          },
-        ]}
-        showReset={hasModelFilters}
-        onReset={handleResetModelFilters}
-        className="shrink-0 px-6 py-2.5 border-b border-[var(--border-decorative)] bg-[var(--bg-subtle)]/40 rounded-none border-x-0 border-t-0 shadow-none"
-      />
+            }}
+            filters={[
+              {
+                id: "provider",
+                value: selectedProviderFilter,
+                options: providerFilterOptions,
+                onChange: (val) => {
+                  setSelectedProviderFilter(val);
+                  setModelPage(1);
+                },
+              },
+              {
+                id: "type",
+                value: selectedTypeFilter,
+                options: typeFilterOptions,
+                onChange: (val) => {
+                  setSelectedTypeFilter(val);
+                  setModelPage(1);
+                },
+              },
+              {
+                id: "vision",
+                value: selectedVisionFilter,
+                options: visionFilterOptions,
+                onChange: (val) => {
+                  setSelectedVisionFilter(val);
+                  setModelPage(1);
+                },
+              },
+              {
+                id: "status",
+                value: selectedStatusFilter,
+                options: statusFilterOptions,
+                onChange: (val) => {
+                  setSelectedStatusFilter(val);
+                  setModelPage(1);
+                },
+              },
+              {
+                id: "channels",
+                value: selectedChannelFilter,
+                options: channelFilterOptions,
+                onChange: (val) => {
+                  setSelectedChannelFilter(val);
+                  setModelPage(1);
+                },
+              },
+            ]}
+            showReset={hasModelFilters}
+            onReset={handleResetModelFilters}
+            className="p-3 bg-[var(--bg-surface)] border border-[var(--border-decorative)] rounded-xl shadow-[0_1px_2px_rgba(24,32,26,0.03)]"
+          />
 
-      {/* Models Table */}
-      <div className="flex-1 min-h-0 flex flex-col bg-[var(--bg-surface)] overflow-hidden">
-        {paginatedModels.length === 0 ? (
-          <div className="flex-1 min-h-0 flex items-center justify-center p-8 sm:p-12">
-            <EmptyState
-              icon={<Cpu className="w-6 h-6 text-[var(--action-primary)]" />}
-              action={
-                hasModelFilters ? (
-                  <Button size="sm" variant="outline" onClick={handleResetModelFilters}>
-                    {t("common.reset_filters")}
-                  </Button>
-                ) : (
-                  <Button size="sm" variant="primary" icon={<Plus className="w-3.5 h-3.5" />} onClick={handleOpenCreateModelModal}>
-                    {t("admin.models.add_model_btn")}
-                  </Button>
-                )
-              }
-            />
-          </div>
-        ) : viewModel === "grid" ? (
-          /* 卡片网格视图 */
-          <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6">
+          {paginatedModels.length === 0 ? (
+            <div className="py-10">
+              <EmptyState
+                icon={<Cpu className="w-5 h-5 text-[var(--action-primary)]" />}
+                action={
+                  hasModelFilters ? (
+                    <Button size="sm" variant="outline" onClick={handleResetModelFilters}>
+                      {t("common.reset_filters")}
+                    </Button>
+                  ) : (
+                    <Button size="sm" variant="primary" icon={<Plus className="w-3.5 h-3.5" />} onClick={handleOpenCreateModelModal}>
+                      {t("admin.models.add_model_btn")}
+                    </Button>
+                  )
+                }
+              />
+            </div>
+          ) : viewModel === "grid" ? (
+            /* 卡片网格视图 */
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
               {paginatedModels.map((m) => {
                 const prov = providerMap.get(m.provider_id);
@@ -603,32 +600,28 @@ export function ModelConfigRoute() {
                 const parsed = resolveModelClassification(m.capabilities);
                 const typeOpt = MODEL_TYPE_OPTIONS.find((t) => t.id === parsed.primaryType);
 
-                let iconColor = "bg-[var(--action-primary)]/10 text-[var(--action-primary)]";
+                let iconColor = "bg-[var(--action-primary)]/12 text-[var(--action-primary)]";
                 if (parsed.primaryType === "text" && parsed.supportsVision) {
-                  iconColor = "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400";
-                } else if (parsed.primaryType === "embedding") {
-                  iconColor = "bg-purple-500/10 text-purple-600 dark:text-purple-400";
+                  iconColor = "bg-[var(--status-success)]/12 text-[var(--status-success)]";
                 } else if (parsed.primaryType === "image") {
-                  iconColor = "bg-amber-500/10 text-amber-600 dark:text-amber-400";
-                } else if (parsed.primaryType === "rerank") {
-                  iconColor = "bg-indigo-500/10 text-indigo-600 dark:text-indigo-400";
+                  iconColor = "bg-[var(--status-warning)]/12 text-[var(--status-warning)]";
                 }
 
                 return (
                   <div
                     key={m.id}
-                    className="group rounded-2xl bg-[var(--bg-canvas)] border border-[var(--border-decorative)] hover:border-[var(--action-primary)]/50 shadow-xs hover:shadow-md transition-all duration-200 flex flex-col justify-between overflow-hidden"
+                    className="group rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-decorative)] hover:border-[var(--action-primary)]/50 shadow-[0_1px_2px_rgba(24,32,26,0.03)] hover:shadow-md transition-all duration-150 flex flex-col justify-between overflow-hidden"
                   >
                     {/* 卡片头部 */}
-                    <div className="p-4 sm:p-5 border-b border-[var(--border-decorative)]/60 bg-[var(--bg-surface)] flex items-start justify-between gap-3">
+                    <div className="p-4 border-b border-[var(--border-subtle)] bg-[var(--bg-paper)] flex items-start justify-between gap-3">
                       <div className="flex items-start gap-3 min-w-0">
-                        <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${iconColor}`}>
+                        <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${iconColor}`}>
                           {parsed.supportsVision ? (
-                            <Eye className="w-5 h-5" />
+                            <Eye className="w-4 h-4" />
                           ) : parsed.primaryType === "text" ? (
-                            <Sparkles className="w-5 h-5" />
+                            <Sparkles className="w-4 h-4" />
                           ) : (
-                            <Cpu className="w-5 h-5" />
+                            <Cpu className="w-4 h-4" />
                           )}
                         </div>
                         <div className="min-w-0">
@@ -649,7 +642,7 @@ export function ModelConfigRoute() {
                     </div>
 
                     {/* 卡片主体 */}
-                    <div className="p-4 sm:p-5 space-y-3 flex-1 text-xs">
+                    <div className="p-4 space-y-3 flex-1 text-xs">
                       {/* 能力徽章标签区 */}
                       <div className="flex flex-wrap items-center gap-1.5">
                         <Badge variant="default" size="sm" className="font-medium">
@@ -672,8 +665,8 @@ export function ModelConfigRoute() {
                       </div>
 
                       {/* 规格参数格 */}
-                      <div className="grid grid-cols-2 gap-2 pt-2 border-t border-[var(--border-decorative)]/50">
-                        <div className="p-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-decorative)]/40">
+                      <div className="grid grid-cols-2 gap-2 pt-2 border-t border-[var(--border-subtle)] tabular-nums">
+                        <div className="p-2 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)]">
                           <span className="text-[10px] text-[var(--text-muted)] block">
                             {t("admin.models.col_context_window")}
                           </span>
@@ -684,7 +677,7 @@ export function ModelConfigRoute() {
                             Tokens
                           </span>
                         </div>
-                        <div className="p-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-decorative)]/40">
+                        <div className="p-2 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)]">
                           <span className="text-[10px] text-[var(--text-muted)] block">
                             {t("admin.models.col_max_output")}
                           </span>
@@ -723,7 +716,7 @@ export function ModelConfigRoute() {
                     </div>
 
                     {/* 卡片底部操作栏 */}
-                    <div className="p-3 px-4 bg-[var(--bg-subtle)]/40 border-t border-[var(--border-decorative)] flex items-center justify-end gap-2">
+                    <div className="px-4 py-3 bg-[var(--bg-paper)] border-t border-[var(--border-subtle)] flex items-center justify-end gap-2">
                       <Button
                         size="sm"
                         variant="outline"
@@ -744,139 +737,141 @@ export function ModelConfigRoute() {
                 );
               })}
             </div>
-          </div>
-        ) : (
-          <div className="flex-1 min-h-0 overflow-auto">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead className="sticky top-0 bg-[var(--bg-subtle)] border-b border-[var(--border-decorative)] text-[var(--text-secondary)] font-semibold z-10">
-                <tr>
-                  <th className="p-3.5 whitespace-nowrap min-w-[170px]">{t("admin.models.col_title")}</th>
-                  <th className="p-3.5 whitespace-nowrap min-w-[170px]">{t("admin.models.col_upstream")}</th>
-                  <th className="p-3.5 whitespace-nowrap min-w-[130px]">{t("admin.models.col_provider")}</th>
-                  <th className="p-3.5 whitespace-nowrap min-w-[100px]">{t("admin.models.col_channels")}</th>
-                  <th className="p-3.5 whitespace-nowrap min-w-[110px]">{t("admin.models.col_type")}</th>
-                  <th className="p-3.5 whitespace-nowrap min-w-[110px]">{t("admin.models.col_capabilities")}</th>
-                  <th className="p-3.5 whitespace-nowrap min-w-[90px]">{t("admin.models.col_context_window")}</th>
-                  <th className="p-3.5 whitespace-nowrap min-w-[90px]">{t("admin.models.col_max_output")}</th>
-                  <th className="p-3.5 whitespace-nowrap min-w-[80px]">{t("admin.models.col_status")}</th>
-                  <th className="p-3.5 text-right whitespace-nowrap min-w-[90px]">{t("admin.models.col_actions")}</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[var(--border-decorative)]">
-                {paginatedModels.map((m) => {
-                  const prov = providerMap.get(m.provider_id);
-                  const boundChannels = modelChannelsMap.get(m.id) || [];
-                  const parsed = resolveModelClassification(m.capabilities);
-                  const typeOpt = MODEL_TYPE_OPTIONS.find((t) => t.id === parsed.primaryType);
-
-                  return (
-                    <tr
-                      key={m.id}
-                      className="hover:bg-[var(--bg-subtle)]/50 transition-colors group"
-                    >
-                      <td className="p-3.5 font-medium text-[var(--text-primary)]">
-                        <div className="flex items-center gap-2">
-                          <Cpu className="w-3.5 h-3.5 text-[var(--action-primary)] shrink-0" />
-                          <span>{m.title}</span>
-                        </div>
-                      </td>
-                      <td className="p-3.5 font-mono text-[var(--text-secondary)]">
-                        {m.upstream_name}
-                      </td>
-                      <td className="p-3.5 whitespace-nowrap">
-                        <span className="font-medium text-[var(--text-primary)]">
-                          {prov ? prov.title || prov.code : "-"}
-                        </span>
-                      </td>
-                      <td className="p-3.5">
-                        {boundChannels.length > 0 ? (
-                          <button
-                            type="button"
-                            onClick={() => navigateAdmin("channels")}
-                            className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-medium bg-[var(--action-primary)]/10 text-[var(--action-primary)] border border-[var(--action-primary)]/20 hover:bg-[var(--action-primary)]/20 transition-colors cursor-pointer"
-                            title={boundChannels.map((c) => c.title).join(", ")}
-                          >
-                            <span>{t("admin.models.channels_count", String(boundChannels.length))}</span>
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => navigateAdmin("channels")}
-                            className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-medium bg-[var(--status-warning)]/10 text-[var(--status-warning)] border border-[var(--status-warning)]/30 hover:bg-[var(--status-warning)]/20 transition-colors cursor-pointer"
-                            title={t("admin.models.no_channels")}
-                          >
-                            <span>{t("admin.models.no_channels")}</span>
-                          </button>
-                        )}
-                      </td>
-                      {/* 模型类型列 */}
-                      <td className="p-3.5 whitespace-nowrap">
-                        <Badge variant="default" size="sm">
-                          {typeOpt ? t(typeOpt.labelKey) : parsed.primaryType}
-                        </Badge>
-                      </td>
-                      {/* 能力与视觉列 */}
-                      <td className="p-3.5 whitespace-nowrap">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          {parsed.primaryType === "text" ? (
-                            <Badge
-                              variant={parsed.supportsVision ? "success" : "secondary"}
-                              size="sm"
-                              className="gap-1 font-semibold"
-                            >
-                              {parsed.supportsVision && <Eye className="w-3 h-3" />}
-                              <span>
-                                {parsed.supportsVision
-                                  ? t("admin.models.vision_supported")
-                                  : t("admin.models.vision_unsupported")}
-                              </span>
-                            </Badge>
-                          ) : (
-                            <span className="text-[11px] text-[var(--text-muted)]">-</span>
-                          )}
-                        </div>
-                      </td>
-                      <td className="p-3.5 font-mono whitespace-nowrap">
-                        {(m.context_window / 1024).toFixed(0)}K
-                      </td>
-                      <td className="p-3.5 font-mono whitespace-nowrap">
-                        {(m.max_output_tokens / 1024).toFixed(0)}K
-                      </td>
-                      <td className="p-3.5 whitespace-nowrap">
-                        <StatusBadge status={m.enabled ? "enabled" : "disabled"} />
-                      </td>
-                      <td className="p-3.5 text-right whitespace-nowrap">
-                        <div className="flex items-center justify-end gap-1">
-                          <Button
-                            size="icon"
-                            variant="ghost"
-                            onClick={() => handleOpenEditModelModal(m)}
-                            title={t("common.edit")}
-                            aria-label={t("common.edit")}
-                          >
-                            <Edit3 className="w-3.5 h-3.5" />
-                          </Button>
-                          <Button
-                            size="icon"
-                            variant="ghost"
-                            onClick={() => handleDeleteModelClick(m)}
-                            title={t("common.delete")}
-                            aria-label={t("common.delete")}
-                            className="hover:text-[var(--status-danger)] hover:bg-[var(--status-danger)]/10"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </Button>
-                        </div>
-                      </td>
+          ) : (
+            <div className="rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-surface)] overflow-hidden shadow-[0_1px_2px_rgba(24,32,26,0.03)]">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead className="sticky top-0 bg-[var(--bg-subtle)]/80 border-b border-[var(--border-decorative)] text-[var(--text-secondary)] font-semibold z-10 font-mono">
+                    <tr>
+                      <th className="p-3.5 whitespace-nowrap min-w-[170px]">{t("admin.models.col_title")}</th>
+                      <th className="p-3.5 whitespace-nowrap min-w-[170px]">{t("admin.models.col_upstream")}</th>
+                      <th className="p-3.5 whitespace-nowrap min-w-[130px]">{t("admin.models.col_provider")}</th>
+                      <th className="p-3.5 whitespace-nowrap min-w-[100px]">{t("admin.models.col_channels")}</th>
+                      <th className="p-3.5 whitespace-nowrap min-w-[110px]">{t("admin.models.col_type")}</th>
+                      <th className="p-3.5 whitespace-nowrap min-w-[110px]">{t("admin.models.col_capabilities")}</th>
+                      <th className="p-3.5 whitespace-nowrap min-w-[90px]">{t("admin.models.col_context_window")}</th>
+                      <th className="p-3.5 whitespace-nowrap min-w-[90px]">{t("admin.models.col_max_output")}</th>
+                      <th className="p-3.5 whitespace-nowrap min-w-[80px]">{t("admin.models.col_status")}</th>
+                      <th className="p-3.5 text-right whitespace-nowrap min-w-[90px]">{t("admin.models.col_actions")}</th>
                     </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
+                  </thead>
+                  <tbody className="divide-y divide-[var(--border-subtle)]">
+                    {paginatedModels.map((m) => {
+                      const prov = providerMap.get(m.provider_id);
+                      const boundChannels = modelChannelsMap.get(m.id) || [];
+                      const parsed = resolveModelClassification(m.capabilities);
+                      const typeOpt = MODEL_TYPE_OPTIONS.find((t) => t.id === parsed.primaryType);
 
-        <AdminPagination
+                      return (
+                        <tr
+                          key={m.id}
+                          className="hover:bg-[var(--bg-subtle)]/50 transition-colors group"
+                        >
+                          <td className="p-3.5 font-medium text-[var(--text-primary)]">
+                            <div className="flex items-center gap-2">
+                              <Cpu className="w-3.5 h-3.5 text-[var(--action-primary)] shrink-0" />
+                              <span>{m.title}</span>
+                            </div>
+                          </td>
+                          <td className="p-3.5 font-mono text-[var(--text-secondary)]">
+                            {m.upstream_name}
+                          </td>
+                          <td className="p-3.5 whitespace-nowrap">
+                            <span className="font-medium text-[var(--text-primary)]">
+                              {prov ? prov.title || prov.code : "-"}
+                            </span>
+                          </td>
+                          <td className="p-3.5">
+                            {boundChannels.length > 0 ? (
+                              <button
+                                type="button"
+                                onClick={() => navigateAdmin("channels")}
+                                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-medium bg-[var(--action-primary)]/10 text-[var(--action-primary)] border border-[var(--action-primary)]/20 hover:bg-[var(--action-primary)]/20 transition-colors cursor-pointer"
+                                title={boundChannels.map((c) => c.title).join(", ")}
+                              >
+                                <span>{t("admin.models.channels_count", String(boundChannels.length))}</span>
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => navigateAdmin("channels")}
+                                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-medium bg-[var(--status-warning)]/10 text-[var(--status-warning)] border border-[var(--status-warning)]/30 hover:bg-[var(--status-warning)]/20 transition-colors cursor-pointer"
+                                title={t("admin.models.no_channels")}
+                              >
+                                <span>{t("admin.models.no_channels")}</span>
+                              </button>
+                            )}
+                          </td>
+                          {/* 模型类型列 */}
+                          <td className="p-3.5 whitespace-nowrap">
+                            <Badge variant="default" size="sm">
+                              {typeOpt ? t(typeOpt.labelKey) : parsed.primaryType}
+                            </Badge>
+                          </td>
+                          {/* 能力与视觉列 */}
+                          <td className="p-3.5 whitespace-nowrap">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              {parsed.primaryType === "text" ? (
+                                <Badge
+                                  variant={parsed.supportsVision ? "success" : "secondary"}
+                                  size="sm"
+                                  className="gap-1 font-semibold"
+                                >
+                                  {parsed.supportsVision && <Eye className="w-3 h-3" />}
+                                  <span>
+                                    {parsed.supportsVision
+                                      ? t("admin.models.vision_supported")
+                                      : t("admin.models.vision_unsupported")}
+                                  </span>
+                                </Badge>
+                              ) : (
+                                <span className="text-[11px] text-[var(--text-muted)]">-</span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="p-3.5 font-mono tabular-nums whitespace-nowrap">
+                            {(m.context_window / 1024).toFixed(0)}K
+                          </td>
+                          <td className="p-3.5 font-mono tabular-nums whitespace-nowrap">
+                            {(m.max_output_tokens / 1024).toFixed(0)}K
+                          </td>
+                          <td className="p-3.5 whitespace-nowrap">
+                            <StatusBadge status={m.enabled ? "enabled" : "disabled"} />
+                          </td>
+                          <td className="p-3.5 text-right whitespace-nowrap">
+                            <div className="flex items-center justify-end gap-1">
+                              <Button
+                                size="icon"
+                                variant="ghost"
+                                onClick={() => handleOpenEditModelModal(m)}
+                                title={t("common.edit")}
+                                aria-label={t("common.edit")}
+                              >
+                                <Edit3 className="w-3.5 h-3.5" />
+                              </Button>
+                              <Button
+                                size="icon"
+                                variant="ghost"
+                                onClick={() => handleDeleteModelClick(m)}
+                                title={t("common.delete")}
+                                aria-label={t("common.delete")}
+                                className="hover:text-[var(--status-danger)] hover:bg-[var(--status-danger)]/10"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </Button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </div>
+
+        <UnifiedPagination
           page={modelPage}
           pageSize={modelPageSize}
           total={filteredModels.length}
@@ -885,7 +880,7 @@ export function ModelConfigRoute() {
             setModelPageSize(size);
             setModelPage(1);
           }}
-          className="border-t border-[var(--border-decorative)] bg-[var(--bg-surface)] shrink-0"
+          className="px-4 sm:px-6 border-t border-[var(--border-decorative)] bg-[var(--bg-surface)]/95 shrink-0 mt-auto transition-colors"
         />
       </div>
 
@@ -995,15 +990,15 @@ export function ModelConfigRoute() {
                 onClick={() => setFormModelSupportsVision(!formModelSupportsVision)}
                 className={`p-3 rounded-xl border transition-all cursor-pointer flex items-center justify-between ${
                   formModelSupportsVision
-                    ? "bg-emerald-500/10 border-emerald-500/40 shadow-xs"
-                    : "bg-[var(--bg-canvas)] border-[var(--border-decorative)] hover:bg-[var(--bg-subtle)]/40 hover:border-[var(--border-strong)]"
+                    ? "bg-[var(--status-success)]/10 border-[var(--status-success)]/40 shadow-xs"
+                    : "bg-[var(--bg-canvas)] border-[var(--border-decorative)] hover:bg-[var(--bg-subtle)]/40 hover:border-[var(--border-control)]"
                 }`}
               >
                 <div className="flex items-center gap-2.5">
-                  <div className={`w-6 h-6 rounded-lg flex items-center justify-center ${formModelSupportsVision ? "bg-emerald-500/20 text-emerald-600 dark:text-emerald-400" : "bg-[var(--bg-subtle)] text-[var(--text-muted)]"}`}>
+                  <div className={`w-6 h-6 rounded-lg flex items-center justify-center ${formModelSupportsVision ? "bg-[var(--status-success)]/20 text-[var(--status-success)]" : "bg-[var(--bg-subtle)] text-[var(--text-muted)]"}`}>
                     <Eye className="w-3.5 h-3.5" />
                   </div>
-                  <span className={`font-semibold text-xs ${formModelSupportsVision ? "text-emerald-600 dark:text-emerald-400" : "text-[var(--text-primary)]"}`}>
+                  <span className={`font-semibold text-xs ${formModelSupportsVision ? "text-[var(--status-success)]" : "text-[var(--text-primary)]"}`}>
                     {t("admin.models.vision_toggle_label")}
                   </span>
                 </div>
@@ -1011,7 +1006,7 @@ export function ModelConfigRoute() {
                   type="checkbox"
                   checked={formModelSupportsVision}
                   onChange={() => {}}
-                  className="rounded accent-emerald-500 cursor-pointer h-4 w-4 pointer-events-none"
+                  className="rounded accent-[var(--action-primary)] cursor-pointer h-4 w-4 pointer-events-none"
                 />
               </div>
             </div>

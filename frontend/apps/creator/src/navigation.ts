@@ -1,12 +1,17 @@
-import type { NavView } from "./components/NavigationRail";
+export type NavView = "home" | "editor" | "outline" | "worldview" | "analysis";
 
 export type CreatorView = NavView | "agent-guide" | "login" | "register" | "forgot-password";
 export const AUTH_VIEWS: CreatorView[] = ["login", "register", "forgot-password"];
 const VIEWS: CreatorView[] = ["home", "editor", "agent-guide", "outline", "worldview", "analysis", ...AUTH_VIEWS];
+const NOVEL_SCOPED_VIEWS: CreatorView[] = ["editor", "outline", "worldview", "analysis"];
 const NAVIGATION_EVENT = "creator:navigate";
 
-export function creatorPath(view: CreatorView): string {
-  return view === "home" ? "/" : `/${view}`;
+export function creatorPath(view: CreatorView, novelId?: string): string {
+  const base = view === "home" ? "/" : `/${view}`;
+  if (novelId && NOVEL_SCOPED_VIEWS.includes(view)) {
+    return `${base}?${new URLSearchParams({ novelId })}`;
+  }
+  return base;
 }
 
 function viewAt(path: string): CreatorView | undefined {
@@ -31,7 +36,7 @@ export function readCreatorLocation() {
   return {
     view,
     returnTo: safeReturnTo(query.get("returnTo")),
-    novelId: view === "editor" ? query.get("novelId") || "" : "",
+    novelId: NOVEL_SCOPED_VIEWS.includes(view) ? query.get("novelId") || "" : "",
   };
 }
 

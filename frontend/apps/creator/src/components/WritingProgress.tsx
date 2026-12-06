@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-quer
 import { isApiError, type Novel, type UpdateNovelInput } from "@inklore/contracts";
 import { useI18n } from "@inklore/i18n";
 import { getApiSDK } from "@inklore/transport";
-import { Button, ErrorPresenter, Input, Modal } from "@inklore/ui";
+import { Button, ErrorPresenter, Input, Modal, Skeleton } from "@inklore/ui";
 import { NovelProgress } from "./NovelProgress";
 
 function beijingDay() {
@@ -37,26 +37,32 @@ function WritingProgressContent({ novel, onChanged }: WritingProgressProps) {
   const denied = isApiError(statistics.error) && [403, 404].includes(statistics.error.httpStatus);
   const today = statistics.data?.days.find(item => item.date === day);
   const number = new Intl.NumberFormat(locale);
-  return <section className="rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-surface)] p-4 space-y-3" aria-labelledby="writing-progress-title">
+  return <section className="rounded-2xl border border-[var(--border-decorative)] bg-[var(--bg-surface)] p-4 sm:p-5 space-y-3 shadow-[0_1px_2px_rgba(24,32,26,0.03)]" aria-labelledby="writing-progress-title">
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <h2 id="writing-progress-title" className="font-semibold text-sm">{t("writing.title")}</h2>
+      <h2 id="writing-progress-title" className="font-semibold text-sm text-[var(--text-primary)]">{t("writing.title")}</h2>
       {novel.status === "active" && !denied && <Button size="sm" variant="ghost" onClick={() => setEditing(true)}>{t("writing.settings")}</Button>}
     </div>
-    {statistics.isPending ? <p role="status">{t("writing.loading")}</p> : statistics.isError ? <div role="alert">
-      <p>{t(denied ? "writing.denied" : "writing.failed")}</p>
+    {statistics.isPending ? (
+      <div role="status" className="space-y-2 py-1">
+        <span className="sr-only">{t("writing.loading")}</span>
+        <Skeleton className="h-4 w-2/3 rounded" />
+        <Skeleton className="h-2 w-full rounded-full" />
+      </div>
+    ) : statistics.isError ? <div role="alert" className="space-y-2 text-xs text-[var(--status-danger)]">
+      <p className="font-medium">{t(denied ? "writing.denied" : "writing.failed")}</p>
       <ErrorPresenter error={statistics.error} />
-      {!denied && <Button size="sm" onClick={() => void statistics.refetch()}>{t("common.refresh")}</Button>}
+      {!denied && <Button size="sm" variant="outline" onClick={() => void statistics.refetch()}>{t("common.refresh")}</Button>}
     </div> : statistics.data && today ? <>
       <div className="grid gap-3 sm:grid-cols-2">
         <NovelProgress novel={{ ...novel, word_count: statistics.data.current_word_count }} />
-        <div className="space-y-1 text-xs" data-testid="today-writing-progress">
+        <div className="space-y-1.5 text-xs tabular-nums rounded-xl bg-[var(--bg-subtle)]/55 border border-[var(--border-subtle)] px-3 py-2.5 text-[var(--text-secondary)]" data-testid="today-writing-progress">
           <p>{t("writing.todayAdded", number.format(today.added_words))}</p>
           <p>{t("writing.todayRemoved", number.format(today.removed_words))}</p>
-          <p>{t("writing.todayNet", number.format(today.net_words))}</p>
+          <p className="font-medium text-[var(--text-primary)]">{t("writing.todayNet", number.format(today.net_words))}</p>
         </div>
       </div>
       {statistics.data.current_word_count === 0 && today.save_count === 0 && <p className="text-xs text-[var(--text-muted)]">{t("writing.empty")}</p>}
-    </> : <p role="alert">{t("writing.failed")}</p>}
+    </> : <p role="alert" className="text-xs text-[var(--status-danger)]">{t("writing.failed")}</p>}
     <p className="text-xs text-[var(--text-muted)]">{t("writing.basis")}</p>
     {editing && !denied && <WritingGoals novel={novel} onClose={() => setEditing(false)} onSaved={value => { onChanged(value); setEditing(false); }} />}
   </section>;
@@ -96,7 +102,8 @@ function WritingGoals({ novel, onClose, onSaved }: { novel: Novel; onClose: () =
     catch (cause) { setError(cause); }
     finally { locked.current = false; setPending(false); }
   };
-  return <Modal open title={t("writing.settings")} onClose={() => { if (!locked.current) onClose(); }}>
+  const goalDirty = target !== (baseline.target_words === 0 ? "" : String(baseline.target_words)) || date !== (baseline.target_completion_date ?? "");
+  return <Modal open title={t("writing.settings")} dirty={goalDirty} onClose={() => { if (!locked.current) onClose(); }}>
     <form onSubmit={save} className="space-y-4" aria-busy={pending} data-testid="writing-goals-form">
       <p className="text-sm text-[var(--text-muted)]">{t("writing.optional")}</p>
       <label className="block space-y-1" htmlFor="writing-target-words"><span>{t("writing.targetWords")}</span>
