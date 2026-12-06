@@ -1,0 +1,93 @@
+import { useState } from "react";
+import { ArrowRight, BookOpen, Check, GitCompareArrows, Sparkles, X } from "lucide-react";
+import { useI18n } from "@inklore/i18n";
+
+export interface HomeHeroPreviewProps {
+  onTryLogin: () => void;
+}
+
+export function HomeHeroPreview({ onTryLogin }: HomeHeroPreviewProps) {
+  const { t } = useI18n();
+  const [diffDecision, setDiffDecision] = useState<"pending" | "adopted" | "kept">("pending");
+
+  return (
+    <aside className="home-preview-stage" aria-label={t("home.illustration.label")}>
+      <div className="home-preview-window">
+        <div className="home-preview-chrome">
+          <div className="home-preview-dots" aria-hidden="true">
+            <span />
+            <span />
+            <span />
+          </div>
+          <span className="home-preview-title">{t("home.preview.windowTitle")}</span>
+          <span className="home-preview-pill">
+            <GitCompareArrows size={12} aria-hidden="true" />
+            {t("home.preview.badge")}
+          </span>
+        </div>
+
+        <div className="home-preview-body">
+          <div className="home-preview-prose">
+            <h3>{t("home.preview.chapterTitle")}</h3>
+            <p>{t("home.preview.para1")}</p>
+            <p className="home-preview-highlight">{t("home.preview.para2")}</p>
+          </div>
+
+          <div className="home-preview-diff" role="region" aria-label={t("home.preview.diffTitle")}>
+            <div className="home-preview-diff-head">
+              <Sparkles size={13} aria-hidden="true" />
+              <span>{t("home.preview.diffTitle")}</span>
+            </div>
+            <div className="home-preview-diff-lines">
+              {diffDecision !== "adopted" && (
+                <div className={`home-preview-diff-line is-del${diffDecision === "kept" ? " is-resolved" : ""}`}>
+                  <span aria-hidden="true">-</span>
+                  <span>{t("home.preview.diffDel")}</span>
+                </div>
+              )}
+              {diffDecision !== "kept" && (
+                <div className={`home-preview-diff-line is-add${diffDecision === "adopted" ? " is-resolved" : ""}`}>
+                  <span aria-hidden="true">+</span>
+                  <span>{t("home.preview.diffAdd")}</span>
+                </div>
+              )}
+            </div>
+            <div className="home-preview-diff-actions">
+              <button
+                type="button"
+                className={`home-preview-action is-adopt${diffDecision === "adopted" ? " is-active" : ""}`}
+                onClick={() => setDiffDecision(diffDecision === "adopted" ? "pending" : "adopted")}
+              >
+                <Check size={13} aria-hidden="true" />
+                {t("home.preview.adopt")}
+              </button>
+              <button
+                type="button"
+                className={`home-preview-action is-dismiss${diffDecision === "kept" ? " is-active" : ""}`}
+                onClick={() => setDiffDecision(diffDecision === "kept" ? "pending" : "kept")}
+              >
+                <X size={13} aria-hidden="true" />
+                {t("home.preview.dismiss")}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="home-preview-float">
+        <div className="home-preview-float-top">
+          <span className="home-latest-icon" aria-hidden="true">
+            <BookOpen size={15} />
+          </span>
+          <span>{t("home.preview.guestCardWords")}</span>
+        </div>
+        <strong>{t("home.preview.guestCardTitle")}</strong>
+        <p>{t("home.preview.guestCardDesc")}</p>
+        <button type="button" className="home-preview-float-link" onClick={onTryLogin}>
+          {t("home.login")}
+          <ArrowRight size={14} aria-hidden="true" />
+        </button>
+      </div>
+    </aside>
+  );
+}
