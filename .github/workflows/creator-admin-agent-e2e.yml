@@ -3,6 +3,9 @@ name: Creator Admin Agent E2E
 on:
   pull_request:
     branches: [private, dev]
+    paths-ignore:
+      - '**/*.md'
+      - '.agents/notes/**'
   push:
     branches: [private, dev]
   workflow_dispatch:
@@ -63,7 +66,7 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
         with:
           version: 11.25.0
           run_install: false
@@ -83,12 +86,22 @@ jobs:
           set -euo pipefail
           pnpm --dir frontend install --frozen-lockfile
           pnpm --dir frontend run build
+      - name: Cache Playwright Chromium browser
+        id: playwright-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-1.64.1
       - name: Install pinned Chromium driver outside the repository
         run: |
           set -euo pipefail
           npm install --prefix /tmp/inklore-ci-browser --no-save --no-package-lock \
             --no-audit --no-fund --ignore-scripts playwright@1.64.1
-          /tmp/inklore-ci-browser/node_modules/.bin/playwright install --with-deps chromium
+          if [ "${{ steps.playwright-cache.outputs.cache-hit }}" = "true" ]; then
+            /tmp/inklore-ci-browser/node_modules/.bin/playwright install-deps chromium
+          else
+            /tmp/inklore-ci-browser/node_modules/.bin/playwright install --with-deps chromium
+          fi
       - name: Execute real Creator / Admin / Agent API and browser journeys
         shell: bash
         run: |

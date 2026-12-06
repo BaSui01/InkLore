@@ -10,6 +10,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: mail-persistence-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   isolated-postgres:
     name: Mail settings and OTP PostgreSQL 18 migration
