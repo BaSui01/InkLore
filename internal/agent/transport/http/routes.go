@@ -38,6 +38,9 @@ func (h *Handler) RegisterRoutes(r gin.IRoutes) {
 	// Creator Catalog
 	r.GET("/v1/agents/catalog/definitions", h.catalogDefinitions)
 	r.GET("/v1/agents/catalog/workflows", h.catalogWorkflows)
+	r.GET("/v1/agents/catalog/task-policies", h.catalogTaskPolicies)
+	r.GET("/v1/agents/audit/runs", h.listAuditRuns)
+	r.GET("/v1/agents/audit/runs/:run_id", h.getAuditRun)
 
 	// Runs
 	r.POST("/v1/agents/runs", h.createRun)

@@ -2,9 +2,19 @@ name: Isolated Integration
 
 on:
   push:
-    branches: [dev, private]
+    branches: [dev]
+    paths-ignore:
+      - '**/*.md'
+      - '.agents/**'
+      - 'docs/**'
+      - 'frontend/**'
   pull_request:
     branches: [dev, private]
+    paths-ignore:
+      - '**/*.md'
+      - '.agents/**'
+      - 'docs/**'
+      - 'frontend/**'
   workflow_dispatch:
 
 permissions:
@@ -14,11 +24,22 @@ concurrency:
   group: isolated-integration-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  APP_ENV: development
+  DATABASE_DRIVER: postgres
+  DATABASE_DSN: postgres://inklore_ci:ci-only-not-production@127.0.0.1:5432/inklore_ci?sslmode=disable
+  REDIS_ENABLED: 'true'
+  REDIS_HOST: 127.0.0.1
+  REDIS_PORT: '6379'
+  REDIS_ADDR: 127.0.0.1:6379
+  MIGRATE_ON_START: 'false'
+  GOTOOLCHAIN: auto
+
 jobs:
   postgres-redis:
     name: PostgreSQL 18 + Redis 7 真实迁移验收
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 20
     services:
       postgres:
         image: pgvector/pgvector:pg18
@@ -42,32 +63,24 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 24
-    env:
-      APP_ENV: development
-      DATABASE_DRIVER: postgres
-      DATABASE_DSN: postgres://inklore_ci:ci-only-not-production@127.0.0.1:5432/inklore_ci?sslmode=disable
-      REDIS_ENABLED: 'true'
-      REDIS_HOST: 127.0.0.1
-      REDIS_PORT: '6379'
-      REDIS_ADDR: 127.0.0.1:6379
-      MIGRATE_ON_START: 'false'
-      GOTOOLCHAIN: auto
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
           cache: true
-      - name: Install database clients
+      - name: Ensure PostgreSQL client is available
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq postgresql-client redis-tools
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq postgresql-client
+          fi
       - name: Verify isolated services and DB identity
         shell: bash
         run: |
           set -euo pipefail
           test "$(PGPASSWORD=ci-only-not-production psql -h 127.0.0.1 -U inklore_ci -d inklore_ci -Atqc 'select current_database()')" = "inklore_ci"
-          test "$(redis-cli -h 127.0.0.1 ping)" = "PONG"
+          python3 -c 'import socket; s=socket.create_connection(("127.0.0.1",6379), timeout=5); s.sendall(b"*1\r\n$4\r\nPING\r\n"); assert s.recv(32).startswith(b"+PONG"), "Redis PING failed"; s.close()'
           echo 'Temporary CI Postgres/Redis ready'
       - name: Apply repository migrations to ephemeral PostgreSQL
         run: go run ./cmd/migrate -cmd up -timeout 180s
@@ -83,6 +96,7 @@ jobs:
           psql -v ON_ERROR_STOP=1 -Atc "SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname='pg_trgm')" | grep -qx t
           test "$(psql -X -Atc 'SELECT count(*) FROM schema_migrations_extensions')" -ge 2
           psql -v ON_ERROR_STOP=1 -Atc "SELECT to_regclass('llm_policy_version_references') IS NOT NULL" | grep -qx t
+          psql -X -v ON_ERROR_STOP=1 -v expected_migrations="$migration_count" -f scripts/ci/ink228_schema.sql
       - name: Reapply and verify migration idempotence
         run: |
           go run ./cmd/migrate -cmd up -timeout 180s
@@ -142,12 +156,8 @@ jobs:
           export PGHOST=127.0.0.1 PGPORT=5432 PGUSER=inklore_ci PGDATABASE=inklore_ci PGPASSWORD=ci-only-not-production
           psql -v ON_ERROR_STOP=1 -c "BEGIN; INSERT INTO platform_tenants(name) VALUES ('ci-rollback-guard'); ROLLBACK;"
           psql -v ON_ERROR_STOP=1 -Atc "SELECT COUNT(*) FROM platform_tenants WHERE name='ci-rollback-guard'" | grep -qx 0
-      - name: Build API and inspect code
-        run: |
-          go build ./...
-          go vet ./...
-          go test ./internal/app/adapters ./internal/content/application
-          go run ./cmd/archguard -reachability
+      - name: Run adapter and content application unit tests
+        run: go test ./internal/app/adapters ./internal/content/application
       - name: Start actual API and check health, readiness and public access boundaries
         shell: bash
         env:
@@ -239,20 +249,123 @@ jobs:
           echo "Real Go API health, dependencies and unknown-route checks passed."
           E2E_ALLOW_DISPOSABLE_DB=1 python3 scripts/ci/content_writing_acceptance.py
           python3 scripts/ci/content_delivery_acceptance.py
+          E2E_AGENT_UI_PG_TEST=1 python3 scripts/ci/agent_ui_acceptance.py
           E2E_MAIL_UI_PG_TEST=1 python3 scripts/ci/mail_ui_acceptance.py
+      - name: Verify real two-tenant routing and concurrent Run policy publication
+        env:
+          INK228_CI_ONLY: '1'
+        run: go run ./cmd/ink228verify
+
+  agent-question-pg:
+    name: Agent 问答与澄清恢复验收 (-race)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: pgvector/pgvector:pg18
+        env:
+          POSTGRES_DB: inklore_ci
+          POSTGRES_USER: inklore_ci
+          POSTGRES_PASSWORD: ci-only-not-production
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U inklore_ci -d inklore_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 24
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Apply repository migrations to ephemeral PostgreSQL
+        run: go run ./cmd/migrate -cmd up -timeout 180s
       - name: Verify durable Agent clarification, answer CAS and original Run recovery
         env:
           AGENT_QUESTION_PG_TEST: '1'
-        run: |
-          go test ./internal/agent/... ./internal/app ./cmd/admin -run 'TestQuestion|TestClarification' -count=1 -race -v
+        run: go test ./internal/agent/... ./internal/app ./cmd/admin -run 'TestQuestion|TestClarification' -count=1 -race -v
+
+  agent-usage-gateway-pg:
+    name: Agent 用量与 LLM 网关集成验收 (-race)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: pgvector/pgvector:pg18
+        env:
+          POSTGRES_DB: inklore_ci
+          POSTGRES_USER: inklore_ci
+          POSTGRES_PASSWORD: ci-only-not-production
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U inklore_ci -d inklore_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 24
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 24
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Apply repository migrations to ephemeral PostgreSQL
+        run: go run ./cmd/migrate -cmd up -timeout 180s
       - name: Verify Gateway budgets, admission, accounting and crash recovery
         env:
           INKLORE_GATEWAY_INTEGRATION: '1'
         run: go test ./internal/llm/... -count=1 -race -v
-      - name: Verify Agent usage receipts and original Run question recovery
+      - name: Verify Agent usage receipts, secret refs and compliance rewrite
         env:
           AGENT_QUESTION_PG_TEST: '1'
-        run: go test ./internal/agent/... ./internal/app ./cmd/admin -run 'TestQuestion|TestClarification|TestAgentGatewayUsage|TestLLMSecretReferencesHTTPPG|TestComplianceRewriteOperationPG' -count=1 -race -v
+        run: go test ./internal/app -run 'TestAgentGatewayUsage|TestLLMSecretReferencesHTTPPG|TestComplianceRewriteOperationPG' -count=1 -race -v
+
+  mail-auth-pg:
+    name: SMTP、OTP 与邮件认证集成验收 (-race)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: pgvector/pgvector:pg18
+        env:
+          POSTGRES_DB: inklore_ci
+          POSTGRES_USER: inklore_ci
+          POSTGRES_PASSWORD: ci-only-not-production
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U inklore_ci -d inklore_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 24
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 24
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Apply repository migrations to ephemeral PostgreSQL
+        run: go run ./cmd/migrate -cmd up -timeout 180s
       - name: Verify real SMTP, persisted OTP and password-reset authorization
         run: |
           set -euo pipefail

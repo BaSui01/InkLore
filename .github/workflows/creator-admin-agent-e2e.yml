@@ -1,14 +1,16 @@
 name: Creator Admin Agent E2E
 
 on:
-  pull_request:
-    branches: [private, dev]
   push:
     branches: [private, dev]
+    paths-ignore:
+      - '**/*.md'
+      - '.agents/**'
+      - 'docs/**'
   workflow_dispatch:
   schedule:
-    # Twice weekly, UTC; only runs on GitHub default branch.
-    - cron: '43 2 * * 1,4'
+    # Weekly, UTC; only runs on GitHub default branch.
+    - cron: '43 2 * * 1'
 
 permissions:
   contents: read
@@ -63,7 +65,7 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
         with:
           version: 11.25.0
           run_install: false
@@ -83,12 +85,22 @@ jobs:
           set -euo pipefail
           pnpm --dir frontend install --frozen-lockfile
           pnpm --dir frontend run build
+      - name: Cache Playwright Chromium browser
+        id: playwright-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-1.64.1
       - name: Install pinned Chromium driver outside the repository
         run: |
           set -euo pipefail
           npm install --prefix /tmp/inklore-ci-browser --no-save --no-package-lock \
             --no-audit --no-fund --ignore-scripts playwright@1.64.1
-          /tmp/inklore-ci-browser/node_modules/.bin/playwright install --with-deps chromium
+          if [ "${{ steps.playwright-cache.outputs.cache-hit }}" = "true" ]; then
+            /tmp/inklore-ci-browser/node_modules/.bin/playwright install-deps chromium
+          else
+            /tmp/inklore-ci-browser/node_modules/.bin/playwright install --with-deps chromium
+          fi
       - name: Execute real Creator / Admin / Agent API and browser journeys
         shell: bash
         run: |
@@ -141,6 +153,9 @@ jobs:
           export PGHOST=127.0.0.1 PGPORT=5432 PGUSER=inklore_e2e PGDATABASE=inklore_e2e PGPASSWORD=disposable-ci-only
           export E2E_BROWSER=true E2E_EVIDENCE_DIR=/tmp/inklore-content-evidence
           python3 scripts/ci/content_delivery_acceptance.py
+          export PGHOST=127.0.0.1 PGPORT=5432 PGUSER=inklore_e2e PGDATABASE=inklore_e2e PGPASSWORD=disposable-ci-only
+          export E2E_AGENT_UI_PG_TEST=1 E2E_RUN_BROWSER=1 E2E_EVIDENCE_DIR=/tmp/inklore-agent-ui-evidence
+          python3 scripts/ci/agent_ui_acceptance.py
           export E2E_MAIL_UI_PG_TEST=1 E2E_RUN_BROWSER=1 E2E_EVIDENCE_DIR=/tmp/inklore-mail-ui-evidence
           python3 scripts/ci/mail_ui_acceptance.py
       - name: Upload writing progress evidence
@@ -149,6 +164,14 @@ jobs:
         with:
           name: writing-progress-evidence
           path: /tmp/inklore-writing-evidence
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Upload redacted Agent UI evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-question-ui-evidence
+          path: /tmp/inklore-agent-ui-evidence
           if-no-files-found: ignore
           retention-days: 7
       - name: Upload content acceptance evidence

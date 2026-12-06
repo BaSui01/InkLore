@@ -1365,7 +1365,8 @@ type ArtifactPage struct {
 
 // AuditRun defines model for AuditRun.
 type AuditRun struct {
-	CostMicros int          `json:"cost_micros"`
+	// CostMicros Actual persisted receipt total; null when billing evidence is unavailable. Missing receipts do not prove zero cost.
+	CostMicros *int         `json:"cost_micros"`
 	CreatedAt  Timestamp    `json:"created_at"`
 	DurationMs int          `json:"duration_ms"`
 	ErrorCode  string       `json:"error_code"`
@@ -1819,8 +1820,9 @@ type Resource struct {
 		SourceHash  string `json:"source_hash"`
 		StartOffset int    `json:"start_offset"`
 	} `json:"selection,omitempty"`
-	SourceHash     *string  `json:"source_hash,omitempty"`
-	SourceRevision Revision `json:"source_revision"`
+	SourceHash             *string  `json:"source_hash,omitempty"`
+	SelectionScopeVerified *bool    `json:"selection_scope_verified,omitempty"`
+	SourceRevision         Revision `json:"source_revision"`
 }
 
 // ResourceResourceType defines model for Resource.ResourceType.
