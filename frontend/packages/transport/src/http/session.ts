@@ -4,7 +4,7 @@
  * 
  * 核心铁律：
  * 1. access_token 与 csrf_token 严格仅在内存持有，绝不持久化到 localStorage/sessionStorage/IndexedDB。
- * 2. 刷新页面时通过 GET /v1/auth/session-csrf 引导获取 nonce，再 POST /v1/auth/refresh。
+ * 2. 刷新页面时优先单往返 POST /v1/auth/refresh，仅在 403 时回退 GET /v1/auth/session-csrf 获取 nonce 后重试。
  * 3. 401 触发单飞 (Single-Flight) 刷新：同页面并发 401 仅触发一次网络刷新，其余请求挂起等待。
  * 4. 登出先清空内存凭据并递增 sessionEpoch，防止已失效主体缓存闪现或串门。
  */
@@ -64,6 +64,7 @@ export class AuthSession {
 
   private refreshPromise: Promise<string> | null = null;
   private bootstrapPromise: Promise<SessionSnapshot> | null = null;
+  private refreshTimer: number | null = null;
   private readonly listeners = new Set<SessionListener>();
 
   constructor(options: AuthSessionOptions) {
@@ -153,8 +154,8 @@ export class AuthSession {
   /**
    * 引导初始化会话 (Session Bootstrap)
    * 页面首次加载或刷新时调用：
-   * 1. GET /v1/auth/session-csrf?audience={audience} (依赖 HttpOnly Cookie)
-   * 2. POST /v1/auth/refresh (携 X-CSRF-Token 与 credentials: same-origin)
+   * 1. 优先单往返直接 POST /v1/auth/refresh (依赖 HttpOnly Cookie 与 credentials: same-origin)
+   * 2. 仅当返回 HTTP 403 (需显式 CSRF 令牌) 时，回退 GET /v1/auth/session-csrf?audience={audience} 后重试一次
    */
   bootstrap(): Promise<SessionSnapshot> {
     if (this.bootstrapPromise) return this.bootstrapPromise;
@@ -169,33 +170,43 @@ export class AuthSession {
     this.notify();
 
     try {
-      // 步骤 1：同源请求获取 CSRF nonce
-      const csrfUrl = `${this.baseUrl}/v1/auth/session-csrf?audience=${encodeURIComponent(this.audience)}`;
-      const csrfRes = await fetch(csrfUrl, {
-        method: "GET",
-        credentials: "same-origin",
-        headers: {
-          Accept: "application/json",
-          "X-Request-ID": typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : String(Date.now()),
-        },
-      });
-
-      if (!csrfRes.ok) {
-        this.clearCredentials("anonymous");
-        return this.getSnapshot();
-      }
-
-      const csrfBody: SuccessEnvelope<{ csrf_token: string }> = await csrfRes.json();
-      if (!csrfBody.data?.csrf_token) {
-        this.clearCredentials("anonymous");
-        return this.getSnapshot();
-      }
-      this.csrfToken = csrfBody.data.csrf_token;
-
-      // 步骤 2：用 Cookie 与 CSRF 令牌刷新会话
+      // 步骤 1：优先单往返直接刷新会话
       await this.refresh();
       return this.getSnapshot();
-    } catch {
+    } catch (err) {
+      // 步骤 2：仅在 CSRF 强制校验返回 403 时，回退获取 CSRF nonce 并重试一次
+      if (err instanceof ApiError && err.httpStatus === 403) {
+        try {
+          const csrfUrl = `${this.baseUrl}/v1/auth/session-csrf?audience=${encodeURIComponent(this.audience)}`;
+          const csrfRes = await fetch(csrfUrl, {
+            method: "GET",
+            credentials: "same-origin",
+            headers: {
+              Accept: "application/json",
+              "X-Request-ID": typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : String(Date.now()),
+            },
+          });
+
+          if (!csrfRes.ok) {
+            this.clearCredentials("anonymous");
+            return this.getSnapshot();
+          }
+
+          const csrfBody: SuccessEnvelope<{ csrf_token: string }> = await csrfRes.json();
+          if (!csrfBody.data?.csrf_token) {
+            this.clearCredentials("anonymous");
+            return this.getSnapshot();
+          }
+          this.csrfToken = csrfBody.data.csrf_token;
+
+          await this.refresh();
+          return this.getSnapshot();
+        } catch {
+          this.clearCredentials("anonymous");
+          return this.getSnapshot();
+        }
+      }
+
       this.clearCredentials("anonymous");
       return this.getSnapshot();
     }
@@ -246,14 +257,13 @@ export class AuthSession {
     }
 
     const sessionData = body.data;
-    this.sessionEpoch += 1; // 切换主体，纪元升级
-    this.accessToken = sessionData.access_token;
-    this.csrfToken = sessionData.csrf_token;
-    this.principal = sessionData.principal;
-    this.accessExpiresAt = Date.now() + (sessionData.expires_in || 900) * 1000;
-    this.status = "authenticated";
-
-    this.notify();
+    this.applySession({
+      accessToken: sessionData.access_token,
+      csrfToken: sessionData.csrf_token,
+      principal: sessionData.principal,
+      expiresInSeconds: sessionData.expires_in,
+      incrementEpoch: true,
+    });
     return this.principal!;
   }
 
@@ -288,13 +298,13 @@ export class AuthSession {
     if (!sessionData?.access_token || !sessionData?.csrf_token || !sessionData?.principal) {
       throw new Error("Invalid tenant-switch response");
     }
-    this.sessionEpoch += 1;
-    this.accessToken = sessionData.access_token;
-    this.csrfToken = sessionData.csrf_token;
-    this.principal = sessionData.principal;
-    this.accessExpiresAt = Date.now() + (sessionData.expires_in || 900) * 1000;
-    this.status = "authenticated";
-    this.notify();
+    this.applySession({
+      accessToken: sessionData.access_token,
+      csrfToken: sessionData.csrf_token,
+      principal: sessionData.principal,
+      expiresInSeconds: sessionData.expires_in,
+      incrementEpoch: true,
+    });
     return this.principal!;
   }
 
@@ -333,14 +343,13 @@ export class AuthSession {
     }
 
     const sessionData = body.data;
-    this.sessionEpoch += 1;
-    this.accessToken = sessionData.access_token;
-    this.csrfToken = sessionData.csrf_token;
-    this.principal = sessionData.principal;
-    this.accessExpiresAt = Date.now() + (sessionData.expires_in || 900) * 1000;
-    this.status = "authenticated";
-
-    this.notify();
+    this.applySession({
+      accessToken: sessionData.access_token,
+      csrfToken: sessionData.csrf_token,
+      principal: sessionData.principal,
+      expiresInSeconds: sessionData.expires_in,
+      incrementEpoch: true,
+    });
     return this.principal!;
   }
 
@@ -501,9 +510,11 @@ export class AuthSession {
 
       const body = await res.json().catch(() => ({}));
       if (!res.ok) {
-        this.clearCredentials("expired");
-        if (this.onSessionInvalidCallback) {
-          this.onSessionInvalidCallback();
+        if (this.status !== "bootstrapping") {
+          this.clearCredentials("expired");
+          if (this.onSessionInvalidCallback) {
+            this.onSessionInvalidCallback();
+          }
         }
         throw new ApiError({
           httpStatus: res.status,
@@ -516,20 +527,19 @@ export class AuthSession {
       }
 
       const data = body.data;
-      this.accessToken = data.access_token;
-      if (data.csrf_token) {
-        this.csrfToken = data.csrf_token;
-      }
-      if (data.principal) {
-        this.principal = data.principal;
-      }
-      this.accessExpiresAt = Date.now() + (data.expires_in || 900) * 1000;
-      this.status = "authenticated";
-
-      this.notify();
+      this.applySession({
+        accessToken: data.access_token,
+        csrfToken: data.csrf_token,
+        principal: data.principal,
+        expiresInSeconds: data.expires_in,
+        incrementEpoch: false,
+        preserveExistingMetadata: true,
+      });
       return this.accessToken!;
     } catch (err) {
-      this.clearCredentials("expired");
+      if (this.status !== "bootstrapping") {
+        this.clearCredentials("expired");
+      }
       throw err;
     }
   }
@@ -538,6 +548,7 @@ export class AuthSession {
    * 用户登出
    */
   async logout(): Promise<void> {
+    this.clearRefreshTimer();
     try {
       const logoutUrl = `${this.baseUrl}/v1/auth/logout`;
       const headers: Record<string, string> = {
@@ -570,17 +581,83 @@ export class AuthSession {
     csrfToken?: string,
     expiresAt?: number
   ): void {
-    this.sessionEpoch += 1;
-    this.accessToken = accessToken;
-    this.principal = principal;
-    this.csrfToken = csrfToken || null;
-    this.accessExpiresAt = expiresAt || Date.now() + 3600 * 1000;
+    this.applySession({
+      accessToken,
+      principal,
+      csrfToken,
+      expiresAt: expiresAt || Date.now() + 3600 * 1000,
+      incrementEpoch: true,
+    });
+  }
+
+  /** 统一写入内存会话凭据并调度到期前静默续期 */
+  private applySession(params: {
+    accessToken: string;
+    principal?: UserPrincipal | null;
+    csrfToken?: string | null;
+    expiresInSeconds?: number;
+    expiresAt?: number;
+    incrementEpoch: boolean;
+    preserveExistingMetadata?: boolean;
+  }): void {
+    if (params.incrementEpoch) {
+      this.sessionEpoch += 1;
+    }
+    this.accessToken = params.accessToken;
+    if (params.preserveExistingMetadata) {
+      if (params.csrfToken) {
+        this.csrfToken = params.csrfToken;
+      }
+      if (params.principal) {
+        this.principal = params.principal;
+      }
+    } else {
+      this.csrfToken = params.csrfToken || null;
+      this.principal = params.principal ?? null;
+    }
+    const expiresInMs =
+      params.expiresAt !== undefined
+        ? Math.max(0, params.expiresAt - Date.now())
+        : (params.expiresInSeconds || 900) * 1000;
+    this.accessExpiresAt = params.expiresAt ?? Date.now() + expiresInMs;
     this.status = "authenticated";
+
+    this.scheduleSilentRefresh(expiresInMs);
     this.notify();
+  }
+
+  /** 在访问令牌过期前 ~90 秒静默续期，防止写作者/管理员操作途中突遇 401 */
+  private scheduleSilentRefresh(expiresInMs: number): void {
+    this.clearRefreshTimer();
+    if (typeof window === "undefined" || !Number.isFinite(expiresInMs) || expiresInMs <= 0) {
+      return;
+    }
+    const delayMs = Math.max(15_000, expiresInMs - 90_000);
+    this.refreshTimer = window.setTimeout(() => {
+      this.refreshTimer = null;
+      if (!this.isAuthenticated()) {
+        return;
+      }
+      this.refresh().catch(() => {
+        // 静默续期失败交由后续请求 401 单飞刷新或会话失效回调处理
+      });
+    }, delayMs);
+  }
+
+  private clearRefreshTimer(): void {
+    if (this.refreshTimer !== null) {
+      if (typeof window !== "undefined") {
+        window.clearTimeout(this.refreshTimer);
+      } else {
+        clearTimeout(this.refreshTimer);
+      }
+      this.refreshTimer = null;
+    }
   }
 
   /** 清除内存凭据并触发纪元更新 */
   private clearCredentials(newStatus: "anonymous" | "expired"): void {
+    this.clearRefreshTimer();
     this.sessionEpoch += 1;
     this.accessToken = null;
     this.csrfToken = null;

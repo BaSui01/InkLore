@@ -1,6 +1,7 @@
-import React, { useEffect } from "react";
-import { cn } from "../utils/cn";
+import React, { useEffect, useId, useRef } from "react";
 import { AlertTriangle, AlertCircle, HelpCircle, X } from "lucide-react";
+import { useTranslation } from "@inklore/i18n";
+import { cn } from "../utils/cn";
 import { Button } from "./Button";
 
 export interface ConfirmDialogProps {
@@ -32,6 +33,35 @@ export function ConfirmDialog({
   icon,
   className,
 }: ConfirmDialogProps) {
+  const { t } = useTranslation();
+  const titleId = useId();
+  const cancelButtonRef = useRef<HTMLButtonElement>(null);
+  const confirmButtonRef = useRef<HTMLButtonElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+
+  // Focus safety: danger variant always lands initial focus on Cancel button
+  useEffect(() => {
+    if (open) {
+      previousFocusRef.current =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null;
+
+      const raf = window.requestAnimationFrame(() => {
+        if (variant === "danger" || confirmDisabled) {
+          cancelButtonRef.current?.focus();
+        } else {
+          confirmButtonRef.current?.focus();
+        }
+      });
+
+      return () => window.cancelAnimationFrame(raf);
+    }
+
+    if (previousFocusRef.current && previousFocusRef.current.isConnected) {
+      previousFocusRef.current.focus();
+      previousFocusRef.current = null;
+    }
+  }, [open, variant, confirmDisabled]);
+
   // Support Escape key to close
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -74,10 +104,15 @@ export function ConfirmDialog({
   const currentStyles = getVariantStyles();
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 select-none">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 select-none"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby={titleId}
+    >
       {/* Backdrop */}
       <div
-        className="fixed inset-0 bg-black/60 backdrop-blur-sm transition-opacity"
+        className="fixed inset-0 bg-[#141915]/55 backdrop-blur-xs inklore-backdrop-enter"
         onClick={() => {
           if (!loading) onClose();
         }}
@@ -86,26 +121,28 @@ export function ConfirmDialog({
       {/* Centered Dialog Modal */}
       <div
         className={cn(
-          "relative z-10 w-full max-w-md bg-[var(--bg-surface)] rounded-2xl border border-[var(--border-decorative)] shadow-2xl overflow-hidden p-6 text-[var(--text-primary)] transition-all",
+          "inklore-modal-surface relative z-10 w-full max-w-md max-h-[90dvh] overflow-y-auto bg-[var(--bg-surface)] rounded-2xl border border-[var(--border-decorative)] shadow-[0_24px_64px_-12px_rgba(20,25,21,0.28)] p-5 sm:p-6 text-[var(--text-primary)]",
           className
         )}
       >
         {/* Close Button Top Right */}
         <button
+          type="button"
           onClick={onClose}
           disabled={loading}
-          className="absolute top-4 right-4 text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] rounded-lg p-1.5 transition-colors cursor-pointer disabled:opacity-40"
-          title="关闭"
+          aria-label={t("ui.close")}
+          title={t("ui.close")}
+          className="absolute top-3.5 right-3.5 sm:top-4 sm:right-4 text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] rounded-lg p-1.5 transition-colors cursor-pointer disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
         >
-          <X className="w-5 h-5" />
+          <X className="w-4 h-4" />
         </button>
 
         {/* Dialog Content */}
-        <div className="flex flex-col items-center text-center space-y-4 pt-2 pb-2">
+        <div className="flex flex-col items-center text-center space-y-3.5 pt-2 pb-1">
           {/* Top Icon Badge */}
           <div
             className={cn(
-              "w-12 h-12 rounded-2xl border flex items-center justify-center shadow-sm shrink-0",
+              "w-12 h-12 rounded-2xl border flex items-center justify-center shadow-xs shrink-0",
               currentStyles.iconBg
             )}
           >
@@ -113,8 +150,8 @@ export function ConfirmDialog({
           </div>
 
           {/* Title & Description */}
-          <div className="space-y-2">
-            <h3 className="text-lg font-bold text-[var(--text-primary)] tracking-tight">
+          <div className="space-y-2 px-1">
+            <h3 id={titleId} className="text-base sm:text-lg font-bold text-[var(--text-primary)] tracking-tight">
               {title}
             </h3>
             {description && (
@@ -126,23 +163,27 @@ export function ConfirmDialog({
         </div>
 
         {/* Bottom Actions */}
-        <div className="flex items-center justify-center gap-3 pt-6 mt-2 border-t border-[var(--border-decorative)]">
+        <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-center gap-2.5 sm:gap-3 pt-5 sm:pt-6 mt-4 border-t border-[var(--border-decorative)]">
           <Button
+            ref={cancelButtonRef}
+            type="button"
             variant="outline"
             size="md"
             disabled={loading}
             onClick={onClose}
-            className="flex-1"
+            className="sm:flex-1"
           >
             {cancelText}
           </Button>
           <Button
+            ref={confirmButtonRef}
+            type="button"
             variant={currentStyles.buttonVariant}
             size="md"
             loading={loading}
             disabled={confirmDisabled}
             onClick={onConfirm}
-            className="flex-1"
+            className="sm:flex-1"
           >
             {confirmText}
           </Button>

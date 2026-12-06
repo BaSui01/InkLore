@@ -3,19 +3,35 @@ import { cn } from "../utils/cn";
 
 export interface CardProps extends React.HTMLAttributes<HTMLDivElement> {
   hoverable?: boolean;
+  wrapperClassName?: string;
 }
 
-export function Card({ className, hoverable, children, ...props }: CardProps) {
+export function Card({ className, hoverable, wrapperClassName, children, ...props }: CardProps) {
+  const surfaceClasses =
+    "inklore-card-surface rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-[0_1px_2px_rgba(24,32,26,0.04)]";
+
+  if (!hoverable) {
+    return (
+      <div className={cn(surfaceClasses, className)} {...props}>
+        {children}
+      </div>
+    );
+  }
+
   return (
     <div
-      className={cn(
-        "rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-paper)] text-[var(--text-primary)] shadow-sm transition-all",
-        hoverable && "hover:shadow-md hover:border-[var(--border-control)] cursor-pointer",
-        className
-      )}
+      className={cn("inklore-card group cursor-pointer", wrapperClassName)}
       {...props}
     >
-      {children}
+      <div
+        className={cn(
+          surfaceClasses,
+          "h-full transition-[border-color,box-shadow,transform] duration-150 ease-[var(--ease-fluid)] group-hover:-translate-y-0.5 group-hover:border-[var(--border-control)] group-hover:shadow-md group-active:translate-y-0 group-active:scale-[0.992] motion-reduce:transform-none motion-reduce:group-hover:translate-y-0 motion-reduce:group-active:scale-100",
+          className
+        )}
+      >
+        {children}
+      </div>
     </div>
   );
 }
