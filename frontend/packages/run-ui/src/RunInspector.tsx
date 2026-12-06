@@ -87,7 +87,8 @@ export function RunInspector(props: RunInspectorProps) {
           </div>
           {props.costMicros !== undefined && (
             <div>
-              <span style={{ color: "var(--text-muted)" }}>{t("agentAudit.cost")}:</span> {props.costMicros === null ? t("agentAudit.costUnknown") : props.costMicros}
+              <span style={{ color: "var(--text-muted)" }}>{t("agentAudit.cost")}:</span>{" "}
+              <span>{props.costMicros === null ? t("agentAudit.costUnknown") : props.costMicros}</span>
             </div>
           )}
           {props.errorCode && (
