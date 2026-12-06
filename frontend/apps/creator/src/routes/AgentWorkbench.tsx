@@ -249,7 +249,7 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
           {uncertain && <p role="status">{t("agentQuestion.createUnknown")}</p>}
           <div className="flex flex-wrap gap-2">
             <Button type="submit" loading={creating} disabled={offline || (!uncertain && (!taskKind || !policy))}>{t(uncertain ? "agentQuestion.retryCreate" : "agentWorkbench.createRun")}</Button>
-            {draftTouched && <Button type="button" variant="outline" disabled={creating || uncertain} onClick={() => { createIntent.current = null; setInstruction(""); setDefinitionId(""); setWorkflowId(""); setPolicyVersionId(""); setTaskKind(""); setDraftTouched(false); }}>{t("common.cancel")}</Button>}
+            {draftTouched && <Button type="button" variant="outline" disabled={creating || uncertain} onClick={() => { createIntent.current = null; setInstruction(""); setDefinitionId(catalog.definitions[0]?.id ?? ""); setWorkflowId(""); setPolicyVersionId(""); setTaskKind(""); setDraftTouched(false); }}>{t("common.cancel")}</Button>}
           </div>
         </form>}
       </>}

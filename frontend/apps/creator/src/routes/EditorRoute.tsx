@@ -208,7 +208,11 @@ export function EditorRoute({ novelId, onBack }: EditorRouteProps) {
             activeChapterRef.current = stillPresent;
             setActiveChapter(stillPresent);
           } else if (items.length > 0) {
-            selectChapter(items[0]);
+            const persistedChapterId = new URL(window.location.href).searchParams.get("agentChapter");
+            const persistedChapter = persistedChapterId
+              ? items.find((chapter) => chapter.id === persistedChapterId)
+              : undefined;
+            selectChapter(persistedChapter ?? items[0]);
           } else {
             bodyLoadTokenRef.current += 1;
             activeChapterRef.current = null;
@@ -448,6 +452,11 @@ export function EditorRoute({ novelId, onBack }: EditorRouteProps) {
 
   // 新建章节到后端
   const handleCreateChapter = async () => {
+    if (agentInteractionPending) {
+      setCreateChapterModalOpen(false);
+      setWorkbenchOpen(true);
+      return;
+    }
     if (
       !newChapterTitle.trim() ||
       !novelId ||

@@ -87,7 +87,7 @@ export function AgentTaskPolicies() {
       </fieldset>
       {invalid && <p role="alert">{t("agentPolicy.invalid")}</p>}
       {unknown && <p role="status">{t("agentQuestion.unknown")}</p>}
-      <div className="flex flex-wrap gap-2"><Button type="submit" loading={saving} disabled={!operator || denied}>{t(unknown ? "agentQuestion.retry" : "agentPolicy.publish")}</Button>{!unknown && <Button variant="outline" disabled={saving} onClick={() => setDraft(null)}>{t("common.cancel")}</Button>}{selected && !unknown && <Button variant="ghost" disabled={saving} onClick={() => void edit(selected.id)}>{t("agentPolicy.reload")}</Button>}</div>
+      <div className="flex flex-wrap gap-2"><Button type="submit" loading={saving} disabled={!operator || denied}>{t(unknown ? "agentQuestion.retry" : "agentPolicy.publish")}</Button>{!unknown && <Button type="button" variant="outline" disabled={saving} onClick={() => setDraft(null)}>{t("common.cancel")}</Button>}{selected && !unknown && <Button type="button" variant="ghost" disabled={saving} onClick={() => void edit(selected.id)}>{t("agentPolicy.reload")}</Button>}</div>
     </form>}
   </section>;
 }
