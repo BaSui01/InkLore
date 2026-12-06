@@ -18,6 +18,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ink228-integration-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   isolated-db:
     name: Agent and LLM PostgreSQL 18 + Redis 7 (isolated)
