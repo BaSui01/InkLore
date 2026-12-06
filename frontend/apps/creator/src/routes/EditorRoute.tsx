@@ -125,6 +125,20 @@ export function EditorRoute({ novelId, onBack }: EditorRouteProps) {
       : true
   );
   const [sidebarWidth, setSidebarWidth] = useState<number>(readStoredSidebarWidth);
+  const [zenMode, setZenMode] = useState(false);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        setZenMode((prev) => !prev);
+      } else if (e.key === "Escape" && zenMode) {
+        setZenMode(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [zenMode]);
   const [isResizingSidebar, setIsResizingSidebar] = useState(false);
   const [mobileTab, setMobileTab] = useState<MobileTab>("writing");
 
@@ -1091,7 +1105,7 @@ export function EditorRoute({ novelId, onBack }: EditorRouteProps) {
       ? t("editor.bodyUnavailable")
       : undefined;
 
-  const showSidebarPanel = isDesktop ? sidebarOpen : mobileTab === "chapters";
+  const showSidebarPanel = zenMode ? false : isDesktop ? sidebarOpen : mobileTab === "chapters";
   const showMainWritingPanel = isDesktop || mobileTab === "writing" || mobileTab === "ai";
 
   return (
@@ -1142,8 +1156,29 @@ export function EditorRoute({ novelId, onBack }: EditorRouteProps) {
 
         {/* Right Section */}
         <div className="flex shrink-0 items-center gap-1.5 sm:gap-2.5 text-[var(--text-secondary)]">
+          <Button
+            type="button"
+            variant={zenMode ? "primary" : "ghost"}
+            size="sm"
+            onClick={() => setZenMode((prev) => !prev)}
+            title="专注写作模式 (Ctrl/⌘ + Shift + Z)"
+            className="hidden md:inline-flex h-7 px-2 text-xs"
+          >
+            {zenMode ? "退出专注" : "专注模式"}
+          </Button>
           {/* Metrics & Save Status */}
           <div className="hidden lg:flex items-center gap-2.5">
+            <span
+              aria-hidden="true"
+              title={saveStatus === "saving" ? "正在保存" : saveStatus === "saved" ? "已同步" : "有未保存修改"}
+              className={`h-2 w-2 rounded-full shrink-0 ${
+                saveStatus === "saving"
+                  ? "bg-[var(--action-primary)] inklore-pulse-dot"
+                  : saveStatus === "saved"
+                    ? "bg-[var(--status-success)]"
+                    : "bg-[var(--accent-gold)]"
+              }`}
+            />
             <span className="font-mono text-[var(--text-primary)] font-medium tabular-nums">
               {isChapterLoaded ? wordCount.toLocaleString() : "—"} 字
             </span>

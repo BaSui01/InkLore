@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo, type CSSProperties } from "react";
 import { Activity, Download, Layers, TrendingUp } from "lucide-react";
 import { Card, Badge, Button, ErrorPresenter, SkeletonCard, useToast } from "@inklore/ui";
 import { getApiSDK, reportSafeDiagnostic } from "@inklore/transport";
+import { useI18n } from "@inklore/i18n";
 import { PacingAnalysis, PacingPoint } from "@inklore/contracts";
 
 export interface AnalysisRouteProps {
@@ -10,12 +11,12 @@ export interface AnalysisRouteProps {
 
 type MetricId = "overall" | "emotion" | "density" | "tension" | "filler";
 
-const METRIC_META: Array<{ id: MetricId; label: string; colorVar: string }> = [
-  { id: "overall", label: "综合评分", colorVar: "var(--action-primary)" },
-  { id: "emotion", label: "情绪强度", colorVar: "var(--status-danger)" },
-  { id: "density", label: "信息密度", colorVar: "var(--status-info)" },
-  { id: "tension", label: "断章张力", colorVar: "var(--status-warning)" },
-  { id: "filler", label: "注水风险", colorVar: "var(--text-muted)" },
+const METRIC_CONFIG: Array<{ id: MetricId; labelKey: string; colorVar: string }> = [
+  { id: "overall", labelKey: "analysis.metric.overall", colorVar: "var(--action-primary)" },
+  { id: "emotion", labelKey: "analysis.metric.emotion", colorVar: "var(--status-danger)" },
+  { id: "density", labelKey: "analysis.metric.density", colorVar: "var(--status-info)" },
+  { id: "tension", labelKey: "analysis.metric.tension", colorVar: "var(--status-warning)" },
+  { id: "filler", labelKey: "analysis.metric.filler", colorVar: "var(--text-muted)" },
 ];
 
 function metricValue(point: PacingPoint, metric: MetricId): number {
@@ -36,20 +37,24 @@ function metricValue(point: PacingPoint, metric: MetricId): number {
   }
 }
 
-function downloadDiagnosticMarkdown(novelId: string, analysis: PacingAnalysis) {
+function downloadDiagnosticMarkdown(
+  novelId: string,
+  analysis: PacingAnalysis,
+  t: (key: string, ...args: (string | number)[]) => string
+) {
   const lines: string[] = [
-    "# 墨境 · 章节节奏与张力诊断报告",
+    t("analysis.report.title"),
     "",
-    `- 作品 ID: \`${novelId}\``,
-    `- 全书健康度评分: **${analysis.overall_score ?? 0}**`,
-    `- 采样章节数: **${analysis.points.length}**`,
-    `- 导出时间 (UTC): ${new Date().toISOString()}`,
+    t("analysis.report.novelId", novelId),
+    t("analysis.report.overall", analysis.overall_score ?? 0),
+    t("analysis.report.count", analysis.points.length),
+    t("analysis.report.time", new Date().toISOString()),
     "",
-    "| 章节 | 阶段 | 综合指数 | 断章张力 | 情绪强度 | 信息密度 | 注水风险 |",
+    t("analysis.report.tableHeader"),
     "| --- | --- | --- | --- | --- | --- | --- |",
     ...analysis.points.map((p) => {
       const overall = metricValue(p, "overall");
-      return `| 第 ${p.chapter_number} 章 | ${p.phase} | ${overall} | ${p.tension} | ${p.emotion} | ${p.density} | ${p.filler_risk} |`;
+      return `| ${t("analysis.chapterLabel", p.chapter_number)} | ${p.phase} | ${overall} | ${p.tension} | ${p.emotion} | ${p.density} | ${p.filler_risk} |`;
     }),
     "",
   ];
@@ -65,6 +70,7 @@ function downloadDiagnosticMarkdown(novelId: string, analysis: PacingAnalysis) {
 }
 
 export function AnalysisRoute({ novelId: initialNovelId }: AnalysisRouteProps) {
+  const { t } = useI18n();
   const toast = useToast();
   const api = getApiSDK();
 
@@ -118,7 +124,7 @@ export function AnalysisRoute({ novelId: initialNovelId }: AnalysisRouteProps) {
   }, [currentNovelId]);
 
   const points: PacingPoint[] = analysis?.points || [];
-  const currentMetricMeta = METRIC_META.find((m) => m.id === activeMetric) ?? METRIC_META[0];
+  const currentMetricMeta = METRIC_CONFIG.find((m) => m.id === activeMetric) ?? METRIC_CONFIG[0];
 
   const summaryStats = useMemo(() => {
     if (points.length === 0) return null;
@@ -127,12 +133,12 @@ export function AnalysisRoute({ novelId: initialNovelId }: AnalysisRouteProps) {
     const avgDensity = points.reduce((sum, p) => sum + p.density, 0) / points.length;
     const avgFiller = points.reduce((sum, p) => sum + p.filler_risk, 0) / points.length;
     return [
-      { label: "平均断章张力", value: avgTension.toFixed(1), suffix: "/ 10" },
-      { label: "平均情绪强度", value: avgEmotion.toFixed(1), suffix: "/ 10" },
-      { label: "平均信息密度", value: avgDensity.toFixed(1), suffix: "/ 10" },
-      { label: "平均注水风险", value: avgFiller.toFixed(1), suffix: "/ 10" },
+      { label: t("analysis.kpi.tension"), value: avgTension.toFixed(1), suffix: "/ 10" },
+      { label: t("analysis.kpi.emotion"), value: avgEmotion.toFixed(1), suffix: "/ 10" },
+      { label: t("analysis.kpi.density"), value: avgDensity.toFixed(1), suffix: "/ 10" },
+      { label: t("analysis.kpi.filler"), value: avgFiller.toFixed(1), suffix: "/ 10" },
     ];
-  }, [points]);
+  }, [points, t]);
 
   const svgWidth = Math.max(400, points.length * 44);
   const svgHeight = 200;
@@ -149,35 +155,33 @@ export function AnalysisRoute({ novelId: initialNovelId }: AnalysisRouteProps) {
 
   const handleExport = () => {
     if (!currentNovelId || !analysis || points.length === 0) {
-      toast.info("暂无可导出的诊断数据", {
-        description: "完成章节正文创作后，系统将生成可导出的节奏诊断报告。",
+      toast.info(t("analysis.exportEmptyTitle"), {
+        description: t("analysis.exportEmptyDesc"),
       });
       return;
     }
-    downloadDiagnosticMarkdown(currentNovelId, analysis);
-    toast.success("诊断报告已导出", {
-      description: `已生成 ${points.length} 章节奏分析报告 (.md)`,
+    downloadDiagnosticMarkdown(currentNovelId, analysis, t);
+    toast.success(t("analysis.exportSuccessTitle"), {
+      description: t("analysis.exportSuccessDesc", points.length),
     });
   };
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col overflow-y-auto bg-[var(--bg-canvas)] p-4 sm:p-6 space-y-6">
+    <div className="flex-1 min-h-0 flex flex-col overflow-y-auto bg-[var(--bg-canvas)] p-4 sm:p-6 space-y-5 sm:space-y-6">
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[var(--border-decorative)]">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-xl font-bold text-[var(--text-primary)]">
-              章节节奏分析与张力诊断
+            <h2 className="text-lg sm:text-xl font-bold text-[var(--text-primary)]">
+              {t("analysis.title")}
             </h2>
             {analysis && (
               <Badge variant="success" size="sm" className="tabular-nums">
-                全书健康度 {analysis.overall_score || 0} 分
+                {t("analysis.healthScore", analysis.overall_score || 0)}
               </Badge>
             )}
           </div>
-          <p className="text-xs text-[var(--text-muted)] mt-0.5">
-            多维度节奏曲线 · 实时对比高分网文节奏基准与爽点波峰
-          </p>
+          <p className="text-xs text-[var(--text-muted)] mt-0.5">{t("analysis.subtitle")}</p>
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
@@ -187,7 +191,7 @@ export function AnalysisRoute({ novelId: initialNovelId }: AnalysisRouteProps) {
             icon={<Download className="w-3.5 h-3.5 text-[var(--action-primary)]" />}
             onClick={handleExport}
           >
-            导出诊断报告
+            {t("analysis.exportBtn")}
           </Button>
         </div>
       </div>
@@ -198,12 +202,12 @@ export function AnalysisRoute({ novelId: initialNovelId }: AnalysisRouteProps) {
 
       {/* Metric selection pills */}
       <div className="flex flex-wrap gap-2">
-        {METRIC_META.map((m) => (
+        {METRIC_CONFIG.map((m) => (
           <button
             type="button"
             key={m.id}
             onClick={() => setActiveMetric(m.id)}
-            className={`min-h-[36px] px-3.5 py-1.5 rounded-full text-xs font-medium transition-all border cursor-pointer inline-flex items-center gap-2 active:scale-[0.98] ${
+            className={`min-h-[38px] px-3.5 py-1.5 rounded-full text-xs font-medium transition-all border cursor-pointer inline-flex items-center gap-2 active:scale-[0.98] ${
               activeMetric === m.id
                 ? "bg-[var(--action-primary)] text-[var(--action-on-primary)] border-[var(--action-primary)] shadow-xs font-semibold"
                 : "bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-decorative)] hover:border-[var(--border-control)] hover:text-[var(--text-primary)]"
@@ -216,20 +220,20 @@ export function AnalysisRoute({ novelId: initialNovelId }: AnalysisRouteProps) {
                 backgroundColor: activeMetric === m.id ? "var(--action-on-primary)" : m.colorVar,
               }}
             />
-            <span>{m.label}</span>
+            <span>{t(m.labelKey)}</span>
           </button>
         ))}
       </div>
 
       {/* Summary KPI Cards */}
       {loading ? (
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           {Array.from({ length: 4 }).map((_, idx) => (
             <SkeletonCard key={idx} lines={1} />
           ))}
         </div>
       ) : summaryStats ? (
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           {summaryStats.map((stat, idx) => (
             <div
               key={stat.label}
@@ -255,86 +259,92 @@ export function AnalysisRoute({ novelId: initialNovelId }: AnalysisRouteProps) {
       {loading ? (
         <SkeletonCard lines={4} />
       ) : (
-        <Card className="p-5 sm:p-6 space-y-4">
+        <Card className="p-4 sm:p-6 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="font-semibold text-sm text-[var(--text-primary)] flex items-center gap-2">
               <Activity className="w-4 h-4" style={{ color: currentMetricMeta.colorVar }} />
               <span>
-                章节多维度张弛度曲线 · {currentMetricMeta.label} (
+                {t("analysis.chartTitle", t(currentMetricMeta.labelKey))} (
                 <span className="tabular-nums">
-                  {points.length > 0 ? `共 ${points.length} 章节数据点` : "等待数据采样"}
+                  {points.length > 0
+                    ? t("analysis.chartPoints", points.length)
+                    : t("analysis.chartWaiting")}
                 </span>
                 )
               </span>
             </div>
             <span className="text-xs text-[var(--text-muted)] tabular-nums">
-              纵轴：指数 (0-10) · 横轴：章节序列
+              {t("analysis.chartAxis")}
             </span>
           </div>
 
           {points.length === 0 ? (
-            <div className="w-full h-48 flex flex-col items-center justify-center p-8 text-center text-[var(--text-muted)] border border-dashed border-[var(--border-decorative)] bg-[var(--bg-paper)] rounded-xl">
+            <div className="w-full min-h-[192px] flex flex-col items-center justify-center p-6 sm:p-8 text-center text-[var(--text-muted)] border border-dashed border-[var(--border-decorative)] bg-[var(--bg-paper)] rounded-xl">
               <Layers className="w-8 h-8 text-[var(--text-muted)]/60 mb-2" />
               <p className="text-sm font-medium text-[var(--text-secondary)] mb-1">
-                暂无节奏采样点
+                {t("analysis.emptyTitle")}
               </p>
-              <p className="text-xs text-[var(--text-muted)]">
-                在作品中完成章节正文创作并保存后，合规质检与大纲引擎将自动演化节奏诊断曲线
-              </p>
+              <p className="text-xs text-[var(--text-muted)]">{t("analysis.emptyDesc")}</p>
             </div>
           ) : (
-            <div className="w-full h-64 bg-[var(--bg-paper)] rounded-xl border border-[var(--border-subtle)] p-4 relative flex flex-col justify-between">
-              <svg
-                className="w-full h-full overflow-visible"
-                viewBox={`0 0 ${svgWidth} ${svgHeight}`}
-                preserveAspectRatio="none"
-              >
-                <defs>
-                  <linearGradient id={`pacing-fill-${activeMetric}`} x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor={currentMetricMeta.colorVar} stopOpacity="0.22" />
-                    <stop offset="100%" stopColor={currentMetricMeta.colorVar} stopOpacity="0.01" />
-                  </linearGradient>
-                </defs>
+            <div className="w-full overflow-x-auto bg-[var(--bg-paper)] rounded-xl border border-[var(--border-subtle)] p-4">
+              <div className="min-w-[320px] h-56 relative flex flex-col justify-between">
+                <svg
+                  className="w-full h-full overflow-visible"
+                  viewBox={`0 0 ${svgWidth} ${svgHeight}`}
+                  preserveAspectRatio="none"
+                >
+                  <defs>
+                    <linearGradient id={`pacing-fill-${activeMetric}`} x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor={currentMetricMeta.colorVar} stopOpacity="0.22" />
+                      <stop offset="100%" stopColor={currentMetricMeta.colorVar} stopOpacity="0.01" />
+                    </linearGradient>
+                  </defs>
 
-                <line x1="0" y1="50" x2="100%" y2="50" stroke="var(--border-decorative)" strokeDasharray="3 3" />
-                <line x1="0" y1="100" x2="100%" y2="100" stroke="var(--border-decorative)" strokeDasharray="3 3" />
-                <line x1="0" y1="150" x2="100%" y2="150" stroke="var(--border-decorative)" strokeDasharray="3 3" />
+                  <line x1="0" y1="50" x2="100%" y2="50" stroke="var(--border-decorative)" strokeDasharray="3 3" />
+                  <line x1="0" y1="100" x2="100%" y2="100" stroke="var(--border-decorative)" strokeDasharray="3 3" />
+                  <line x1="0" y1="150" x2="100%" y2="150" stroke="var(--border-decorative)" strokeDasharray="3 3" />
 
-                {chartPoints.length > 1 && (
-                  <>
-                    <polygon
-                      fill={`url(#pacing-fill-${activeMetric})`}
-                      points={`0,${svgHeight} ${chartPoints.map((pt) => `${pt.x},${pt.y}`).join(" ")} ${svgWidth},${svgHeight}`}
-                    />
-                    <polyline
-                      fill="none"
+                  {chartPoints.length > 1 && (
+                    <>
+                      <polygon
+                        fill={`url(#pacing-fill-${activeMetric})`}
+                        points={`0,${svgHeight} ${chartPoints.map((pt) => `${pt.x},${pt.y}`).join(" ")} ${svgWidth},${svgHeight}`}
+                      />
+                      <polyline
+                        fill="none"
+                        stroke={currentMetricMeta.colorVar}
+                        strokeWidth="2.5"
+                        strokeLinejoin="round"
+                        strokeLinecap="round"
+                        points={chartPoints.map((pt) => `${pt.x},${pt.y}`).join(" ")}
+                      />
+                    </>
+                  )}
+
+                  {chartPoints.map((pt) => (
+                    <circle
+                      key={pt.chapter}
+                      cx={pt.x}
+                      cy={pt.y}
+                      r="3.5"
+                      fill="var(--bg-paper)"
                       stroke={currentMetricMeta.colorVar}
-                      strokeWidth="2.5"
-                      strokeLinejoin="round"
-                      strokeLinecap="round"
-                      points={chartPoints.map((pt) => `${pt.x},${pt.y}`).join(" ")}
-                    />
-                  </>
-                )}
+                      strokeWidth="2"
+                    >
+                      <title>{`${t("analysis.chapterLabel", pt.chapter)} (${pt.phase}): ${pt.val}`}</title>
+                    </circle>
+                  ))}
+                </svg>
 
-                {chartPoints.map((pt) => (
-                  <circle
-                    key={pt.chapter}
-                    cx={pt.x}
-                    cy={pt.y}
-                    r="3.5"
-                    fill="var(--bg-paper)"
-                    stroke={currentMetricMeta.colorVar}
-                    strokeWidth="2"
-                  >
-                    <title>{`第 ${pt.chapter} 章 (${pt.phase}): ${pt.val}`}</title>
-                  </circle>
-                ))}
-              </svg>
-
-              <div className="flex justify-between text-[10px] font-mono tabular-nums text-[var(--text-muted)] mt-2">
-                <span>第 {points[0]?.chapter_number ?? 1} 章</span>
-                {points.length > 1 && <span>第 {points[points.length - 1]?.chapter_number ?? points.length} 章</span>}
+                <div className="flex justify-between text-[11px] font-mono tabular-nums text-[var(--text-muted)] mt-2">
+                  <span>{t("analysis.chapterLabel", points[0]?.chapter_number ?? 1)}</span>
+                  {points.length > 1 && (
+                    <span>
+                      {t("analysis.chapterLabel", points[points.length - 1]?.chapter_number ?? points.length)}
+                    </span>
+                  )}
+                </div>
               </div>
             </div>
           )}

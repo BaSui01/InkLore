@@ -1,5 +1,5 @@
 import React from "react";
-import { Badge, Button, DiffView, Modal } from "@inklore/ui";
+import { Badge, Button, DiffView, Drawer } from "@inklore/ui";
 import { useTranslation } from "@inklore/i18n";
 import { AlertTriangle, Check, X } from "lucide-react";
 
@@ -30,11 +30,12 @@ export function ArtifactReviewModal({
 }: ArtifactReviewModalProps) {
   const { t } = useTranslation();
   return (
-    <Modal
+    <Drawer
       open={open}
       onClose={onClose}
-      maxWidth="4xl"
+      size="xl"
       title={actionTitle || t("agentWorkbench.artifactReview")}
+      subtitle={t("agentWorkbench.reviewNotice")}
       footer={
         <div className="flex w-full flex-wrap items-center justify-between gap-2">
           <Button variant="ghost" onClick={onClose} icon={<X className="h-3.5 w-3.5" />}>
@@ -108,6 +109,6 @@ export function ArtifactReviewModal({
           readOnly
         />
       </div>
-    </Modal>
+    </Drawer>
   );
 }

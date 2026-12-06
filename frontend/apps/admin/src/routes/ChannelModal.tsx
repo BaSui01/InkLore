@@ -42,56 +42,15 @@ import {
   resolveModelClassification,
   MODEL_TYPE_OPTIONS,
 } from "../utils/modelCapabilities";
+import {
+  DEFAULT_PROTOCOL_URLS,
+  PROTOCOL_OPTIONS,
+  getDefaultBaseUrl,
+  isKnownDefaultBaseUrl,
+  type ProtocolOption,
+} from "../utils/protocolPresets";
 
-export interface ProtocolOption {
-  id: string;
-  labelKey: string;
-  defaultUrl: string;
-}
-
-export const PROTOCOL_OPTIONS: ProtocolOption[] = [
-  {
-    id: "openai",
-    labelKey: "admin.protocols.openai_chat",
-    defaultUrl: "https://api.openai.com/v1",
-  },
-  {
-    id: "openai_responses",
-    labelKey: "admin.protocols.openai_responses",
-    defaultUrl: "https://api.openai.com/v1",
-  },
-  {
-    id: "anthropic",
-    labelKey: "admin.protocols.anthropic",
-    defaultUrl: "https://api.anthropic.com/v1",
-  },
-  {
-    id: "gemini",
-    labelKey: "admin.protocols.gemini",
-    defaultUrl: "https://generativelanguage.googleapis.com/v1beta",
-  },
-  {
-    id: "ollama",
-    labelKey: "admin.protocols.ollama",
-    defaultUrl: "http://localhost:11434",
-  },
-];
-
-export function getDefaultBaseUrl(protocol?: string): string {
-  switch (protocol?.toLowerCase()) {
-    case "gemini":
-    case "gemini_interactions":
-      return "https://generativelanguage.googleapis.com/v1beta";
-    case "gemini_openai":
-      return "https://generativelanguage.googleapis.com/v1beta/openai";
-    case "anthropic":
-      return "https://api.anthropic.com/v1";
-    case "ollama":
-      return "http://localhost:11434";
-    default:
-      return "https://api.openai.com/v1";
-  }
-}
+export { PROTOCOL_OPTIONS, getDefaultBaseUrl, type ProtocolOption };
 
 export function inferModelRegistration(modelName: string): {
   capabilities: string[];
@@ -403,14 +362,7 @@ export function ChannelModal({
       setFormTitle(protoOpt ? t(protoOpt.labelKey) : nextProto);
     }
 
-    const prevDefaults = [
-      "https://api.openai.com/v1",
-      "https://api.anthropic.com/v1",
-      "https://generativelanguage.googleapis.com/v1beta",
-      "https://generativelanguage.googleapis.com/v1beta/openai",
-      "http://localhost:11434",
-    ];
-    if (!formBaseUrl || prevDefaults.includes(formBaseUrl)) {
+    if (!formBaseUrl || isKnownDefaultBaseUrl(formBaseUrl)) {
       setFormBaseUrl(getDefaultBaseUrl(nextProto));
     }
   };
@@ -420,7 +372,7 @@ export function ChannelModal({
   // by the unsafe-endpoint guard, so the default travels as an empty value.
   const upstreamBaseUrl = (): string => {
     const baseUrl = formBaseUrl.trim();
-    if (formProtocol === "ollama" && (!baseUrl || baseUrl === "http://localhost:11434")) {
+    if (formProtocol === "ollama" && (!baseUrl || baseUrl === DEFAULT_PROTOCOL_URLS.ollama)) {
       return "";
     }
     return baseUrl;

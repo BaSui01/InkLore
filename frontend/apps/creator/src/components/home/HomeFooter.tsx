@@ -1,25 +1,31 @@
 import { ArrowUpRight, BookOpen, Feather, Languages, Moon, Sun } from "lucide-react";
 import { useTheme } from "@inklore/ui";
 import { useI18n } from "@inklore/i18n";
-import { scrollHomeSection } from "./HomeHeader";
+import { type HomePageView } from "../../navigation";
+import { scrollHomeTop } from "./HomeHeader";
 
 export interface HomeFooterProps {
   isAuthenticated: boolean;
+  onSelectPage: (page: HomePageView) => void;
   onStartGuide: () => void;
   onOpenDirectCreate?: () => void;
   onOpenTool: (view: "outline" | "worldview" | "analysis") => void;
-  onOpenDocs: () => void;
 }
 
 export function HomeFooter({
   isAuthenticated,
+  onSelectPage,
   onStartGuide,
   onOpenDirectCreate,
   onOpenTool,
-  onOpenDocs,
 }: HomeFooterProps) {
   const { t, locale, setLocale } = useI18n();
   const { mode, setMode } = useTheme();
+
+  const goPage = (page: HomePageView) => {
+    onSelectPage(page);
+    scrollHomeTop();
+  };
 
   return (
     <footer className="home-footer-shell">
@@ -53,11 +59,11 @@ export function HomeFooter({
 
         <div className="home-footer-col">
           <h3>{t("home.footer.colStudio")}</h3>
-          <button type="button" onClick={() => scrollHomeSection("home-main")}>
+          <button type="button" onClick={() => goPage("home")}>
             {isAuthenticated ? t("home.nav.workspace") : t("home.nav.home")}
           </button>
           {isAuthenticated && (
-            <button type="button" onClick={() => scrollHomeSection("home-bookshelf")}>
+            <button type="button" onClick={() => goPage("books")}>
               {t("home.myBooks")}
             </button>
           )}
@@ -89,18 +95,18 @@ export function HomeFooter({
 
         <div className="home-footer-col">
           <h3>{t("home.footer.colSupport")}</h3>
-          <button type="button" onClick={onOpenDocs}>
+          <button type="button" onClick={() => goPage("docs")}>
             <BookOpen size={13} aria-hidden="true" />
             {t("home.nav.docs")}
           </button>
-          {!isAuthenticated && (
-            <button type="button" onClick={() => scrollHomeSection("home-faq")}>
-              {t("home.nav.faq")}
-            </button>
-          )}
-          <button type="button" onClick={() => scrollHomeSection("home-main")}>
-            {t("home.backTop")}
-            <ArrowUpRight size={13} aria-hidden="true" />
+          <button type="button" onClick={() => goPage("features")}>
+            {t("home.nav.features")}
+          </button>
+          <button type="button" onClick={() => goPage("workflow")}>
+            {t("home.nav.workflow")}
+          </button>
+          <button type="button" onClick={() => goPage("faq")}>
+            {t("home.nav.faq")}
           </button>
         </div>
       </div>

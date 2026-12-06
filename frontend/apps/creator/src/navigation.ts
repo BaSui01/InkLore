@@ -1,10 +1,38 @@
-export type NavView = "home" | "editor" | "outline" | "worldview" | "analysis";
+export type HomePageView = "home" | "books" | "features" | "workflow" | "docs" | "faq";
+
+export type NavView = HomePageView | "editor" | "outline" | "worldview" | "analysis";
 
 export type CreatorView = NavView | "agent-guide" | "login" | "register" | "forgot-password";
+
 export const AUTH_VIEWS: CreatorView[] = ["login", "register", "forgot-password"];
-const VIEWS: CreatorView[] = ["home", "editor", "agent-guide", "outline", "worldview", "analysis", ...AUTH_VIEWS];
+export const PUBLIC_HOME_VIEWS: HomePageView[] = ["home", "features", "workflow", "docs", "faq"];
+export const HOME_SHELL_VIEWS: HomePageView[] = ["home", "books", "features", "workflow", "docs", "faq"];
+
+const VIEWS: CreatorView[] = [
+  "home",
+  "books",
+  "features",
+  "workflow",
+  "docs",
+  "faq",
+  "editor",
+  "agent-guide",
+  "outline",
+  "worldview",
+  "analysis",
+  ...AUTH_VIEWS,
+];
+
 const NOVEL_SCOPED_VIEWS: CreatorView[] = ["editor", "outline", "worldview", "analysis"];
 const NAVIGATION_EVENT = "creator:navigate";
+
+export function isHomeShellView(view: CreatorView): view is HomePageView {
+  return (HOME_SHELL_VIEWS as CreatorView[]).includes(view);
+}
+
+export function isPublicHomeView(view: CreatorView): boolean {
+  return (PUBLIC_HOME_VIEWS as CreatorView[]).includes(view);
+}
 
 export function creatorPath(view: CreatorView, novelId?: string): string {
   const base = view === "home" ? "/" : `/${view}`;
@@ -16,7 +44,7 @@ export function creatorPath(view: CreatorView, novelId?: string): string {
 
 function viewAt(path: string): CreatorView | undefined {
   if (path === "/" || path === "/home") return "home";
-  return VIEWS.find(view => path === creatorPath(view));
+  return VIEWS.find((view) => path === creatorPath(view));
 }
 
 /** Only existing, same-origin content routes can be authentication return targets. */
@@ -27,7 +55,9 @@ export function safeReturnTo(value: string | null): string | undefined {
     const view = viewAt(url.pathname);
     if (url.origin !== window.location.origin || !view || AUTH_VIEWS.includes(view)) return;
     return creatorPath(view) + url.search;
-  } catch { return; }
+  } catch {
+    return;
+  }
 }
 
 export function readCreatorLocation() {
@@ -75,5 +105,7 @@ export function normalizeCreatorLocation() {
       window.history.replaceState(null, "", creatorPath(view) + (suffix ? `?${suffix}` : ""));
     }
   }
-  if (window.location.pathname === "/home") window.history.replaceState(null, "", "/" + window.location.search);
+  if (window.location.pathname === "/home") {
+    window.history.replaceState(null, "", "/" + window.location.search);
+  }
 }

@@ -16,6 +16,7 @@ import {
   LogOut,
   Mail,
   Moon,
+  Search,
   ShieldCheck,
   Sun,
   Terminal,
@@ -24,8 +25,10 @@ import {
 import {
   AppShell,
   type AppNavItem,
+  CommandPalette,
+  type CommandPaletteItem,
   ThemeProvider,
-  ToastProvider,
+  isImeComposing,
   useAppShell,
   useTheme,
 } from "@inklore/ui";
@@ -207,11 +210,25 @@ function AdminAuthenticatedShell({
   currentView: AdminView;
   onNavigate: (view: AdminView) => void;
 }) {
-  const { t } = useTranslation();
+  const { t, locale, setLocale } = useTranslation();
+  const { mode, setMode } = useTheme();
   const { snapshot } = useAdminSession();
   const { setHeaderLeftEl, setHeaderActionsEl } = useAdminShell();
+  const [cmdOpen, setCmdOpen] = useState(false);
 
   const isSuperAdmin = Boolean(snapshot.principal?.global_roles?.includes("super_admin"));
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (isImeComposing(e)) return;
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setCmdOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   const navItems = useMemo<AppNavItem[]>(() => {
     const base: AppNavItem[] = [
@@ -254,14 +271,25 @@ function AdminAuthenticatedShell({
         <div ref={setHeaderLeftEl} className="flex items-center gap-2.5 min-w-0 flex-wrap" />
       }
       headerActions={
-        <div ref={setHeaderActionsEl} className="flex items-center gap-2 flex-wrap" />
+        <div className="flex items-center gap-2 flex-wrap">
+          <div ref={setHeaderActionsEl} className="flex items-center gap-2 flex-wrap" />
+          <button
+            type="button"
+            onClick={() => setCmdOpen(true)}
+            className="hidden sm:inline-flex items-center gap-2 h-8 px-2.5 rounded-lg bg-[var(--bg-paper)] border border-[var(--border-decorative)] text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:border-[var(--border-control)] transition-colors cursor-pointer"
+            aria-label="Command Palette"
+          >
+            <Search className="w-3.5 h-3.5" />
+            <kbd className="inklore-kbd">Ctrl K</kbd>
+          </button>
+        </div>
       }
       sidebarFooter={<AdminSidebarFooter />}
       mainClassName="flex-1 min-w-0 flex flex-col"
     >
       <div
-        key={snapshot.principal?.tenant_id || "anonymous"}
-        className="flex-1 flex flex-col min-w-0 min-h-0 bg-[var(--bg-canvas)]"
+        key={`${snapshot.principal?.tenant_id || "anonymous"}:${currentView}`}
+        className="inklore-route-enter flex-1 flex flex-col min-w-0 min-h-0 bg-[var(--bg-canvas)]"
       >
         {currentView === "dashboard" && <LlmDashboardRoute />}
         {currentView === "channels" && <ChannelsRoute />}
@@ -272,6 +300,35 @@ function AdminAuthenticatedShell({
         {currentView === "project-logs" && <ProjectLogsRoute />}
         {currentView === "mail-settings" && <MailSettingsRoute />}
       </div>
+      <CommandPalette
+        open={cmdOpen}
+        onClose={() => setCmdOpen(false)}
+        items={[
+          ...navItems.map(
+            (item): CommandPaletteItem => ({
+              id: `nav-${item.id}`,
+              group: "治理控制台",
+              label: item.label,
+              icon: item.icon,
+              onSelect: () => onNavigate(item.id as AdminView),
+            })
+          ),
+          {
+            id: "toggle-theme",
+            group: "外观与偏好",
+            label: mode === "dark" ? t("auth.theme_light") : t("auth.theme_dark"),
+            icon: mode === "dark" ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />,
+            onSelect: () => setMode(mode === "dark" ? "light" : "dark"),
+          },
+          {
+            id: "toggle-lang",
+            group: "外观与偏好",
+            label: locale.startsWith("zh") ? "Switch to English" : "切换为简体中文",
+            icon: <Globe className="w-4 h-4" />,
+            onSelect: () => setLocale(locale.startsWith("zh") ? "en-US" : "zh-CN"),
+          },
+        ]}
+      />
     </AppShell>
   );
 }
@@ -360,9 +417,7 @@ export function AdminApp() {
     <I18nProvider defaultLocale="zh-CN">
       <AdminSessionProvider>
         <ThemeProvider audience="admin" defaultMode="light">
-          <ToastProvider>
-            <AdminRouter />
-          </ToastProvider>
+          <AdminRouter />
         </ThemeProvider>
       </AdminSessionProvider>
     </I18nProvider>

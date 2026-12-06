@@ -4,8 +4,6 @@ import {
   ArrowRight,
   ArrowUpRight,
   BookOpen,
-  ChevronDown,
-  ChevronUp,
   Feather,
   LayoutGrid,
   List,
@@ -19,18 +17,27 @@ import {
 import { Button, SkeletonCard, isImeComposing, useImeComposition } from "@inklore/ui";
 import { useI18n } from "@inklore/i18n";
 import { useHomeBookshelf } from "../domains/content/useHomeBookshelf";
-import { HomeHeader, scrollHomeSection } from "../components/home/HomeHeader";
+import { HomeHeader, scrollHomeTop } from "../components/home/HomeHeader";
 import { HomeNotice } from "../components/home/HomeNotice";
 import { BookCard, bookDate } from "../components/home/BookCard";
-import { HomeIllustration, HomeFeatures } from "../components/home/HomeShowcase";
+import {
+  HomeIllustration,
+  HomeProofStrip,
+  HomeFeaturesSection,
+  HomeWorkflowSection,
+  HomeFaqSection,
+} from "../components/home/HomeShowcase";
 import { HomeWorkspaceHub } from "../components/home/HomeWorkspaceHub";
-import { HomeDocsDrawer } from "../components/home/HomeDocsDrawer";
+import { HomeDocsPage } from "../components/home/HomeDocsPage";
 import { HomeFooter } from "../components/home/HomeFooter";
 import { CreateNovelDialog } from "../components/home/CreateNovelDialog";
 import { useCreatorSession } from "../context/CreatorSessionContext";
+import { type HomePageView } from "../navigation";
 import "../components/home/home.css";
 
 export interface HomeRouteProps {
+  activePage: HomePageView;
+  onSelectPage: (page: HomePageView) => void;
   idea: string;
   onIdeaChange: (idea: string) => void;
   onOpenNovel: (novelId: string) => void;
@@ -59,7 +66,14 @@ function writeStoredFlag(key: string, value: boolean) {
   }
 }
 
-function HomePage({ onOpenNovel, onNavigate, idea, onIdeaChange }: HomeRouteProps) {
+function HomePage({
+  activePage,
+  onSelectPage,
+  onOpenNovel,
+  onNavigate,
+  idea,
+  onIdeaChange,
+}: HomeRouteProps) {
   const { t, locale } = useI18n();
   const queryClient = useQueryClient();
   const { isAuthenticated, principal, snapshot, openAuthPage } = useCreatorSession();
@@ -73,14 +87,16 @@ function HomePage({ onOpenNovel, onNavigate, idea, onIdeaChange }: HomeRouteProp
   const [searchFocused, setSearchFocused] = useState(false);
   const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
-  const [docsOpen, setDocsOpen] = useState(false);
   const [toolGuardHint, setToolGuardHint] = useState(false);
   const [showOnboarding, setShowOnboarding] = useState(() => !readStoredFlag(ONBOARDING_HIDDEN_KEY));
-  const [showAuthTour, setShowAuthTour] = useState(false);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const searchIme = useImeComposition();
   const hydratedDraftRef = useRef(false);
+
+  useEffect(() => {
+    scrollHomeTop();
+  }, [activePage]);
 
   useEffect(() => {
     if (hydratedDraftRef.current) return;
@@ -116,7 +132,7 @@ function HomePage({ onOpenNovel, onNavigate, idea, onIdeaChange }: HomeRouteProp
   }, []);
 
   useEffect(() => {
-    if (!isAuthenticated || isBootstrapping) return;
+    if (!isAuthenticated || isBootstrapping || activePage !== "books") return;
     const handleGlobalKey = (event: KeyboardEvent) => {
       if (event.key !== "/" || event.ctrlKey || event.metaKey || event.altKey) return;
       if (isImeComposing(event)) return;
@@ -141,7 +157,7 @@ function HomePage({ onOpenNovel, onNavigate, idea, onIdeaChange }: HomeRouteProp
     };
     window.addEventListener("keydown", handleGlobalKey);
     return () => window.removeEventListener("keydown", handleGlobalKey);
-  }, [isAuthenticated, isBootstrapping]);
+  }, [isAuthenticated, isBootstrapping, activePage]);
 
   useEffect(() => {
     if (novels.length > 0 && toolGuardHint) {
@@ -206,6 +222,515 @@ function HomePage({ onOpenNovel, onNavigate, idea, onIdeaChange }: HomeRouteProp
     { label: t("home.hero.chip3.label"), idea: t("home.hero.chip3.idea") },
   ];
 
+  const renderBookshelfContent = (compactRecent = false) => {
+    const displayedNovels = compactRecent ? novels.slice(0, 4) : filtered;
+
+    return (
+      <section
+        className="home-bookshelf home-container"
+        aria-labelledby="home-bookshelf-title"
+        aria-busy={query.isFetching}
+      >
+        <div className="home-section-heading">
+          <div>
+            <h2 id="home-bookshelf-title" tabIndex={-1}>
+              {compactRecent ? t("home.hub.recentBooks") : t("home.myBooks")}
+            </h2>
+            <p>
+              {t("home.booksKicker")} · {t("home.booksDescription")}
+            </p>
+          </div>
+          <div className="home-section-actions">
+            {compactRecent && novels.length > 0 && (
+              <Button
+                type="button"
+                className="home-button home-button-secondary"
+                onClick={() => onSelectPage("books")}
+              >
+                {t("home.hub.allBooks", number.format(novels.length))}
+                <ArrowRight size={15} aria-hidden="true" />
+              </Button>
+            )}
+            {!compactRecent && (
+              <Button
+                type="button"
+                className="home-button home-button-primary"
+                onClick={openDirectCreate}
+                disabled={offline}
+                title={offline ? t("home.offlineActionTip") : undefined}
+                icon={<Plus size={16} />}
+              >
+                {t("home.quickCreate")}
+              </Button>
+            )}
+          </div>
+        </div>
+
+        {toolGuardHint && (
+          <div className="home-guard-banner" role="status">
+            <BookOpen size={17} aria-hidden="true" />
+            <span>{t("home.tool.needBook")}</span>
+            <button type="button" onClick={() => setToolGuardHint(false)} aria-label={t("home.close")}>
+              <X size={15} aria-hidden="true" />
+            </button>
+          </div>
+        )}
+
+        {!compactRecent && (
+          <div className="home-shelf-toolbar">
+            <div className="home-filter-group" role="group" aria-label={t("home.filter")}>
+              <button
+                type="button"
+                className={shelf.status === "active" ? "is-active" : ""}
+                aria-pressed={shelf.status === "active"}
+                onClick={() => shelf.setStatus("active")}
+              >
+                {t("home.status.active")}
+              </button>
+              <button
+                type="button"
+                className={shelf.status === "archived" ? "is-active" : ""}
+                aria-pressed={shelf.status === "archived"}
+                onClick={() => shelf.setStatus("archived")}
+              >
+                {t("home.status.archived")}
+              </button>
+            </div>
+
+            <div className="home-search-actions">
+              <label className="home-search">
+                <Search size={16} aria-hidden="true" />
+                <input
+                  ref={searchInputRef}
+                  type="text"
+                  value={shelf.search}
+                  onChange={(event) => shelf.setSearch(event.target.value)}
+                  onFocus={() => setSearchFocused(true)}
+                  onBlur={() => setSearchFocused(false)}
+                  onCompositionStart={searchIme.handleCompositionStart}
+                  onCompositionEnd={searchIme.handleCompositionEnd}
+                  onKeyDown={(event) => {
+                    if (searchIme.shouldBlockKeyAction(event)) return;
+                    if (event.key === "Escape" && shelf.search) {
+                      event.preventDefault();
+                      shelf.setSearch("");
+                    }
+                  }}
+                  placeholder={t("home.search")}
+                  aria-label={t("home.search")}
+                />
+                {shelf.search ? (
+                  <button
+                    type="button"
+                    className="home-search-clear"
+                    onClick={() => {
+                      shelf.setSearch("");
+                      searchInputRef.current?.focus();
+                    }}
+                    aria-label={t("home.clearSearch")}
+                    title={t("home.clearSearch")}
+                  >
+                    <X size={15} aria-hidden="true" />
+                  </button>
+                ) : !searchFocused ? (
+                  <kbd className="home-search-kbd" aria-hidden="true">
+                    /
+                  </kbd>
+                ) : null}
+              </label>
+
+              <div className="home-view-switch" role="group" aria-label={t("home.view.grid")}>
+                <button
+                  type="button"
+                  className={viewMode === "grid" ? "is-active" : ""}
+                  aria-pressed={viewMode === "grid"}
+                  aria-label={t("home.view.grid")}
+                  title={t("home.view.grid")}
+                  onClick={() => setViewMode("grid")}
+                >
+                  <LayoutGrid size={16} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  className={viewMode === "list" ? "is-active" : ""}
+                  aria-pressed={viewMode === "list"}
+                  aria-label={t("home.view.list")}
+                  title={t("home.view.list")}
+                  onClick={() => setViewMode("list")}
+                >
+                  <List size={16} aria-hidden="true" />
+                </button>
+              </div>
+
+              <Button
+                type="button"
+                className="home-icon-button"
+                variant="ghost"
+                onClick={() => void query.refetch()}
+                disabled={query.isFetching || offline}
+                title={offline ? t("home.offlineActionTip") : t("home.refresh")}
+                aria-label={t("home.refresh")}
+              >
+                <RefreshCw size={17} className={query.isFetching ? "home-spinning" : ""} />
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {query.isError && (
+          <HomeNotice
+            error={query.error}
+            stale={hasSnapshot}
+            busy={query.isFetching}
+            retry={() => void query.refetch()}
+          />
+        )}
+
+        {!compactRecent && hasSnapshot && (
+          <div className="home-shelf-summary">
+            <span>
+              {t("home.loaded", number.format(novels.length))}
+              {query.hasNextPage ? t("home.moreAvailable") : ""}
+            </span>
+            <span>
+              {t(
+                "home.loadedWords",
+                number.format(novels.reduce((count, novel) => count + novel.word_count, 0))
+              )}
+            </span>
+            {latest && <span>{t("home.lastUpdated", bookDate(latest.updated_at, locale))}</span>}
+          </div>
+        )}
+
+        {query.isPending && (
+          <div className="home-book-grid" role="status" aria-label={t("home.loading")}>
+            <SkeletonCard lines={3} showFooter />
+            <SkeletonCard lines={3} showFooter />
+          </div>
+        )}
+
+        {shelf.forbidden && (
+          <div className="home-empty">
+            <span className="home-empty-icon">
+              <BookOpen size={28} />
+            </span>
+            <h3>{t("home.error.denied")}</h3>
+            <p>{t("home.error.hint")}</p>
+            <Button type="button" className="home-button home-button-secondary" onClick={() => onSelectPage("docs")}>
+              {t("home.nav.docs")}
+            </Button>
+          </div>
+        )}
+
+        {hasSnapshot && displayedNovels.length > 0 && (
+          <div className={`home-book-grid${!compactRecent && viewMode === "list" ? " is-list" : ""}`}>
+            {displayedNovels.map((novel, index) => (
+              <div
+                key={novel.id}
+                className="home-book-slot inklore-stagger-item"
+                style={{ "--stagger-index": index } as CSSProperties}
+              >
+                <BookCard
+                  novel={novel}
+                  view={compactRecent ? "grid" : viewMode}
+                  onOpen={onOpenNovel}
+                  onOpenTool={(id, view) => handleOpenTool(view, id)}
+                />
+              </div>
+            ))}
+          </div>
+        )}
+
+        {hasSnapshot && displayedNovels.length === 0 && (
+          <div className="home-empty">
+            <span className="home-empty-icon">
+              {!compactRecent && shelf.search ? <Search size={28} /> : <BookOpen size={28} />}
+            </span>
+            <h3>
+              {t(
+                !compactRecent && shelf.search
+                  ? "home.searchEmpty"
+                  : !compactRecent && shelf.status === "archived"
+                    ? "home.archiveEmpty"
+                    : "home.empty"
+              )}
+            </h3>
+            <p>
+              {t(
+                !compactRecent && shelf.search
+                  ? "home.searchEmptyHint"
+                  : !compactRecent && shelf.status === "archived"
+                    ? "home.archiveEmptyHint"
+                    : "home.emptyHint"
+              )}
+            </p>
+            <div className="home-empty-actions">
+              {!compactRecent && shelf.search ? (
+                <>
+                  <Button
+                    type="button"
+                    className="home-button home-button-secondary"
+                    onClick={() => shelf.setSearch("")}
+                  >
+                    {t("home.clearSearch")}
+                  </Button>
+                  {query.hasNextPage && (
+                    <Button
+                      type="button"
+                      className="home-button home-button-primary"
+                      onClick={() => void query.fetchNextPage()}
+                      loading={query.isFetchingNextPage}
+                      disabled={query.isFetching || offline}
+                    >
+                      {t("home.loadMore")}
+                    </Button>
+                  )}
+                </>
+              ) : !compactRecent && shelf.status === "archived" ? (
+                <Button
+                  type="button"
+                  className="home-button home-button-secondary"
+                  onClick={() => shelf.setStatus("active")}
+                >
+                  {t("home.backToActive")}
+                </Button>
+              ) : (
+                <>
+                  <Button
+                    type="button"
+                    className="home-button home-button-primary"
+                    onClick={startGuide}
+                    disabled={offline}
+                    icon={<Sparkles size={16} />}
+                  >
+                    {t("home.newBook")}
+                  </Button>
+                  <Button
+                    type="button"
+                    className="home-button home-button-secondary"
+                    onClick={openDirectCreate}
+                    disabled={offline}
+                    icon={<Plus size={16} />}
+                  >
+                    {t("home.quickCreate")}
+                  </Button>
+                </>
+              )}
+            </div>
+          </div>
+        )}
+
+        {!compactRecent && hasSnapshot && !query.hasNextPage && novels.length > 0 && (
+          <p className="home-all-loaded">{t("home.allLoaded", number.format(novels.length))}</p>
+        )}
+
+        {!compactRecent && query.hasNextPage && !shelf.forbidden && (
+          <div className="home-load-more">
+            <Button
+              type="button"
+              className="home-button home-button-secondary"
+              onClick={() => void query.fetchNextPage()}
+              loading={query.isFetchingNextPage}
+              disabled={query.isFetching || offline}
+            >
+              {t("home.loadMore")}
+            </Button>
+            <small>{t("home.searchScope")}</small>
+          </div>
+        )}
+      </section>
+    );
+  };
+
+  const renderActivePage = () => {
+    if (isBootstrapping) {
+      return (
+        <section className="home-container home-bootstrap" aria-busy="true" aria-label={t("home.bootstrapping")}>
+          <div className="home-bootstrap-head">
+            <span className="home-loading-orbit" aria-hidden="true" />
+            <span>{t("home.bootstrapping")}</span>
+          </div>
+          <div className="home-bootstrap-grid">
+            <SkeletonCard lines={4} showFooter />
+            <SkeletonCard lines={3} showFooter />
+          </div>
+        </section>
+      );
+    }
+
+    if (activePage === "features") {
+      return (
+        <HomeFeaturesSection
+          onSelectBlueprint={handleSelectBlueprint}
+          onOpenWorkflow={() => onSelectPage("workflow")}
+        />
+      );
+    }
+
+    if (activePage === "workflow") {
+      return (
+        <HomeWorkflowSection
+          onCreate={startGuide}
+          onOpenDocs={() => onSelectPage("docs")}
+        />
+      );
+    }
+
+    if (activePage === "docs") {
+      return (
+        <HomeDocsPage
+          isAuthenticated={isAuthenticated}
+          onRestoreOnboarding={() => handleToggleOnboarding(true)}
+          onStartGuide={startGuide}
+          onBackHome={() => onSelectPage("home")}
+        />
+      );
+    }
+
+    if (activePage === "faq") {
+      return (
+        <HomeFaqSection
+          onCreate={startGuide}
+          onOpenDocs={() => onSelectPage("docs")}
+        />
+      );
+    }
+
+    if (activePage === "books") {
+      return renderBookshelfContent(false);
+    }
+
+    // activePage === "home"
+    if (!isAuthenticated) {
+      return (
+        <>
+          <section className="home-hero home-container" aria-labelledby="home-title">
+            <div className="home-hero-copy">
+              <h1 id="home-title">
+                {t("home.titleFirst")}
+                <br />
+                <em>{t("home.titleSecond")}</em>
+                <span className="home-title-period">。</span>
+              </h1>
+              <p className="home-hero-description">{t("home.description")}</p>
+
+              <div className="home-composer">
+                <div className="home-composer-heading">
+                  <Feather size={16} aria-hidden="true" />
+                  <label htmlFor="home-idea">{t("home.ideaLabel")}</label>
+                  <span>{t("home.ideaBadge")}</span>
+                </div>
+                <textarea
+                  id="home-idea"
+                  value={idea}
+                  onChange={(event) => handleIdeaChange(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (isImeComposing(event)) return;
+                    if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+                      event.preventDefault();
+                      if (!offline) startGuide();
+                    }
+                  }}
+                  rows={3}
+                  placeholder={t("home.ideaPlaceholder")}
+                  aria-describedby="home-idea-help"
+                />
+                <div className="home-starter-chips" aria-label={t("home.hero.chipsLabel")}>
+                  {starterChips.map((chip) => (
+                    <button
+                      key={chip.label}
+                      type="button"
+                      className="home-starter-chip"
+                      onClick={() => handleIdeaChange(chip.idea)}
+                    >
+                      {chip.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="home-composer-footer">
+                  <small id="home-idea-help">
+                    <Sparkles size={14} aria-hidden="true" />
+                    {t("home.ideaHelp")}
+                  </small>
+                  <Button
+                    type="button"
+                    className="home-composer-submit"
+                    variant="ghost"
+                    onClick={startGuide}
+                    disabled={offline}
+                    title={offline ? t("home.offlineActionTip") : t("home.startWithIdea")}
+                    aria-label={t("home.startWithIdea")}
+                  >
+                    <ArrowRight size={19} />
+                  </Button>
+                </div>
+              </div>
+
+              <div className="home-hero-actions">
+                <Button
+                  type="button"
+                  className="home-button home-button-primary"
+                  onClick={startGuide}
+                  disabled={offline}
+                  title={offline ? t("home.offlineActionTip") : undefined}
+                  icon={<Sparkles size={17} />}
+                >
+                  {t("home.newBook")}
+                </Button>
+                <Button
+                  type="button"
+                  className="home-button home-button-secondary"
+                  onClick={() => onSelectPage("features")}
+                >
+                  {t("home.hero.exploreFeatures")}
+                </Button>
+                <button
+                  type="button"
+                  className="home-text-button"
+                  onClick={() => onSelectPage("docs")}
+                >
+                  {t("home.nav.docs")}
+                  <ArrowUpRight size={15} aria-hidden="true" />
+                </button>
+              </div>
+
+              <p className="home-hero-footnote">{t("home.authorControl")}</p>
+            </div>
+
+            <div className="home-hero-visual">
+              <HomeIllustration onTryLogin={() => openAuthPage("login")} />
+            </div>
+          </section>
+
+          <HomeProofStrip />
+        </>
+      );
+    }
+
+    return (
+      <>
+        <HomeWorkspaceHub
+          displayName={principal?.display_name || t("home.author")}
+          idea={idea}
+          onIdeaChange={handleIdeaChange}
+          onStartGuide={startGuide}
+          onOpenDirectCreate={openDirectCreate}
+          onOpenDocs={() => onSelectPage("docs")}
+          latestNovel={latest}
+          novelsCount={novels.length}
+          loading={query.isPending}
+          unavailable={unavailable}
+          offline={offline}
+          showChecklist={showOnboarding}
+          onToggleChecklist={handleToggleOnboarding}
+          onOpenNovel={onOpenNovel}
+          onOpenTool={(view, id) => handleOpenTool(view, id)}
+        />
+        {renderBookshelfContent(true)}
+      </>
+    );
+  };
+
   return (
     <div className="creator-home" lang={locale}>
       <a
@@ -213,19 +738,15 @@ function HomePage({ onOpenNovel, onNavigate, idea, onIdeaChange }: HomeRouteProp
         href="#home-main"
         onClick={(event) => {
           event.preventDefault();
-          scrollHomeSection("home-main");
+          document.getElementById("home-main")?.focus();
         }}
       >
         {t("home.skip")}
       </a>
 
-      <HomeHeader
-        offline={offline}
-        onOpenDocs={() => setDocsOpen(true)}
-        onQuickCreate={isAuthenticated ? openDirectCreate : undefined}
-      />
+      <HomeHeader activePage={activePage} onSelectPage={onSelectPage} />
 
-      <main id="home-main" tabIndex={-1}>
+      <main id="home-main" className="home-main-stage" tabIndex={-1}>
         {offline && (
           <div className="home-offline" role="status">
             <WifiOff size={17} aria-hidden="true" />
@@ -233,474 +754,15 @@ function HomePage({ onOpenNovel, onNavigate, idea, onIdeaChange }: HomeRouteProp
           </div>
         )}
 
-        {isBootstrapping ? (
-          <section className="home-container home-bootstrap" aria-busy="true" aria-label={t("home.bootstrapping")}>
-            <div className="home-bootstrap-head">
-              <span className="home-loading-orbit" aria-hidden="true" />
-              <span>{t("home.bootstrapping")}</span>
-            </div>
-            <div className="home-bootstrap-grid">
-              <SkeletonCard lines={4} showFooter />
-              <SkeletonCard lines={3} showFooter />
-            </div>
-          </section>
-        ) : !isAuthenticated ? (
-          <>
-            <section className="home-hero home-container" aria-labelledby="home-title">
-              <div className="home-hero-copy">
-                <h1 id="home-title">
-                  {t("home.titleFirst")}
-                  <br />
-                  <em>{t("home.titleSecond")}</em>
-                  <span className="home-title-period">。</span>
-                </h1>
-                <p className="home-hero-description">{t("home.description")}</p>
-
-                <div className="home-composer">
-                  <div className="home-composer-heading">
-                    <Feather size={16} aria-hidden="true" />
-                    <label htmlFor="home-idea">{t("home.ideaLabel")}</label>
-                    <span>{t("home.ideaBadge")}</span>
-                  </div>
-                  <textarea
-                    id="home-idea"
-                    value={idea}
-                    onChange={(event) => handleIdeaChange(event.target.value)}
-                    onKeyDown={(event) => {
-                      if (isImeComposing(event)) return;
-                      if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
-                        event.preventDefault();
-                        if (!offline) startGuide();
-                      }
-                    }}
-                    rows={3}
-                    placeholder={t("home.ideaPlaceholder")}
-                    aria-describedby="home-idea-help"
-                  />
-                  <div className="home-starter-chips" aria-label={t("home.hero.chipsLabel")}>
-                    {starterChips.map((chip) => (
-                      <button
-                        key={chip.label}
-                        type="button"
-                        className="home-starter-chip"
-                        onClick={() => handleIdeaChange(chip.idea)}
-                      >
-                        {chip.label}
-                      </button>
-                    ))}
-                  </div>
-                  <div className="home-composer-footer">
-                    <small id="home-idea-help">
-                      <Sparkles size={14} aria-hidden="true" />
-                      {t("home.ideaHelp")}
-                    </small>
-                    <Button
-                      type="button"
-                      className="home-composer-submit"
-                      variant="ghost"
-                      onClick={startGuide}
-                      disabled={offline}
-                      title={offline ? t("home.offlineActionTip") : t("home.startWithIdea")}
-                      aria-label={t("home.startWithIdea")}
-                    >
-                      <ArrowRight size={19} />
-                    </Button>
-                  </div>
-                </div>
-
-                <div className="home-hero-actions">
-                  <Button
-                    type="button"
-                    className="home-button home-button-primary"
-                    onClick={startGuide}
-                    disabled={offline}
-                    title={offline ? t("home.offlineActionTip") : undefined}
-                    icon={<Sparkles size={17} />}
-                  >
-                    {t("home.newBook")}
-                  </Button>
-                  <Button
-                    type="button"
-                    className="home-button home-button-secondary"
-                    onClick={() => scrollHomeSection("home-guide")}
-                  >
-                    {t("home.startGuide")}
-                  </Button>
-                  <button
-                    type="button"
-                    className="home-text-button"
-                    onClick={() => setDocsOpen(true)}
-                  >
-                    {t("home.nav.docs")}
-                    <ArrowUpRight size={15} aria-hidden="true" />
-                  </button>
-                </div>
-
-                <p className="home-hero-footnote">{t("home.authorControl")}</p>
-              </div>
-
-              <div className="home-hero-visual">
-                <HomeIllustration onTryLogin={() => openAuthPage("login")} />
-              </div>
-            </section>
-
-            <HomeFeatures
-              isAuthenticated={false}
-              onCreate={startGuide}
-              onSelectBlueprint={handleSelectBlueprint}
-              onOpenDocs={() => setDocsOpen(true)}
-            />
-          </>
-        ) : (
-          <>
-            <HomeWorkspaceHub
-              displayName={principal?.display_name || t("home.author")}
-              idea={idea}
-              onIdeaChange={handleIdeaChange}
-              onStartGuide={startGuide}
-              onOpenDirectCreate={openDirectCreate}
-              onOpenDocs={() => setDocsOpen(true)}
-              latestNovel={latest}
-              novelsCount={novels.length}
-              loading={query.isPending}
-              unavailable={unavailable}
-              offline={offline}
-              showChecklist={showOnboarding}
-              onToggleChecklist={handleToggleOnboarding}
-              onOpenNovel={onOpenNovel}
-              onOpenTool={(view, id) => handleOpenTool(view, id)}
-            />
-
-            <section
-              className="home-bookshelf home-container"
-              aria-labelledby="home-bookshelf-title"
-              aria-busy={query.isFetching}
-            >
-              <div className="home-section-heading">
-                <div>
-                  <h2 id="home-bookshelf-title" tabIndex={-1}>
-                    <span id="home-bookshelf" />
-                    {t("home.myBooks")}
-                  </h2>
-                  <p>
-                    {t("home.booksKicker")} · {t("home.booksDescription")}
-                  </p>
-                </div>
-                <div className="home-section-actions">
-                  <Button
-                    type="button"
-                    className="home-button home-button-secondary"
-                    onClick={openDirectCreate}
-                    disabled={offline}
-                    title={offline ? t("home.offlineActionTip") : undefined}
-                    icon={<Plus size={16} />}
-                  >
-                    {t("home.quickCreate")}
-                  </Button>
-                </div>
-              </div>
-
-              {toolGuardHint && (
-                <div className="home-guard-banner" role="status">
-                  <BookOpen size={17} aria-hidden="true" />
-                  <span>{t("home.tool.needBook")}</span>
-                  <button type="button" onClick={() => setToolGuardHint(false)} aria-label={t("home.close")}>
-                    <X size={15} aria-hidden="true" />
-                  </button>
-                </div>
-              )}
-
-              <div className="home-shelf-toolbar">
-                <div className="home-filter-group" role="group" aria-label={t("home.filter")}>
-                  <button
-                    type="button"
-                    className={shelf.status === "active" ? "is-active" : ""}
-                    aria-pressed={shelf.status === "active"}
-                    onClick={() => shelf.setStatus("active")}
-                  >
-                    {t("home.status.active")}
-                  </button>
-                  <button
-                    type="button"
-                    className={shelf.status === "archived" ? "is-active" : ""}
-                    aria-pressed={shelf.status === "archived"}
-                    onClick={() => shelf.setStatus("archived")}
-                  >
-                    {t("home.status.archived")}
-                  </button>
-                </div>
-
-                <div className="home-search-actions">
-                  <label className="home-search">
-                    <Search size={16} aria-hidden="true" />
-                    <input
-                      ref={searchInputRef}
-                      type="text"
-                      value={shelf.search}
-                      onChange={(event) => shelf.setSearch(event.target.value)}
-                      onFocus={() => setSearchFocused(true)}
-                      onBlur={() => setSearchFocused(false)}
-                      onCompositionStart={searchIme.handleCompositionStart}
-                      onCompositionEnd={searchIme.handleCompositionEnd}
-                      onKeyDown={(event) => {
-                        if (searchIme.shouldBlockKeyAction(event)) return;
-                        if (event.key === "Escape" && shelf.search) {
-                          event.preventDefault();
-                          shelf.setSearch("");
-                        }
-                      }}
-                      placeholder={t("home.search")}
-                      aria-label={t("home.search")}
-                    />
-                    {shelf.search ? (
-                      <button
-                        type="button"
-                        className="home-search-clear"
-                        onClick={() => {
-                          shelf.setSearch("");
-                          searchInputRef.current?.focus();
-                        }}
-                        aria-label={t("home.clearSearch")}
-                        title={t("home.clearSearch")}
-                      >
-                        <X size={15} aria-hidden="true" />
-                      </button>
-                    ) : !searchFocused ? (
-                      <kbd className="home-search-kbd" aria-hidden="true">
-                        /
-                      </kbd>
-                    ) : null}
-                  </label>
-
-                  <div className="home-view-switch" role="group" aria-label={t("home.view.grid")}>
-                    <button
-                      type="button"
-                      className={viewMode === "grid" ? "is-active" : ""}
-                      aria-pressed={viewMode === "grid"}
-                      aria-label={t("home.view.grid")}
-                      title={t("home.view.grid")}
-                      onClick={() => setViewMode("grid")}
-                    >
-                      <LayoutGrid size={16} aria-hidden="true" />
-                    </button>
-                    <button
-                      type="button"
-                      className={viewMode === "list" ? "is-active" : ""}
-                      aria-pressed={viewMode === "list"}
-                      aria-label={t("home.view.list")}
-                      title={t("home.view.list")}
-                      onClick={() => setViewMode("list")}
-                    >
-                      <List size={16} aria-hidden="true" />
-                    </button>
-                  </div>
-
-                  <Button
-                    type="button"
-                    className="home-icon-button"
-                    variant="ghost"
-                    onClick={() => void query.refetch()}
-                    disabled={query.isFetching || offline}
-                    title={offline ? t("home.offlineActionTip") : t("home.refresh")}
-                    aria-label={t("home.refresh")}
-                  >
-                    <RefreshCw size={17} className={query.isFetching ? "home-spinning" : ""} />
-                  </Button>
-                </div>
-              </div>
-
-              {query.isError && (
-                <HomeNotice
-                  error={query.error}
-                  stale={hasSnapshot}
-                  busy={query.isFetching}
-                  retry={() => void query.refetch()}
-                />
-              )}
-
-              {hasSnapshot && (
-                <div className="home-shelf-summary">
-                  <span>
-                    {t("home.loaded", number.format(novels.length))}
-                    {query.hasNextPage ? t("home.moreAvailable") : ""}
-                  </span>
-                  <span>
-                    {t(
-                      "home.loadedWords",
-                      number.format(novels.reduce((count, novel) => count + novel.word_count, 0))
-                    )}
-                  </span>
-                  {latest && <span>{t("home.lastUpdated", bookDate(latest.updated_at, locale))}</span>}
-                </div>
-              )}
-
-              {query.isPending && (
-                <div className="home-book-grid" role="status" aria-label={t("home.loading")}>
-                  <SkeletonCard lines={3} showFooter />
-                  <SkeletonCard lines={3} showFooter />
-                </div>
-              )}
-
-              {shelf.forbidden && (
-                <div className="home-empty">
-                  <span className="home-empty-icon">
-                    <BookOpen size={28} />
-                  </span>
-                  <h3>{t("home.error.denied")}</h3>
-                  <p>{t("home.error.hint")}</p>
-                  <Button type="button" className="home-button home-button-secondary" onClick={() => setDocsOpen(true)}>
-                    {t("home.nav.docs")}
-                  </Button>
-                </div>
-              )}
-
-              {hasSnapshot && filtered.length > 0 && (
-                <div className={`home-book-grid${viewMode === "list" ? " is-list" : ""}`}>
-                  {filtered.map((novel, index) => (
-                    <div
-                      key={novel.id}
-                      className="home-book-slot inklore-stagger-item"
-                      style={{ "--stagger-index": index } as CSSProperties}
-                    >
-                      <BookCard
-                        novel={novel}
-                        view={viewMode}
-                        onOpen={onOpenNovel}
-                        onOpenTool={(id, view) => handleOpenTool(view, id)}
-                      />
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {hasSnapshot && filtered.length === 0 && (
-                <div className="home-empty">
-                  <span className="home-empty-icon">
-                    {shelf.search ? <Search size={28} /> : <BookOpen size={28} />}
-                  </span>
-                  <h3>
-                    {t(
-                      shelf.search
-                        ? "home.searchEmpty"
-                        : shelf.status === "archived"
-                          ? "home.archiveEmpty"
-                          : "home.empty"
-                    )}
-                  </h3>
-                  <p>
-                    {t(
-                      shelf.search
-                        ? "home.searchEmptyHint"
-                        : shelf.status === "archived"
-                          ? "home.archiveEmptyHint"
-                          : "home.emptyHint"
-                    )}
-                  </p>
-                  <div className="home-empty-actions">
-                    {shelf.search ? (
-                      <>
-                        <Button
-                          type="button"
-                          className="home-button home-button-secondary"
-                          onClick={() => shelf.setSearch("")}
-                        >
-                          {t("home.clearSearch")}
-                        </Button>
-                        {query.hasNextPage && (
-                          <Button
-                            type="button"
-                            className="home-button home-button-primary"
-                            onClick={() => void query.fetchNextPage()}
-                            loading={query.isFetchingNextPage}
-                            disabled={query.isFetching || offline}
-                          >
-                            {t("home.loadMore")}
-                          </Button>
-                        )}
-                      </>
-                    ) : shelf.status === "archived" ? (
-                      <Button
-                        type="button"
-                        className="home-button home-button-secondary"
-                        onClick={() => shelf.setStatus("active")}
-                      >
-                        {t("home.backToActive")}
-                      </Button>
-                    ) : (
-                      <>
-                        <Button
-                          type="button"
-                          className="home-button home-button-primary"
-                          onClick={startGuide}
-                          disabled={offline}
-                          icon={<Sparkles size={16} />}
-                        >
-                          {t("home.newBook")}
-                        </Button>
-                        <Button
-                          type="button"
-                          className="home-button home-button-secondary"
-                          onClick={openDirectCreate}
-                          disabled={offline}
-                          icon={<Plus size={16} />}
-                        >
-                          {t("home.quickCreate")}
-                        </Button>
-                      </>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {hasSnapshot && !query.hasNextPage && novels.length > 0 && (
-                <p className="home-all-loaded">{t("home.allLoaded", number.format(novels.length))}</p>
-              )}
-
-              {query.hasNextPage && !shelf.forbidden && (
-                <div className="home-load-more">
-                  <Button
-                    type="button"
-                    className="home-button home-button-secondary"
-                    onClick={() => void query.fetchNextPage()}
-                    loading={query.isFetchingNextPage}
-                    disabled={query.isFetching || offline}
-                  >
-                    {t("home.loadMore")}
-                  </Button>
-                  <small>{t("home.searchScope")}</small>
-                </div>
-              )}
-            </section>
-
-            <div className="home-container home-tour-toggle-wrap" id="home-features" tabIndex={-1}>
-              <button
-                type="button"
-                className="home-tour-toggle"
-                aria-expanded={showAuthTour}
-                onClick={() => setShowAuthTour((prev) => !prev)}
-              >
-                <span>{t(showAuthTour ? "home.hub.toggleShowcaseHide" : "home.hub.toggleShowcaseShow")}</span>
-                {showAuthTour ? <ChevronUp size={16} aria-hidden="true" /> : <ChevronDown size={16} aria-hidden="true" />}
-              </button>
-            </div>
-
-            {showAuthTour && (
-              <HomeFeatures
-                isAuthenticated={true}
-                onCreate={startGuide}
-                onOpenDocs={() => setDocsOpen(true)}
-              />
-            )}
-          </>
-        )}
+        {renderActivePage()}
       </main>
 
       <HomeFooter
         isAuthenticated={isAuthenticated}
+        onSelectPage={onSelectPage}
         onStartGuide={startGuide}
         onOpenDirectCreate={isAuthenticated ? openDirectCreate : undefined}
         onOpenTool={(view) => handleOpenTool(view)}
-        onOpenDocs={() => setDocsOpen(true)}
       />
 
       <CreateNovelDialog
@@ -715,13 +777,6 @@ function HomePage({ onOpenNovel, onNavigate, idea, onIdeaChange }: HomeRouteProp
           void queryClient.invalidateQueries({ queryKey: ["creator-home-books"] });
           onOpenNovel(novel.id);
         }}
-      />
-
-      <HomeDocsDrawer
-        open={docsOpen}
-        onClose={() => setDocsOpen(false)}
-        isAuthenticated={isAuthenticated}
-        onRestoreOnboarding={() => handleToggleOnboarding(true)}
       />
     </div>
   );

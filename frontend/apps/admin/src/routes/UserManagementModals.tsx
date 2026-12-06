@@ -51,7 +51,7 @@ export function CreateMemberModal({ open, onClose, onSuccess }: CreateMemberModa
     setRoles((prev) => {
       if (prev.includes(roleKey)) {
         if (prev.length <= 1) {
-          setError("至少需要分配一个系统角色。");
+          setError(t("admin.users.err_last_role_required"));
           return prev;
         }
         setError(null);
@@ -66,7 +66,7 @@ export function CreateMemberModal({ open, onClose, onSuccess }: CreateMemberModa
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!email.trim() || !displayName.trim() || !password.trim()) {
-      setError("请完整填写所有必填字段。");
+      setError(t("admin.users.err_fields_required"));
       return;
     }
     if (password.length < 8) {
@@ -74,7 +74,7 @@ export function CreateMemberModal({ open, onClose, onSuccess }: CreateMemberModa
       return;
     }
     if (roles.length === 0) {
-      setError("至少需要分配一个系统角色。");
+      setError(t("admin.users.err_role_required"));
       return;
     }
 
@@ -144,7 +144,7 @@ export function CreateMemberModal({ open, onClose, onSuccess }: CreateMemberModa
             type="text"
             value={displayName}
             onChange={(e) => setDisplayName(e.target.value)}
-            placeholder="例如: 签约作者-墨白"
+            placeholder={t("admin.users.form_display_name_ph")}
             required
             className="w-full text-xs"
           />
@@ -264,7 +264,7 @@ export function EditMemberModal({
     setRoles((prev) => {
       if (prev.includes(roleKey)) {
         if (prev.length <= 1) {
-          setError("至少需要保留一个有效系统角色。");
+          setError(t("admin.users.err_last_role_required"));
           return prev;
         }
         setError(null);
@@ -279,11 +279,11 @@ export function EditMemberModal({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (roles.length === 0) {
-      setError("至少需要保留一个有效系统角色。");
+      setError(t("admin.users.err_last_role_required"));
       return;
     }
     if (cannotDisable && status === "disabled") {
-      setError(disableTooltip || "无法停用该账号。");
+      setError(disableTooltip || t("admin.users.err_cannot_disable"));
       return;
     }
     if (isLastOperator && !roles.includes("operator")) {
@@ -459,7 +459,7 @@ export function ResetPasswordModal({ open, member, onClose, onSuccess }: ResetPa
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (newPassword.length < 8) {
-      setError("新密码长度必须至少为 8 位字符。");
+      setError(t("admin.users.err_pwd_min_length"));
       return;
     }
 

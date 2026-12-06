@@ -1,25 +1,24 @@
 import { useEffect, useState } from "react";
-import { BookOpen, Feather, Languages, LogOut, Menu, Moon, Plus, Sun, X } from "lucide-react";
+import { Feather, Languages, LogOut, Menu, Moon, Sun, X } from "lucide-react";
 import { Button, useTheme } from "@inklore/ui";
 import { useI18n } from "@inklore/i18n";
 import { useCreatorSession } from "../../context/CreatorSessionContext";
+import { type HomePageView } from "../../navigation";
 import { HomeNotice } from "./HomeNotice";
 
-export function scrollHomeSection(id: string) {
-  const section = document.getElementById(id);
-  section?.scrollIntoView({
+export function scrollHomeTop() {
+  window.scrollTo({
+    top: 0,
     behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
   });
-  section?.focus({ preventScroll: true });
 }
 
 export interface HomeHeaderProps {
-  offline?: boolean;
-  onOpenDocs: () => void;
-  onQuickCreate?: () => void;
+  activePage: HomePageView;
+  onSelectPage: (page: HomePageView) => void;
 }
 
-export function HomeHeader({ offline = false, onOpenDocs, onQuickCreate }: HomeHeaderProps) {
+export function HomeHeader({ activePage, onSelectPage }: HomeHeaderProps) {
   const { t, locale, setLocale } = useI18n();
   const { mode, setMode } = useTheme();
   const { principal, logout, isAuthenticated, openAuthPage } = useCreatorSession();
@@ -52,9 +51,26 @@ export function HomeHeader({ offline = false, onOpenDocs, onQuickCreate }: HomeH
     }
   };
 
-  const go = (id: string) => {
-    scrollHomeSection(id);
+  const navTabs: Array<{ id: HomePageView; label: string }> = isAuthenticated
+    ? [
+        { id: "home", label: t("home.nav.workspace") },
+        { id: "books", label: t("home.nav.books") },
+        { id: "features", label: t("home.nav.features") },
+        { id: "workflow", label: t("home.nav.workflow") },
+        { id: "docs", label: t("home.nav.docs") },
+      ]
+    : [
+        { id: "home", label: t("home.nav.home") },
+        { id: "features", label: t("home.nav.features") },
+        { id: "workflow", label: t("home.nav.workflow") },
+        { id: "docs", label: t("home.nav.docs") },
+        { id: "faq", label: t("home.nav.faq") },
+      ];
+
+  const handleSelect = (page: HomePageView) => {
     setMenu(false);
+    onSelectPage(page);
+    scrollHomeTop();
   };
 
   return (
@@ -64,16 +80,13 @@ export function HomeHeader({ offline = false, onOpenDocs, onQuickCreate }: HomeH
           <button
             type="button"
             className="home-brand"
-            onClick={() => go("home-main")}
+            onClick={() => handleSelect("home")}
             aria-label={t("home.brandHome")}
           >
             <span className="home-brand-mark" aria-hidden="true">
-              <Feather size={22} strokeWidth={1.5} />
+              <Feather size={20} strokeWidth={1.6} />
             </span>
-            <span>
-              {t("home.brand")}
-              <small>{t("home.brandCaption")}</small>
-            </span>
+            <span className="home-brand-name">{t("home.brand")}</span>
           </button>
 
           <nav
@@ -81,55 +94,32 @@ export function HomeHeader({ offline = false, onOpenDocs, onQuickCreate }: HomeH
             id="home-navigation"
             aria-label={t("home.navigation")}
           >
-            {isAuthenticated ? (
-              <>
-                <button type="button" className="is-current" onClick={() => go("home-main")} aria-current="page">
-                  {t("home.nav.workspace")}
+            <div className="home-nav-track">
+              {navTabs.map((tab) => {
+                const active = activePage === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    className={active ? "is-current" : ""}
+                    aria-current={active ? "page" : undefined}
+                    onClick={() => handleSelect(tab.id)}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
+              {isAuthenticated && (
+                <button
+                  type="button"
+                  className="home-mobile-logout"
+                  onClick={() => void signOut()}
+                  disabled={leaving}
+                >
+                  {t("home.logout")}
                 </button>
-                <button type="button" onClick={() => go("home-bookshelf")}>
-                  {t("home.nav.books")}
-                </button>
-                <button type="button" onClick={() => go("home-features")}>
-                  {t("home.nav.features")}
-                </button>
-              </>
-            ) : (
-              <>
-                <button type="button" className="is-current" onClick={() => go("home-main")} aria-current="page">
-                  {t("home.nav.home")}
-                </button>
-                <button type="button" onClick={() => go("home-features")}>
-                  {t("home.nav.features")}
-                </button>
-                <button type="button" onClick={() => go("home-guide")}>
-                  {t("home.nav.workflow")}
-                </button>
-                <button type="button" onClick={() => go("home-faq")}>
-                  {t("home.nav.faq")}
-                </button>
-              </>
-            )}
-            <button
-              type="button"
-              className="home-nav-docs-btn"
-              onClick={() => {
-                setMenu(false);
-                onOpenDocs();
-              }}
-            >
-              <BookOpen size={15} aria-hidden="true" />
-              {t("home.nav.docs")}
-            </button>
-            {isAuthenticated && (
-              <button
-                type="button"
-                className="home-mobile-logout"
-                onClick={() => void signOut()}
-                disabled={leaving}
-              >
-                {t("home.logout")}
-              </button>
-            )}
+              )}
+            </div>
           </nav>
 
           <div className="home-header-actions">
@@ -156,18 +146,6 @@ export function HomeHeader({ offline = false, onOpenDocs, onQuickCreate }: HomeH
 
             {isAuthenticated ? (
               <>
-                {onQuickCreate && (
-                  <Button
-                    type="button"
-                    className="home-button home-button-primary home-header-create"
-                    onClick={onQuickCreate}
-                    disabled={offline}
-                    title={offline ? t("home.offlineActionTip") : t("home.quickCreate")}
-                    icon={<Plus size={16} />}
-                  >
-                    {t("home.quickCreate")}
-                  </Button>
-                )}
                 <span className="home-account" title={principal?.display_name || t("home.author")}>
                   <span className="home-avatar" aria-hidden="true">
                     {Array.from(principal?.display_name || t("home.author"))[0]}
@@ -189,7 +167,7 @@ export function HomeHeader({ offline = false, onOpenDocs, onQuickCreate }: HomeH
             ) : (
               <Button
                 type="button"
-                className="home-button home-button-primary"
+                className="home-button home-button-primary home-button-sm"
                 onClick={() => openAuthPage("login")}
               >
                 {t("home.login")}
@@ -205,7 +183,7 @@ export function HomeHeader({ offline = false, onOpenDocs, onQuickCreate }: HomeH
               aria-label={t(menu ? "home.closeMenu" : "home.openMenu")}
               onClick={() => setMenu((prev) => !prev)}
             >
-              {menu ? <X size={21} /> : <Menu size={21} />}
+              {menu ? <X size={20} /> : <Menu size={20} />}
             </Button>
           </div>
         </div>

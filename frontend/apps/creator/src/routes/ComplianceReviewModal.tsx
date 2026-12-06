@@ -9,7 +9,7 @@ import {
   Sparkles,
   Info,
 } from "lucide-react";
-import { Button, Badge, Modal, ErrorPresenter } from "@inklore/ui";
+import { Button, Badge, Drawer, ErrorPresenter } from "@inklore/ui";
 import type { ApiSDK } from "@inklore/transport";
 import type { ComplianceReport, ComplianceIssue } from "@inklore/contracts";
 import { useTranslation } from "@inklore/i18n";
@@ -130,12 +130,12 @@ export function ComplianceReviewModal({
   const activeIssues = issues.filter((i) => i.state !== "ignored");
 
   return (
-    <Modal
+    <Drawer
       open={open}
       onClose={onClose}
+      size="lg"
       title={t("compliance.modal_title")}
-      maxWidth="2xl"
-      className="max-w-3xl"
+      subtitle={chapterTitle || t("editor.untitled")}
       footer={
         <div className="flex w-full items-center justify-between gap-2">
           <Button
@@ -225,14 +225,15 @@ export function ComplianceReviewModal({
             </p>
           </div>
         ) : (
-          <div className="space-y-3 max-h-[380px] overflow-y-auto pr-1 text-xs">
-            {activeIssues.map((issue) => {
+          <div className="space-y-3 pr-0.5 text-xs">
+            {activeIssues.map((issue, idx) => {
               const isAdopted = adoptedIssueIds.has(issue.id);
               const isBlock = issue.severity === "block";
               return (
                 <div
                   key={issue.id}
-                  className={`p-3.5 rounded-xl border transition-all ${
+                  style={{ "--stagger-index": idx } as React.CSSProperties}
+                  className={`inklore-stagger-item p-3.5 rounded-xl border transition-all ${
                     isAdopted
                       ? "bg-[var(--status-success)]/8 border-[var(--status-success)]/30 opacity-80"
                       : isBlock
@@ -316,6 +317,6 @@ export function ComplianceReviewModal({
           </div>
         )}
       </div>
-    </Modal>
+    </Drawer>
   );
 }

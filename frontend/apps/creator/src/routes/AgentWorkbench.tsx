@@ -756,7 +756,7 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
     >
       {/* Backdrop */}
       <div
-        className="fixed inset-0 bg-[#141915]/55 backdrop-blur-xs inklore-backdrop-enter"
+        className="fixed inset-0 bg-[var(--overlay-backdrop)] backdrop-blur-xs inklore-backdrop-enter"
         onClick={attemptClose}
         aria-hidden="true"
       />
@@ -806,12 +806,12 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
         <div
           role="separator"
           aria-orientation="vertical"
-          aria-label="调整工作台宽度（双击恢复默认）"
+          aria-label={t("workbench.resizeLabel")}
           aria-valuenow={drawerWidth}
           aria-valuemin={MIN_WORKBENCH_WIDTH}
           aria-valuemax={MAX_WORKBENCH_WIDTH}
           tabIndex={0}
-          title={`拖拽调整宽度 (${drawerWidth}px) · 双击恢复默认 (${DEFAULT_WORKBENCH_WIDTH}px)`}
+          title={t("workbench.resizeTitle", drawerWidth, DEFAULT_WORKBENCH_WIDTH)}
           onPointerDown={handleSplitterPointerDown}
           onDoubleClick={handleSplitterDoubleClick}
           onKeyDown={handleSplitterKeyDown}
@@ -1346,30 +1346,49 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
 
               {snapshot &&
                 Array.from(snapshot.activeTools).map(([id, tool]) => (
-                  <p
+                  <div
                     key={id}
-                    className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/40 px-3 py-2 text-xs break-words text-[var(--text-secondary)]"
+                    className="flex items-center gap-2.5 rounded-xl border border-[var(--accent-gold)]/45 bg-[var(--accent-gold-subtle)] px-3 py-2 text-xs break-words text-[var(--accent-gold-text)] inklore-stagger-item"
                   >
-                    {t("agentWorkbench.toolRunning", tool.toolName)}
-                  </p>
+                    <span
+                      aria-hidden="true"
+                      className="h-2 w-2 rounded-full bg-[var(--accent-gold)] inklore-pulse-gold shrink-0"
+                    />
+                    <span className="font-medium">
+                      {t("agentWorkbench.toolRunning", tool.toolName)}
+                    </span>
+                  </div>
                 ))}
 
-              {snapshot?.completedTools.map((tool) => (
-                <p
+              {snapshot?.completedTools.map((tool, idx) => (
+                <div
                   key={tool.invocation_id}
-                  className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/30 px-3 py-2 text-xs break-words text-[var(--text-secondary)]"
+                  style={{ "--stagger-index": idx } as React.CSSProperties}
+                  className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-xs break-words inklore-stagger-item ${
+                    tool.success
+                      ? "border-[var(--status-success)]/30 bg-[var(--status-success)]/6 text-[var(--text-secondary)]"
+                      : "border-[var(--status-warning)]/40 bg-[var(--status-warning)]/8 text-[var(--text-primary)]"
+                  }`}
                 >
-                  {t(
-                    "agentWorkbench.toolCompleted",
-                    tool.invocation_id,
-                    t(
-                      tool.success
-                        ? "agentWorkbench.outcome.success"
-                        : "agentWorkbench.outcome.error"
-                    )
-                  )}
-                  {tool.error_code && ` (${tool.error_code})`}
-                </p>
+                  <span
+                    aria-hidden="true"
+                    className={`h-1.5 w-1.5 rounded-full shrink-0 ${
+                      tool.success ? "bg-[var(--status-success)]" : "bg-[var(--status-warning)]"
+                    }`}
+                  />
+                  <span>
+                    {t(
+                      "agentWorkbench.toolCompleted",
+                      tool.invocation_id,
+                      t(
+                        tool.success
+                          ? "agentWorkbench.outcome.success"
+                          : "agentWorkbench.outcome.error"
+                      )
+                    )}
+                    {tool.error_code && ` (${tool.error_code})`}
+                  </span>
+                </div>
               ))}
 
               {snapshot?.isTruncated && (

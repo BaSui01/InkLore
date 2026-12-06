@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
-import { BarChart3, BookOpen, Check, ChevronDown, Compass, Feather, Globe, Languages, LogOut, Moon, Search, Sun, User, X } from "lucide-react";
-import { AppShell, type AppNavItem, Button, SegmentedControl, ThemeProvider, cn, useAppShell, useImeComposition, useTheme } from "@inklore/ui";
+import { BarChart3, BookOpen, Check, ChevronDown, Compass, Feather, Globe, Languages, LogOut, Moon, Search, Sparkles, Sun, User, X } from "lucide-react";
+import { AppShell, type AppNavItem, Button, CommandPalette, type CommandPaletteItem, SegmentedControl, ThemeProvider, cn, isImeComposing, useAppShell, useImeComposition, useTheme } from "@inklore/ui";
 import { I18nProvider, useI18n } from "@inklore/i18n";
 import { type Novel } from "@inklore/contracts";
 import { getApiSDK, reportSafeDiagnostic } from "@inklore/transport";
@@ -13,7 +13,7 @@ import { AgentNovelGuideRoute } from "./routes/AgentNovelGuideRoute";
 import { CreatorLoginRoute } from "./routes/CreatorLoginRoute";
 import { CreatorSessionProvider, useCreatorSession } from "./context/CreatorSessionContext";
 
-import { AUTH_VIEWS, type CreatorView, type NavView, authPath, creatorPath, navigateCreator, normalizeCreatorLocation, readCreatorLocation, subscribeCreatorLocation } from "./navigation";
+import { AUTH_VIEWS, type CreatorView, type NavView, authPath, creatorPath, isHomeShellView, isPublicHomeView, navigateCreator, normalizeCreatorLocation, readCreatorLocation, subscribeCreatorLocation } from "./navigation";
 export type { CreatorView, NavView } from "./navigation";
 
 function CreatorSidebarFooter() {
@@ -93,7 +93,7 @@ function CreatorSidebarFooter() {
             <Moon className="w-3.5 h-3.5 shrink-0" />
           )}
           {!isCompact && (
-            <span className="truncate">{mode === "dark" ? "浅色" : "深色"}</span>
+            <span className="truncate">{mode === "dark" ? t("theme.lightShort") : t("theme.darkShort")}</span>
           )}
         </button>
 
@@ -128,6 +128,7 @@ interface NovelSwitcherProps {
 }
 
 function NovelSwitcher({ novels, loading, activeNovelId, onSelectNovel }: NovelSwitcherProps) {
+  const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -178,10 +179,10 @@ function NovelSwitcher({ novels, loading, activeNovelId, onSelectNovel }: NovelS
   const triggerLabel = activeNovel
     ? activeNovel.title
     : loading
-      ? "加载作品中..."
+      ? t("novel.switcher.loading")
       : novels.length === 0
-        ? "暂无作品"
-        : "选择作品";
+        ? t("novel.switcher.empty")
+        : t("novel.switcher.select");
 
   return (
     <div ref={containerRef} className="relative shrink-0">
@@ -191,7 +192,7 @@ function NovelSwitcher({ novels, loading, activeNovelId, onSelectNovel }: NovelS
         disabled={novels.length === 0 && !loading}
         aria-haspopup="listbox"
         aria-expanded={open}
-        aria-label="切换当前作品"
+        aria-label={t("novel.switcher.label")}
         className={cn(
           "h-8 px-2.5 rounded-lg border text-xs inline-flex items-center gap-1.5 transition-colors cursor-pointer select-none disabled:opacity-55 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]",
           open
@@ -206,7 +207,7 @@ function NovelSwitcher({ novels, loading, activeNovelId, onSelectNovel }: NovelS
           )}
           aria-hidden="true"
         />
-        <span className="text-[11px] text-[var(--text-muted)] shrink-0">作品</span>
+        <span className="text-[11px] text-[var(--text-muted)] shrink-0">{t("novel.switcher.badge")}</span>
         <span className="truncate max-w-[140px] font-medium">{triggerLabel}</span>
         <ChevronDown
           className={cn(
@@ -220,7 +221,7 @@ function NovelSwitcher({ novels, loading, activeNovelId, onSelectNovel }: NovelS
       {open && (
         <div
           role="listbox"
-          aria-label="切换当前作品"
+          aria-label={t("novel.switcher.label")}
           className="absolute left-0 top-full mt-1.5 z-50 w-72 max-h-80 bg-[var(--bg-surface)] border border-[var(--border-decorative)] rounded-xl shadow-[0_16px_40px_-10px_rgba(20,25,21,0.22)] flex flex-col overflow-hidden text-[var(--text-primary)]"
         >
           {novels.length > 6 && (
@@ -243,15 +244,15 @@ function NovelSwitcher({ novels, loading, activeNovelId, onSelectNovel }: NovelS
                       setOpen(false);
                     }
                   }}
-                  placeholder="筛选作品名称或题材..."
-                  aria-label="筛选作品名称或题材"
+                  placeholder={t("novel.switcher.filterPlaceholder")}
+                  aria-label={t("novel.switcher.filterPlaceholder")}
                   className="w-full h-8 pl-8 pr-7 rounded-lg bg-[var(--bg-paper)] border border-[var(--border-decorative)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--focus-ring)]/25 focus:border-[var(--action-primary)]"
                 />
                 {query && (
                   <button
                     type="button"
                     onClick={() => setQuery("")}
-                    aria-label="清空筛选"
+                    aria-label={t("novel.switcher.clearFilter")}
                     className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
                   >
                     <X className="w-3 h-3" />
@@ -264,11 +265,11 @@ function NovelSwitcher({ novels, loading, activeNovelId, onSelectNovel }: NovelS
           <div className="p-1.5 overflow-y-auto flex-1 space-y-0.5">
             {loading && novels.length === 0 ? (
               <div className="px-3 py-6 text-center text-xs text-[var(--text-muted)]">
-                正在读取作品列表...
+                {t("novel.switcher.loading")}
               </div>
             ) : filteredNovels.length === 0 ? (
               <div className="px-3 py-6 text-center text-xs text-[var(--text-muted)]">
-                没有匹配的作品
+                {t("novel.switcher.noMatch")}
               </div>
             ) : (
               filteredNovels.map((novel) => {
@@ -302,7 +303,7 @@ function NovelSwitcher({ novels, loading, activeNovelId, onSelectNovel }: NovelS
                       <span className="truncate">{novel.title}</span>
                     </span>
                     <span className="text-[11px] font-mono tabular-nums text-[var(--text-muted)] shrink-0">
-                      {novel.word_count.toLocaleString()} 字
+                      {t("home.words", novel.word_count.toLocaleString())}
                     </span>
                   </button>
                 );
@@ -317,13 +318,27 @@ function NovelSwitcher({ novels, loading, activeNovelId, onSelectNovel }: NovelS
 
 function CreatorContent() {
   const { isAuthenticated, snapshot } = useCreatorSession();
-  const { t } = useI18n();
+  const { t, locale, setLocale } = useI18n();
+  const { mode, setMode } = useTheme();
   const api = useMemo(() => getApiSDK(), []);
   const [route, setRoute] = useState(() => { normalizeCreatorLocation(); return readCreatorLocation(); });
   const { view: currentView, returnTo, novelId: activeNovelId } = route;
   const [homeIdea, setHomeIdea] = useState("");
   const [novels, setNovels] = useState<Novel[]>([]);
   const [novelsLoading, setNovelsLoading] = useState(false);
+  const [cmdOpen, setCmdOpen] = useState(false);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (isImeComposing(e)) return;
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setCmdOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   useEffect(() => subscribeCreatorLocation(() => setRoute(readCreatorLocation())), []);
 
@@ -381,7 +396,7 @@ function CreatorContent() {
     if (snapshot.status === "bootstrapping") return;
 
     if (!isAuthenticated) {
-      if (currentView !== "home" && !AUTH_VIEWS.includes(currentView)) {
+      if (!isPublicHomeView(currentView) && !AUTH_VIEWS.includes(currentView)) {
         navigateTo("login", window.location.pathname + window.location.search, true);
       }
     } else {
@@ -403,14 +418,23 @@ function CreatorContent() {
       { id: "editor", label: t("nav.writingStudio"), icon: <Feather className="w-4 h-4" /> },
       { id: "outline", label: t("nav.threeLevelOutline"), icon: <BookOpen className="w-4 h-4" /> },
       { id: "worldview", label: t("nav.worldSettingAndKG"), icon: <Globe className="w-4 h-4" /> },
-      { id: "analysis", label: "节奏分析", icon: <BarChart3 className="w-4 h-4" /> },
+      { id: "analysis", label: t("nav.pacingAnalysis"), icon: <BarChart3 className="w-4 h-4" /> },
     ],
     [t]
   );
 
-  // 首页公开可见；个人数据由首页内部按当前会话加载。
-  if (currentView === "home") {
-    return <HomeRoute onOpenNovel={handleOpenNovel} onNavigate={navigateTo} idea={homeIdea} onIdeaChange={setHomeIdea} />;
+  // 首页与公开导览页无需阻塞会话校验；个人数据由内部按会话加载。
+  if (isHomeShellView(currentView)) {
+    return (
+      <HomeRoute
+        activePage={currentView}
+        onSelectPage={(page) => navigateTo(page)}
+        onOpenNovel={handleOpenNovel}
+        onNavigate={navigateTo}
+        idea={homeIdea}
+        onIdeaChange={setHomeIdea}
+      />
+    );
   }
 
   // 会话初始化引导中：展示居中优雅加载指示器，避免未鉴权闪烁
@@ -460,14 +484,14 @@ function CreatorContent() {
       ? t("nav.threeLevelOutline")
       : workspaceView === "worldview"
         ? t("nav.worldSettingAndKG")
-        : "节奏分析与张力诊断";
+        : t("nav.pacingAnalysisTitle");
 
   const headerSubtitle =
     workspaceView === "outline"
       ? t("nav.threeLevelOutlineDesc")
       : workspaceView === "worldview"
         ? t("nav.worldSettingAndKGDesc")
-        : "多维度节奏曲线 · 张力波峰与注水风险洞察";
+        : t("nav.pacingAnalysisDesc");
 
   return (
     <AppShell
@@ -514,45 +538,123 @@ function CreatorContent() {
             options={[
               { value: "outline", label: t("nav.threeLevelOutline"), icon: <BookOpen className="w-3.5 h-3.5" /> },
               { value: "worldview", label: t("nav.worldSettingAndKG"), icon: <Globe className="w-3.5 h-3.5" /> },
-              { value: "analysis", label: "节奏分析", icon: <BarChart3 className="w-3.5 h-3.5" /> },
+              { value: "analysis", label: t("nav.pacingAnalysis"), icon: <BarChart3 className="w-3.5 h-3.5" /> },
             ]}
           />
         </div>
       }
       headerActions={
-        <Button
-          size="sm"
-          variant="ghost"
-          icon={<Compass className="w-3.5 h-3.5" />}
-          onClick={() => navigateTo("home")}
-        >
-          {t("home.myBooks")}
-        </Button>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setCmdOpen(true)}
+            className="hidden sm:inline-flex items-center gap-2 h-8 px-2.5 rounded-lg bg-[var(--bg-paper)] border border-[var(--border-decorative)] text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:border-[var(--border-control)] transition-colors cursor-pointer"
+            aria-label="Command Palette"
+          >
+            <Search className="w-3.5 h-3.5" />
+            <span>快捷指令</span>
+            <kbd className="inklore-kbd">Ctrl K</kbd>
+          </button>
+          <Button
+            size="sm"
+            variant="ghost"
+            icon={<Compass className="w-3.5 h-3.5" />}
+            onClick={() => navigateTo("home")}
+          >
+            {t("home.myBooks")}
+          </Button>
+        </div>
       }
       sidebarFooter={<CreatorSidebarFooter />}
       mainClassName="min-h-0 overflow-hidden"
     >
-      {workspaceView === "outline" && (
-        <OutlineRoute
-          key={`${snapshot.sessionEpoch}:${resolvedNovelId || "empty"}`}
-          novelId={resolvedNovelId || undefined}
-          onOpenChapter={(chapterId) =>
-            navigateCreator(`/editor?${new URLSearchParams({ novelId: resolvedNovelId || "", chapterId })}`)
-          }
-        />
-      )}
-      {workspaceView === "worldview" && (
-        <WorldviewRoute
-          key={`${snapshot.sessionEpoch}:${resolvedNovelId || "empty"}`}
-          novelId={resolvedNovelId || undefined}
-        />
-      )}
-      {workspaceView === "analysis" && (
-        <AnalysisRoute
-          key={`${snapshot.sessionEpoch}:${resolvedNovelId || "empty"}`}
-          novelId={resolvedNovelId || undefined}
-        />
-      )}
+      <div key={workspaceView} className="inklore-route-enter h-full">
+        {workspaceView === "outline" && (
+          <OutlineRoute
+            key={`${snapshot.sessionEpoch}:${resolvedNovelId || "empty"}`}
+            novelId={resolvedNovelId || undefined}
+            onOpenChapter={(chapterId) =>
+              navigateCreator(`/editor?${new URLSearchParams({ novelId: resolvedNovelId || "", chapterId })}`)
+            }
+          />
+        )}
+        {workspaceView === "worldview" && (
+          <WorldviewRoute
+            key={`${snapshot.sessionEpoch}:${resolvedNovelId || "empty"}`}
+            novelId={resolvedNovelId || undefined}
+          />
+        )}
+        {workspaceView === "analysis" && (
+          <AnalysisRoute
+            key={`${snapshot.sessionEpoch}:${resolvedNovelId || "empty"}`}
+            novelId={resolvedNovelId || undefined}
+          />
+        )}
+      </div>
+      <CommandPalette
+        open={cmdOpen}
+        onClose={() => setCmdOpen(false)}
+        items={[
+          {
+            id: "nav-home",
+            group: "导航",
+            label: t("home.nav.home"),
+            icon: <Compass className="w-4 h-4" />,
+            onSelect: () => navigateTo("home"),
+          },
+          {
+            id: "nav-editor",
+            group: "导航",
+            label: t("nav.writingStudio"),
+            icon: <Feather className="w-4 h-4" />,
+            onSelect: () => (resolvedNovelId ? handleOpenNovel(resolvedNovelId) : navigateTo("home")),
+          },
+          {
+            id: "nav-outline",
+            group: "导航",
+            label: t("nav.threeLevelOutline"),
+            icon: <BookOpen className="w-4 h-4" />,
+            onSelect: () => navigateTo("outline"),
+          },
+          {
+            id: "nav-worldview",
+            group: "导航",
+            label: t("nav.worldSettingAndKG"),
+            icon: <Globe className="w-4 h-4" />,
+            onSelect: () => navigateTo("worldview"),
+          },
+          {
+            id: "nav-analysis",
+            group: "导航",
+            label: t("nav.pacingAnalysis"),
+            icon: <BarChart3 className="w-4 h-4" />,
+            onSelect: () => navigateTo("analysis"),
+          },
+          {
+            id: "nav-agent-guide",
+            group: "AI 创作",
+            label: "AI 开书引导",
+            description: "启动多轮 Agent 构思新书世界观与大纲",
+            accent: "gold",
+            icon: <Sparkles className="w-4 h-4" />,
+            onSelect: () => navigateTo("agent-guide"),
+          },
+          {
+            id: "toggle-theme",
+            group: "外观与偏好",
+            label: mode === "dark" ? "切换为浅色宣纸主题" : "切换为深色护眼主题",
+            icon: mode === "dark" ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />,
+            onSelect: () => setMode(mode === "dark" ? "light" : "dark"),
+          },
+          {
+            id: "toggle-lang",
+            group: "外观与偏好",
+            label: locale === "zh-CN" ? "Switch to English" : "切换为简体中文",
+            icon: <Languages className="w-4 h-4" />,
+            onSelect: () => setLocale(locale === "zh-CN" ? "en-US" : "zh-CN"),
+          },
+        ] as CommandPaletteItem[]}
+      />
     </AppShell>
   );
 }

@@ -10,10 +10,29 @@
   margin-bottom: 28px;
 }
 
+.ih-section-head--row {
+  max-width: 100%;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 20px;
+  flex-wrap: wrap;
+}
+
+.ih-section-head--row > div {
+  max-width: 42rem;
+}
+
+.ih-page-top {
+  border-top: 0 !important;
+  padding-top: 32px !important;
+}
+
+.ih-section-head h1,
 .ih-section-head h2 {
   margin: 0 0 10px;
   font-family: var(--home-serif, "Noto Serif SC", Georgia, serif);
-  font-size: clamp(24px, 2.8vw, 34px);
+  font-size: clamp(26px, 2.8vw, 36px);
   line-height: 1.24;
   font-weight: 700;
   color: var(--text-primary);
@@ -26,35 +45,45 @@
   color: var(--text-secondary);
 }
 
-/* Proof Strip */
+/* Proof Strip (Architectural Ledger) */
 .ih-proof-strip {
-  padding-block: 24px 48px;
-  border-top: 1px solid var(--border-decorative);
+  padding-block: 8px 44px;
 }
 
-.ih-proof-grid {
+.ih-proof-ledger {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 16px;
+  border: 1px solid var(--border-decorative);
+  border-radius: 14px;
+  background: var(--bg-surface);
+  overflow: hidden;
 }
 
-.ih-proof-item {
-  padding: 16px 18px;
-  border: 1px solid var(--border-decorative);
-  border-radius: 12px;
-  background: var(--bg-surface);
+.ih-proof-cell {
+  padding: 18px 20px;
   display: grid;
   gap: 6px;
+  border-right: 1px solid var(--border-subtle);
 }
 
-.ih-proof-item strong {
-  font-family: var(--home-serif, "Noto Serif SC", Georgia, serif);
-  font-size: 16px;
-  font-weight: 600;
+.ih-proof-cell:last-child {
+  border-right: 0;
+}
+
+.ih-proof-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
   color: var(--action-primary);
 }
 
-.ih-proof-item span {
+.ih-proof-head strong {
+  font-family: var(--home-serif, "Noto Serif SC", Georgia, serif);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.ih-proof-cell span {
   font-size: 12.5px;
   line-height: 1.65;
   color: var(--text-secondary);
@@ -178,6 +207,7 @@
   font-weight: 500;
 }
 
+.ih-bento-copy h2,
 .ih-bento-copy h3 {
   margin: 0 0 8px;
   font-family: var(--home-serif, "Noto Serif SC", Georgia, serif);
@@ -218,26 +248,52 @@
   color: var(--status-success);
 }
 
-.ih-micro-graph {
+.ih-micro-graph-canvas {
+  position: relative;
+  height: 120px;
   border: 1px solid var(--border-subtle);
   border-radius: 10px;
   background: var(--bg-paper);
-  padding: 10px 12px 12px;
   color: var(--text-primary);
+  overflow: hidden;
 }
 
-.ih-micro-graph svg {
+.ih-micro-graph-lines {
+  position: absolute;
+  inset: 0;
   width: 100%;
-  height: 92px;
-  display: block;
+  height: 100%;
 }
 
-.ih-micro-graph-labels {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 11px;
-  color: var(--text-secondary);
+.ih-graph-pill {
+  position: absolute;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border-decorative);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.ih-graph-pill.is-primary {
+  background: var(--action-primary);
+  color: var(--action-on-primary);
+  border-color: var(--action-primary);
+}
+
+.ih-graph-pill.is-accent {
+  border-color: color-mix(in srgb, var(--status-warning) 55%, var(--border-decorative));
+  color: var(--status-warning);
+}
+
+.ih-graph-edge {
+  position: absolute;
+  font-size: 10.5px;
+  color: var(--text-muted);
+  background: var(--bg-paper);
+  padding: 0 4px;
 }
 
 .ih-micro-tree {
@@ -258,20 +314,58 @@
   color: var(--action-primary);
 }
 
-.ih-micro-tree-branch {
+.ih-micro-tree-rows {
+  display: grid;
+  gap: 6px;
+  padding-left: 12px;
+}
+
+.ih-micro-tree-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-decorative);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+}
+
+.ih-micro-tree-row em {
+  font-style: normal;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.ih-micro-tree-row em.is-active {
+  color: var(--action-primary);
+  font-weight: 600;
+}
+
+.ih-micro-chart {
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  background: var(--bg-paper);
+  padding: 10px 12px;
+  display: grid;
+  gap: 8px;
+}
+
+.ih-micro-chart svg {
+  width: 100%;
+  height: 52px;
+}
+
+.ih-micro-metrics {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  padding-left: 14px;
 }
 
-.ih-micro-tree-branch span,
-.ih-micro-metrics span,
-.ih-micro-badges span {
+.ih-micro-metrics span {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 4px 9px;
+  padding: 3px 8px;
   border-radius: 7px;
   border: 1px solid var(--border-decorative);
   background: var(--bg-surface);
@@ -280,11 +374,25 @@
   font-variant-numeric: tabular-nums;
 }
 
-.ih-micro-metrics,
-.ih-micro-badges {
+.ih-micro-checklist {
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  background: var(--bg-paper);
+  padding: 10px 12px;
+  display: grid;
+  gap: 7px;
+}
+
+.ih-micro-checklist > div {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-primary);
+}
+
+.ih-micro-checklist svg {
+  color: var(--action-primary);
 }
 
 /* 4-Tab Interactive Workflow Stage */
@@ -338,6 +446,7 @@
   padding: 28px;
 }
 
+.ih-stage-copy h2,
 .ih-stage-copy h3 {
   margin: 0 0 10px;
   font-family: var(--home-serif, "Noto Serif SC", Georgia, serif);
@@ -385,7 +494,32 @@
 .ih-stage-mock {
   width: 100%;
   display: grid;
-  gap: 12px;
+  gap: 10px;
+}
+
+.ih-stage-mock-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.ih-stage-mock-bubble {
+  align-self: flex-start;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border-decorative);
+  background: var(--bg-surface);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.ih-stage-mock-split {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
 }
 
 .ih-stage-mock-row {
@@ -636,8 +770,15 @@
   .ih-showcase {
     width: calc(100% - 56px);
   }
-  .ih-proof-grid {
+  .ih-proof-ledger {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ih-proof-cell:nth-child(2) {
+    border-right: 0;
+  }
+  .ih-proof-cell:nth-child(1),
+  .ih-proof-cell:nth-child(2) {
+    border-bottom: 1px solid var(--border-subtle);
   }
   .ih-bento-card,
   .ih-bento-card--wide,
@@ -654,12 +795,20 @@
     width: calc(100% - 36px);
     padding-bottom: 52px;
   }
-  .ih-proof-grid,
+  .ih-proof-ledger,
   .ih-blueprints-grid,
   .ih-stage-tabs,
   .ih-stage-panel,
+  .ih-stage-mock-split,
   .ih-trust-section {
     grid-template-columns: 1fr;
+  }
+  .ih-proof-cell {
+    border-right: 0;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .ih-proof-cell:last-child {
+    border-bottom: 0;
   }
   .ih-bento-card,
   .ih-bento-card--wide,

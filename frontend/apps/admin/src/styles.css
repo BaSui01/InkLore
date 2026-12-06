@@ -2,30 +2,6 @@
 
 @layer base {
   :root {
-    --bg-canvas: #161a17;
-    --bg-surface: #1e231f;
-    --bg-paper: #232924;
-    --bg-subtle: #2a312c;
-    --text-primary: #eceee9;
-    --text-secondary: #c5ccc4;
-    --text-muted: #9ca69d;
-    --border-decorative: #3d463f;
-    --border-control: #8b988e;
-    --border-subtle: #2e352f;
-    --action-primary: #9bc2a2;
-    --action-on-primary: #152119;
-    --action-hover: #b2d4b8;
-    --focus-ring: #9bc2a2;
-    --status-success: #8cc999;
-    --status-warning: #e5ba7e;
-    --status-danger: #e8968e;
-    --status-info: #9bc2a2;
-    --diff-add-bg: #1d3526;
-    --diff-remove-bg: #432826;
-    --font-serif-brand: "Noto Serif SC", "Source Han Serif SC", "Songti SC", Georgia, serif;
-  }
-
-  :root:not(.dark) {
     --bg-canvas: #f4f5f0;
     --bg-surface: #ffffff;
     --bg-paper: #fcfcfa;
@@ -44,8 +20,40 @@
     --status-warning: #8f571c;
     --status-danger: #a63830;
     --status-info: #2f5748;
+    --accent-gold: #c6923a;
+    --accent-gold-subtle: #fbf4e4;
+    --accent-gold-text: #7a5212;
     --diff-add-bg: #e6f2ea;
     --diff-remove-bg: #f9e7e5;
+    --overlay-backdrop: rgba(20, 25, 21, 0.54);
+    --font-serif-brand: "Noto Serif SC", "Source Han Serif SC", "Songti SC", Georgia, serif;
+  }
+
+  .dark {
+    --bg-canvas: #161a17;
+    --bg-surface: #1e231f;
+    --bg-paper: #232924;
+    --bg-subtle: #2a312c;
+    --text-primary: #eceee9;
+    --text-secondary: #c5ccc4;
+    --text-muted: #9ca69d;
+    --border-decorative: #3d463f;
+    --border-control: #8b988e;
+    --border-subtle: #2e352f;
+    --action-primary: #9bc2a2;
+    --action-on-primary: #152119;
+    --action-hover: #b2d4b8;
+    --focus-ring: #9bc2a2;
+    --status-success: #8cc999;
+    --status-warning: #e5ba7e;
+    --status-danger: #e8968e;
+    --status-info: #9bc2a2;
+    --accent-gold: #efce8f;
+    --accent-gold-subtle: #332b1d;
+    --accent-gold-text: #f3d9a4;
+    --diff-add-bg: #1d3526;
+    --diff-remove-bg: #432826;
+    --overlay-backdrop: rgba(10, 13, 11, 0.68);
   }
 
   body {

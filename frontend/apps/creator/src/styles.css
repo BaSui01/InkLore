@@ -4,8 +4,11 @@
   :root {
     --bg-canvas: #faf9f6;
     --bg-surface: #ffffff;
-    --bg-paper: #fffcf5; /* 温暖宣纸底色 */
+    --bg-paper: #fffdf7; /* 温暖宣纸底色 */
     --bg-subtle: #f2efe6;
+    --accent-gold: #c6923a;
+    --accent-gold-subtle: #fbf4e4;
+    --accent-gold-text: #7a5212;
     --text-primary: #1e2420;
     --text-secondary: #4b554e;
     --text-muted: #5f6a62;
@@ -22,6 +25,7 @@
     --status-info: #2f5748;
     --diff-add-bg: #e6f2ea;
     --diff-remove-bg: #f9e7e5;
+    --overlay-backdrop: rgba(20, 25, 21, 0.54);
     --font-serif-brand: "Noto Serif SC", "Source Han Serif SC", "Songti SC", Georgia, serif;
   }
 
@@ -44,8 +48,12 @@
     --status-warning: #e5ba7e;
     --status-danger: #e8968e;
     --status-info: #9bc2a2;
+    --accent-gold: #efce8f;
+    --accent-gold-subtle: #332b1d;
+    --accent-gold-text: #f3d9a4;
     --diff-add-bg: #1d3526;
     --diff-remove-bg: #432826;
+    --overlay-backdrop: rgba(10, 13, 11, 0.68);
   }
 
   body {
@@ -92,10 +100,27 @@
 }
 
 .tiptap p.is-editor-empty:first-child::before {
-  color: #a8a29e;
+  color: var(--text-muted);
+  opacity: 0.72;
   content: attr(data-placeholder);
   float: left;
   height: 0;
   pointer-events: none;
   text-indent: 0;
+}
+
+/* 柔和滚动条（与 Admin 保持统一） */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border-decorative);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--border-control);
 }

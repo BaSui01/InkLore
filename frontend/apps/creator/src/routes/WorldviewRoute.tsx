@@ -10,6 +10,7 @@ import {
   ErrorPresenter,
   SegmentedControl,
   SkeletonCard,
+  THEME_TOKENS,
   useTheme,
   useToast,
 } from "@inklore/ui";
@@ -27,53 +28,41 @@ type InspectedEntity =
   | { kind: "graphNode"; id: string; label: string; nodeType: string };
 
 function readLiveGraphPalette() {
+  const defaults = THEME_TOKENS.creator.light;
   if (typeof window === "undefined") {
-    return {
-      actionPrimary: "#2F5748",
-      actionOnPrimary: "#FFFFFF",
-      statusWarning: "#8F571C",
-      statusDanger: "#A63830",
-      statusSuccess: "#246342",
-      statusInfo: "#2F5748",
-      textPrimary: "#1E2420",
-      textSecondary: "#4B554E",
-      textMuted: "#5F6A62",
-      bgSurface: "#FFFFFF",
-      bgPaper: "#FFFDF7",
-      borderControl: "#7A8277",
-      borderDecorative: "#DDDAD0",
-    };
+    return defaults;
   }
   const styles = getComputedStyle(document.documentElement);
   const getVar = (name: string, fallback: string) => styles.getPropertyValue(name).trim() || fallback;
   return {
-    actionPrimary: getVar("--action-primary", "#2F5748"),
-    actionOnPrimary: getVar("--action-on-primary", "#FFFFFF"),
-    statusWarning: getVar("--status-warning", "#8F571C"),
-    statusDanger: getVar("--status-danger", "#A63830"),
-    statusSuccess: getVar("--status-success", "#246342"),
-    statusInfo: getVar("--status-info", "#2F5748"),
-    textPrimary: getVar("--text-primary", "#1E2420"),
-    textSecondary: getVar("--text-secondary", "#4B554E"),
-    textMuted: getVar("--text-muted", "#5F6A62"),
-    bgSurface: getVar("--bg-surface", "#FFFFFF"),
-    bgPaper: getVar("--bg-paper", "#FFFDF7"),
-    borderControl: getVar("--border-control", "#7A8277"),
-    borderDecorative: getVar("--border-decorative", "#DDDAD0"),
+    ...defaults,
+    actionPrimary: getVar("--action-primary", defaults.actionPrimary),
+    actionOnPrimary: getVar("--action-on-primary", defaults.actionOnPrimary),
+    statusWarning: getVar("--status-warning", defaults.statusWarning),
+    statusDanger: getVar("--status-danger", defaults.statusDanger),
+    statusSuccess: getVar("--status-success", defaults.statusSuccess),
+    statusInfo: getVar("--status-info", defaults.statusInfo),
+    textPrimary: getVar("--text-primary", defaults.textPrimary),
+    textSecondary: getVar("--text-secondary", defaults.textSecondary),
+    textMuted: getVar("--text-muted", defaults.textMuted),
+    bgSurface: getVar("--bg-surface", defaults.bgSurface),
+    bgPaper: getVar("--bg-paper", defaults.bgPaper),
+    borderControl: getVar("--border-control", defaults.borderControl),
+    borderDecorative: getVar("--border-decorative", defaults.borderDecorative),
   };
 }
 
-function roleLabel(role: Character["role_type"]): string {
+function roleLabel(role: Character["role_type"], t: (key: string) => string): string {
   switch (role) {
     case "protagonist":
-      return "主角";
+      return t("worldview.role.protagonist");
     case "antagonist":
-      return "反派";
+      return t("worldview.role.antagonist");
     case "cameo":
-      return "客串/龙套";
+      return t("worldview.role.cameo");
     case "supporting":
     default:
-      return "配角";
+      return t("worldview.role.supporting");
   }
 }
 
@@ -258,7 +247,7 @@ export function WorldviewRoute({ novelId: initialNovelId }: WorldviewRouteProps)
         elementsNodes.push({
           data: {
             id: c.id,
-            label: `${c.name} (${roleLabel(c.role_type)})`,
+            label: `${c.name} (${roleLabel(c.role_type, t)})`,
             type: "character",
             color,
           },
@@ -386,7 +375,7 @@ export function WorldviewRoute({ novelId: initialNovelId }: WorldviewRouteProps)
         summary: charSummary.trim() || undefined,
       });
       setCharacters((prev) => [...prev, created]);
-      toast.success("已创建角色档案", { description: created.name });
+      toast.success(t("worldview.createdToast"), { description: created.name });
       closeCreateCharDrawer();
       void loadWorldviewData();
     } catch (err) {
@@ -413,23 +402,21 @@ export function WorldviewRoute({ novelId: initialNovelId }: WorldviewRouteProps)
       {/* Top Header */}
       <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[var(--border-decorative)] shrink-0">
         <div className="min-w-0">
-          <h2 className="text-xl font-bold text-[var(--text-primary)]">
-            世界观设定与实体图谱
+          <h2 className="text-lg sm:text-xl font-bold text-[var(--text-primary)]">
+            {t("worldview.title")}
           </h2>
-          <p className="text-xs text-[var(--text-muted)] mt-0.5">
-            实体关系图谱 · 角色档案 · 世界观词条 · 事实溯源账本
-          </p>
+          <p className="text-xs text-[var(--text-muted)] mt-0.5">{t("worldview.subtitle")}</p>
         </div>
 
         <SegmentedControl
           size="sm"
-          ariaLabel="世界观视图切换"
+          ariaLabel={t("worldview.viewSwitchLabel")}
           value={subView}
           onChange={setSubView}
           options={[
-            { value: "graph", label: "实体图谱" },
-            { value: "roles", label: `角色档案 (${characters.length})` },
-            { value: "settings", label: `世界观条目 (${lore.length})` },
+            { value: "graph", label: t("worldview.tab.graph") },
+            { value: "roles", label: t("worldview.tab.roles", String(characters.length)) },
+            { value: "settings", label: t("worldview.tab.settings", String(lore.length)) },
           ]}
         />
       </div>
@@ -448,14 +435,15 @@ export function WorldviewRoute({ novelId: initialNovelId }: WorldviewRouteProps)
             <div className="inklore-glass absolute top-3 inset-x-3 z-10 px-3.5 py-2 rounded-xl border border-[var(--border-decorative)]/80 bg-[var(--bg-surface)]/85 backdrop-blur-md flex flex-wrap items-center justify-between gap-2 shadow-xs">
               <div className="flex items-center gap-2 min-w-0">
                 <span className="text-xs font-semibold text-[var(--text-primary)]">
-                  力导向关系网络
+                  {t("worldview.graphTitle")}
                 </span>
                 <Badge variant="outline" size="sm" className="tabular-nums">
-                  {characters.length} 角色 · {lore.length} 词条{edgeCount > 0 ? ` · ${edgeCount} 关系` : ""}
+                  {t("worldview.graphStats", String(characters.length), String(lore.length))}
+                  {edgeCount > 0 ? t("worldview.graphEdges", String(edgeCount)) : ""}
                 </Badge>
               </div>
 
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1.5 flex-wrap">
                 <Button
                   size="sm"
                   variant="ghost"
@@ -463,7 +451,7 @@ export function WorldviewRoute({ novelId: initialNovelId }: WorldviewRouteProps)
                   onClick={() => cyInstance.current?.fit(undefined, 36)}
                   disabled={!hasGraphNodes}
                 >
-                  <span className="hidden sm:inline">适应画布</span>
+                  <span className="hidden sm:inline">{t("worldview.fitCanvas")}</span>
                 </Button>
                 <Button
                   size="sm"
@@ -472,7 +460,7 @@ export function WorldviewRoute({ novelId: initialNovelId }: WorldviewRouteProps)
                   onClick={() => cyInstance.current?.layout({ name: "cose", padding: 36, animate: true }).run()}
                   disabled={!hasGraphNodes}
                 >
-                  重新排布
+                  {t("worldview.relayout")}
                 </Button>
                 <Button
                   size="sm"
@@ -480,7 +468,7 @@ export function WorldviewRoute({ novelId: initialNovelId }: WorldviewRouteProps)
                   icon={<Plus className="w-3.5 h-3.5" />}
                   onClick={() => setCreateCharDrawerOpen(true)}
                 >
-                  添加角色
+                  {t("worldview.addRole")}
                 </Button>
               </div>
             </div>
@@ -492,13 +480,13 @@ export function WorldviewRoute({ novelId: initialNovelId }: WorldviewRouteProps)
                 <SkeletonCard lines={3} showAvatar />
               </div>
             ) : !hasGraphNodes ? (
-              <div className="flex-1 flex flex-col items-center justify-center p-12 pt-20 text-center text-[var(--text-muted)]">
+              <div className="flex-1 flex flex-col items-center justify-center p-8 sm:p-12 pt-20 text-center text-[var(--text-muted)]">
                 <Layers className="w-10 h-10 text-[var(--text-muted)]/50 mb-3" />
                 <h4 className="text-sm font-semibold text-[var(--text-primary)] mb-1">
-                  当前作品暂无角色与世界观图谱
+                  {t("worldview.emptyTitle")}
                 </h4>
-                <p className="text-xs text-[var(--text-muted)] mb-4">
-                  添加首批登场角色或世界观条目后，系统将自动演化力导向拓扑关系网
+                <p className="text-xs text-[var(--text-muted)] mb-4 max-w-md">
+                  {t("worldview.emptyDesc")}
                 </p>
                 <Button
                   size="sm"
@@ -506,7 +494,7 @@ export function WorldviewRoute({ novelId: initialNovelId }: WorldviewRouteProps)
                   icon={<Plus className="w-3.5 h-3.5" />}
                   onClick={() => setCreateCharDrawerOpen(true)}
                 >
-                  立即创建角色
+                  {t("worldview.emptyCreateBtn")}
                 </Button>
               </div>
             ) : (
@@ -524,7 +512,7 @@ export function WorldviewRoute({ novelId: initialNovelId }: WorldviewRouteProps)
                 icon={<Plus className="w-3.5 h-3.5" />}
                 onClick={() => setCreateCharDrawerOpen(true)}
               >
-                新建角色档案
+                {t("worldview.createRoleBtn")}
               </Button>
             </div>
 
@@ -536,7 +524,7 @@ export function WorldviewRoute({ novelId: initialNovelId }: WorldviewRouteProps)
               </div>
             ) : characters.length === 0 ? (
               <div className="p-12 text-center text-xs text-[var(--text-muted)] border border-dashed border-[var(--border-decorative)] rounded-2xl bg-[var(--bg-surface)]">
-                暂无角色档案记录
+                {t("worldview.rolesEmpty")}
               </div>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -561,14 +549,14 @@ export function WorldviewRoute({ novelId: initialNovelId }: WorldviewRouteProps)
                             variant={c.role_type === "protagonist" ? "success" : "secondary"}
                             size="sm"
                           >
-                            {roleLabel(c.role_type)}
+                            {roleLabel(c.role_type, t)}
                           </Badge>
                           <span className="text-[10px] text-[var(--text-muted)] font-mono tabular-nums">
                             rev.{c.revision}
                           </span>
                         </div>
                         <p className="text-xs text-[var(--text-secondary)] leading-relaxed line-clamp-3">
-                          {c.summary || "暂无人物小传描述"}
+                          {c.summary || t("worldview.noSummary")}
                         </p>
                       </div>
                     </div>
@@ -589,7 +577,7 @@ export function WorldviewRoute({ novelId: initialNovelId }: WorldviewRouteProps)
               </div>
             ) : lore.length === 0 ? (
               <div className="p-12 text-center text-xs text-[var(--text-muted)] border border-dashed border-[var(--border-decorative)] rounded-2xl bg-[var(--bg-surface)]">
-                暂无世界观设定词条
+                {t("worldview.loreEmpty")}
               </div>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -625,12 +613,12 @@ export function WorldviewRoute({ novelId: initialNovelId }: WorldviewRouteProps)
         onClose={closeCreateCharDrawer}
         dirty={charName.trim().length > 0 || charSummary.trim().length > 0}
         size="sm"
-        title="创建新角色档案"
-        subtitle="角色将自动同步至实体关系网络"
+        title={t("worldview.drawer.createTitle")}
+        subtitle={t("worldview.drawer.createSubtitle")}
         footer={
           <div className="flex justify-end gap-2">
             <Button variant="ghost" onClick={closeCreateCharDrawer} disabled={creatingChar}>
-              取消
+              {t("common.cancel")}
             </Button>
             <Button
               variant="primary"
@@ -638,7 +626,7 @@ export function WorldviewRoute({ novelId: initialNovelId }: WorldviewRouteProps)
               disabled={!charName.trim()}
               onClick={handleCreateCharacter}
             >
-              确认创建
+              {t("worldview.drawer.confirmCreate")}
             </Button>
           </div>
         }
@@ -652,13 +640,13 @@ export function WorldviewRoute({ novelId: initialNovelId }: WorldviewRouteProps)
               htmlFor="worldview-char-name"
               className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5"
             >
-              角色姓名
+              {t("worldview.drawer.nameLabel")}
             </label>
             <Input
               id="worldview-char-name"
               value={charName}
               onChange={(e) => setCharName(e.target.value)}
-              placeholder="例如：林惊羽"
+              placeholder={t("worldview.drawer.namePh")}
             />
           </div>
           <div>
@@ -666,7 +654,7 @@ export function WorldviewRoute({ novelId: initialNovelId }: WorldviewRouteProps)
               htmlFor="worldview-char-role"
               className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5"
             >
-              角色定位
+              {t("worldview.drawer.roleLabel")}
             </label>
             <select
               id="worldview-char-role"
@@ -674,10 +662,10 @@ export function WorldviewRoute({ novelId: initialNovelId }: WorldviewRouteProps)
               onChange={(e) => setCharRoleType(e.target.value as Character["role_type"])}
               className="w-full min-h-[40px] text-sm px-3 py-2 rounded-lg border border-[var(--border-control)] bg-[var(--bg-paper)] text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
             >
-              <option value="protagonist">主角</option>
-              <option value="antagonist">反派</option>
-              <option value="supporting">配角</option>
-              <option value="cameo">客串/龙套</option>
+              <option value="protagonist">{t("worldview.role.protagonist")}</option>
+              <option value="antagonist">{t("worldview.role.antagonist")}</option>
+              <option value="supporting">{t("worldview.role.supporting")}</option>
+              <option value="cameo">{t("worldview.role.cameo")}</option>
             </select>
           </div>
           <div>
@@ -685,14 +673,14 @@ export function WorldviewRoute({ novelId: initialNovelId }: WorldviewRouteProps)
               htmlFor="worldview-char-summary"
               className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5"
             >
-              人设小传与动机
+              {t("worldview.drawer.summaryLabel")}
             </label>
             <Textarea
               id="worldview-char-summary"
               value={charSummary}
               onChange={(e) => setCharSummary(e.target.value)}
               rows={4}
-              placeholder="简述该角色的背景身份、核心执念或主要性格标签..."
+              placeholder={t("worldview.drawer.summaryPh")}
             />
           </div>
         </div>
@@ -712,15 +700,15 @@ export function WorldviewRoute({ novelId: initialNovelId }: WorldviewRouteProps)
         }
         subtitle={
           inspectedEntity?.kind === "character"
-            ? "角色设定详情"
+            ? t("worldview.inspect.role")
             : inspectedEntity?.kind === "lore"
-              ? "世界观设定词条"
-              : "图谱实体节点"
+              ? t("worldview.inspect.lore")
+              : t("worldview.inspect.node")
         }
         footer={
           <div className="flex justify-end">
             <Button variant="ghost" onClick={() => setInspectedEntity(null)}>
-              关闭
+              {t("common.close")}
             </Button>
           </div>
         }
@@ -737,7 +725,7 @@ export function WorldviewRoute({ novelId: initialNovelId }: WorldviewRouteProps)
                     variant={inspectedEntity.item.role_type === "protagonist" ? "success" : "secondary"}
                     size="sm"
                   >
-                    {roleLabel(inspectedEntity.item.role_type)}
+                    {roleLabel(inspectedEntity.item.role_type, t)}
                   </Badge>
                   <span className="text-xs font-mono tabular-nums text-[var(--text-muted)]">
                     rev.{inspectedEntity.item.revision}
@@ -751,10 +739,10 @@ export function WorldviewRoute({ novelId: initialNovelId }: WorldviewRouteProps)
 
             <div className="space-y-1.5">
               <h4 className="text-xs font-semibold text-[var(--text-muted)] uppercase tracking-wider">
-                人物小传与动机
+                {t("worldview.inspect.bioTitle")}
               </h4>
               <p className="text-sm text-[var(--text-primary)] leading-relaxed whitespace-pre-wrap">
-                {inspectedEntity.item.summary || "暂无人物小传描述"}
+                {inspectedEntity.item.summary || t("worldview.noSummary")}
               </p>
             </div>
 
@@ -762,7 +750,7 @@ export function WorldviewRoute({ novelId: initialNovelId }: WorldviewRouteProps)
               <div className="space-y-2">
                 <h4 className="text-xs font-semibold text-[var(--text-muted)] uppercase tracking-wider flex items-center gap-1.5">
                   <Sparkles className="w-3.5 h-3.5 text-[var(--action-primary)]" />
-                  核心目标
+                  {t("worldview.inspect.goalsTitle")}
                 </h4>
                 <ul className="space-y-1.5">
                   {inspectedEntity.item.goals.map((goal, idx) => (
@@ -810,7 +798,7 @@ export function WorldviewRoute({ novelId: initialNovelId }: WorldviewRouteProps)
         {inspectedRelatedEdges.length > 0 && (
           <div className="mt-5 pt-4 border-t border-[var(--border-subtle)] space-y-2">
             <h4 className="text-xs font-semibold text-[var(--text-muted)] uppercase tracking-wider">
-              图谱关联关系 ({inspectedRelatedEdges.length})
+              {t("worldview.inspect.edgesTitle", String(inspectedRelatedEdges.length))}
             </h4>
             <div className="space-y-1.5">
               {inspectedRelatedEdges.map((edge, idx) => (
@@ -819,7 +807,7 @@ export function WorldviewRoute({ novelId: initialNovelId }: WorldviewRouteProps)
                   className="text-xs px-3 py-2 rounded-lg bg-[var(--bg-paper)] border border-[var(--border-subtle)] flex items-center justify-between gap-2"
                 >
                   <span className="text-[var(--text-primary)] font-medium truncate">
-                    {edge.label || "关联"}
+                    {edge.label || t("worldview.inspect.edgeFallback")}
                   </span>
                   <span className="text-[11px] font-mono text-[var(--text-muted)] truncate">
                     {edge.source} → {edge.target}

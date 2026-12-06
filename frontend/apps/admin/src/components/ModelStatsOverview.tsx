@@ -1,5 +1,6 @@
 import { Cpu, Eye, Layers, Sparkles } from "lucide-react";
 import type { ReactNode } from "react";
+import { useTranslation } from "@inklore/i18n";
 
 type ModelStats = {
   total: number;
@@ -9,17 +10,28 @@ type ModelStats = {
 };
 
 export function ModelStatsOverview({ stats }: { stats: ModelStats }) {
+  const { t } = useTranslation();
   return (
-    <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-      <StatCard icon={<Cpu className="w-4 h-4" />} label="在册模型" value={stats.total} tone="primary" />
-      <StatCard icon={<Sparkles className="w-4 h-4" />} label="文本/对话模型" value={stats.llmCount} tone="info" />
-      <StatCard icon={<Eye className="w-4 h-4" />} label="支持视觉识别" value={stats.visionCount} tone="success" />
-      <StatCard icon={<Layers className="w-4 h-4" />} label="未接入渠道" value={stats.unboundCount} tone="warning" />
+    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+      <StatCard icon={<Cpu className="w-4 h-4" />} label={t("admin.models.stats_total")} value={stats.total} tone="primary" />
+      <StatCard icon={<Sparkles className="w-4 h-4" />} label={t("admin.models.stats_llm")} value={stats.llmCount} tone="info" />
+      <StatCard icon={<Eye className="w-4 h-4" />} label={t("admin.models.stats_vision")} value={stats.visionCount} tone="success" />
+      <StatCard icon={<Layers className="w-4 h-4" />} label={t("admin.models.stats_unbound")} value={stats.unboundCount} tone="warning" />
     </div>
   );
 }
 
-function StatCard({ icon, label, value, tone }: { icon: ReactNode; label: string; value: number; tone: "primary" | "info" | "success" | "warning" }) {
+function StatCard({
+  icon,
+  label,
+  value,
+  tone,
+}: {
+  icon: ReactNode;
+  label: string;
+  value: number;
+  tone: "primary" | "info" | "success" | "warning";
+}) {
   const toneClass = {
     primary: "bg-[var(--action-primary)]/12 text-[var(--action-primary)]",
     info: "bg-[var(--status-info)]/12 text-[var(--status-info)]",
