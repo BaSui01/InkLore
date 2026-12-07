@@ -4,7 +4,6 @@ import {
   Badge,
   Button,
   CopyButton,
-  Drawer,
   Input,
   Modal,
   SkeletonCard,
@@ -479,10 +478,10 @@ export function AuditTrailRoute() {
           {exportRangeError && <p role="alert" className="text-[var(--status-danger)]">{exportRangeError}</p>}
         </div>
       </Modal>
-      <Drawer
+      <Modal
         open={!!selectedEvent}
         onClose={() => setSelectedEvent(null)}
-        size="lg"
+        maxWidth="2xl"
         title={
           <span className="flex items-center gap-2">
             <FileText className="w-4 h-4 text-[var(--action-primary)]" />
@@ -652,7 +651,7 @@ export function AuditTrailRoute() {
             </div>
           </div>
         )}
-      </Drawer>
+      </Modal>
     </div>
   );
 }

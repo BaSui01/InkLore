@@ -6,8 +6,8 @@ import {
   Button,
   Card,
   CopyButton,
-  Drawer,
   ErrorPresenter,
+  Modal,
   SkeletonCard,
   SkeletonTableRows,
 } from "@inklore/ui";
@@ -331,13 +331,13 @@ export function AgentRunAudit() {
         )}
       </div>
 
-      {/* 移动端运行详情抽屉 (<640px) */}
-      <Drawer
+      {/* 移动端运行详情模态框 (<640px) */}
+      <Modal
         open={mobileInspectOpen && !!selected}
         onClose={() => setMobileInspectOpen(false)}
         title={t("agentAudit.title")}
         subtitle={selected ? `${selected.task_kind} · ${selected.id}` : undefined}
-        size="md"
+        maxWidth="xl"
         className="sm:hidden"
         footer={
           <Button variant="primary" size="sm" onClick={() => setMobileInspectOpen(false)} className="min-h-[44px]">
@@ -358,7 +358,7 @@ export function AgentRunAudit() {
             onRefresh={() => void inspect(selected.id, true)}
           />
         )}
-      </Drawer>
+      </Modal>
     </section>
   );
 }

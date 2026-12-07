@@ -72,6 +72,14 @@ function AdminSidebarFooter() {
     t("admin.sidebar.session_authenticated");
   const avatarInitial = Array.from(displayName)[0]?.toUpperCase() || "A";
   const themeLabel = mode === "dark" ? t("auth.theme_light") : t("auth.theme_dark");
+  const compactThemeText =
+    mode === "dark"
+      ? locale.startsWith("zh")
+        ? "浅色"
+        : "Light"
+      : locale.startsWith("zh")
+      ? "深色"
+      : "Dark";
 
   if (isCompact) {
     return (
@@ -138,7 +146,7 @@ function AdminSidebarFooter() {
           ) : (
             <Sun className="w-3.5 h-3.5 text-[var(--status-warning)] shrink-0" />
           )}
-          <span className="truncate">{themeLabel}</span>
+          <span className="truncate">{compactThemeText}</span>
         </button>
 
         <button

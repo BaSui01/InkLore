@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { Cpu, Workflow, Plus, Check } from "lucide-react";
-import { Badge, Drawer, Button, CopyButton, Input, ErrorPresenter } from "@inklore/ui";
+import { Badge, Button, CopyButton, ErrorPresenter, Input, Modal } from "@inklore/ui";
 import { useTranslation } from "@inklore/i18n";
 
 export interface StandardTaskKindOption {
@@ -68,10 +68,10 @@ export function AgentInspectModal({ open, onClose, inspectItem, onCopy }: Inspec
       : undefined;
 
   return (
-    <Drawer
+    <Modal
       open={open}
       onClose={onClose}
-      size="lg"
+      maxWidth="2xl"
       title={
         <div className="flex items-center gap-2.5 min-w-0">
           {inspectItem?.type === "definition" && (
@@ -166,7 +166,7 @@ export function AgentInspectModal({ open, onClose, inspectItem, onCopy }: Inspec
           {jsonPayload}
         </pre>
       </div>
-    </Drawer>
+    </Modal>
   );
 }
 
@@ -282,10 +282,10 @@ export function AgentEditModal(props: EditModalProps) {
   };
 
   return (
-    <Drawer
+    <Modal
       open={open}
       onClose={() => !submitting && onClose()}
-      size="lg"
+      maxWidth="2xl"
       dirty={!submitting && isDirty}
       title={
         <div className="flex items-center gap-2.5">
@@ -491,6 +491,6 @@ export function AgentEditModal(props: EditModalProps) {
           </span>
         </label>
       </div>
-    </Drawer>
+    </Modal>
   );
 }

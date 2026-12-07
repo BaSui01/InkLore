@@ -5,7 +5,7 @@
 
 import React, { useEffect, useId, useMemo, useState } from "react";
 import { Check, Shield, Layers } from "lucide-react";
-import { Drawer, Button, CopyButton, Input } from "@inklore/ui";
+import { Button, CopyButton, Input, Modal } from "@inklore/ui";
 import { useTranslation } from "@inklore/i18n";
 import { PlatformMember, createPlatformMember, updatePlatformMember, resetMemberPassword } from "../api/adminApi";
 
@@ -97,12 +97,12 @@ export function CreateMemberModal({ open, onClose, onSuccess }: CreateMemberModa
   };
 
   return (
-    <Drawer
+    <Modal
       open={open}
       onClose={() => !submitting && onClose()}
       title={t("admin.users.modal_create_title")}
       subtitle={t("admin.users.subtitle")}
-      size="md"
+      maxWidth="lg"
       dirty={!submitting && isDirty}
       footer={
         <>
@@ -198,7 +198,7 @@ export function CreateMemberModal({ open, onClose, onSuccess }: CreateMemberModa
           </div>
         </div>
       </form>
-    </Drawer>
+    </Modal>
   );
 }
 
@@ -313,12 +313,12 @@ export function EditMemberModal({
   };
 
   return (
-    <Drawer
+    <Modal
       open={open}
       onClose={() => !submitting && onClose()}
       title={t("admin.users.modal_edit_title")}
       subtitle={`${member.display_name} · ${member.email}`}
-      size="md"
+      maxWidth="lg"
       dirty={!submitting && isDirty}
       footer={
         <>
@@ -429,7 +429,7 @@ export function EditMemberModal({
           )}
         </div>
       </form>
-    </Drawer>
+    </Modal>
   );
 }
 
@@ -480,12 +480,12 @@ export function ResetPasswordModal({ open, member, onClose, onSuccess }: ResetPa
   };
 
   return (
-    <Drawer
+    <Modal
       open={open}
       onClose={() => !submitting && onClose()}
       title={t("admin.users.modal_reset_pwd_title")}
       subtitle={`${member.display_name} · ${member.email}`}
-      size="md"
+      maxWidth="lg"
       dirty={!submitting && newPassword.length > 0}
       footer={
         <>
@@ -528,6 +528,6 @@ export function ResetPasswordModal({ open, member, onClose, onSuccess }: ResetPa
           />
         </div>
       </form>
-    </Drawer>
+    </Modal>
   );
 }
