@@ -1,16 +1,15 @@
 import { useEffect, useMemo, useState } from "react";
-import { Edit3, KeyRound, Plus, Trash2 } from "lucide-react";
-import { Button, ConfirmDialog, CopyButton, Drawer, Input, useToast } from "@inklore/ui";
+import { Edit3, Eye, EyeOff, KeyRound, Lock, Plus, Trash2 } from "lucide-react";
+import { Button, ConfirmDialog, Input, Modal, useToast } from "@inklore/ui";
 import { safeErrorText } from "@inklore/transport";
 import { useTranslation } from "@inklore/i18n";
 import { StatusBadge } from "../components/StatusBadge";
-import type { LlmChannel, LlmKey } from "../api/adminApi";
+import type { CreateKeyPayload, LlmChannel, LlmKey } from "../api/adminApi";
 import { createLlmKey, deleteLlmKey, updateLlmKey } from "../api/adminApi";
 
 interface KeyFormSnapshot {
   title: string;
-  locator: string;
-  secretVersion: string;
+  apiKey: string;
   weight: string;
   rpm: string;
   concurrency: string;
@@ -35,8 +34,8 @@ export function ChannelKeysModal({
   const [editing, setEditing] = useState<LlmKey | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [title, setTitle] = useState("");
-  const [locator, setLocator] = useState("");
-  const [secretVersion, setSecretVersion] = useState("v1");
+  const [apiKey, setApiKey] = useState("");
+  const [showKey, setShowKey] = useState(false);
   const [weight, setWeight] = useState("50");
   const [rpm, setRpm] = useState("600");
   const [concurrency, setConcurrency] = useState("20");
@@ -64,8 +63,7 @@ export function ChannelKeysModal({
   const beginCreate = () => {
     const nextInit: KeyFormSnapshot = {
       title: channel ? `${channel.title}-key` : "",
-      locator: "",
-      secretVersion: "v1",
+      apiKey: "",
       weight: String(channel?.weight ?? 50),
       rpm: String(channel?.rpm ?? 600),
       concurrency: String(channel?.concurrency ?? 20),
@@ -73,8 +71,8 @@ export function ChannelKeysModal({
     };
     setEditing(null);
     setTitle(nextInit.title);
-    setLocator(nextInit.locator);
-    setSecretVersion(nextInit.secretVersion);
+    setApiKey("");
+    setShowKey(false);
     setWeight(nextInit.weight);
     setRpm(nextInit.rpm);
     setConcurrency(nextInit.concurrency);
@@ -87,11 +85,7 @@ export function ChannelKeysModal({
   const beginEdit = (key: LlmKey) => {
     const nextInit: KeyFormSnapshot = {
       title: key.title,
-      locator:
-        key.secret_ref.kind === "env" && /^[A-Z_][A-Z0-9_]*$/.test(key.secret_ref.locator)
-          ? key.secret_ref.locator
-          : "",
-      secretVersion: key.secret_ref.version,
+      apiKey: "",
       weight: String(key.weight),
       rpm: String(key.rpm),
       concurrency: String(key.concurrency),
@@ -99,8 +93,8 @@ export function ChannelKeysModal({
     };
     setEditing(key);
     setTitle(nextInit.title);
-    setLocator(nextInit.locator);
-    setSecretVersion(nextInit.secretVersion);
+    setApiKey("");
+    setShowKey(false);
     setWeight(nextInit.weight);
     setRpm(nextInit.rpm);
     setConcurrency(nextInit.concurrency);
@@ -114,14 +108,13 @@ export function ChannelKeysModal({
     if (!open || !formOpen || !initialForm) return false;
     return (
       title !== initialForm.title ||
-      locator !== initialForm.locator ||
-      secretVersion !== initialForm.secretVersion ||
+      apiKey !== initialForm.apiKey ||
       weight !== initialForm.weight ||
       rpm !== initialForm.rpm ||
       concurrency !== initialForm.concurrency ||
       enabled !== initialForm.enabled
     );
-  }, [open, formOpen, initialForm, title, locator, secretVersion, weight, rpm, concurrency, enabled]);
+  }, [open, formOpen, initialForm, title, apiKey, weight, rpm, concurrency, enabled]);
 
   const save = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -129,15 +122,12 @@ export function ChannelKeysModal({
     const parsedWeight = Number(weight);
     const parsedRpm = Number(rpm);
     const parsedConcurrency = Number(concurrency);
-    const trimmedLocator = locator.trim();
-    const isEnvLocator = /^[A-Z_][A-Z0-9_]*$/.test(trimmedLocator);
+    const trimmedApiKey = apiKey.trim();
+    const isExistingKeep = Boolean(editing) && editing?.secret_ref.kind === "secret_store" && !trimmedApiKey;
+
     if (
       !title.trim() ||
       title.trim().length > 120 ||
-      !isEnvLocator ||
-      trimmedLocator.length > 256 ||
-      !secretVersion.trim() ||
-      secretVersion.trim().length > 64 ||
       !Number.isInteger(parsedWeight) ||
       parsedWeight < 1 ||
       parsedWeight > 1000 ||
@@ -146,27 +136,34 @@ export function ChannelKeysModal({
       parsedRpm > 100000 ||
       !Number.isInteger(parsedConcurrency) ||
       parsedConcurrency < 1 ||
-      parsedConcurrency > 1000
+      parsedConcurrency > 1000 ||
+      (!trimmedApiKey && !isExistingKeep)
     ) {
       setError(t("admin.channel_keys.validation"));
       return;
     }
+
     setBusy(true);
     setError(null);
     try {
-      const payload = {
+      const payload: CreateKeyPayload = {
         channel_id: channel.id,
         title: title.trim(),
-        secret_ref: {
-          kind: "env" as const,
-          locator: trimmedLocator,
-          version: secretVersion.trim(),
-        },
         weight: parsedWeight,
         rpm: parsedRpm,
         concurrency: parsedConcurrency,
         enabled,
       };
+      if (trimmedApiKey) {
+        payload.api_key = trimmedApiKey;
+      } else if (editing) {
+        payload.secret_ref = {
+          kind: "secret_store",
+          locator: "secret://db/encrypted",
+          version: editing.secret_ref.version || "v1",
+        };
+      }
+
       if (editing) {
         await updateLlmKey(editing.id, { ...payload, expected_revision: editing.revision });
       } else {
@@ -200,12 +197,15 @@ export function ChannelKeysModal({
     }
   };
 
+  const formatKeySummary = (key: LlmKey) =>
+    key.fingerprint ? `sha256:${key.fingerprint.slice(0, 12)}` : "encrypted";
+
   return (
     <>
-      <Drawer
+      <Modal
         open={open && !!channel}
         onClose={() => !busy && onClose()}
-        size="lg"
+        maxWidth="2xl"
         dirty={isDirty}
         title={
           <span className="inline-flex items-center gap-2">
@@ -230,9 +230,16 @@ export function ChannelKeysModal({
               onSubmit={save}
               className="space-y-3 rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-subtle)]/40 p-4"
             >
-              <h3 className="font-semibold text-sm">
-                {t(editing ? "admin.channel_keys.edit_title" : "admin.channel_keys.create_title")}
-              </h3>
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="font-semibold text-sm">
+                  {t(editing ? "admin.channel_keys.edit_title" : "admin.channel_keys.create_title")}
+                </h3>
+                <span className="inline-flex items-center gap-1 rounded-full bg-[var(--action-primary)]/10 px-2 py-0.5 text-[10px] font-medium text-[var(--action-primary)]">
+                  <Lock size={11} />
+                  AES-256-GCM DB
+                </span>
+              </div>
+
               {error && (
                 <p
                   role="alert"
@@ -241,6 +248,7 @@ export function ChannelKeysModal({
                   {error}
                 </p>
               )}
+
               <div className="grid gap-3 sm:grid-cols-2">
                 <label className="space-y-1 text-xs">
                   <span>{t("admin.channel_keys.name")}</span>
@@ -250,23 +258,33 @@ export function ChannelKeysModal({
                     disabled={busy}
                   />
                 </label>
-                <label className="space-y-1 text-xs">
-                  <span>{t("admin.channel_keys.env_ref")}</span>
+
+                <div className="space-y-1 text-xs">
+                  <div className="flex items-center justify-between">
+                    <span>{t("admin.channels.secret_api_key_save_label")}</span>
+                    <button
+                      type="button"
+                      onClick={() => setShowKey((prev) => !prev)}
+                      className="inline-flex items-center gap-1 text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                    >
+                      {showKey ? <EyeOff size={12} /> : <Eye size={12} />}
+                      {t(showKey ? "admin.channels.hide_key" : "admin.channels.show_key")}
+                    </button>
+                  </div>
                   <Input
-                    value={locator}
-                    onChange={(event) => setLocator(event.target.value)}
+                    type={showKey ? "text" : "password"}
+                    value={apiKey}
+                    placeholder={
+                      editing?.secret_ref.kind === "secret_store"
+                        ? t("admin.channels.secret_api_key_edit_ph")
+                        : t("admin.channels.secret_api_key_save_ph")
+                    }
+                    onChange={(event) => setApiKey(event.target.value)}
                     disabled={busy}
                     className="font-mono"
                   />
-                </label>
-                <label className="space-y-1 text-xs">
-                  <span>{t("admin.channel_keys.version")}</span>
-                  <Input
-                    value={secretVersion}
-                    onChange={(event) => setSecretVersion(event.target.value)}
-                    disabled={busy}
-                  />
-                </label>
+                </div>
+
                 <label className="space-y-1 text-xs">
                   <span>{t("admin.channel_keys.weight")}</span>
                   <Input
@@ -309,7 +327,9 @@ export function ChannelKeysModal({
                   <span>{t("admin.channel_keys.enabled")}</span>
                 </label>
               </div>
-              <p className="text-xs text-[var(--text-muted)]">{t("admin.channel_keys.env_hint")}</p>
+              <p className="text-xs text-[var(--text-muted)]">
+                {t("admin.channels.secret_api_key_save_hint")}
+              </p>
               <div className="flex justify-end gap-2 border-t border-[var(--border-decorative)] pt-3">
                 <Button
                   type="button"
@@ -363,15 +383,11 @@ export function ChannelKeysModal({
                         label={t(`admin.channel_keys.health_${key.health}`)}
                       />
                     </div>
-                    <div className="flex items-center justify-between gap-1.5 pl-2.5 pr-1 py-1 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-decorative)] font-mono text-[11px] text-[var(--text-muted)]">
-                      <span className="truncate">{key.secret_ref.locator}</span>
-                      <CopyButton
-                        text={key.secret_ref.locator}
-                        size="icon"
-                        variant="ghost"
-                        className="h-7 w-7 shrink-0"
-                        onCopied={() => toast.success(t("ui.copied"))}
-                      />
+                    <div className="flex items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-decorative)] font-mono text-[11px] text-[var(--text-muted)]">
+                      <span className="truncate">{formatKeySummary(key)}</span>
+                      <span className="text-[10px] font-sans uppercase text-[var(--action-primary)]">
+                        AES-256-GCM
+                      </span>
                     </div>
                     <div className="flex items-center justify-end gap-1 pt-1 border-t border-[var(--border-subtle)]">
                       <Button
@@ -407,7 +423,7 @@ export function ChannelKeysModal({
                   <thead className="bg-[var(--bg-subtle)] text-[var(--text-secondary)]">
                     <tr>
                       <th className="p-3">{t("admin.channel_keys.name")}</th>
-                      <th className="p-3">{t("admin.channel_keys.env_ref")}</th>
+                      <th className="p-3">AES-256-GCM</th>
                       <th className="p-3">{t("admin.channel_keys.health")}</th>
                       <th className="p-3 text-right">{t("admin.channel_keys.actions")}</th>
                     </tr>
@@ -418,14 +434,10 @@ export function ChannelKeysModal({
                         <td className="p-3 font-medium text-[var(--text-primary)]">{key.title}</td>
                         <td className="p-3 font-mono text-[var(--text-muted)]">
                           <div className="flex items-center gap-1.5">
-                            <span className="truncate">{key.secret_ref.locator}</span>
-                            <CopyButton
-                              text={key.secret_ref.locator}
-                              size="icon"
-                              variant="ghost"
-                              className="h-7 w-7 shrink-0"
-                              onCopied={() => toast.success(t("ui.copied"))}
-                            />
+                            <span className="inline-flex items-center gap-1 rounded border border-[var(--border-decorative)] bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[10px] font-sans uppercase text-[var(--action-primary)]">
+                              AES
+                            </span>
+                            <span className="truncate">{formatKeySummary(key)}</span>
                           </div>
                         </td>
                         <td className="p-3">
@@ -476,7 +488,7 @@ export function ChannelKeysModal({
             </>
           )}
         </div>
-      </Drawer>
+      </Modal>
 
       <ConfirmDialog
         open={!!deleteTarget}

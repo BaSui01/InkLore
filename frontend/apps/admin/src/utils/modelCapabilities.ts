@@ -7,7 +7,7 @@ export type ModelType =
   | "video"
   | "audio";
 
-export type ThinkingEffort = "off" | "low" | "medium" | "high" | "xhigh";
+export type ThinkingEffort = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 export type ServiceTier = "standard" | "fast" | "ultrafast";
 
 export interface ModelTypeOption {
@@ -29,10 +29,12 @@ export const MODEL_TYPE_OPTIONS: ModelTypeOption[] = [
 
 export const THINKING_EFFORT_OPTIONS: Array<{ id: ThinkingEffort; label: string }> = [
   { id: "off", label: "关闭" },
+  { id: "minimal", label: "极低" },
   { id: "low", label: "低" },
   { id: "medium", label: "中" },
   { id: "high", label: "高" },
   { id: "xhigh", label: "极致" },
+  { id: "max", label: "上限" },
 ];
 
 export const SERVICE_TIER_OPTIONS: Array<{ id: ServiceTier; label: string }> = [

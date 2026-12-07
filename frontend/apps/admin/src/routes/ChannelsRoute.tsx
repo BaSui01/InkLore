@@ -17,12 +17,14 @@ import {
   Activity,
   Cpu,
   Key,
+  Zap,
 } from "lucide-react";
 import {
   Button,
   ConfirmDialog,
   CopyButton,
   FilterToolbar,
+  ModelBrandIcon,
   SegmentedControl,
   SkeletonCard,
   UnifiedPagination,
@@ -38,6 +40,11 @@ import { EmptyState } from "../components/EmptyState";
 import { ChannelModal } from "./ChannelModal";
 import { ChannelKeysModal } from "./ChannelKeysModal";
 import {
+  getProtocolOption,
+  normalizeProtocolId,
+  resolveEndpointPreview,
+} from "../utils/protocolPresets";
+import {
   LlmChannel,
   LlmKey,
   LlmModel,
@@ -47,6 +54,7 @@ import {
   fetchLlmModels,
   fetchLlmProviders,
   deleteLlmChannel,
+  testLlmChannel,
 } from "../api/adminApi";
 
 export function ChannelsRoute() {
@@ -98,6 +106,34 @@ export function ChannelsRoute() {
   const [channelForKeys, setChannelForKeys] = useState<LlmChannel | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [probingId, setProbingId] = useState<string | null>(null);
+  const [probeLatencyMap, setProbeLatencyMap] = useState<Record<string, { ok: boolean; ms: number; message?: string }>>({});
+
+  const handleQuickTestChannel = async (ch: LlmChannel) => {
+    if (probingId) return;
+    setProbingId(ch.id);
+    try {
+      const res = await testLlmChannel({ channel_id: ch.id });
+      setProbeLatencyMap((prev) => ({
+        ...prev,
+        [ch.id]: { ok: res.ok, ms: res.latency_ms, message: res.message },
+      }));
+      if (res.ok) {
+        toast.success(`${ch.title} · HTTP ${res.status_code} · ${res.latency_ms}ms`);
+      } else {
+        toast.error(`${ch.title} · HTTP ${res.status_code} · ${res.message}`);
+      }
+    } catch (err) {
+      const msg = safeErrorText(err, t);
+      setProbeLatencyMap((prev) => ({
+        ...prev,
+        [ch.id]: { ok: false, ms: 0, message: msg },
+      }));
+      toast.error(msg);
+    } finally {
+      setProbingId(null);
+    }
+  };
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -282,53 +318,79 @@ export function ChannelsRoute() {
 
   const renderChannelCard = (ch: LlmChannel) => {
     const prov = providerMap.get(ch.provider_id);
+    const protoId = normalizeProtocolId(ch.protocol || prov?.protocol, prov?.code);
+    const protoOpt = getProtocolOption(protoId);
+    const resolvedUrl = resolveEndpointPreview(protoId, ch.base_url);
     const boundKeys = keyMap.get(ch.id) || [];
+    const probeStatus = probeLatencyMap[ch.id];
     const isCooling = ch.breaker_state === "open" || ch.breaker_state === "cooling";
     const breakerKey = "admin.dashboard.breaker_" + (ch.breaker_state || "closed");
 
-    const modelBadges: { id: string; name: string }[] = [];
+    const modelBadges: { id: string; name: string; upstream?: string; vendor?: string }[] = [];
     if (ch.models && ch.models.length > 0) {
       ch.models.forEach((bm) => {
         const m = modelMap.get(bm.model_id);
         modelBadges.push({
           id: bm.id || bm.model_id,
           name: m?.title || bm.upstream_model || bm.model_id,
+          upstream: bm.upstream_model && m && bm.upstream_model !== m.upstream_name ? `${m.upstream_name} -> ${bm.upstream_model}` : bm.upstream_model || m?.upstream_name,
+          vendor: m?.vendor || prov?.code,
         });
       });
     } else if (ch.model_ids && ch.model_ids.length > 0) {
       ch.model_ids.forEach((mid) => {
         const m = modelMap.get(mid);
-        modelBadges.push({ id: mid, name: m?.title || mid });
+        modelBadges.push({ id: mid, name: m?.title || mid, upstream: m?.upstream_name, vendor: m?.vendor || prov?.code });
       });
     } else if (ch.upstream_model || ch.model_id) {
       const m = ch.model_id ? modelMap.get(ch.model_id) : undefined;
       modelBadges.push({
         id: ch.model_id || "single",
         name: m?.title || ch.upstream_model || "-",
+        upstream: ch.upstream_model || m?.upstream_name,
+        vendor: m?.vendor || prov?.code,
       });
     }
 
     return (
       <div
         key={ch.id}
-        className="group rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-decorative)] hover:border-[var(--action-primary)]/50 shadow-[0_1px_2px_rgba(24,32,26,0.03)] hover:shadow-md transition-all duration-150 flex flex-col justify-between overflow-hidden"
+        className="group rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-decorative)] hover:border-[var(--action-primary)]/45 shadow-[0_1px_2px_rgba(24,32,26,0.03)] hover:shadow-[0_8px_24px_-8px_rgba(24,32,26,0.1)] transition-all duration-150 flex flex-col justify-between overflow-hidden"
       >
         {/* 卡片头部 */}
-        <div className="p-4 border-b border-[var(--border-subtle)] bg-[var(--bg-paper)] flex items-start justify-between gap-3">
+        <div className="px-4 py-3.5 border-b border-[var(--border-subtle)] bg-[var(--bg-paper)] flex items-start justify-between gap-3">
           <div className="flex items-start gap-3 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-[var(--action-primary)]/12 text-[var(--action-primary)] flex items-center justify-center shrink-0">
-              <Layers className="w-4 h-4" />
-            </div>
+            <ModelBrandIcon
+              name={ch.title}
+              provider={protoOpt.providerCode}
+              protocol={protoId}
+              size={18}
+              withTile
+            />
             <div className="min-w-0">
-              <h3 className="font-semibold text-sm text-[var(--text-primary)] truncate" title={ch.title}>
+              <h3 className="font-semibold text-sm text-[var(--text-primary)] truncate leading-snug" title={ch.title}>
                 {ch.title}
               </h3>
-              <p className="text-[11px] text-[var(--text-muted)] truncate mt-0.5">
-                {prov?.title || prov?.code || ch.provider_id}
-              </p>
+              <div className="flex items-center gap-1.5 mt-1 flex-wrap">
+                <span className="inline-flex items-center px-1.5 py-0.2 rounded text-[10px] font-mono font-medium bg-[var(--bg-subtle)] text-[var(--text-secondary)] border border-[var(--border-decorative)]">
+                  {t(protoOpt.labelKey)}
+                </span>
+                {probeStatus && (
+                  <span
+                    title={probeStatus.message}
+                    className={`inline-flex items-center px-1.5 py-0.2 rounded text-[10px] font-mono font-medium ${
+                      probeStatus.ok
+                        ? "bg-[var(--status-success)]/12 text-[var(--status-success)]"
+                        : "bg-[var(--status-danger)]/12 text-[var(--status-danger)]"
+                    }`}
+                  >
+                    {probeStatus.ok ? `${probeStatus.ms}ms` : "ERR"}
+                  </span>
+                )}
+              </div>
             </div>
           </div>
-          <div className="flex flex-col items-end gap-1.5 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
             <StatusBadge status={ch.enabled ? "enabled" : "disabled"} />
             <StatusBadge status={isCooling ? "cooling" : "healthy"} label={t(breakerKey)} />
           </div>
@@ -337,12 +399,17 @@ export function ChannelsRoute() {
         {/* 卡片主体 */}
         <div className="p-4 space-y-3.5 flex-1 text-xs">
           {/* 网关端点 */}
-          <div className="space-y-1">
-            <span className="text-[11px] font-medium text-[var(--text-muted)] block">
-              {t("admin.channels.col_endpoint")}
-            </span>
-            <div className="flex items-center justify-between gap-1.5 pl-2.5 pr-1 py-1 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-decorative)] font-mono text-[11px] text-[var(--text-secondary)]">
-              <span className="truncate" title={ch.base_url}>
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-medium text-[var(--text-muted)]">
+                {t("admin.channels.col_endpoint")}
+              </span>
+              <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-[var(--bg-subtle)] text-[var(--text-secondary)]">
+                {protoOpt.endpointPath}
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-1.5 pl-2.5 pr-1 py-1 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-decorative)] font-mono text-[11px] text-[var(--text-secondary)]">
+              <span className="truncate" title={resolvedUrl}>
                 {ch.base_url}
               </span>
               <CopyButton
@@ -359,8 +426,8 @@ export function ChannelsRoute() {
           <div className="space-y-1.5">
             <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)] font-medium">
               <span>{t("admin.channels.col_model")}</span>
-              <span className="font-mono tabular-nums">
-                {t("admin.channels.models_selected", String(modelBadges.length))}
+              <span className="font-mono tabular-nums text-[var(--text-secondary)]">
+                {t("admin.channels.models_bound_count", String(modelBadges.length))}
               </span>
             </div>
             <div className="flex flex-wrap gap-1.5 max-h-20 overflow-y-auto pr-1">
@@ -372,9 +439,19 @@ export function ChannelsRoute() {
                 modelBadges.slice(0, 4).map((b) => (
                   <span
                     key={b.id}
-                    className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-mono bg-[var(--action-primary)]/10 text-[var(--action-primary)] border border-[var(--action-primary)]/20"
+                    title={b.upstream || b.name}
+                    className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[11px] font-medium bg-[var(--action-primary)]/10 text-[var(--action-primary)] border border-[var(--action-primary)]/20"
                   >
-                    {b.name}
+                    <ModelBrandIcon
+                      name={b.upstream || b.name}
+                      provider={b.vendor || protoOpt.providerCode}
+                      protocol={protoId}
+                      size={13}
+                    />
+                    <span>{b.name}</span>
+                    {b.upstream && b.upstream !== b.name && (
+                      <span className="font-mono text-[10px] opacity-75">{b.upstream}</span>
+                    )}
                   </span>
                 ))
               )}
@@ -386,29 +463,29 @@ export function ChannelsRoute() {
             </div>
           </div>
 
-          {/* 调度指标微仪表 */}
-          <div className="grid grid-cols-3 gap-2 pt-2 border-t border-[var(--border-subtle)] text-center tabular-nums">
-            <div className="p-2 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)]">
+          {/* 调度指标条（单层分割容器，避免嵌套卡片） */}
+          <div className="grid grid-cols-3 divide-x divide-[var(--border-subtle)] rounded-xl bg-[var(--bg-canvas)]/75 border border-[var(--border-subtle)] text-center tabular-nums">
+            <div className="py-2 px-2">
               <span className="text-[10px] text-[var(--text-muted)] block">
                 {t("admin.channels.col_weight")}
               </span>
-              <span className="font-mono font-semibold text-xs text-[var(--text-primary)]">
+              <span className="font-mono font-semibold text-xs text-[var(--text-primary)] mt-0.5 block">
                 {ch.weight}
               </span>
             </div>
-            <div className="p-2 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)]">
+            <div className="py-2 px-2">
               <span className="text-[10px] text-[var(--text-muted)] block">
                 {t("admin.channels.col_rpm")}
               </span>
-              <span className="font-mono font-semibold text-xs text-[var(--text-primary)]">
+              <span className="font-mono font-semibold text-xs text-[var(--text-primary)] mt-0.5 block">
                 {ch.rpm}
               </span>
             </div>
-            <div className="p-2 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)]">
+            <div className="py-2 px-2">
               <span className="text-[10px] text-[var(--text-muted)] block">
                 {t("admin.channels.col_concurrency")}
               </span>
-              <span className="font-mono font-semibold text-xs text-[var(--text-primary)]">
+              <span className="font-mono font-semibold text-xs text-[var(--text-primary)] mt-0.5 block">
                 {ch.concurrency}
               </span>
             </div>
@@ -416,7 +493,7 @@ export function ChannelsRoute() {
         </div>
 
         {/* 卡片底部操作栏 */}
-        <div className="px-4 py-3 bg-[var(--bg-paper)] border-t border-[var(--border-subtle)] flex items-center justify-between gap-2">
+        <div className="px-4 py-2.5 bg-[var(--bg-paper)] border-t border-[var(--border-subtle)] flex items-center justify-between gap-2">
           <Button
             size="sm"
             variant="outline"
@@ -425,13 +502,29 @@ export function ChannelsRoute() {
             className="text-xs"
           >
             <span>{t("admin.channels.keys_manage")}</span>
-            {boundKeys.length > 0 && (
-              <span className="ml-1 px-1.5 py-0.2 rounded-full text-[10px] font-mono tabular-nums bg-[var(--action-primary)]/12 text-[var(--action-primary)] font-bold">
-                {boundKeys.length}
-              </span>
-            )}
+            <span
+              className={`ml-1 px-1.5 py-0.2 rounded-full text-[10px] font-mono tabular-nums font-bold ${
+                boundKeys.length > 0
+                  ? "bg-[var(--action-primary)]/12 text-[var(--action-primary)]"
+                  : ch.enabled
+                  ? "bg-[var(--status-warning)]/14 text-[var(--status-warning)]"
+                  : "bg-[var(--bg-subtle)] text-[var(--text-muted)]"
+              }`}
+            >
+              {boundKeys.length > 0 ? boundKeys.length : t("admin.channels.no_keys_short")}
+            </span>
           </Button>
           <div className="flex items-center gap-1.5">
+            <Button
+              size="icon"
+              variant="outline"
+              loading={probingId === ch.id}
+              icon={<Zap className="w-3.5 h-3.5 text-[var(--action-primary)]" />}
+              onClick={() => handleQuickTestChannel(ch)}
+              title={t("admin.channels.test_channel_btn")}
+              aria-label={t("admin.channels.test_channel_btn")}
+              className="h-8 w-8"
+            />
             <Button
               size="sm"
               variant="outline"
@@ -441,12 +534,13 @@ export function ChannelsRoute() {
               {t("admin.channels.edit_btn")}
             </Button>
             <Button
-              size="sm"
-              variant="ghost"
+              size="icon"
+              variant="outline"
               icon={<Trash2 className="w-3.5 h-3.5 text-[var(--status-danger)]" />}
               onClick={() => handleDeleteClick(ch)}
+              title={t("admin.channels.delete_btn")}
               aria-label={t("admin.channels.delete_btn")}
-              className="hover:bg-[var(--status-danger)]/10 text-[var(--status-danger)]"
+              className="h-8 w-8 border-[var(--border-decorative)] hover:border-[var(--status-danger)]/40 hover:bg-[var(--status-danger)]/10 text-[var(--status-danger)]"
             />
           </div>
         </div>
@@ -512,58 +606,87 @@ export function ChannelsRoute() {
       <div className="flex-1 min-h-0 flex flex-col">
         <div className="flex-1 p-4 sm:p-6 space-y-4">
           {/* 渠道概览统计指标条 */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-            <div className="flex items-center gap-3 p-3.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-decorative)] shadow-[0_1px_2px_rgba(24,32,26,0.03)]">
-              <div className="w-9 h-9 rounded-xl bg-[var(--action-primary)]/12 text-[var(--action-primary)] flex items-center justify-center shrink-0">
-                <Layers className="w-4 h-4" />
-              </div>
-              <div className="min-w-0">
-                <span className="text-[11px] text-[var(--text-muted)] block truncate">
-                  {t("admin.sidebar.nav_channels")}
-                </span>
-                <span className="font-bold text-base text-[var(--text-primary)] font-mono tabular-nums">
-                  {channelStats.total}
-                </span>
-              </div>
-            </div>
-            <div className="flex items-center gap-3 p-3.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-decorative)] shadow-[0_1px_2px_rgba(24,32,26,0.03)]">
-              <div className="w-9 h-9 rounded-xl bg-[var(--status-success)]/12 text-[var(--status-success)] flex items-center justify-center shrink-0">
-                <Activity className="w-4 h-4" />
-              </div>
-              <div className="min-w-0">
-                <span className="text-[11px] text-[var(--text-muted)] block truncate">
-                  {t("admin.components.status_enabled")}
-                </span>
-                <span className="font-bold text-base text-[var(--text-primary)] font-mono tabular-nums">
-                  {channelStats.enabled}
-                </span>
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+            <div className="flex items-center justify-between gap-3 px-4 py-3.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-decorative)] shadow-[0_1px_2px_rgba(24,32,26,0.03)]">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-[var(--action-primary)]/12 text-[var(--action-primary)] flex items-center justify-center shrink-0">
+                  <Layers className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <span className="text-xs font-medium text-[var(--text-muted)] block truncate">
+                    {t("admin.sidebar.nav_channels")}
+                  </span>
+                  <span className="font-bold text-xl leading-tight tracking-tight text-[var(--text-primary)] font-mono tabular-nums">
+                    {channelStats.total}
+                  </span>
+                </div>
               </div>
             </div>
-            <div className="flex items-center gap-3 p-3.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-decorative)] shadow-[0_1px_2px_rgba(24,32,26,0.03)]">
-              <div className="w-9 h-9 rounded-xl bg-[var(--status-info)]/12 text-[var(--status-info)] flex items-center justify-center shrink-0">
-                <Cpu className="w-4 h-4" />
+            <div className="flex items-center justify-between gap-3 px-4 py-3.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-decorative)] shadow-[0_1px_2px_rgba(24,32,26,0.03)]">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-[var(--status-success)]/12 text-[var(--status-success)] flex items-center justify-center shrink-0">
+                  <Activity className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <span className="text-xs font-medium text-[var(--text-muted)] block truncate">
+                    {t("admin.components.status_enabled")}
+                  </span>
+                  <span className="font-bold text-xl leading-tight tracking-tight text-[var(--text-primary)] font-mono tabular-nums">
+                    {channelStats.enabled}
+                  </span>
+                </div>
               </div>
-              <div className="min-w-0">
-                <span className="text-[11px] text-[var(--text-muted)] block truncate">
-                  {t("admin.channels.col_model")}
+              {channelStats.total > 0 && (
+                <span className="hidden sm:inline-flex px-2 py-0.5 rounded-full text-[11px] font-mono tabular-nums font-medium bg-[var(--status-success)]/10 text-[var(--status-success)] shrink-0">
+                  {t(
+                    "admin.channels.kpi_active_ratio",
+                    String(Math.round((channelStats.enabled / channelStats.total) * 100))
+                  )}
                 </span>
-                <span className="font-bold text-base text-[var(--text-primary)] font-mono tabular-nums">
-                  {channelStats.mappedModels}
-                </span>
+              )}
+            </div>
+            <div className="flex items-center justify-between gap-3 px-4 py-3.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-decorative)] shadow-[0_1px_2px_rgba(24,32,26,0.03)]">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-[var(--status-info)]/12 text-[var(--status-info)] flex items-center justify-center shrink-0">
+                  <Cpu className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <span className="text-xs font-medium text-[var(--text-muted)] block truncate">
+                    {t("admin.channels.col_model")}
+                  </span>
+                  <span className="font-bold text-xl leading-tight tracking-tight text-[var(--text-primary)] font-mono tabular-nums">
+                    {channelStats.mappedModels}
+                  </span>
+                </div>
               </div>
             </div>
-            <div className="flex items-center gap-3 p-3.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-decorative)] shadow-[0_1px_2px_rgba(24,32,26,0.03)]">
-              <div className="w-9 h-9 rounded-xl bg-[var(--status-warning)]/12 text-[var(--status-warning)] flex items-center justify-center shrink-0">
-                <Key className="w-4 h-4" />
+            <div className="flex items-center justify-between gap-3 px-4 py-3.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-decorative)] shadow-[0_1px_2px_rgba(24,32,26,0.03)]">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-[var(--status-warning)]/12 text-[var(--status-warning)] flex items-center justify-center shrink-0">
+                  <Key className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <span className="text-xs font-medium text-[var(--text-muted)] block truncate">
+                    {t("admin.channel_keys.title")}
+                  </span>
+                  <span className="font-bold text-xl leading-tight tracking-tight text-[var(--text-primary)] font-mono tabular-nums">
+                    {channelStats.totalKeys}
+                  </span>
+                </div>
               </div>
-              <div className="min-w-0">
-                <span className="text-[11px] text-[var(--text-muted)] block truncate">
-                  {t("admin.channel_keys.title")}
+              {channelStats.enabled > 0 && (
+                <span
+                  className={`hidden sm:inline-flex px-2 py-0.5 rounded-full text-[11px] font-medium shrink-0 ${
+                    channelStats.totalKeys > 0
+                      ? "bg-[var(--status-success)]/10 text-[var(--status-success)]"
+                      : "bg-[var(--status-warning)]/12 text-[var(--status-warning)]"
+                  }`}
+                >
+                  {channelStats.totalKeys > 0
+                    ? t("admin.channels.kpi_keys_ready")
+                    : t("admin.channels.kpi_keys_pending")}
                 </span>
-                <span className="font-bold text-base text-[var(--text-primary)] font-mono tabular-nums">
-                  {channelStats.totalKeys}
-                </span>
-              </div>
+              )}
             </div>
           </div>
 
@@ -675,15 +798,39 @@ export function ChannelsRoute() {
                     <tbody className="divide-y divide-[var(--border-subtle)] text-[var(--text-secondary)]">
                       {paginatedChannels.map((ch) => {
                         const prov = providerMap.get(ch.provider_id);
+                        const protoId = normalizeProtocolId(ch.protocol || prov?.protocol, prov?.code);
+                        const protoOpt = getProtocolOption(protoId);
                         const mdl = ch.model_id ? modelMap.get(ch.model_id) : undefined;
                         const boundKeys = keyMap.get(ch.id) || [];
+                        const probeStatus = probeLatencyMap[ch.id];
                         const isCooling = ch.breaker_state === "open" || ch.breaker_state === "cooling";
                         const breakerKey = "admin.dashboard.breaker_" + (ch.breaker_state || "closed");
 
                         return (
                           <tr key={ch.id} className="hover:bg-[var(--bg-subtle)]/50 transition-colors">
-                            <td className="px-4 py-3.5 font-semibold text-[var(--text-primary)]">
-                              {prov?.title || prov?.code || ch.provider_id}
+                            <td className="px-4 py-3.5">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <ModelBrandIcon
+                                  provider={protoOpt.providerCode}
+                                  protocol={protoId}
+                                  size={16}
+                                />
+                                <span className="px-1.5 py-0.5 rounded text-[11px] font-mono font-semibold bg-[var(--bg-subtle)] text-[var(--text-primary)] border border-[var(--border-decorative)]">
+                                  {t(protoOpt.labelKey)}
+                                </span>
+                                {probeStatus && (
+                                  <span
+                                    title={probeStatus.message}
+                                    className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-medium ${
+                                      probeStatus.ok
+                                        ? "bg-[var(--status-success)]/12 text-[var(--status-success)]"
+                                        : "bg-[var(--status-danger)]/12 text-[var(--status-danger)]"
+                                    }`}
+                                  >
+                                    {probeStatus.ok ? `${probeStatus.ms}ms` : "ERR"}
+                                  </span>
+                                )}
+                              </div>
                             </td>
                             <td className="px-4 py-3.5">
                               <div className="flex items-center gap-2">
@@ -704,10 +851,16 @@ export function ChannelsRoute() {
                                     return (
                                       <span
                                         key={bm.id || bm.model_id}
-                                        className="px-1.5 py-0.5 rounded text-[11px] font-mono bg-[var(--action-primary)]/10 text-[var(--action-primary)] border border-[var(--action-primary)]/20"
+                                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-mono bg-[var(--action-primary)]/10 text-[var(--action-primary)] border border-[var(--action-primary)]/20"
                                         title={bm.upstream_model || undefined}
                                       >
-                                        {m?.title || bm.upstream_model || bm.model_id}
+                                        <ModelBrandIcon
+                                          name={bm.upstream_model || m?.upstream_name}
+                                          provider={prov?.code}
+                                          protocol={prov?.protocol}
+                                          size={12}
+                                        />
+                                        <span>{m?.title || bm.upstream_model || bm.model_id}</span>
                                       </span>
                                     );
                                   })}
@@ -777,6 +930,16 @@ export function ChannelsRoute() {
                                 <Button
                                   size="icon"
                                   variant="ghost"
+                                  loading={probingId === ch.id}
+                                  onClick={() => handleQuickTestChannel(ch)}
+                                  title={t("admin.channels.test_channel_btn")}
+                                  aria-label={t("admin.channels.test_channel_btn")}
+                                >
+                                  <Zap className="w-3.5 h-3.5 text-[var(--action-primary)]" />
+                                </Button>
+                                <Button
+                                  size="icon"
+                                  variant="ghost"
                                   onClick={() => handleManageKeys(ch)}
                                   title={t("admin.channels.keys_manage")}
                                   aria-label={t("admin.channels.keys_manage")}
@@ -830,13 +993,14 @@ export function ChannelsRoute() {
         />
       </div>
 
-      {/* 现代模型渠道配置与批量注册抽屉 */}
+      {/* 现代模型渠道配置与批量注册模态框 */}
       <ChannelModal
         open={modalOpen}
         onClose={() => setModalOpen(false)}
         editingChannel={editingChannel}
         providers={providers}
         models={models}
+        keys={keys}
         onSuccess={loadData}
       />
 

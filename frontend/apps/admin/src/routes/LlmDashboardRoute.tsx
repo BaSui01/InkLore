@@ -6,7 +6,7 @@
 
 import { useEffect, useState, useCallback, useMemo } from "react";
 import { Activity, Cpu, Database, Layers, Clock, Box, RefreshCw, ArrowUpRight } from "lucide-react";
-import { Card, Badge, Button, Skeleton, SkeletonCard } from "@inklore/ui";
+import { Card, Badge, Button, ModelBrandIcon, Skeleton, SkeletonCard } from "@inklore/ui";
 import { useTranslation } from "@inklore/i18n";
 import { useAdminSession } from "../context/AdminSessionContext";
 import { AdminHeader } from "../components/AdminHeader";
@@ -406,6 +406,11 @@ export function LlmDashboardRoute() {
                                     <span className="relative inline-flex rounded-full h-2 w-2 bg-[var(--status-success)]" />
                                   </span>
                                 )}
+                                <ModelBrandIcon
+                                  provider={prov?.code}
+                                  protocol={prov?.protocol}
+                                  size={15}
+                                />
                                 <span className="font-semibold text-[var(--text-primary)] truncate">
                                   {prov?.title || prov?.code || ch.provider_id}
                                 </span>
@@ -496,6 +501,11 @@ export function LlmDashboardRoute() {
                                       <span className="relative inline-flex rounded-full h-2 w-2 bg-[var(--status-success)]" />
                                     </span>
                                   )}
+                                  <ModelBrandIcon
+                                    provider={prov?.code}
+                                    protocol={prov?.protocol}
+                                    size={15}
+                                  />
                                   <span>{prov?.title || prov?.code || ch.provider_id}</span>
                                 </div>
                               </td>

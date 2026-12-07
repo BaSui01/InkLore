@@ -5,7 +5,7 @@
 
 import React, { useState } from "react";
 import { Database, Coins, Layers, Save } from "lucide-react";
-import { Badge, Button, CopyButton, Input, useToast } from "@inklore/ui";
+import { Badge, Button, CopyButton, Input, ModelBrandIcon, useToast } from "@inklore/ui";
 import { useTranslation } from "@inklore/i18n";
 import { LlmBudget, LlmPricing, LlmModel, updateLlmBudget } from "../api/adminApi";
 
@@ -216,13 +216,16 @@ export function BillingRulesPanel({
                   className="rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-canvas)] p-3.5 space-y-2.5 text-xs"
                 >
                   <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="font-semibold text-[var(--text-primary)] truncate">
-                        {m?.title || pr.model_id}
-                      </div>
-                      <div className="flex items-center gap-1 text-[11px] text-[var(--text-muted)] font-mono mt-0.5">
-                        <span className="truncate">{pr.model_id}</span>
-                        <CopyButton text={pr.model_id} size="icon" variant="ghost" className="h-6 w-6 shrink-0" />
+                    <div className="flex items-center gap-2 min-w-0">
+                      <ModelBrandIcon name={m?.upstream_name || m?.title || pr.model_id} provider={m?.vendor} size={16} />
+                      <div className="min-w-0">
+                        <div className="font-semibold text-[var(--text-primary)] truncate">
+                          {m?.title || pr.model_id}
+                        </div>
+                        <div className="flex items-center gap-1 text-[11px] text-[var(--text-muted)] font-mono mt-0.5">
+                          <span className="truncate">{m?.upstream_name || pr.model_id}</span>
+                          <CopyButton text={pr.model_id} size="icon" variant="ghost" className="h-6 w-6 shrink-0" />
+                        </div>
                       </div>
                     </div>
                     <Badge variant="secondary" size="sm" className="font-mono shrink-0">
@@ -284,13 +287,22 @@ export function BillingRulesPanel({
                   return (
                     <tr key={pr.id} className="hover:bg-[var(--bg-subtle)]/50 transition-colors">
                       <td className="p-3.5 font-semibold text-[var(--text-primary)]">
-                        <div>{m?.title || pr.model_id}</div>
-                        {m && (
-                          <div className="flex items-center gap-1 text-[10px] text-[var(--text-muted)] font-mono">
-                            <span>{pr.model_id}</span>
-                            <CopyButton text={pr.model_id} size="icon" variant="ghost" className="h-5 w-5" />
+                        <div className="flex items-center gap-2.5">
+                          <ModelBrandIcon
+                            name={m?.upstream_name || m?.title || pr.model_id}
+                            provider={m?.vendor}
+                            size={16}
+                          />
+                          <div>
+                            <div>{m?.title || pr.model_id}</div>
+                            {m && (
+                              <div className="flex items-center gap-1 text-[10px] text-[var(--text-muted)] font-mono font-normal">
+                                <span>{m.upstream_name || pr.model_id}</span>
+                                <CopyButton text={pr.model_id} size="icon" variant="ghost" className="h-5 w-5" />
+                              </div>
+                            )}
                           </div>
-                        )}
+                        </div>
                       </td>
                       <td className="p-3.5 font-mono text-[var(--text-primary)]">
                         ￥{(pr.input_micros_per_million / 1000000).toFixed(2)}
