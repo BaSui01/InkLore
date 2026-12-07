@@ -7,30 +7,26 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"os"
 	"strings"
 	"time"
 
 	"InkLore/internal/llm/domain"
+	platformerr "InkLore/internal/platform/errors"
 )
 
 const (
 	protocolOpenAI             = "openai"
-	protocolDeepSeek           = "deepseek"
 	protocolAnthropic          = "anthropic"
 	protocolGemini             = "gemini"
-	protocolGeminiInteractions = "gemini_interactions"
-	protocolGeminiOpenAI       = "gemini_openai"
-	protocolOllama             = "ollama"
-	protocolResponses          = "openai_responses"
-	openAIResponsesEnv         = "responses"
+	protocolGeminiInteractions = "interactions"
+	protocolResponses          = "responses"
+	protocolOpenAIDecisions    = "openai_decisions"
+	protocolGeminiDecisions    = "gemini_decisions"
+	protocolTypeSafe           = "typesafe"
 
-	defaultOpenAIBaseURL       = "https://api.openai.com/v1"
-	defaultAnthropicBaseURL    = "https://api.anthropic.com/v1"
-	defaultGeminiBaseURL       = "https://generativelanguage.googleapis.com/v1beta"
-	defaultGeminiOpenAIBaseURL = "https://generativelanguage.googleapis.com/v1beta/openai"
-	defaultDeepSeekBaseURL     = "https://api.deepseek.com"
-	defaultOllamaBaseURL       = "http://localhost:11434"
+	defaultOpenAIBaseURL    = "https://api.openai.com/v1"
+	defaultAnthropicBaseURL = "https://api.anthropic.com/v1"
+	defaultGeminiBaseURL    = "https://generativelanguage.googleapis.com/v1beta"
 )
 
 func defaultBaseURLForProtocol(protocol string) string {
@@ -39,23 +35,19 @@ func defaultBaseURLForProtocol(protocol string) string {
 		return defaultAnthropicBaseURL
 	case protocolGemini, protocolGeminiInteractions:
 		return defaultGeminiBaseURL
-	case protocolGeminiOpenAI:
-		return defaultGeminiOpenAIBaseURL
-	case protocolDeepSeek:
-		return defaultDeepSeekBaseURL
-	case protocolOllama:
-		return defaultOllamaBaseURL
-	default:
+	case protocolOpenAI, protocolResponses, protocolOpenAIDecisions:
 		return defaultOpenAIBaseURL
+	default:
+		return ""
 	}
 }
 
 func normalizeProtocol(value string) string {
 	switch strings.ToLower(strings.TrimSpace(value)) {
-	case protocolOpenAI, protocolDeepSeek, protocolAnthropic, protocolGemini, protocolGeminiInteractions, protocolGeminiOpenAI, protocolOllama, protocolResponses:
+	case protocolOpenAI, protocolAnthropic, protocolGemini, protocolGeminiInteractions, protocolResponses, protocolOpenAIDecisions, protocolGeminiDecisions, protocolTypeSafe:
 		return strings.ToLower(strings.TrimSpace(value))
 	default:
-		return protocolOpenAI
+		return ""
 	}
 }
 
@@ -69,82 +61,8 @@ func nativeProtocol(protocol string) bool {
 }
 
 func configuredProvider() (protocol, key, baseURL string) {
-	protocol = normalizeProtocol(osValue("LLM_PROTOCOL"))
-	key = strings.TrimSpace(osValue("LLM_API_KEY"))
-	baseURL = strings.TrimRight(strings.TrimSpace(osValue("LLM_BASE_URL")), "/")
-
-	if osValue("LLM_PROTOCOL") == "" {
-		switch {
-		case osValue("ANTHROPIC_API_KEY") != "":
-			protocol, key = protocolAnthropic, strings.TrimSpace(osValue("ANTHROPIC_API_KEY"))
-		case osValue("GEMINI_API_KEY") != "":
-			protocol, key = protocolGemini, strings.TrimSpace(osValue("GEMINI_API_KEY"))
-		case osValue("DEEPSEEK_API_KEY") != "":
-			protocol, key = protocolDeepSeek, strings.TrimSpace(osValue("DEEPSEEK_API_KEY"))
-		case osValue("OPENAI_API_KEY") != "":
-			protocol, key = protocolOpenAI, strings.TrimSpace(osValue("OPENAI_API_KEY"))
-		case osValue("OLLAMA_BASE_URL") != "":
-			protocol, key = protocolOllama, "ollama"
-		}
-	}
-
-	if osValue("LLM_PROTOCOL") != "" && key == "" {
-		switch protocol {
-		case protocolAnthropic:
-			key = strings.TrimSpace(osValue("ANTHROPIC_API_KEY"))
-		case protocolGemini, protocolGeminiInteractions, protocolGeminiOpenAI:
-			key = strings.TrimSpace(osValue("GEMINI_API_KEY"))
-		case protocolDeepSeek:
-			key = strings.TrimSpace(osValue("DEEPSEEK_API_KEY"))
-		case protocolOpenAI, protocolResponses:
-			key = strings.TrimSpace(osValue("OPENAI_API_KEY"))
-		case protocolOllama:
-			key = "ollama"
-		}
-	}
-
-	if baseURL == "" {
-		switch protocol {
-		case protocolOllama:
-			baseURL = strings.TrimRight(strings.TrimSpace(osValue("OLLAMA_BASE_URL")), "/")
-			if baseURL != "" && !strings.HasSuffix(baseURL, "/v1") {
-				baseURL += "/v1"
-			}
-		case protocolOpenAI, protocolResponses:
-			baseURL = strings.TrimRight(strings.TrimSpace(osValue("OPENAI_BASE_URL")), "/")
-			if baseURL == "" {
-				baseURL = defaultBaseURLForProtocol(protocol)
-			}
-		default:
-			baseURL = defaultBaseURLForProtocol(protocol)
-		}
-	}
-	if protocol == protocolOpenAI && strings.EqualFold(strings.TrimSpace(osValue("LLM_OPENAI_API")), openAIResponsesEnv) {
-		protocol = protocolResponses
-	}
-	return protocol, key, baseURL
-}
-
-func osValue(key string) string { return os.Getenv(key) }
-
-func defaultModelForProtocol(protocol string, live bool) string {
-	if !live {
-		return ""
-	}
-	switch normalizeProtocol(protocol) {
-	case protocolDeepSeek:
-		return "deepseek-chat"
-	case protocolAnthropic:
-		return "claude-3-7-sonnet-latest"
-	case protocolGemini, protocolGeminiOpenAI:
-		return "gemini-2.0-flash"
-	case protocolGeminiInteractions:
-		return "gemini-2.5-flash"
-	case protocolOllama:
-		return strings.TrimSpace(osValue("LLM_MODEL"))
-	default:
-		return "gpt-4o"
-	}
+	// LLM 供应商、渠道与模型配置只能在管理端数据库维护，禁止从环境变量回退读取。
+	return "", "", ""
 }
 
 func nativeRequest(req domain.GenerateRequest, model string) nativeTextRequest {
@@ -205,7 +123,7 @@ func (r *ProviderRouter) generateNative(ctx context.Context, req domain.Generate
 		model = r.config.ActiveModel
 	}
 	if model == "" {
-		model = defaultModelForProtocol(r.protocol, true)
+		return domain.GenerateResult{}, platformerr.New(http.StatusBadRequest, "llm_model_required", "llm.invalid_request")
 	}
 	startedAt := time.Now()
 	defer func() {

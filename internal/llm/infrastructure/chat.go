@@ -115,6 +115,29 @@ func isReasoningModel(model string) bool {
 		strings.Contains(m, "qwen3-max")
 }
 
+func normalizeOpenAIReasoningEffort(model, effort string) string {
+	e := strings.ToLower(strings.TrimSpace(effort))
+	m := strings.ToLower(strings.TrimSpace(model))
+	switch e {
+	case "":
+		return ""
+	case "off":
+		if strings.HasPrefix(m, "gpt-5") || strings.HasPrefix(m, "gpt-6") {
+			return "none"
+		}
+		return ""
+	case "minimal", "low", "medium", "high":
+		return e
+	case "xhigh", "max":
+		if strings.HasPrefix(m, "gpt-5") || strings.HasPrefix(m, "gpt-6") {
+			return e
+		}
+		return "high"
+	default:
+		return e
+	}
+}
+
 // Chat-compatible providers do not share OpenAI's reasoning token parameter.
 // Send only one output limit; DeepSeek, Ollama and other compatible models
 // continue to use max_tokens even when their names describe reasoning models.
@@ -175,7 +198,7 @@ func (r *ProviderRouter) GenerateChat(ctx context.Context, req domain.TextGenera
 		ToolChoice:          req.ToolChoice,
 		ResponseFormat:      req.ResponseFormat,
 		Thinking:            thinking,
-		ReasoningEffort:     req.ReasoningEffort,
+		ReasoningEffort:     normalizeOpenAIReasoningEffort(model, req.ReasoningEffort),
 		Temperature:         temp,
 		TopP:                req.TopP,
 		MaxTokens:           maxTokens,

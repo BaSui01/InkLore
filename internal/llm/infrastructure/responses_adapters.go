@@ -107,8 +107,8 @@ func (r *ProviderRouter) responsesChat(ctx context.Context, target upstreamTarge
 		tools = append(tools, responsesTool{Type: "function", Name: tool.Function.Name, Description: tool.Function.Description, Parameters: tool.Function.Parameters})
 	}
 	var reasoning *responsesReasoning
-	if req.ReasoningEffort != "" {
-		reasoning = &responsesReasoning{Effort: req.ReasoningEffort, Summary: "auto"}
+	if effort := normalizeOpenAIReasoningEffort(req.Model, req.ReasoningEffort); effort != "" {
+		reasoning = &responsesReasoning{Effort: effort, Summary: "auto"}
 	}
 
 	parallelTools := true
@@ -190,8 +190,8 @@ func (r *ProviderRouter) responsesStream(ctx context.Context, target upstreamTar
 		tools = append(tools, responsesTool{Type: "function", Name: tool.Function.Name, Description: tool.Function.Description, Parameters: tool.Function.Parameters})
 	}
 	var reasoning *responsesReasoning
-	if req.ReasoningEffort != "" {
-		reasoning = &responsesReasoning{Effort: req.ReasoningEffort, Summary: "auto"}
+	if effort := normalizeOpenAIReasoningEffort(req.Model, req.ReasoningEffort); effort != "" {
+		reasoning = &responsesReasoning{Effort: effort, Summary: "auto"}
 	}
 
 	parallelTools := true

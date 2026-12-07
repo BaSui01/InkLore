@@ -271,6 +271,9 @@ var ErrEmbeddingsUnavailable = errors.New("embeddings are not available on the c
 
 // ImageGenerationRequest 定义文生图与图生图通用请求契约。
 type ImageGenerationRequest struct {
+	TenantID          string   `json:"tenant_id,omitempty"`
+	ModelID           string   `json:"model_id,omitempty"`
+	PolicyVersionID   string   `json:"policy_version_id,omitempty"`
 	Model             string   `json:"model,omitempty"`
 	Prompt            string   `json:"prompt"`
 	NegativePrompt    string   `json:"negative_prompt,omitempty"`
@@ -279,8 +282,16 @@ type ImageGenerationRequest struct {
 	Mode              string   `json:"mode,omitempty"`
 	Size              string   `json:"size,omitempty"`
 	AspectRatio       string   `json:"aspect_ratio,omitempty"`
+	ImageSize         string   `json:"image_size,omitempty"`
 	Quality           string   `json:"quality,omitempty"`
+	Complexity        string   `json:"complexity,omitempty"`
 	Style             string   `json:"style,omitempty"`
+	Background        string   `json:"background,omitempty"`
+	Moderation        string   `json:"moderation,omitempty"`
+	InputFidelity     string   `json:"input_fidelity,omitempty"`
+	OutputCompression *int     `json:"output_compression,omitempty"`
+	FrameCount        *int     `json:"frame_count,omitempty"`
+	FrameDurationMS   *int     `json:"frame_duration_ms,omitempty"`
 	N                 int      `json:"n,omitempty"`
 	OutputFormat      string   `json:"output_format,omitempty"`
 	RequestID         string   `json:"request_id,omitempty"`
@@ -289,6 +300,7 @@ type ImageGenerationRequest struct {
 
 // GeneratedImage 单张生成图片的产物。
 type GeneratedImage struct {
+	FileID        string `json:"file_id,omitempty"`
 	B64JSON       string `json:"b64_json,omitempty"`
 	URL           string `json:"url,omitempty"`
 	RevisedPrompt string `json:"revised_prompt,omitempty"`

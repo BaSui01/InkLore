@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"os"
 	"strings"
 	"sync"
 	"time"
@@ -42,14 +41,7 @@ func NewProviderRouter() *ProviderRouter {
 	provider := protocol
 
 	isLive := apiKey != ""
-	initialModel := defaultModelForProtocol(protocol, isLive)
-	if envModel := strings.TrimSpace(os.Getenv("LLM_MODEL")); envModel != "" {
-		initialModel = envModel
-	} else if envModel := strings.TrimSpace(os.Getenv("DEFAULT_MODEL")); envModel != "" {
-		initialModel = envModel
-	} else if envModel := strings.TrimSpace(os.Getenv("WRITING_TOOL_MODEL")); envModel != "" {
-		initialModel = envModel
-	}
+	initialModel := ""
 
 	if !isLive {
 		logger.Info("初始化模型 Provider Router（等待管理员数据库渠道配置注入）")
@@ -283,7 +275,7 @@ func (r *ProviderRouter) GenerateChatStream(ctx context.Context, req domain.Text
 		ToolChoice:          req.ToolChoice,
 		ResponseFormat:      req.ResponseFormat,
 		Thinking:            thinking,
-		ReasoningEffort:     req.ReasoningEffort,
+		ReasoningEffort:     normalizeOpenAIReasoningEffort(model, req.ReasoningEffort),
 		Temperature:         temp,
 		TopP:                req.TopP,
 		MaxTokens:           maxTokens,
@@ -374,12 +366,9 @@ func (r *ProviderRouter) generateUpstream(ctx context.Context, req domain.Genera
 	if targetErr != nil {
 		return domain.GenerateResult{}, targetErr
 	}
-	model := req.Model
-	if model == "" || strings.HasPrefix(model, "novel-") {
-		model = r.config.ActiveModel
-	}
+	model := strings.TrimSpace(req.Model)
 	if model == "" {
-		model = defaultModelForProtocol(r.protocol, true)
+		return domain.GenerateResult{}, platformerr.New(http.StatusBadRequest, "llm_model_required", "llm.invalid_request")
 	}
 
 	payload := openAIChatRequest{
@@ -546,12 +535,12 @@ func (r *ProviderRouter) resolveChatTarget(ctx context.Context, req domain.TextG
 	if err != nil {
 		return upstreamTarget{}, "", err
 	}
-	model := req.Model
-	if model == "" || strings.HasPrefix(model, "novel-") {
-		model = r.config.ActiveModel
+	if normalizeProtocol(target.protocol) == "" {
+		return upstreamTarget{}, "", domain.ErrPolicy
 	}
+	model := strings.TrimSpace(req.Model)
 	if model == "" {
-		model = defaultModelForProtocol(target.protocol, true)
+		return upstreamTarget{}, "", platformerr.New(http.StatusBadRequest, "llm_model_required", "llm.invalid_request")
 	}
 	return target, model, nil
 }

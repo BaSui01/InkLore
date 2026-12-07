@@ -1,9 +1,12 @@
 package http
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/url"
 	"strconv"
@@ -14,6 +17,7 @@ import (
 	d "InkLore/internal/llm/domain"
 	"InkLore/internal/platform/cursor"
 	pe "InkLore/internal/platform/errors"
+	"InkLore/internal/platform/files"
 	"InkLore/internal/platform/httpguard"
 	"InkLore/internal/platform/idempotency"
 	"InkLore/internal/platform/identity"
@@ -28,6 +32,8 @@ import (
 type HTTPOptions struct {
 	Catalog     *a.Catalog
 	Budget      *a.Budget
+	Gateway     *a.GatewayService
+	Files       *files.Service
 	Identity    *identity.Service
 	Idempotency *idempotency.Executor
 	Cursor      *cursor.Codec
@@ -280,6 +286,75 @@ func (h *Handler) Register(engine *gin.Engine) {
 	engine.GET("/v1/llm/budget", h.budget)
 	engine.PUT("/v1/llm/budget", h.budget)
 	engine.POST("/v1/llm/upstream-models", h.fetchUpstreamModels)
+	engine.POST("/v1/llm/images/generations", h.generateImage)
+}
+
+func (h *Handler) generateImage(c *gin.Context) {
+	p, ok := h.authenticate(c, false)
+	if !ok {
+		return
+	}
+	if h.Gateway == nil {
+		response.Fail(c, pe.Contract(503, "llm.provider_unavailable", nil))
+		return
+	}
+	var req d.ImageGenerationRequest
+	if err := httpguard.DecodeJSON(c, &req); err != nil {
+		response.Fail(c, bad())
+		return
+	}
+	req.TenantID = p.TenantID
+	if strings.TrimSpace(req.Prompt) == "" || (strings.TrimSpace(req.Model) == "" && strings.TrimSpace(req.ModelID) == "") {
+		response.Fail(c, bad())
+		return
+	}
+	res, err := h.Gateway.GenerateImage(c.Request.Context(), req)
+	if err != nil {
+		response.Fail(c, err)
+		return
+	}
+	if h.Files != nil {
+		for i := range res.Images {
+			img := &res.Images[i]
+			if img.B64JSON == "" {
+				continue
+			}
+			raw, decErr := base64.StdEncoding.DecodeString(img.B64JSON)
+			if decErr != nil {
+				response.Fail(c, pe.Contract(502, "llm.generation_failed", nil))
+				return
+			}
+			mimeType := strings.TrimSpace(img.MimeType)
+			if mimeType == "" {
+				mimeType = "image/png"
+			}
+			ext := ".png"
+			switch mimeType {
+			case "image/jpeg":
+				ext = ".jpg"
+			case "image/webp":
+				ext = ".webp"
+			case "image/gif":
+				ext = ".gif"
+			case "image/svg+xml":
+				ext = ".svg"
+			}
+			filename := fmt.Sprintf("generated-%d-%d%s", time.Now().UnixMilli(), i+1, ext)
+			prepared, prepErr := files.PrepareOutput(bytes.NewReader(raw), filename, mimeType, "llm_image", nil)
+			if prepErr != nil {
+				response.Fail(c, prepErr)
+				return
+			}
+			desc, putErr := h.Files.Put(c.Request.Context(), p, prepared)
+			if putErr != nil {
+				response.Fail(c, putErr)
+				return
+			}
+			img.FileID = desc.ID
+			img.URL = "/v1/files/" + desc.ID + "/download"
+		}
+	}
+	response.OK(c, 200, res)
 }
 
 func (h *Handler) fetchUpstreamModels(c *gin.Context) {

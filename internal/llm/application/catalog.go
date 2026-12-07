@@ -503,6 +503,37 @@ func (s *Catalog) validate(ctx context.Context, tenant string, kind d.Kind, old 
 		if err != nil {
 			return err
 		}
+		providerID := strFrom(channel, "provider_id")
+		if rawKey := str("api_key"); rawKey != "" {
+			sealer, ok := s.opts.Secrets.(d.SecretSealer)
+			if !ok {
+				return d.ErrSecret
+			}
+			ciphertext, fingerprint, err := sealer.SealSecret(ctx, providerID, rawKey)
+			if err != nil {
+				return d.ErrSecret
+			}
+			ver := "v1"
+			if len(old) > 0 {
+				prev := mapObject(previous["secret_ref"])
+				if pv, ok := prev["version"].(string); ok && pv != "" {
+					ver = pv + "_1"
+					if len(ver) > 64 {
+						ver = "v" + fingerprint[:8]
+					}
+				}
+			}
+			data["encrypted_secret"] = ciphertext
+			data["fingerprint"] = fingerprint
+			data["health"] = "unknown"
+			data["secret_ref"] = map[string]any{
+				"kind":    "secret_store",
+				"locator": "db:encrypted",
+				"version": ver,
+			}
+			delete(data, "api_key")
+			break
+		}
 		var ref d.SecretRef
 		b, _ := json.Marshal(data["secret_ref"])
 		if json.Unmarshal(b, &ref) != nil {
@@ -511,7 +542,7 @@ func (s *Catalog) validate(ctx context.Context, tenant string, kind d.Kind, old 
 		if err := d.ValidateSecretRef(ref); err != nil {
 			return err
 		}
-		fingerprint, err := s.opts.Secrets.Fingerprint(ctx, strFrom(channel, "provider_id"), ref)
+		fingerprint, err := s.opts.Secrets.Fingerprint(ctx, providerID, ref)
 		if err != nil {
 			return d.ErrSecret
 		}

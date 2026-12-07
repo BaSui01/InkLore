@@ -59,7 +59,7 @@ func projection(kind d.Kind) string {
 	case d.Channels:
 		return "(to_jsonb(t)-'tenant_id'-'deleted_at') || jsonb_build_object('model_ids', coalesce((SELECT jsonb_agg(m.model_id) FROM llm_channel_models m WHERE m.tenant_id=t.tenant_id AND m.channel_id=t.id AND m.deleted_at IS NULL), '[]'::jsonb), 'models', coalesce((SELECT jsonb_agg(jsonb_build_object('id', m.id, 'channel_id', m.channel_id, 'model_id', m.model_id, 'upstream_model', m.upstream_model, 'priority', m.priority, 'weight', m.weight, 'enabled', m.enabled)) FROM llm_channel_models m WHERE m.tenant_id=t.tenant_id AND m.channel_id=t.id AND m.deleted_at IS NULL), '[]'::jsonb))"
 	case d.Keys:
-		return "(to_jsonb(t)-'tenant_id'-'deleted_at'-'secret_kind'-'secret_locator'-'secret_version') || jsonb_build_object('secret_ref',jsonb_build_object('kind',t.secret_kind,'locator',CASE WHEN t.secret_kind='env' AND t.secret_locator ~ '^[A-Z_][A-Z0-9_]*$' THEN t.secret_locator ELSE '****' END,'version',t.secret_version))"
+		return "(to_jsonb(t)-'tenant_id'-'deleted_at'-'secret_kind'-'secret_locator'-'secret_version'-'encrypted_secret') || jsonb_build_object('secret_ref',jsonb_build_object('kind',t.secret_kind,'locator',CASE WHEN t.secret_kind='env' AND t.secret_locator ~ '^[A-Z_][A-Z0-9_]*$' THEN t.secret_locator ELSE '****' END,'version',t.secret_version))"
 	case d.Policies:
 		return "(to_jsonb(t)-'tenant_id'-'deleted_at') || (to_jsonb(v)-'id'-'tenant_id'-'policy_id'-'created_at'-'updated_at')"
 	case d.Usages:
@@ -194,7 +194,7 @@ func columns(kind d.Kind) []string {
 	case d.Channels:
 		return strings.Fields("provider_id model_id title base_url upstream_model priority weight rpm concurrency enabled")
 	case d.Keys:
-		return strings.Fields("channel_id title secret_kind secret_locator secret_version fingerprint weight rpm concurrency enabled health")
+		return strings.Fields("channel_id title secret_kind secret_locator secret_version encrypted_secret fingerprint weight rpm concurrency enabled health")
 	}
 	return nil
 }
@@ -226,6 +226,10 @@ func (s *Store) Put(ctx context.Context, tenant string, kind d.Kind, id string, 
 		obj["secret_locator"] = loc
 		obj["secret_version"] = version
 		delete(obj, "secret_ref")
+		delete(obj, "api_key")
+		if _, hasEnc := obj["encrypted_secret"]; !hasEnc {
+			obj["encrypted_secret"] = ""
+		}
 		raw, _ = json.Marshal(obj)
 	}
 	tbl := table(kind)
@@ -672,6 +676,14 @@ func (s *Secrets) Fingerprint(ctx context.Context, provider string, ref d.Secret
 	mac.Write([]byte{0})
 	mac.Write(secret)
 	return hex.EncodeToString(mac.Sum(nil)), nil
+}
+
+// SealSecret encrypts a raw API key for database secret_store persistence.
+func (s *Secrets) SealSecret(_ context.Context, provider string, plaintext string) (string, string, error) {
+	if s == nil {
+		return "", "", d.ErrSecret
+	}
+	return EncryptKeySecret(provider, plaintext)
 }
 
 // WithSecret restricts plaintext to a synchronous driver callback. Drivers must

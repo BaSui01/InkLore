@@ -201,28 +201,61 @@ func toGeminiRequest(req nativeTextRequest, stream bool) geminiRequest {
 		}
 	}
 
+	lowerModel := strings.ToLower(req.Model)
+	effort := strings.ToLower(strings.TrimSpace(req.ReasoningEffort))
+	usesThinkingLevel := strings.Contains(lowerModel, "gemini-3") || strings.Contains(lowerModel, "gemini-4")
 	shouldThink := (req.ThinkingEnabled != nil && *req.ThinkingEnabled) ||
-		strings.Contains(req.Model, "thinking") || strings.Contains(req.Model, "gemini-2.5") || strings.Contains(req.Model, "gemini-3")
+		strings.Contains(lowerModel, "thinking") || strings.Contains(lowerModel, "gemini-2.5") || usesThinkingLevel
+	if (req.ThinkingEnabled != nil && !*req.ThinkingEnabled) || effort == "off" {
+		shouldThink = false
+	}
 	if shouldThink {
-		budget := -1
-		switch strings.ToLower(strings.TrimSpace(req.ReasoningEffort)) {
-		case "minimal":
-			budget = 1024
-		case "low":
-			budget = 2048
-		case "medium":
-			budget = 8192
-		case "high", "max":
-			budget = 16384
-		}
-		result.GenerationConfig.ThinkingConfig = &struct {
-			IncludeThoughts bool   `json:"includeThoughts"`
-			ThinkingBudget  int    `json:"thinkingBudget,omitempty"`
-			ThinkingLevel   string `json:"thinkingLevel,omitempty"`
-		}{
-			IncludeThoughts: true,
-			ThinkingBudget:  budget,
-			ThinkingLevel:   req.ReasoningEffort,
+		if usesThinkingLevel {
+			level := "HIGH"
+			switch effort {
+			case "minimal":
+				level = "MINIMAL"
+			case "low":
+				level = "LOW"
+			case "medium":
+				level = "MEDIUM"
+			case "high":
+				level = "HIGH"
+			case "xhigh", "max":
+				level = "XHIGH"
+			}
+			result.GenerationConfig.ThinkingConfig = &struct {
+				IncludeThoughts bool   `json:"includeThoughts"`
+				ThinkingBudget  int    `json:"thinkingBudget,omitempty"`
+				ThinkingLevel   string `json:"thinkingLevel,omitempty"`
+			}{
+				IncludeThoughts: true,
+				ThinkingLevel:   level,
+			}
+		} else {
+			budget := -1
+			switch effort {
+			case "minimal":
+				budget = 1024
+			case "low":
+				budget = 2048
+			case "medium":
+				budget = 8192
+			case "high":
+				budget = 16384
+			case "xhigh":
+				budget = 24576
+			case "max":
+				budget = 32768
+			}
+			result.GenerationConfig.ThinkingConfig = &struct {
+				IncludeThoughts bool   `json:"includeThoughts"`
+				ThinkingBudget  int    `json:"thinkingBudget,omitempty"`
+				ThinkingLevel   string `json:"thinkingLevel,omitempty"`
+			}{
+				IncludeThoughts: true,
+				ThinkingBudget:  budget,
+			}
 		}
 	}
 	return result
@@ -497,7 +530,7 @@ func (r *ProviderRouter) geminiInteractionsChat(ctx context.Context, target upst
 	if !strings.HasSuffix(base, "/v1beta") && !strings.HasSuffix(base, "/v1") {
 		prefix = "/v1beta"
 	}
-	path := prefix + "/interactions?key=" + url.QueryEscape(target.apiKey)
+	path := prefix + "/interactions"
 	var decoded geminiInteractionsResponse
 	if _, err = r.doJSON(ctx, target, path, body, func(request *http.Request) {
 		request.Header.Set("x-goog-api-key", target.apiKey)
@@ -597,7 +630,7 @@ func (r *ProviderRouter) geminiInteractionsStream(ctx context.Context, target up
 	if !strings.HasSuffix(base, "/v1beta") && !strings.HasSuffix(base, "/v1") {
 		prefix = "/v1beta"
 	}
-	path := prefix + "/interactions?alt=sse&key=" + url.QueryEscape(target.apiKey)
+	path := prefix + "/interactions?alt=sse"
 	usage := domain.GenerationUsage{}
 	doneSent := false
 	toolCallArgs := make(map[string]*strings.Builder)

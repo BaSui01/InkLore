@@ -47,6 +47,11 @@ type SecretMetadataPort interface {
 	ValidateEndpoint(string, string) error
 }
 
+// SecretSealer optionally encrypts raw API keys into database-stored secret_store ciphertext.
+type SecretSealer interface {
+	SealSecret(context.Context, string, string) (ciphertext string, fingerprint string, err error)
+}
+
 type ProviderInput struct {
 	Code     string `json:"code"`
 	Title    string `json:"title"`
@@ -86,7 +91,7 @@ func IsValidModelType(t string) bool {
 
 func IsValidThinkingEffort(v string) bool {
 	switch strings.TrimSpace(v) {
-	case "off", "low", "medium", "high", "xhigh":
+	case "off", "minimal", "low", "medium", "high", "xhigh", "max":
 		return true
 	default:
 		return false
@@ -216,6 +221,7 @@ type KeyInput struct {
 	ChannelID   string    `json:"channel_id"`
 	Title       string    `json:"title"`
 	SecretRef   SecretRef `json:"secret_ref"`
+	APIKey      string    `json:"api_key,omitempty"`
 	Weight      int64     `json:"weight"`
 	RPM         int64     `json:"rpm"`
 	Concurrency int64     `json:"concurrency"`

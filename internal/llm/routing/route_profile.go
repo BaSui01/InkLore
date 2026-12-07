@@ -116,7 +116,7 @@ func RouteProtocolFingerprint(raw string) string {
 		return strings.TrimSpace(explicit)
 	}
 	protocol := make(map[string]any)
-	for _, key := range []string{"image_protocol", "gemini_interactions", "stream", "streaming", "response_modalities", "supports_streaming"} {
+	for _, key := range []string{"image_protocol", "interactions", "stream", "streaming", "response_modalities", "supports_streaming"} {
 		if value, exists := payload[key]; exists {
 			protocol[key] = value
 		}
