@@ -818,7 +818,7 @@ const localeDict: Record<string, string> = {
   "admin.protocols.openai_responses": "OpenAI (Responses)",
   "admin.protocols.anthropic": "Anthropic (Claude)",
   "admin.protocols.gemini": "Google Gemini",
-  "admin.protocols.ollama": "Ollama (Local)",
+  "admin.protocols.interactions": "Gemini (Interactions)",
   "admin.channels.fetch_upstream_models_btn": "从上游获取模型列表",
   "admin.channels.fetching_upstream_models": "正在从上游拉取模型列表...",
   "admin.channels.upstream_models_title": "上游可用模型",

@@ -34,6 +34,8 @@ export interface AggregatedRunState {
   pendingQuestionId: string | null;
   nodeStates: Map<string, NodeUpdatedPayload>;
   usage: UsageUpdatedPayload | null;
+  streamStartedAt: number | null;
+  lastEventAt: number | null;
   isCompleted: boolean;
   terminalEvent: RunEventType | null;
   isTruncated: boolean;
@@ -54,6 +56,8 @@ export class RunEventBuffer {
   private pendingQuestionId: string | null = null;
   private nodeStates = new Map<string, NodeUpdatedPayload>();
   private usage: UsageUpdatedPayload | null = null;
+  private streamStartedAt: number | null = null;
+  private lastEventAt: number | null = null;
   private isCompleted = false;
   private terminalEvent: RunEventType | null = null;
 
@@ -93,6 +97,13 @@ export class RunEventBuffer {
 
   private aggregate(envelope: RunEventEnvelope): void {
     const { event, payload } = envelope;
+    const now = Date.now();
+    if (this.streamStartedAt === null && (event === "text.delta" || event === "reasoning.summary" || event === "tool.started")) {
+      this.streamStartedAt = now;
+    }
+    if (event === "text.delta" || event === "reasoning.summary" || event === "usage.updated") {
+      this.lastEventAt = now;
+    }
 
     switch (event) {
       case "text.delta": {
@@ -216,6 +227,8 @@ export class RunEventBuffer {
       pendingQuestionId: this.pendingQuestionId,
       nodeStates: new Map(this.nodeStates),
       usage: this.usage ? { ...this.usage } : null,
+      streamStartedAt: this.streamStartedAt,
+      lastEventAt: this.lastEventAt,
       isCompleted: this.isCompleted,
       terminalEvent: this.terminalEvent,
       isTruncated: this.isTruncated,
@@ -235,6 +248,8 @@ export class RunEventBuffer {
     this.pendingQuestionId = null;
     this.nodeStates.clear();
     this.usage = null;
+    this.streamStartedAt = null;
+    this.lastEventAt = null;
     this.isCompleted = false;
     this.terminalEvent = null;
     this.isTruncated = false;

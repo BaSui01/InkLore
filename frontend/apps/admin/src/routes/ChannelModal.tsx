@@ -150,7 +150,7 @@ export function findProviderForProtocol(
   providersList: LlmProvider[]
 ): LlmProvider | undefined {
   const code = proto.replace(/[^a-z0-9_]/g, "_");
-  const protocol = proto === "openai_responses" ? "openai" : proto;
+  const protocol = proto === "responses" ? "openai" : proto;
   const byCode = providersList.find((p) => p.code === code || p.code === proto);
   if (byCode) return byCode;
   const byProtocol = providersList.find((p) => p.protocol === protocol);
@@ -296,8 +296,8 @@ export function ChannelModal({
       const matchedProv = findProviderForProtocol(defaultProto, providers) || providers[0];
       const provId = matchedProv?.id || "";
       const initProto =
-        matchedProv?.code === "openai_responses"
-          ? "openai_responses"
+        matchedProv?.code === "responses"
+          ? "responses"
           : matchedProv?.protocol || defaultProto;
       const initTitle = matchedProv
         ? matchedProv.title || matchedProv.code
@@ -367,16 +367,7 @@ export function ChannelModal({
     }
   };
 
-  // The backend reserves the omitted-URL exception for the built-in local
-  // Ollama endpoint; explicitly sending that loopback URL would be rejected
-  // by the unsafe-endpoint guard, so the default travels as an empty value.
-  const upstreamBaseUrl = (): string => {
-    const baseUrl = formBaseUrl.trim();
-    if (formProtocol === "ollama" && (!baseUrl || baseUrl === DEFAULT_PROTOCOL_URLS.ollama)) {
-      return "";
-    }
-    return baseUrl;
-  };
+  const upstreamBaseUrl = (): string => formBaseUrl.trim();
 
   const handleFetchUpstreamModels = async () => {
     setFormError(null);
@@ -386,7 +377,7 @@ export function ChannelModal({
     const apiKey = formApiKey.trim();
     const baseUrl = upstreamBaseUrl();
 
-    if (!baseUrl && formProtocol !== "ollama") {
+    if (!baseUrl) {
       setFormError(t("admin.channels.err_base_url_required"));
       return;
     }
@@ -571,7 +562,7 @@ export function ChannelModal({
           providerId = matched.id;
         } else {
           const expectedCode = formProtocol.replace(/[^a-z0-9_]/g, "_");
-          const expectedProto = formProtocol === "openai_responses" ? "openai" : formProtocol;
+          const expectedProto = formProtocol === "responses" ? "openai" : formProtocol;
           try {
             const protoOpt = PROTOCOL_OPTIONS.find((p) => p.id === formProtocol);
             const newProv = await createLlmProvider({

@@ -655,6 +655,22 @@ export class AuthSession {
     }
   }
 
+  /** 更新内存中的主体展示资料（昵称、头像、版本号）并通知订阅方 */
+  updatePrincipalProfile(patch: {
+    display_name?: string;
+    avatar_url?: string;
+    user_revision?: number;
+  }): void {
+    if (!this.principal) return;
+    this.principal = {
+      ...this.principal,
+      ...(patch.display_name !== undefined ? { display_name: patch.display_name } : {}),
+      ...(patch.avatar_url !== undefined ? { avatar_url: patch.avatar_url } : {}),
+      ...(patch.user_revision !== undefined ? { user_revision: patch.user_revision } : {}),
+    };
+    this.notify();
+  }
+
   /** 清除内存凭据并触发纪元更新 */
   private clearCredentials(newStatus: "anonymous" | "expired"): void {
     this.clearRefreshTimer();

@@ -52,6 +52,8 @@ import {
   ContentAPI,
   OutlineAPI,
   DownloadResult,
+  UserProfile,
+  UpdateProfileInput,
 } from "@inklore/contracts";
 
 function requireNovel(value: Novel, novelId: string): Novel {
@@ -116,6 +118,30 @@ export class ApiSDK {
   }
 
 
+
+  // ==========================================
+  // 0. 用户个人资料 (Profile)
+  // ==========================================
+  readonly profile = {
+    get: async (): Promise<UserProfile> => {
+      const res = await this.client.request<unknown, UserProfile>({
+        operationId: "auth_getProfile",
+        method: "GET",
+        path: "/v1/auth/profile",
+      });
+      return res.data;
+    },
+
+    update: async (input: UpdateProfileInput): Promise<UserProfile> => {
+      const res = await this.client.request<UpdateProfileInput, UserProfile>({
+        operationId: "auth_updateProfile",
+        method: "PUT",
+        path: "/v1/auth/profile",
+        body: input,
+      });
+      return res.data;
+    },
+  };
 
   // ==========================================
   // 1. 内容域 (Content Domain)

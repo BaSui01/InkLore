@@ -71,6 +71,8 @@ export interface NodeUpdatedPayload {
 export interface UsageUpdatedPayload {
   input_tokens: number;
   output_tokens: number;
+  cached_tokens?: number;
+  reasoning_tokens?: number;
   cost_micros: number;
   currency: string;
   estimated: boolean;

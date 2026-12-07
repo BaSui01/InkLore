@@ -9,7 +9,7 @@ import { LlmProvider, createLlmProvider } from "../api/adminApi";
 export interface VendorPreset {
   code: string;
   name: string;
-  defaultProtocol: "deepseek" | "openai" | "anthropic" | "gemini" | "ollama";
+  defaultProtocol: "openai" | "anthropic" | "gemini";
   matchKeywords: string[];
 }
 
@@ -30,39 +30,30 @@ function envUrl(key: string, fallback: string): string {
 
 export const DEFAULT_PROTOCOL_URLS = {
   openai: envUrl("VITE_DEFAULT_OPENAI_BASE_URL", "https://api.openai.com/v1"),
-  openai_responses: envUrl("VITE_DEFAULT_OPENAI_BASE_URL", "https://api.openai.com/v1"),
+  responses: envUrl("VITE_DEFAULT_OPENAI_BASE_URL", "https://api.openai.com/v1"),
   anthropic: envUrl("VITE_DEFAULT_ANTHROPIC_BASE_URL", "https://api.anthropic.com/v1"),
   gemini: envUrl("VITE_DEFAULT_GEMINI_BASE_URL", "https://generativelanguage.googleapis.com/v1beta"),
-  gemini_openai: envUrl(
-    "VITE_DEFAULT_GEMINI_OPENAI_BASE_URL",
-    "https://generativelanguage.googleapis.com/v1beta/openai"
-  ),
-  ollama: envUrl("VITE_DEFAULT_OLLAMA_BASE_URL", "http://localhost:11434"),
 } as const;
 
 export const PROTOCOL_OPTIONS: ProtocolOption[] = [
   { id: "openai", labelKey: "admin.protocols.openai_chat", defaultUrl: DEFAULT_PROTOCOL_URLS.openai },
   {
-    id: "openai_responses",
+    id: "responses",
     labelKey: "admin.protocols.openai_responses",
-    defaultUrl: DEFAULT_PROTOCOL_URLS.openai_responses,
+    defaultUrl: DEFAULT_PROTOCOL_URLS.responses,
   },
   { id: "anthropic", labelKey: "admin.protocols.anthropic", defaultUrl: DEFAULT_PROTOCOL_URLS.anthropic },
   { id: "gemini", labelKey: "admin.protocols.gemini", defaultUrl: DEFAULT_PROTOCOL_URLS.gemini },
-  { id: "ollama", labelKey: "admin.protocols.ollama", defaultUrl: DEFAULT_PROTOCOL_URLS.ollama },
+  { id: "interactions", labelKey: "admin.protocols.interactions", defaultUrl: DEFAULT_PROTOCOL_URLS.gemini },
 ];
 
 export function getDefaultBaseUrl(protocol?: string): string {
   switch (protocol?.toLowerCase()) {
     case "gemini":
-    case "gemini_interactions":
+    case "interactions":
       return DEFAULT_PROTOCOL_URLS.gemini;
-    case "gemini_openai":
-      return DEFAULT_PROTOCOL_URLS.gemini_openai;
     case "anthropic":
       return DEFAULT_PROTOCOL_URLS.anthropic;
-    case "ollama":
-      return DEFAULT_PROTOCOL_URLS.ollama;
     default:
       return DEFAULT_PROTOCOL_URLS.openai;
   }
@@ -95,14 +86,8 @@ export const PRESET_VENDORS: VendorPreset[] = [
   {
     code: "deepseek",
     name: "DeepSeek",
-    defaultProtocol: "deepseek",
+    defaultProtocol: "openai",
     matchKeywords: ["deepseek"],
-  },
-  {
-    code: "ollama",
-    name: "Ollama",
-    defaultProtocol: "ollama",
-    matchKeywords: ["ollama", "llama", "mistral", "qwen"],
   },
 ];
 
