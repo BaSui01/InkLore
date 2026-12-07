@@ -9,7 +9,7 @@ import {
   Sparkles,
   Info,
 } from "lucide-react";
-import { Button, Badge, Drawer, ErrorPresenter } from "@inklore/ui";
+import { Button, Badge, ErrorPresenter, Modal } from "@inklore/ui";
 import type { ApiSDK } from "@inklore/transport";
 import type { ComplianceReport, ComplianceIssue } from "@inklore/contracts";
 import { useTranslation } from "@inklore/i18n";
@@ -130,10 +130,10 @@ export function ComplianceReviewModal({
   const activeIssues = issues.filter((i) => i.state !== "ignored");
 
   return (
-    <Drawer
+    <Modal
       open={open}
       onClose={onClose}
-      size="lg"
+      maxWidth="4xl"
       title={t("compliance.modal_title")}
       subtitle={chapterTitle || t("editor.untitled")}
       footer={
@@ -317,6 +317,6 @@ export function ComplianceReviewModal({
           </div>
         )}
       </div>
-    </Drawer>
+    </Modal>
   );
 }

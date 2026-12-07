@@ -6,7 +6,7 @@ import {
   Badge,
   Input,
   Textarea,
-  Drawer,
+  Modal,
   ErrorPresenter,
   SegmentedControl,
   SkeletonCard,
@@ -607,12 +607,12 @@ export function WorldviewRoute({ novelId: initialNovelId }: WorldviewRouteProps)
         )}
       </div>
 
-      {/* 创建角色抽屉 */}
-      <Drawer
+      {/* 创建角色模态框 */}
+      <Modal
         open={createCharDrawerOpen}
         onClose={closeCreateCharDrawer}
         dirty={charName.trim().length > 0 || charSummary.trim().length > 0}
-        size="sm"
+        maxWidth="lg"
         title={t("worldview.drawer.createTitle")}
         subtitle={t("worldview.drawer.createSubtitle")}
         footer={
@@ -684,13 +684,13 @@ export function WorldviewRoute({ novelId: initialNovelId }: WorldviewRouteProps)
             />
           </div>
         </div>
-      </Drawer>
+      </Modal>
 
-      {/* 实体检视抽屉 */}
-      <Drawer
+      {/* 实体检视模态框 */}
+      <Modal
         open={inspectedEntity !== null}
         onClose={() => setInspectedEntity(null)}
-        size="sm"
+        maxWidth="lg"
         title={
           inspectedEntity?.kind === "character"
             ? inspectedEntity.item.name
@@ -817,7 +817,7 @@ export function WorldviewRoute({ novelId: initialNovelId }: WorldviewRouteProps)
             </div>
           </div>
         )}
-      </Drawer>
+      </Modal>
     </div>
   );
 }
