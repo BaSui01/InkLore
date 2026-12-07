@@ -8,6 +8,7 @@ export interface ModalProps {
   open: boolean;
   onClose: () => void;
   title?: React.ReactNode;
+  subtitle?: React.ReactNode;
   children: React.ReactNode;
   footer?: React.ReactNode;
   maxWidth?: "sm" | "md" | "lg" | "xl" | "2xl" | "4xl";
@@ -22,6 +23,7 @@ export function Modal({
   open,
   onClose,
   title,
+  subtitle,
   children,
   footer,
   maxWidth = "md",
@@ -217,13 +219,22 @@ export function Modal({
           className
         )}
       >
-        {title && (
+        {(title || subtitle) && (
           <div className="flex items-center justify-between gap-3 px-4 py-3.5 sm:px-6 sm:py-4 border-b border-[var(--border-subtle)] shrink-0">
-            <div
-              id={titleId}
-              className="font-semibold text-[var(--text-primary)] text-base tracking-tight min-w-0"
-            >
-              {title}
+            <div className="min-w-0 flex-1">
+              {title && (
+                <div
+                  id={titleId}
+                  className="font-semibold text-[var(--text-primary)] text-base tracking-tight min-w-0"
+                >
+                  {title}
+                </div>
+              )}
+              {subtitle && (
+                <div className="text-xs text-[var(--text-muted)] mt-0.5 truncate">
+                  {subtitle}
+                </div>
+              )}
             </div>
             <button
               type="button"
