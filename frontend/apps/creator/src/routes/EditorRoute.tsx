@@ -57,6 +57,12 @@ import { ExportNovelDialog } from "./ExportNovelDialog";
 
 export interface EditorRouteProps {
   novelId: string;
+  initialAgentLaunch?: {
+    role: "architect" | "writer";
+    instruction?: string;
+    definitionId?: string;
+  } | null;
+  onConsumeAgentLaunch?: () => void;
   onBack: () => void;
 }
 
@@ -111,7 +117,12 @@ async function deleteChapterRecoveryDrafts(
   await Promise.all(matching.map((item) => repo.removeDraft(item.recovery_id)));
 }
 
-export function EditorRoute({ novelId, onBack }: EditorRouteProps) {
+export function EditorRoute({
+  novelId,
+  initialAgentLaunch,
+  onConsumeAgentLaunch,
+  onBack,
+}: EditorRouteProps) {
   const { t } = useTranslation();
   const toast = useToast();
   const { isAuthenticated, principal } = useCreatorSession();
@@ -148,8 +159,18 @@ export function EditorRoute({ novelId, onBack }: EditorRouteProps) {
   const [fontSize, setFontSize] = useState(18);
   const [workbenchOpen, setWorkbenchOpen] = useState(() => {
     const params = new URL(window.location.href).searchParams;
-    return params.has("agentRun") || params.has("agentCreate");
+    return (
+      params.has("agentRun") ||
+      params.has("agentCreate") ||
+      params.get("agentOpen") === "1" ||
+      Boolean(initialAgentLaunch)
+    );
   });
+  const initialAgentRole = (() => {
+    if (initialAgentLaunch?.role) return initialAgentLaunch.role;
+    const param = new URL(window.location.href).searchParams.get("agentRole");
+    return param === "architect" || param === "writer" ? param : undefined;
+  })();
   const [agentInteractionPending, setAgentInteractionPending] = useState(false);
   const [workbenchSelection, setWorkbenchSelection] = useState<{
     text: string;
@@ -935,32 +956,38 @@ export function EditorRoute({ novelId, onBack }: EditorRouteProps) {
   };
 
   const openAgentWorkbench = (startOffset = 0, endOffset = 0) => {
-    if (
-      !activeChapterRef.current ||
-      !isValidRevision(revisionRef.current) ||
-      loadedChapterIdRef.current !== activeChapterRef.current.id
-    ) {
+    if (!novel) {
       return;
     }
-    if (
-      dirtyRef.current ||
-      saveInFlightRef.current ||
-      saveIntentRef.current ||
-      saveErrorRef.current
-    ) {
-      setSwitchBlocked(true);
-      toast.warning(t("editor.switchBlocked"));
-      return;
+    if (activeChapterRef.current) {
+      if (
+        !isValidRevision(revisionRef.current) ||
+        loadedChapterIdRef.current !== activeChapterRef.current.id
+      ) {
+        return;
+      }
+      if (
+        dirtyRef.current ||
+        saveInFlightRef.current ||
+        saveIntentRef.current ||
+        saveErrorRef.current
+      ) {
+        setSwitchBlocked(true);
+        toast.warning(t("editor.switchBlocked"));
+        return;
+      }
+      const source = normalizeLf(bodyTextRef.current);
+      const codepoints = Array.from(source);
+      const start = Math.max(0, Math.min(startOffset, codepoints.length));
+      const end = Math.max(start, Math.min(endOffset, codepoints.length));
+      const selection =
+        end > start
+          ? { text: codepoints.slice(start, end).join(""), startOffset: start, endOffset: end }
+          : null;
+      setWorkbenchSelection(selection);
+    } else {
+      setWorkbenchSelection(null);
     }
-    const source = normalizeLf(bodyTextRef.current);
-    const codepoints = Array.from(source);
-    const start = Math.max(0, Math.min(startOffset, codepoints.length));
-    const end = Math.max(start, Math.min(endOffset, codepoints.length));
-    const selection =
-      end > start
-        ? { text: codepoints.slice(start, end).join(""), startOffset: start, endOffset: end }
-        : null;
-    setWorkbenchSelection(selection);
     setWorkbenchOpen(true);
     if (!isDesktop) setMobileTab("ai");
   };
@@ -1090,12 +1117,13 @@ export function EditorRoute({ novelId, onBack }: EditorRouteProps) {
         ? "请先保存当前未提交的修改后再定稿入账"
         : undefined;
 
-  const workbenchBlocked = !activeChapter || !isChapterLoaded || saveStatus !== "saved";
-  const workbenchDisabledReason = !activeChapter
-    ? "请先选择章节"
-    : !isChapterLoaded
+  const workbenchBlocked =
+    !novel || (Boolean(activeChapter) && (!isChapterLoaded || saveStatus !== "saved"));
+  const workbenchDisabledReason = !novel
+    ? t("editor.loadingNovel")
+    : activeChapter && !isChapterLoaded
       ? t("editor.bodyUnavailable")
-      : saveStatus !== "saved"
+      : activeChapter && saveStatus !== "saved"
         ? "请先保存正文后再打开任务工作台"
         : undefined;
 
@@ -1951,9 +1979,6 @@ export function EditorRoute({ novelId, onBack }: EditorRouteProps) {
             {activeChapter?.title || "暂无章节"} ·{" "}
             {isChapterLoaded ? wordCount.toLocaleString() : "—"} 字
           </span>
-          <span className="hidden lg:inline text-[11px] text-[var(--text-muted)]">
-            快捷键 Ctrl/⌘ + S 保存
-          </span>
         </div>
 
         <div className="flex items-center gap-2">
@@ -2015,8 +2040,8 @@ export function EditorRoute({ novelId, onBack }: EditorRouteProps) {
           <button
             type="button"
             onClick={() => {
-              if (!activeChapter || !isChapterLoaded) {
-                toast.info("请先选择章节后再打开工作台");
+              if (!novel || workbenchBlocked) {
+                toast.info(workbenchDisabledReason || t("editor.loadingNovel"));
                 return;
               }
               openAgentWorkbench();
@@ -2185,14 +2210,25 @@ export function EditorRoute({ novelId, onBack }: EditorRouteProps) {
       <AgentWorkbench
         open={workbenchOpen}
         novelId={novelId}
+        novelRevision={novel?.revision ?? null}
         chapterId={activeChapter?.id || ""}
         chapterRevision={currentRevision}
         chapterText={bodyText}
         models={availableModels}
         selectedModelId={selectedModelId}
+        initialAgentRole={initialAgentRole}
+        initialDefinitionId={initialAgentLaunch?.definitionId}
+        initialInstruction={initialAgentLaunch?.instruction}
         initialSelection={workbenchSelection}
+        onConsumeLaunch={onConsumeAgentLaunch}
         onClose={() => {
           setWorkbenchOpen(false);
+          const url = new URL(window.location.href);
+          if (url.searchParams.has("agentOpen") || url.searchParams.has("agentRole")) {
+            url.searchParams.delete("agentOpen");
+            url.searchParams.delete("agentRole");
+            window.history.replaceState(window.history.state, "", url);
+          }
           if (!isDesktop && mobileTab === "ai") setMobileTab("writing");
         }}
         onPendingChange={setAgentInteractionPending}

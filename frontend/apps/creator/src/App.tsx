@@ -9,9 +9,9 @@ import { EditorRoute } from "./routes/EditorRoute";
 import { OutlineRoute } from "./routes/OutlineRoute";
 import { WorldviewRoute } from "./routes/WorldviewRoute";
 import { AnalysisRoute } from "./routes/AnalysisRoute";
-import { AgentNovelGuideRoute } from "./routes/AgentNovelGuideRoute";
 import { CreatorLoginRoute } from "./routes/CreatorLoginRoute";
 import { CreatorSessionProvider, useCreatorSession } from "./context/CreatorSessionContext";
+import type { CreateNovelAgentRole } from "./components/home/CreateNovelDialog";
 
 import { AUTH_VIEWS, type CreatorView, type NavView, authPath, creatorPath, isHomeShellView, isPublicHomeView, navigateCreator, normalizeCreatorLocation, readCreatorLocation, subscribeCreatorLocation } from "./navigation";
 export type { CreatorView, NavView } from "./navigation";
@@ -324,6 +324,12 @@ function CreatorContent() {
   const [route, setRoute] = useState(() => { normalizeCreatorLocation(); return readCreatorLocation(); });
   const { view: currentView, returnTo, novelId: activeNovelId } = route;
   const [homeIdea, setHomeIdea] = useState("");
+  const [pendingAgentLaunch, setPendingAgentLaunch] = useState<{
+    novelId: string;
+    role: CreateNovelAgentRole;
+    instruction?: string;
+    definitionId?: string;
+  } | null>(null);
   const [novels, setNovels] = useState<Novel[]>([]);
   const [novelsLoading, setNovelsLoading] = useState(false);
   const [cmdOpen, setCmdOpen] = useState(false);
@@ -408,9 +414,26 @@ function CreatorContent() {
     }
   }, [isAuthenticated, snapshot.status, currentView, returnTo, activeNovelId, navigateTo]);
 
-  const handleOpenNovel = useCallback((novelId: string) => {
-    navigateCreator(creatorPath("editor", novelId));
-  }, []);
+  const handleOpenNovel = useCallback(
+    (
+      novelId: string,
+      agentLaunch?: { role: CreateNovelAgentRole; instruction?: string; definitionId?: string }
+    ) => {
+      if (agentLaunch) {
+        setPendingAgentLaunch({ novelId, ...agentLaunch });
+        const query = new URLSearchParams({
+          novelId,
+          agentOpen: "1",
+          agentRole: agentLaunch.role,
+        });
+        navigateCreator(`/editor?${query.toString()}`);
+        return;
+      }
+      setPendingAgentLaunch(null);
+      navigateCreator(creatorPath("editor", novelId));
+    },
+    []
+  );
 
   const navItems: AppNavItem[] = useMemo(
     () => [
@@ -458,16 +481,16 @@ function CreatorContent() {
     );
   }
 
-  if (currentView === "agent-guide") {
-    return <AgentNovelGuideRoute initialIdea={homeIdea} onBack={() => navigateTo("home")} onCreated={novel => handleOpenNovel(novel.id)} />;
-  }
-
   // 当处于编辑器视图时，彻底独立全屏，绝不渲染外层导航侧栏与外层顶栏！
   if (currentView === "editor" && activeNovelId) {
     return (
       <EditorRoute
         key={`${snapshot.sessionEpoch}:${activeNovelId}`}
         novelId={activeNovelId}
+        initialAgentLaunch={
+          pendingAgentLaunch?.novelId === activeNovelId ? pendingAgentLaunch : null
+        }
+        onConsumeAgentLaunch={() => setPendingAgentLaunch(null)}
         onBack={() => navigateTo("home")}
       />
     );
@@ -631,13 +654,16 @@ function CreatorContent() {
             onSelect: () => navigateTo("analysis"),
           },
           {
-            id: "nav-agent-guide",
+            id: "nav-agent-workbench",
             group: "AI 创作",
-            label: "AI 开书引导",
-            description: "启动多轮 Agent 构思新书世界观与大纲",
+            label: t("home.newBook"),
+            description: t("home.newBookTip"),
             accent: "gold",
             icon: <Sparkles className="w-4 h-4" />,
-            onSelect: () => navigateTo("agent-guide"),
+            onSelect: () =>
+              resolvedNovelId
+                ? handleOpenNovel(resolvedNovelId, { role: "writer" })
+                : navigateTo("home"),
           },
           {
             id: "toggle-theme",

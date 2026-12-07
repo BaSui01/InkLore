@@ -2,7 +2,7 @@ export type HomePageView = "home" | "books" | "features" | "workflow" | "docs" |
 
 export type NavView = HomePageView | "editor" | "outline" | "worldview" | "analysis";
 
-export type CreatorView = NavView | "agent-guide" | "login" | "register" | "forgot-password";
+export type CreatorView = NavView | "login" | "register" | "forgot-password";
 
 export const AUTH_VIEWS: CreatorView[] = ["login", "register", "forgot-password"];
 export const PUBLIC_HOME_VIEWS: HomePageView[] = ["home", "features", "workflow", "docs", "faq"];
@@ -16,7 +16,6 @@ const VIEWS: CreatorView[] = [
   "docs",
   "faq",
   "editor",
-  "agent-guide",
   "outline",
   "worldview",
   "analysis",

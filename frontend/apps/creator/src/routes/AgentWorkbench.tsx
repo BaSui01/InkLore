@@ -26,6 +26,9 @@ import { QuestionCard, RunApprovals } from '@inklore/run-ui';
 import {
   AgentMotionIcon,
   ModelCapabilityCascade,
+  THINK_LABELS,
+  TIER_LABELS,
+  toModelCapabilitySpecs,
   WorkbenchSettingsModal,
   useWorkbenchPrefs,
   type ModelCapabilitySpec,
@@ -38,12 +41,17 @@ import { terminalRun, useAgentRun } from './useAgentRun';
 export interface AgentWorkbenchProps {
   open: boolean;
   novelId: string;
+  novelRevision: number | null;
   chapterId: string;
   chapterRevision: number | null;
   chapterText: string;
   models: LlmModel[];
   selectedModelId: string;
+  initialAgentRole?: 'architect' | 'writer';
+  initialDefinitionId?: string;
+  initialInstruction?: string;
   initialSelection?: { text: string; startOffset: number; endOffset: number } | null;
+  onConsumeLaunch?: () => void;
   onClose: () => void;
   onPendingChange?: (pending: boolean) => void;
   onAdopt: (
@@ -51,6 +59,25 @@ export interface AgentWorkbenchProps {
     selection: AgentWorkbenchProps['initialSelection'],
     sourceSnapshot: string
   ) => void;
+}
+
+const NOVEL_TASK_KINDS = ['outline_suggest', 'worldview_suggest'] as const;
+const CHAPTER_TASK_KINDS = ['chapter_draft', 'chapter_rewrite'] as const;
+const ALL_WORKBENCH_TASK_KINDS = [...CHAPTER_TASK_KINDS, ...NOVEL_TASK_KINDS] as const;
+
+function taskKindLabel(kind: string): string {
+  switch (kind) {
+    case 'chapter_draft':
+      return '续写章节';
+    case 'chapter_rewrite':
+      return '润色改写';
+    case 'outline_suggest':
+      return '大纲策划';
+    case 'worldview_suggest':
+      return '世界观推演';
+    default:
+      return kind;
+  }
 }
 
 type CatalogState = {
@@ -67,20 +94,6 @@ const MAX_WORKBENCH_WIDTH = 780;
 const DISMISS_DISTANCE_PX = 110;
 const DISMISS_VELOCITY_PX_PER_MS = 0.45;
 const DRAG_START_THRESHOLD_PX = 4;
-
-const THINK_LABELS: Record<ThinkingEffort, string> = {
-  off: '关闭',
-  low: '低',
-  medium: '中',
-  high: '高',
-  xhigh: '极致',
-};
-
-const TIER_LABELS: Record<ServiceTier, string> = {
-  standard: '标准',
-  fast: '快速',
-  ultrafast: '极速',
-};
 
 function clampWidth(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
@@ -123,6 +136,7 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
   const [taskKind, setTaskKind] = useState('');
   const [instruction, setInstruction] = useState('');
   const [draftTouched, setDraftTouched] = useState(false);
+  const [selectorTouched, setSelectorTouched] = useState(false);
   const [creating, setCreating] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [uncertain, setUncertain] = useState(false);
@@ -134,10 +148,12 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
   const [review, setReview] = useState<ArtifactView | null>(null);
   const [sourceSnapshot, setSourceSnapshot] = useState('');
   const [sourceHash, setSourceHash] = useState('');
+  const [sourceVerified, setSourceVerified] = useState(false);
   const [verifiedRunId, setVerifiedRunId] = useState<string | null>(null);
   const [scopeUnknown, setScopeUnknown] = useState(false);
   const [sourceUnavailable, setSourceUnavailable] = useState(false);
   const [sourceRefresh, setSourceRefresh] = useState(0);
+  const [copiedArtifactId, setCopiedArtifactId] = useState<string | null>(null);
   const [sourceSelection, setSourceSelection] =
     useState<AgentWorkbenchProps['initialSelection']>(null);
   const [offline, setOffline] = useState(!navigator.onLine);
@@ -218,9 +234,24 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
       if (generation !== catalogGeneration.current) return;
       setCatalog({ definitions, workflows, policies });
       setCatalogReady(true);
-      setDefinitionId((current) =>
-        definitions.some((item) => item.id === current) ? current : definitions[0]?.id ?? ''
-      );
+      const preferredKinds =
+        props.initialAgentRole === 'architect'
+          ? [...NOVEL_TASK_KINDS]
+          : props.initialAgentRole === 'writer'
+            ? [...CHAPTER_TASK_KINDS]
+            : [...ALL_WORKBENCH_TASK_KINDS];
+      setDefinitionId((current) => {
+        if (props.initialDefinitionId && definitions.some((item) => item.id === props.initialDefinitionId)) {
+          return props.initialDefinitionId;
+        }
+        if (!props.initialAgentRole && definitions.some((item) => item.id === current)) {
+          return current;
+        }
+        const roleMatch = definitions.find((item) =>
+          preferredKinds.some((kind) => item.task_kinds.includes(kind))
+        );
+        return roleMatch?.id ?? definitions[0]?.id ?? '';
+      });
     } catch (cause) {
       if (generation !== catalogGeneration.current) return;
       setCatalogError(cause);
@@ -228,12 +259,21 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
     } finally {
       if (generation === catalogGeneration.current) setCatalogLoading(false);
     }
-  }, [api, state.handleError]);
+  }, [api, props.initialAgentRole, props.initialDefinitionId, state.handleError]);
 
   useEffect(() => {
     if (props.open && !state.denied) void loadCatalog();
     return () => { catalogGeneration.current++; };
   }, [props.open, state.denied, loadCatalog]);
+
+  const hasChapterResource = Boolean(props.chapterId && props.chapterRevision !== null);
+  const enabledTaskKinds = useMemo(
+    () =>
+      hasChapterResource
+        ? [...ALL_WORKBENCH_TASK_KINDS]
+        : [...NOVEL_TASK_KINDS],
+    [hasChapterResource]
+  );
 
   const definition = catalog.definitions.find((item) => item.id === definitionId);
   const policies = useMemo(
@@ -241,68 +281,108 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
       catalog.policies.filter((item) =>
         item.task_kinds.some(
           (kind) =>
-            ['chapter_draft', 'chapter_rewrite'].includes(kind) &&
+            enabledTaskKinds.includes(kind as (typeof ALL_WORKBENCH_TASK_KINDS)[number]) &&
             definition?.task_kinds.includes(kind)
         )
       ),
-    [catalog.policies, definition]
+    [catalog.policies, definition, enabledTaskKinds]
   );
   const policy = policies.find((item) => item.policy_version_id === policyVersionId);
   const legalKinds = useMemo(
     () =>
       policy?.task_kinds.filter(
         (kind) =>
-          ['chapter_draft', 'chapter_rewrite'].includes(kind) &&
+          enabledTaskKinds.includes(kind as (typeof ALL_WORKBENCH_TASK_KINDS)[number]) &&
           definition?.task_kinds.includes(kind)
       ) ?? [],
-    [policy, definition]
+    [policy, definition, enabledTaskKinds]
   );
 
   useEffect(() => {
     if (policies.length > 0 && !policies.some((p) => p.policy_version_id === policyVersionId)) {
-      setPolicyVersionId(policies[0].policy_version_id);
+      const preferredKinds =
+        props.initialAgentRole === 'architect'
+          ? [...NOVEL_TASK_KINDS]
+          : [...CHAPTER_TASK_KINDS];
+      const preferred = policies.find((p) =>
+        preferredKinds.some((k) => p.task_kinds.includes(k))
+      );
+      setPolicyVersionId((preferred ?? policies[0]).policy_version_id);
     }
-  }, [policies, policyVersionId]);
+  }, [policies, policyVersionId, props.initialAgentRole]);
 
   useEffect(() => {
     if (legalKinds.length > 0 && !legalKinds.includes(taskKind)) {
-      setTaskKind(legalKinds[0]);
+      const preferredOrder =
+        props.initialAgentRole === 'architect'
+          ? [...NOVEL_TASK_KINDS, ...CHAPTER_TASK_KINDS]
+          : [...CHAPTER_TASK_KINDS, ...NOVEL_TASK_KINDS];
+      const preferred = preferredOrder.find((k) => legalKinds.includes(k));
+      setTaskKind(preferred ?? legalKinds[0]);
     }
-  }, [legalKinds, taskKind]);
+  }, [legalKinds, taskKind, props.initialAgentRole]);
 
-  const modelSpecs = useMemo<ModelCapabilitySpec[]>(() => {
-    if (props.models.length === 0) {
-      return [
-        {
-          id: props.selectedModelId || 'default',
-          label: '默认推理模型',
-          description: '后端默认路由模型',
-          supportedThinkingEfforts: ['off', 'low', 'medium', 'high'],
-          supportedServiceTiers: ['standard', 'fast'],
-        },
-      ];
-    }
-    const chatModels = props.models.filter(
-      (m) => !m.model_type || m.model_type === 'llm' || m.model_type === 'decision'
+  useEffect(() => {
+    if (!catalogReady || selectorTouched || run || !props.initialAgentRole) return;
+    const preferredKinds =
+      props.initialAgentRole === 'architect' ? [...NOVEL_TASK_KINDS] : [...CHAPTER_TASK_KINDS];
+    const matchingDef = catalog.definitions.find((item) =>
+      preferredKinds.some((kind) => item.task_kinds.includes(kind))
     );
-    const list = chatModels.length > 0 ? chatModels : props.models;
-    const fmtK = (n?: number) => (n && n >= 1000 ? `${Math.round(n / 1000)}K` : n ? String(n) : '');
-    return list.map((m) => {
-      const ctxStr = fmtK(m.context_window);
-      const outStr = fmtK(m.max_output_tokens);
-      const specLine = [ctxStr ? `上下文 ${ctxStr}` : '', outStr ? `输出 ${outStr}` : ''].filter(Boolean).join(' · ');
-      const backendThink = m.supported_thinking_efforts?.length ? m.supported_thinking_efforts : null;
-      const backendTiers = m.supported_service_tiers?.length ? m.supported_service_tiers : null;
-      const hasReasoningCap = m.capabilities?.includes('reasoning');
-      return {
-        id: m.id,
-        label: m.title || m.name || m.id,
-        description: specLine || m.provider || m.id,
-        supportedThinkingEfforts: backendThink ?? (hasReasoningCap ? ['off', 'low', 'medium', 'high'] : ['off']),
-        supportedServiceTiers: backendTiers ?? ['standard'],
-      };
-    });
-  }, [props.models, props.selectedModelId]);
+    const nextDef = matchingDef ?? catalog.definitions[0];
+    if (nextDef && nextDef.id !== definitionId) {
+      setDefinitionId(nextDef.id);
+    }
+    const matchingPolicies = catalog.policies.filter((item) =>
+      item.task_kinds.some(
+        (kind) =>
+          enabledTaskKinds.includes(kind as (typeof ALL_WORKBENCH_TASK_KINDS)[number]) &&
+          nextDef?.task_kinds.includes(kind)
+      )
+    );
+    const preferredPolicy =
+      matchingPolicies.find((p) => preferredKinds.some((k) => p.task_kinds.includes(k))) ??
+      matchingPolicies[0];
+    if (preferredPolicy && preferredPolicy.policy_version_id !== policyVersionId) {
+      setPolicyVersionId(preferredPolicy.policy_version_id);
+    }
+    const nextLegalKinds =
+      preferredPolicy?.task_kinds.filter(
+        (kind) =>
+          enabledTaskKinds.includes(kind as (typeof ALL_WORKBENCH_TASK_KINDS)[number]) &&
+          nextDef?.task_kinds.includes(kind)
+      ) ?? [];
+    const preferredOrder =
+      props.initialAgentRole === 'architect'
+        ? [...NOVEL_TASK_KINDS, ...CHAPTER_TASK_KINDS]
+        : [...CHAPTER_TASK_KINDS, ...NOVEL_TASK_KINDS];
+    const nextKind = preferredOrder.find((k) => nextLegalKinds.includes(k)) ?? nextLegalKinds[0];
+    if (nextKind && nextKind !== taskKind) {
+      setTaskKind(nextKind);
+    }
+  }, [
+    catalogReady,
+    catalog.definitions,
+    catalog.policies,
+    enabledTaskKinds,
+    props.initialAgentRole,
+    selectorTouched,
+    run,
+    definitionId,
+    policyVersionId,
+    taskKind,
+  ]);
+
+  useEffect(() => {
+    if (!props.open || !props.initialInstruction || run || draftTouched) return;
+    setInstruction(props.initialInstruction);
+    props.onConsumeLaunch?.();
+  }, [props.open, props.initialInstruction, props.onConsumeLaunch, run, draftTouched]);
+
+  const modelSpecs = useMemo<ModelCapabilitySpec[]>(
+    () => toModelCapabilitySpecs(props.models, props.selectedModelId),
+    [props.models, props.selectedModelId]
+  );
 
   const activeModelId = modelSpecs.some((m) => m.id === prefs.modelId)
     ? prefs.modelId
@@ -326,6 +406,7 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
       setDraftTouched(false);
       setSourceSnapshot('');
       setSourceHash('');
+      setSourceVerified(false);
       setSourceSelection(null);
       setVerifiedRunId(null);
       setScopeUnknown(false);
@@ -484,8 +565,9 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
         items.push(
           ...page.items.filter(
             (item) =>
-              item.resource?.resource_id === props.chapterId &&
-              item.resource?.novel_id === props.novelId
+              item.resource?.novel_id === props.novelId &&
+              (item.resource?.resource_id === props.chapterId ||
+                item.resource?.resource_id === props.novelId)
           )
         );
         cursor = page.has_more ? page.next_cursor ?? undefined : undefined;
@@ -500,9 +582,9 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
   }, [api, props.chapterId, props.novelId, state.handleError]);
 
   useEffect(() => {
-    if (props.open && recoveringCreate && !run && !state.denied && props.chapterId)
+    if (props.open && recoveringCreate && !run && !state.denied && (props.chapterId || props.novelId))
       void restoreHistory();
-  }, [props.open, recoveringCreate, run, state.denied, props.chapterId, restoreHistory]);
+  }, [props.open, recoveringCreate, run, state.denied, props.chapterId, props.novelId, restoreHistory]);
 
   const clearCreatePointer = () => {
     const url = new URL(window.location.href);
@@ -514,55 +596,88 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
     if (createLock.current || offline || state.denied || ime.isComposingRef.current || ime.justEndedRef.current) return;
+    const isNovelTask = NOVEL_TASK_KINDS.includes(taskKind as (typeof NOVEL_TASK_KINDS)[number]);
+    const targetReady = isNovelTask
+      ? Boolean(props.novelId && props.novelRevision !== null)
+      : Boolean(props.chapterId && props.chapterRevision !== null);
     if (
       !createIntent.current &&
-      (!definition || !policy || !catalogReady || !props.chapterRevision || !legalKinds.includes(taskKind) || !instruction.trim() || [...instruction.trim()].length > 8000)
+      (!definition || !policy || !catalogReady || !targetReady || !legalKinds.includes(taskKind) || !instruction.trim() || [...instruction.trim()].length > 8000)
     ) return;
     createLock.current = true;
     setCreating(true);
     state.setError(null);
     try {
       if (!createIntent.current) {
-        const source = props.chapterText.replace(/\r\n?/g, '\n');
-        const hash = await hashText(source);
-        setSourceSnapshot(source);
-        setSourceHash(hash);
-        setSourceSelection(props.initialSelection);
-        createIntent.current = {
-          key: crypto.randomUUID(),
-          body: {
-            task_kind: taskKind,
-            task_policy_version_id: policy!.policy_version_id,
-            resource: {
-              resource_id: props.chapterId,
-              resource_type: 'chapter',
-              source_revision: props.chapterRevision!,
-              novel_id: props.novelId,
-              source_hash: hash,
-              ...(props.initialSelection
-                ? {
-                    selection: {
-                      start_offset: props.initialSelection.startOffset,
-                      end_offset: props.initialSelection.endOffset,
-                      source_hash: hash,
-                    },
-                  }
-                : {}),
+        if (isNovelTask) {
+          setSourceSnapshot('');
+          setSourceHash('');
+          setSourceVerified(false);
+          setSourceSelection(null);
+          createIntent.current = {
+            key: crypto.randomUUID(),
+            body: {
+              task_kind: taskKind,
+              task_policy_version_id: policy!.policy_version_id,
+              resource: {
+                resource_id: props.novelId,
+                resource_type: 'novel',
+                source_revision: props.novelRevision!,
+                novel_id: props.novelId,
+              },
+              instruction: instruction.trim(),
+              definition_id: definition!.id,
+              ...(workflowId ? { workflow_id: workflowId } : {}),
+              ...(activeModelId && activeModelId !== 'default' ? { model_id: activeModelId } : {}),
+              thinking_enabled: prefs.thinkingEffort !== 'off',
+              reasoning_effort: prefs.thinkingEffort,
+              service_tier: prefs.serviceTier,
+              fast_mode: prefs.serviceTier === 'fast' || prefs.serviceTier === 'ultrafast',
             },
-            instruction: instruction.trim(),
-            definition_id: definition!.id,
-            ...(workflowId ? { workflow_id: workflowId } : {}),
-            ...(activeModelId && activeModelId !== 'default' ? { model_id: activeModelId } : {}),
-            thinking_enabled: prefs.thinkingEffort !== 'off',
-            reasoning_effort: prefs.thinkingEffort,
-            service_tier: prefs.serviceTier,
-            fast_mode: prefs.serviceTier === 'fast' || prefs.serviceTier === 'ultrafast',
-          },
-        };
+          };
+        } else {
+          const source = props.chapterText.replace(/\r\n?/g, '\n');
+          const hash = await hashText(source);
+          setSourceSnapshot(source);
+          setSourceHash(hash);
+          setSourceVerified(false);
+          setSourceSelection(props.initialSelection);
+          createIntent.current = {
+            key: crypto.randomUUID(),
+            body: {
+              task_kind: taskKind,
+              task_policy_version_id: policy!.policy_version_id,
+              resource: {
+                resource_id: props.chapterId,
+                resource_type: 'chapter',
+                source_revision: props.chapterRevision!,
+                novel_id: props.novelId,
+                source_hash: hash,
+                ...(props.initialSelection
+                  ? {
+                      selection: {
+                        start_offset: props.initialSelection.startOffset,
+                        end_offset: props.initialSelection.endOffset,
+                        source_hash: hash,
+                      },
+                    }
+                  : {}),
+              },
+              instruction: instruction.trim(),
+              definition_id: definition!.id,
+              ...(workflowId ? { workflow_id: workflowId } : {}),
+              ...(activeModelId && activeModelId !== 'default' ? { model_id: activeModelId } : {}),
+              thinking_enabled: prefs.thinkingEffort !== 'off',
+              reasoning_effort: prefs.thinkingEffort,
+              service_tier: prefs.serviceTier,
+              fast_mode: prefs.serviceTier === 'fast' || prefs.serviceTier === 'ultrafast',
+            },
+          };
+        }
       }
       const url = new URL(window.location.href);
       url.searchParams.set('agentCreate', createIntent.current.key);
-      url.searchParams.set('agentChapter', props.chapterId);
+      if (!isNovelTask && props.chapterId) url.searchParams.set('agentChapter', props.chapterId);
       window.history.replaceState(window.history.state, '', url);
       const created = await api.agent.createRun(createIntent.current.body, createIntent.current.key);
       setVerifiedRunId(created.id);
@@ -616,9 +731,37 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
   };
 
   useEffect(() => {
-    if (!run?.resource || (verifiedRunId === run.id && sourceHash) || props.chapterRevision === null) return;
+    if (!run?.resource) return;
+    if (run.resource.resource_type === 'novel') {
+      if (verifiedRunId === run.id && sourceVerified) return;
+      if (props.novelRevision === null || run.resource.source_revision !== props.novelRevision) {
+        setSourceHash(''); setSourceVerified(false); setVerifiedRunId(null); setSourceUnavailable(true); return;
+      }
+      let alive = true;
+      void (async () => {
+        try {
+          const novel = await api.content.getNovel(props.novelId);
+          if (!alive) return;
+          if (novel.revision !== run.resource!.source_revision) {
+            setSourceHash(''); setSourceVerified(false); setVerifiedRunId(null); setSourceUnavailable(true); return;
+          }
+          setScopeUnknown(false);
+          setSourceUnavailable(false);
+          setSourceSnapshot(novel.summary || novel.title);
+          setSourceHash('');
+          setSourceVerified(true);
+          setVerifiedRunId(run.id);
+          setSourceSelection(null);
+        } catch (cause) {
+          if (alive) { setSourceHash(''); setSourceVerified(false); setVerifiedRunId(null); setSourceUnavailable(true); state.handleError(cause); }
+        }
+      })();
+      return () => { alive = false; };
+    }
+
+    if ((verifiedRunId === run.id && sourceHash && sourceVerified) || props.chapterRevision === null) return;
     if (run.resource.source_revision !== props.chapterRevision) {
-      setSourceHash(''); setVerifiedRunId(null); setSourceUnavailable(true); return;
+      setSourceHash(''); setSourceVerified(false); setVerifiedRunId(null); setSourceUnavailable(true); return;
     }
     let alive = true;
     void (async () => {
@@ -640,12 +783,13 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
               selected.end_offset <= selected.start_offset ||
               selected.end_offset > codepoints.length))
         ) {
-          setSourceHash(''); setVerifiedRunId(null); setSourceUnavailable(true); return;
+          setSourceHash(''); setSourceVerified(false); setVerifiedRunId(null); setSourceUnavailable(true); return;
         }
         setScopeUnknown(!selected && !run.resource!.selection_scope_verified);
         setSourceUnavailable(false);
         setSourceSnapshot(body);
         setSourceHash(digest);
+        setSourceVerified(true);
         setVerifiedRunId(run.id);
         setSourceSelection(
           selected
@@ -657,11 +801,11 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
             : null
         );
       } catch (cause) {
-        if (alive) { setSourceHash(''); setVerifiedRunId(null); setSourceUnavailable(true); state.handleError(cause); }
+        if (alive) { setSourceHash(''); setSourceVerified(false); setVerifiedRunId(null); setSourceUnavailable(true); state.handleError(cause); }
       }
     })();
     return () => { alive = false; };
-  }, [run?.id, props.chapterId, props.chapterRevision, api, sourceHash, sourceRefresh, verifiedRunId, state.handleError]);
+  }, [run?.id, props.novelId, props.novelRevision, props.chapterId, props.chapterRevision, api, sourceHash, sourceVerified, sourceRefresh, verifiedRunId, state.handleError]);
 
   const panelStyle: React.CSSProperties | undefined = isDesktop
     ? { width: `${drawerWidth}px` }
@@ -695,6 +839,15 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
   const activeTools = snapshot ? Array.from(snapshot.activeTools.entries()) : [];
   const completedTools = snapshot?.completedTools ?? [];
   const usage = snapshot?.usage;
+  const totalSteps = completedTools.length + activeTools.length;
+  const streamElapsedSec =
+    snapshot?.streamStartedAt && snapshot?.lastEventAt && snapshot.lastEventAt > snapshot.streamStartedAt
+      ? (snapshot.lastEventAt - snapshot.streamStartedAt) / 1000
+      : 0;
+  const tokensPerSec =
+    usage && usage.output_tokens > 0 && streamElapsedSec > 0.05
+      ? (usage.output_tokens / streamElapsedSec).toFixed(1)
+      : null;
 
   return (
     <div
@@ -755,7 +908,7 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                 size='sm'
                 icon={<RefreshCw size={13} />}
                 onClick={() => {
-                  state.clear(); state.setError(null); setSourceHash(''); setSourceSnapshot('');
+                  state.clear(); state.setError(null); setSourceHash(''); setSourceVerified(false); setSourceSnapshot('');
                   setSourceSelection(null); setVerifiedRunId(null); setScopeUnknown(false);
                   setViewingNodeId(null); cancelIntent.current = null;
                 }}
@@ -826,6 +979,7 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
               <div className='text-sm font-semibold text-[var(--text-primary)]'>{t('agentWorkbench.description')}</div>
               {catalogLoading ? <p>{t('agentWorkbench.loadingCatalog')}</p> : null}
               {catalogReady && !catalogLoading && (catalog.definitions.length === 0 || catalog.policies.length === 0) ? <p className='text-[var(--text-muted)]'>{t('agentQuestion.emptyPolicies')}</p> : null}
+              {catalogReady && !catalogLoading && catalog.definitions.length > 0 && catalog.policies.length > 0 && legalKinds.length === 0 ? <p className='text-[var(--text-muted)]'>{!hasChapterResource ? t('agentWorkbench.needChapterForTask') : t('agentWorkbench.unsupportedTask')}</p> : null}
               {policy ? <p className='font-mono text-[11px] tabular-nums text-[var(--text-muted)]'>{t('agentQuestion.policyBudget', policy.version, policy.budget.max_output_tokens, policy.budget.timeout_seconds)}</p> : null}
             </div>
           ) : null}
@@ -958,25 +1112,52 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                 </div>
               ) : null}
 
-              {artifacts.map((artifact) => (
-                <div key={artifact.id} className='space-y-2 rounded-xl bg-[var(--bg-surface)]/80 p-3'>
-                  <div className='flex items-center justify-between gap-2 text-xs'>
-                    <span className='font-semibold text-[var(--text-primary)]'>章节草稿产物 · {artifact.kind}</span>
-                    <span className='font-mono text-[11px] tabular-nums text-[var(--text-muted)]'>{t('agentWorkbench.sourceRevision', artifact.source_revision)}</span>
+              {artifacts.map((artifact) => {
+                const isNovelArtifact =
+                  artifact.kind === 'outline_suggestion' ||
+                  artifact.kind === 'worldview_suggestion' ||
+                  artifact.target_resource_id === props.novelId;
+                return (
+                  <div key={artifact.id} className='space-y-2 rounded-xl bg-[var(--bg-surface)]/80 p-3'>
+                    <div className='flex items-center justify-between gap-2 text-xs'>
+                      <span className='font-semibold text-[var(--text-primary)]'>
+                        {isNovelArtifact ? '作品策划产物' : '章节草稿产物'} · {artifact.kind}
+                      </span>
+                      <span className='font-mono text-[11px] tabular-nums text-[var(--text-muted)]'>{t('agentWorkbench.sourceRevision', artifact.source_revision)}</span>
+                    </div>
+                    <div className='inklore-brand-serif max-h-48 overflow-auto whitespace-pre-wrap text-sm leading-7 text-[var(--text-primary)]'>
+                      {artifact.text_content ?? ''}
+                    </div>
+                    {isNovelArtifact ? (
+                      <div className='flex items-center gap-2'>
+                        <Button
+                          variant='primary'
+                          size='sm'
+                          disabled={artifact.is_partial || !artifact.text_content}
+                          onClick={() => {
+                            if (!artifact.text_content || typeof navigator === 'undefined' || !navigator.clipboard) return;
+                            void navigator.clipboard.writeText(artifact.text_content).then(() => {
+                              setCopiedArtifactId(artifact.id);
+                              window.setTimeout(() => setCopiedArtifactId((prev) => (prev === artifact.id ? null : prev)), 2000);
+                            });
+                          }}
+                        >
+                          {copiedArtifactId === artifact.id ? t('ui.copied') : t('agentWorkbench.copyArtifact')}
+                        </Button>
+                      </div>
+                    ) : (
+                      <Button
+                        variant='primary'
+                        size='sm'
+                        disabled={artifact.is_partial || !artifact.text_content || artifact.target_resource_id !== props.chapterId || artifact.source_revision !== props.chapterRevision || !sourceHash || !sourceVerified || verifiedRunId !== run.id || scopeUnknown}
+                        onClick={() => setReview(artifact)}
+                      >
+                        {t('agentWorkbench.reviewAdopt')}
+                      </Button>
+                    )}
                   </div>
-                  <div className='inklore-brand-serif max-h-48 overflow-auto whitespace-pre-wrap text-sm leading-7 text-[var(--text-primary)]'>
-                    {artifact.text_content ?? ''}
-                  </div>
-                  <Button
-                    variant='primary'
-                    size='sm'
-                    disabled={artifact.is_partial || !artifact.text_content || artifact.target_resource_id !== props.chapterId || artifact.source_revision !== props.chapterRevision || !sourceHash || verifiedRunId !== run.id || scopeUnknown}
-                    onClick={() => setReview(artifact)}
-                  >
-                    {t('agentWorkbench.reviewAdopt')}
-                  </Button>
-                </div>
-              ))}
+                );
+              })}
             </div>
           ) : null}
         </div>
@@ -1018,10 +1199,20 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
             <div className='flex flex-wrap items-center justify-between gap-1.5 border-t border-[var(--border-subtle)] px-2 py-1.5'>
               <div className='flex flex-wrap items-center gap-1.5'>
                 <select
+                  aria-label={t('agentWorkbench.definition')}
+                  value={definitionId}
+                  disabled={creating || uncertain || isRunActive || catalog.definitions.length === 0}
+                  onChange={(e) => { setDefinitionId(e.target.value); setSelectorTouched(true); setDraftTouched(true); }}
+                  className='h-6 max-w-[128px] truncate rounded-md border border-[var(--border-subtle)] bg-[var(--bg-paper)] px-2 text-[11px] font-semibold text-[var(--text-primary)] outline-none'
+                >
+                  {catalog.definitions.map((d) => <option key={d.id} value={d.id}>{d.title}</option>)}
+                </select>
+
+                <select
                   aria-label={t('agentQuestion.policy')}
                   value={policyVersionId}
                   disabled={creating || uncertain || isRunActive || policies.length === 0}
-                  onChange={(e) => { setPolicyVersionId(e.target.value); setDraftTouched(true); }}
+                  onChange={(e) => { setPolicyVersionId(e.target.value); setSelectorTouched(true); setDraftTouched(true); }}
                   className='h-6 max-w-[120px] truncate rounded-md bg-[var(--action-primary)]/10 px-2 text-[11px] font-semibold text-[var(--action-primary)] outline-none'
                 >
                   {policies.map((p) => <option key={p.policy_version_id} value={p.policy_version_id}>{p.title}</option>)}
@@ -1031,10 +1222,10 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                   aria-label={t('agentWorkbench.taskKind')}
                   value={taskKind}
                   disabled={creating || uncertain || isRunActive || legalKinds.length === 0}
-                  onChange={(e) => { setTaskKind(e.target.value); setDraftTouched(true); }}
+                  onChange={(e) => { setTaskKind(e.target.value); setSelectorTouched(true); setDraftTouched(true); }}
                   className='h-6 max-w-[110px] truncate rounded-md bg-[var(--bg-subtle)] px-2 text-[11px] font-semibold text-[var(--text-secondary)] outline-none'
                 >
-                  {legalKinds.map((k) => <option key={k} value={k}>{k === 'chapter_draft' ? '续写章节' : k === 'chapter_rewrite' ? '润色改写' : k}</option>)}
+                  {legalKinds.map((k) => <option key={k} value={k}>{taskKindLabel(k)}</option>)}
                 </select>
               </div>
 
@@ -1055,7 +1246,7 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                     <Square size={11} />
                   </button>
                 ) : (
-                  <button type='submit' disabled={offline || creating || (!uncertain && (!taskKind || !policy || !instruction.trim()))} aria-label={t('agentWorkbench.createRun')} className='grid h-6 w-6 place-items-center rounded-md bg-[var(--action-primary)] text-[var(--action-on-primary)] hover:opacity-90 disabled:opacity-40'>
+                  <button type='submit' disabled={offline || creating || (!uncertain && (!taskKind || !policy || !instruction.trim() || (NOVEL_TASK_KINDS.includes(taskKind as (typeof NOVEL_TASK_KINDS)[number]) ? props.novelRevision === null : !props.chapterId || props.chapterRevision === null)))} aria-label={t('agentWorkbench.createRun')} className='grid h-6 w-6 place-items-center rounded-md bg-[var(--action-primary)] text-[var(--action-on-primary)] hover:opacity-90 disabled:opacity-40'>
                     <ArrowUp size={13} />
                   </button>
                 )}
@@ -1070,7 +1261,19 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
               {isRunActive ? <AgentMotionIcon kind={activeTools.length > 0 ? 'radar' : 'orbit'} pack={prefs.animPack} /> : activeRunStatus === 'waiting_approval' || activeRunStatus === 'waiting_clarification' ? <AgentMotionIcon kind='warn' pack={prefs.animPack} /> : <Check size={12} className='text-[var(--status-success)]' />}
               <span className={isRunActive ? 'ink-shimmer-text' : ''}>{activeRunStatus ? t(`agentState.${activeRunStatus}`) : '就绪'}</span>
             </span>
-            {usage ? <span className='truncate'>{`输入 ${usage.input_tokens.toLocaleString()} · 输出 ${usage.output_tokens.toLocaleString()}`}</span> : null}
+            {usage || totalSteps > 0 ? (
+              <span className='truncate'>
+                {[
+                  usage ? `输入 ${usage.input_tokens.toLocaleString()}` : null,
+                  usage ? `输出 ${usage.output_tokens.toLocaleString()}` : null,
+                  usage?.cached_tokens ? `缓存 ${usage.cached_tokens.toLocaleString()}` : null,
+                  tokensPerSec ? `${tokensPerSec} tok/s` : null,
+                  totalSteps > 0 ? `${totalSteps} 步` : null,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </span>
+            ) : null}
           </div>
           <span className='font-mono text-[10px]'>{drawerWidth}px</span>
         </footer>

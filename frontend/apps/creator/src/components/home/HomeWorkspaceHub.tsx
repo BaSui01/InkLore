@@ -7,22 +7,27 @@ import {
   Compass,
   Feather,
   Globe,
-  HelpCircle,
   Layers,
-  Plus,
   Sparkles,
   X,
 } from "lucide-react";
-import { type Novel } from "@inklore/contracts";
+import { type CatalogDefinition, type LlmModel, type Novel } from "@inklore/contracts";
 import { Button, isImeComposing } from "@inklore/ui";
 import { useI18n } from "@inklore/i18n";
+import {
+  ModelCapabilityCascade,
+  THINK_LABELS,
+  TIER_LABELS,
+  toModelCapabilitySpecs,
+  useWorkbenchPrefs,
+} from "../../features/agent-workbench";
 
 export interface HomeWorkspaceHubProps {
   displayName: string;
   idea: string;
   onIdeaChange: (idea: string) => void;
-  onStartGuide: () => void;
-  onOpenDirectCreate: () => void;
+  onStartWriter: () => void;
+  onOpenDirectCreate: (role?: "architect" | "writer") => void;
   onOpenDocs: () => void;
   latestNovel?: Novel;
   novelsCount: number;
@@ -33,13 +38,17 @@ export interface HomeWorkspaceHubProps {
   onToggleChecklist: (visible: boolean) => void;
   onOpenNovel: (novelId: string) => void;
   onOpenTool: (view: "outline" | "worldview" | "analysis", novelId?: string) => void;
+  models: LlmModel[];
+  definitions: CatalogDefinition[];
+  selectedDefinitionId: string;
+  onSelectDefinition: (id: string) => void;
 }
 
 export function HomeWorkspaceHub({
   displayName,
   idea,
   onIdeaChange,
-  onStartGuide,
+  onStartWriter,
   onOpenDirectCreate,
   onOpenDocs,
   latestNovel,
@@ -51,8 +60,17 @@ export function HomeWorkspaceHub({
   onToggleChecklist,
   onOpenNovel,
   onOpenTool,
+  models,
+  definitions,
+  selectedDefinitionId,
+  onSelectDefinition,
 }: HomeWorkspaceHubProps) {
   const { t, locale } = useI18n();
+  const { prefs, updatePrefs } = useWorkbenchPrefs();
+  const modelSpecs = toModelCapabilitySpecs(models, prefs.modelId);
+  const effectiveModelId = modelSpecs.some((m) => m.id === prefs.modelId)
+    ? prefs.modelId
+    : modelSpecs[0]?.id ?? "";
   const number = new Intl.NumberFormat(locale);
   const hasBook = novelsCount > 0;
   const pct =
@@ -76,10 +94,6 @@ export function HomeWorkspaceHub({
                   {t("home.hub.showChecklist")}
                 </button>
               )}
-              <button type="button" className="home-chip-btn" onClick={onOpenDocs}>
-                <HelpCircle size={14} aria-hidden="true" />
-                {t("home.nav.docs")}
-              </button>
             </div>
           </div>
 
@@ -97,35 +111,63 @@ export function HomeWorkspaceHub({
                 if (isImeComposing(event)) return;
                 if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
                   event.preventDefault();
-                  if (!offline) onStartGuide();
+                  if (!offline) onStartWriter();
                 }
               }}
               rows={2}
               placeholder={t("home.ideaPlaceholder")}
-              aria-describedby="home-idea-help"
             />
             <div className="home-composer-footer">
-              <small id="home-idea-help">
-                <Sparkles size={13} aria-hidden="true" />
-                {t("home.ideaHelp")}
-              </small>
+              <div className="home-composer-controls">
+                <select
+                  className="home-composer-agent-select"
+                  value={selectedDefinitionId}
+                  onChange={(e) => onSelectDefinition(e.target.value)}
+                  disabled={offline || definitions.length === 0}
+                  aria-label={t("home.hub.agentSelect")}
+                  title={t("home.hub.agentSelect")}
+                >
+                  {definitions.length === 0 ? (
+                    <option value="">{t("home.hub.noAgents")}</option>
+                  ) : (
+                    definitions.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.title || item.id}
+                      </option>
+                    ))
+                  )}
+                </select>
+                <ModelCapabilityCascade
+                  models={modelSpecs}
+                  selectedModelId={effectiveModelId}
+                  selectedThinking={prefs.thinkingEffort}
+                  selectedTier={prefs.serviceTier}
+                  thinkTitle="思考深度"
+                  tierTitle="响应档位"
+                  thinkLabels={THINK_LABELS}
+                  tierLabels={TIER_LABELS}
+                  onSelect={({ modelId, thinkingEffort, serviceTier }) =>
+                    updatePrefs({ modelId, thinkingEffort, serviceTier })
+                  }
+                />
+              </div>
               <div className="home-hub-create-pair">
                 <Button
                   type="button"
-                  className="home-button home-button-secondary home-button-sm"
-                  onClick={onOpenDirectCreate}
+                  className="home-button home-button-secondary home-hub-action-btn"
+                  onClick={() => onOpenDirectCreate("architect")}
                   disabled={offline}
-                  title={offline ? t("home.offlineActionTip") : undefined}
-                  icon={<Plus size={15} />}
+                  title={offline ? t("home.offlineActionTip") : t("home.quickCreateTip")}
+                  icon={<Compass size={15} />}
                 >
                   {t("home.quickCreate")}
                 </Button>
                 <Button
                   type="button"
-                  className="home-button home-button-primary home-button-sm"
-                  onClick={onStartGuide}
+                  className="home-button home-button-primary home-hub-action-btn"
+                  onClick={onStartWriter}
                   disabled={offline}
-                  title={offline ? t("home.offlineActionTip") : undefined}
+                  title={offline ? t("home.offlineActionTip") : t("home.newBookTip")}
                   icon={<Sparkles size={15} />}
                 >
                   {t("home.newBook")}
@@ -225,7 +267,7 @@ export function HomeWorkspaceHub({
                 <Button
                   type="button"
                   className="home-button home-button-primary home-button-sm"
-                  onClick={onOpenDirectCreate}
+                  onClick={() => onOpenDirectCreate("architect")}
                   disabled={offline}
                 >
                   {t("home.quickCreate")}
@@ -268,7 +310,7 @@ export function HomeWorkspaceHub({
             <li className={hasBook ? "is-done" : ""}>
               <button
                 type="button"
-                onClick={hasBook ? () => onOpenNovel(latestNovel!.id) : onOpenDirectCreate}
+                onClick={hasBook ? () => onOpenNovel(latestNovel!.id) : () => onOpenDirectCreate("architect")}
                 disabled={!hasBook && offline}
               >
                 {hasBook ? <CheckCircle2 size={16} aria-hidden="true" /> : <Circle size={16} aria-hidden="true" />}
@@ -290,7 +332,7 @@ export function HomeWorkspaceHub({
             <li>
               <button
                 type="button"
-                onClick={() => (latestNovel ? onOpenNovel(latestNovel.id) : onOpenDirectCreate())}
+                onClick={() => (latestNovel ? onOpenNovel(latestNovel.id) : onOpenDirectCreate("writer"))}
                 disabled={!latestNovel && offline}
               >
                 <Circle size={16} aria-hidden="true" />

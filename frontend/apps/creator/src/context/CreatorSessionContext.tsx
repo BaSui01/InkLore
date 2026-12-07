@@ -4,7 +4,7 @@
  */
 
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from "react";
-import { SessionSnapshot, UserPrincipal } from "@inklore/contracts";
+import { SessionSnapshot, UpdateProfileInput, UserPrincipal, UserProfile } from "@inklore/contracts";
 import { getApiSDK, AuthSession, LoginCredentials, EmailResetData, EmailCapabilities, EmailChallenge, EmailPurpose, RegisterData, reportSafeDiagnostic } from "@inklore/transport";
 import { RecoveryRepository } from "@inklore/recovery";
 import { AuthMode } from "@inklore/ui";
@@ -14,6 +14,9 @@ export interface CreatorSessionContextValue {
   snapshot: SessionSnapshot;
   isAuthenticated: boolean;
   principal: UserPrincipal | null;
+  profile: UserProfile | null;
+  refreshProfile: () => Promise<UserProfile | null>;
+  updateProfile: (input: UpdateProfileInput) => Promise<UserProfile>;
   login: (credentials: LoginCredentials) => Promise<UserPrincipal>;
   register: (data: Omit<RegisterData, "pen_name"> & { penName: string }) => Promise<void>;
   emailCapabilities: () => Promise<EmailCapabilities>;
@@ -34,6 +37,7 @@ export function CreatorSessionProvider({ children }: { children: React.ReactNode
   const recoveryRepoRef = useRef<RecoveryRepository | null>(null);
 
   const [snapshot, setSnapshot] = useState<SessionSnapshot>(() => session.getSnapshot());
+  const [profile, setProfile] = useState<UserProfile | null>(null);
 
   useEffect(() => {
     // 订阅 Session 变更
@@ -85,6 +89,60 @@ export function CreatorSessionProvider({ children }: { children: React.ReactNode
   const getEmailCooldown = useCallback((email: string) => session.getEmailCooldown(email), [session]);
   const resetPassword = useCallback((data: EmailResetData) => session.resetPassword(data), [session]);
 
+  const refreshProfile = useCallback(async () => {
+    if (!session.isAuthenticated()) {
+      setProfile(null);
+      return null;
+    }
+    const next = await sdk.profile.get();
+    setProfile(next);
+    session.updatePrincipalProfile({
+      display_name: next.display_name,
+      avatar_url: next.avatar_url,
+      user_revision: next.revision,
+    });
+    return next;
+  }, [sdk, session]);
+
+  const updateProfile = useCallback(
+    async (input: UpdateProfileInput) => {
+      const updated = await sdk.profile.update(input);
+      setProfile(updated);
+      session.updatePrincipalProfile({
+        display_name: updated.display_name,
+        avatar_url: updated.avatar_url,
+        user_revision: updated.revision,
+      });
+      return updated;
+    },
+    [sdk, session]
+  );
+
+  useEffect(() => {
+    if (snapshot.status !== "authenticated") {
+      setProfile(null);
+      return;
+    }
+    let active = true;
+    sdk.profile
+      .get()
+      .then((next) => {
+        if (!active) return;
+        setProfile(next);
+        session.updatePrincipalProfile({
+          display_name: next.display_name,
+          avatar_url: next.avatar_url,
+          user_revision: next.revision,
+        });
+      })
+      .catch((err) => {
+        reportSafeDiagnostic("creator.profile_load_failed", err);
+      });
+    return () => {
+      active = false;
+    };
+  }, [sdk, session, snapshot.status, snapshot.sessionEpoch]);
+
   const logout = useCallback(async () => {
     const currentPrincipal = session.getPrincipal();
     try {
@@ -110,6 +168,9 @@ export function CreatorSessionProvider({ children }: { children: React.ReactNode
     snapshot,
     isAuthenticated: session.isAuthenticated(),
     principal: session.getPrincipal(),
+    profile,
+    refreshProfile,
+    updateProfile,
     login,
     register,
     forgotPassword, emailCapabilities, sendVerificationCode, getEmailCooldown, resetPassword,

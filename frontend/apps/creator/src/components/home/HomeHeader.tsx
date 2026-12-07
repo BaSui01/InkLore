@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
-import { Feather, Languages, LogOut, Menu, Moon, Sun, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { ChevronDown, Feather, Languages, LogOut, Menu, Moon, Settings, Sun, X } from "lucide-react";
 import { Button, useTheme } from "@inklore/ui";
 import { useI18n } from "@inklore/i18n";
 import { useCreatorSession } from "../../context/CreatorSessionContext";
 import { type HomePageView } from "../../navigation";
 import { HomeNotice } from "./HomeNotice";
+import { ProfileSettingsModal } from "./ProfileSettingsModal";
 
 export function scrollHomeTop() {
   window.scrollTo({
@@ -21,21 +22,42 @@ export interface HomeHeaderProps {
 export function HomeHeader({ activePage, onSelectPage }: HomeHeaderProps) {
   const { t, locale, setLocale } = useI18n();
   const { mode, setMode } = useTheme();
-  const { principal, logout, isAuthenticated, openAuthPage } = useCreatorSession();
+  const { principal, profile, logout, isAuthenticated, openAuthPage } = useCreatorSession();
   const [menu, setMenu] = useState(false);
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const [avatarFailed, setAvatarFailed] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const [error, setError] = useState<unknown>(null);
+  const accountMenuRef = useRef<HTMLDivElement | null>(null);
+
+  const displayName = profile?.display_name || principal?.display_name || t("home.author");
+  const avatarUrl = (profile?.avatar_url ?? principal?.avatar_url ?? "").trim();
 
   useEffect(() => {
-    if (!menu) return;
+    setAvatarFailed(false);
+  }, [avatarUrl]);
+
+  useEffect(() => {
+    if (!menu && !accountMenuOpen) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         setMenu(false);
+        setAccountMenuOpen(false);
+      }
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      if (accountMenuOpen && !accountMenuRef.current?.contains(event.target as Node)) {
+        setAccountMenuOpen(false);
       }
     };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [menu]);
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("pointerdown", onPointerDown);
+    };
+  }, [menu, accountMenuOpen]);
 
   const signOut = async () => {
     if (leaving) return;
@@ -145,25 +167,81 @@ export function HomeHeader({ activePage, onSelectPage }: HomeHeaderProps) {
             </Button>
 
             {isAuthenticated ? (
-              <>
-                <span className="home-account" title={principal?.display_name || t("home.author")}>
-                  <span className="home-avatar" aria-hidden="true">
-                    {Array.from(principal?.display_name || t("home.author"))[0]}
-                  </span>
-                  <span>{principal?.display_name || t("home.author")}</span>
-                </span>
-                <Button
+              <div ref={accountMenuRef} className="home-account-menu">
+                <button
                   type="button"
-                  variant="ghost"
-                  className="home-icon-button home-logout"
-                  aria-label={t("home.logout")}
-                  title={t("home.logout")}
-                  disabled={leaving}
-                  onClick={() => void signOut()}
+                  className={`home-account-trigger${accountMenuOpen ? " is-open" : ""}`}
+                  aria-haspopup="menu"
+                  aria-expanded={accountMenuOpen}
+                  aria-label={t("home.profile.settings")}
+                  onClick={() => setAccountMenuOpen((prev) => !prev)}
                 >
-                  <LogOut size={17} />
-                </Button>
-              </>
+                  <span className="home-avatar" aria-hidden="true">
+                    {avatarUrl && !avatarFailed ? (
+                      <img
+                        src={avatarUrl}
+                        alt={displayName}
+                        className="home-avatar-img"
+                        onError={() => setAvatarFailed(true)}
+                      />
+                    ) : (
+                      Array.from(displayName)[0]
+                    )}
+                  </span>
+                  <span className="home-account-name">{displayName}</span>
+                  <ChevronDown size={14} className="home-account-chevron" aria-hidden="true" />
+                </button>
+
+                {accountMenuOpen && (
+                  <div className="home-account-dropdown" role="menu" aria-label={t("home.profile.settings")}>
+                    <div className="home-account-dropdown-head">
+                      <span className="home-avatar" aria-hidden="true">
+                        {avatarUrl && !avatarFailed ? (
+                          <img
+                            src={avatarUrl}
+                            alt={displayName}
+                            className="home-avatar-img"
+                            onError={() => setAvatarFailed(true)}
+                          />
+                        ) : (
+                          Array.from(displayName)[0]
+                        )}
+                      </span>
+                      <div className="home-account-dropdown-meta">
+                        <strong>{displayName}</strong>
+                        {profile?.email ? <span>{profile.email}</span> : null}
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="home-account-dropdown-item"
+                      onClick={() => {
+                        setAccountMenuOpen(false);
+                        setProfileModalOpen(true);
+                      }}
+                    >
+                      <Settings size={15} aria-hidden="true" />
+                      <span>{t("home.profile.settings")}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="home-account-dropdown-item is-danger"
+                      disabled={leaving}
+                      onClick={() => {
+                        setAccountMenuOpen(false);
+                        void signOut();
+                      }}
+                    >
+                      <LogOut size={15} aria-hidden="true" />
+                      <span>{t("home.logout")}</span>
+                    </button>
+                  </div>
+                )}
+              </div>
             ) : (
               <Button
                 type="button"
@@ -192,6 +270,12 @@ export function HomeHeader({ activePage, onSelectPage }: HomeHeaderProps) {
         <div className="home-container">
           <HomeNotice error={error} retry={() => setError(null)} />
         </div>
+      )}
+      {isAuthenticated && (
+        <ProfileSettingsModal
+          open={profileModalOpen}
+          onClose={() => setProfileModalOpen(false)}
+        />
       )}
     </>
   );

@@ -1,5 +1,4 @@
-import { ArrowUpRight, BookOpen, Feather, Languages, Moon, Sun } from "lucide-react";
-import { useTheme } from "@inklore/ui";
+import { ArrowUpRight, BookOpen, Feather } from "lucide-react";
 import { useI18n } from "@inklore/i18n";
 import { type HomePageView } from "../../navigation";
 import { scrollHomeTop } from "./HomeHeader";
@@ -19,8 +18,7 @@ export function HomeFooter({
   onOpenDirectCreate,
   onOpenTool,
 }: HomeFooterProps) {
-  const { t, locale, setLocale } = useI18n();
-  const { mode, setMode } = useTheme();
+  const { t } = useI18n();
 
   const goPage = (page: HomePageView) => {
     onSelectPage(page);
@@ -36,25 +34,6 @@ export function HomeFooter({
             {t("home.brand")}
           </span>
           <p>{t("home.footer")}</p>
-          <p className="home-footer-note">{t("home.footer.recoveryNote")}</p>
-          <div className="home-footer-toggles">
-            <button
-              type="button"
-              onClick={() => setLocale(locale === "zh-CN" ? "en-US" : "zh-CN")}
-              aria-label={t("home.language")}
-            >
-              <Languages size={14} aria-hidden="true" />
-              {locale === "zh-CN" ? "English" : "简体中文"}
-            </button>
-            <button
-              type="button"
-              onClick={() => setMode(mode === "light" ? "dark" : "light")}
-              aria-label={t(mode === "light" ? "home.dark" : "home.light")}
-            >
-              {mode === "light" ? <Moon size={14} aria-hidden="true" /> : <Sun size={14} aria-hidden="true" />}
-              {t(mode === "light" ? "home.dark" : "home.light")}
-            </button>
-          </div>
         </div>
 
         <div className="home-footer-col">

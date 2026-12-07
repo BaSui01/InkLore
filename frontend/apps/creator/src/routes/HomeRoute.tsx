@@ -14,6 +14,8 @@ import {
   WifiOff,
   X,
 } from "lucide-react";
+import { type CatalogDefinition, type LlmModel } from "@inklore/contracts";
+import { getApiSDK } from "@inklore/transport";
 import { Button, SkeletonCard, isImeComposing, useImeComposition } from "@inklore/ui";
 import { useI18n } from "@inklore/i18n";
 import { useHomeBookshelf } from "../domains/content/useHomeBookshelf";
@@ -30,7 +32,7 @@ import {
 import { HomeWorkspaceHub } from "../components/home/HomeWorkspaceHub";
 import { HomeDocsPage } from "../components/home/HomeDocsPage";
 import { HomeFooter } from "../components/home/HomeFooter";
-import { CreateNovelDialog } from "../components/home/CreateNovelDialog";
+import { CreateNovelDialog, type CreateNovelAgentRole } from "../components/home/CreateNovelDialog";
 import { useCreatorSession } from "../context/CreatorSessionContext";
 import { type HomePageView } from "../navigation";
 import "../components/home/home.css";
@@ -40,8 +42,11 @@ export interface HomeRouteProps {
   onSelectPage: (page: HomePageView) => void;
   idea: string;
   onIdeaChange: (idea: string) => void;
-  onOpenNovel: (novelId: string) => void;
-  onNavigate: (view: "outline" | "worldview" | "analysis" | "agent-guide", novelId?: string) => void;
+  onOpenNovel: (
+    novelId: string,
+    agentLaunch?: { role: CreateNovelAgentRole; instruction?: string; definitionId?: string }
+  ) => void;
+  onNavigate: (view: "outline" | "worldview" | "analysis", novelId?: string) => void;
 }
 
 const IDEA_DRAFT_KEY = "inklore.creator.home.idea_draft";
@@ -87,8 +92,12 @@ function HomePage({
   const [searchFocused, setSearchFocused] = useState(false);
   const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
+  const [createRole, setCreateRole] = useState<CreateNovelAgentRole>("architect");
   const [toolGuardHint, setToolGuardHint] = useState(false);
   const [showOnboarding, setShowOnboarding] = useState(() => !readStoredFlag(ONBOARDING_HIDDEN_KEY));
+  const [homeModels, setHomeModels] = useState<LlmModel[]>([]);
+  const [homeDefinitions, setHomeDefinitions] = useState<CatalogDefinition[]>([]);
+  const [selectedDefinitionId, setSelectedDefinitionId] = useState("");
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const searchIme = useImeComposition();
@@ -97,6 +106,36 @@ function HomePage({
   useEffect(() => {
     scrollHomeTop();
   }, [activePage]);
+
+  useEffect(() => {
+    if (!isAuthenticated || isBootstrapping) {
+      setHomeModels([]);
+      setHomeDefinitions([]);
+      setSelectedDefinitionId("");
+      return;
+    }
+    let cancelled = false;
+    const api = getApiSDK();
+    void Promise.allSettled([
+      api.llm.listModels({ limit: 50 }),
+      api.agent.listCatalogDefinitions(),
+    ]).then(([modelsRes, defsRes]) => {
+      if (cancelled) return;
+      if (modelsRes.status === "fulfilled") {
+        setHomeModels(modelsRes.value);
+      }
+      if (defsRes.status === "fulfilled") {
+        const defs = defsRes.value;
+        setHomeDefinitions(defs);
+        setSelectedDefinitionId((prev) =>
+          prev && defs.some((item) => item.id === prev) ? prev : defs[0]?.id ?? ""
+        );
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isAuthenticated, isBootstrapping]);
 
   useEffect(() => {
     if (hydratedDraftRef.current) return;
@@ -170,20 +209,31 @@ function HomePage({
   const unavailable = shelf.forbidden || (!query.data && query.isError);
   const hasSnapshot = !!query.data && !shelf.forbidden;
 
-  const startGuide = () => {
-    if (offline) return;
-    if (isAuthenticated) onNavigate("agent-guide");
-    else openAuthPage("login");
-  };
-
-  const openDirectCreate = () => {
+  const openDirectCreate = (role: CreateNovelAgentRole = "architect") => {
     if (offline) return;
     if (!isAuthenticated) {
       openAuthPage("login");
       return;
     }
     setToolGuardHint(false);
+    setCreateRole(role);
     setCreateDialogOpen(true);
+  };
+
+  const startWriter = () => {
+    if (offline) return;
+    if (!isAuthenticated) {
+      openAuthPage("login");
+      return;
+    }
+    if (!idea.trim() && latest) {
+      onOpenNovel(latest.id, {
+        role: "writer",
+        definitionId: selectedDefinitionId || undefined,
+      });
+      return;
+    }
+    openDirectCreate("writer");
   };
 
   const handleOpenTool = (view: "outline" | "worldview" | "analysis", targetNovelId?: string) => {
@@ -210,7 +260,7 @@ function HomePage({
   const handleSelectBlueprint = (ideaText: string) => {
     handleIdeaChange(ideaText);
     if (isAuthenticated) {
-      if (!offline) onNavigate("agent-guide");
+      openDirectCreate("architect");
     } else {
       openAuthPage("login");
     }
@@ -255,9 +305,9 @@ function HomePage({
               <Button
                 type="button"
                 className="home-button home-button-primary"
-                onClick={openDirectCreate}
+                onClick={() => openDirectCreate("architect")}
                 disabled={offline}
-                title={offline ? t("home.offlineActionTip") : undefined}
+                title={offline ? t("home.offlineActionTip") : t("home.quickCreateTip")}
                 icon={<Plus size={16} />}
               >
                 {t("home.quickCreate")}
@@ -498,21 +548,23 @@ function HomePage({
                 <>
                   <Button
                     type="button"
-                    className="home-button home-button-primary"
-                    onClick={startGuide}
+                    className="home-button home-button-secondary home-hub-action-btn"
+                    onClick={() => openDirectCreate("architect")}
                     disabled={offline}
-                    icon={<Sparkles size={16} />}
-                  >
-                    {t("home.newBook")}
-                  </Button>
-                  <Button
-                    type="button"
-                    className="home-button home-button-secondary"
-                    onClick={openDirectCreate}
-                    disabled={offline}
+                    title={offline ? t("home.offlineActionTip") : t("home.quickCreateTip")}
                     icon={<Plus size={16} />}
                   >
                     {t("home.quickCreate")}
+                  </Button>
+                  <Button
+                    type="button"
+                    className="home-button home-button-primary home-hub-action-btn"
+                    onClick={startWriter}
+                    disabled={offline}
+                    title={offline ? t("home.offlineActionTip") : t("home.newBookTip")}
+                    icon={<Sparkles size={16} />}
+                  >
+                    {t("home.newBook")}
                   </Button>
                 </>
               )}
@@ -570,7 +622,7 @@ function HomePage({
     if (activePage === "workflow") {
       return (
         <HomeWorkflowSection
-          onCreate={startGuide}
+          onCreate={startWriter}
           onOpenDocs={() => onSelectPage("docs")}
         />
       );
@@ -581,7 +633,7 @@ function HomePage({
         <HomeDocsPage
           isAuthenticated={isAuthenticated}
           onRestoreOnboarding={() => handleToggleOnboarding(true)}
-          onStartGuide={startGuide}
+          onStartGuide={startWriter}
           onBackHome={() => onSelectPage("home")}
         />
       );
@@ -590,7 +642,7 @@ function HomePage({
     if (activePage === "faq") {
       return (
         <HomeFaqSection
-          onCreate={startGuide}
+          onCreate={startWriter}
           onOpenDocs={() => onSelectPage("docs")}
         />
       );
@@ -628,12 +680,11 @@ function HomePage({
                     if (isImeComposing(event)) return;
                     if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
                       event.preventDefault();
-                      if (!offline) startGuide();
+                      if (!offline) startWriter();
                     }
                   }}
                   rows={3}
                   placeholder={t("home.ideaPlaceholder")}
-                  aria-describedby="home-idea-help"
                 />
                 <div className="home-starter-chips" aria-label={t("home.hero.chipsLabel")}>
                   {starterChips.map((chip) => (
@@ -648,15 +699,11 @@ function HomePage({
                   ))}
                 </div>
                 <div className="home-composer-footer">
-                  <small id="home-idea-help">
-                    <Sparkles size={14} aria-hidden="true" />
-                    {t("home.ideaHelp")}
-                  </small>
                   <Button
                     type="button"
                     className="home-composer-submit"
                     variant="ghost"
-                    onClick={startGuide}
+                    onClick={startWriter}
                     disabled={offline}
                     title={offline ? t("home.offlineActionTip") : t("home.startWithIdea")}
                     aria-label={t("home.startWithIdea")}
@@ -670,7 +717,7 @@ function HomePage({
                 <Button
                   type="button"
                   className="home-button home-button-primary"
-                  onClick={startGuide}
+                  onClick={startWriter}
                   disabled={offline}
                   title={offline ? t("home.offlineActionTip") : undefined}
                   icon={<Sparkles size={17} />}
@@ -713,7 +760,7 @@ function HomePage({
           displayName={principal?.display_name || t("home.author")}
           idea={idea}
           onIdeaChange={handleIdeaChange}
-          onStartGuide={startGuide}
+          onStartWriter={startWriter}
           onOpenDirectCreate={openDirectCreate}
           onOpenDocs={() => onSelectPage("docs")}
           latestNovel={latest}
@@ -723,8 +770,12 @@ function HomePage({
           offline={offline}
           showChecklist={showOnboarding}
           onToggleChecklist={handleToggleOnboarding}
-          onOpenNovel={onOpenNovel}
+          onOpenNovel={(id) => onOpenNovel(id)}
           onOpenTool={(view, id) => handleOpenTool(view, id)}
+          models={homeModels}
+          definitions={homeDefinitions}
+          selectedDefinitionId={selectedDefinitionId}
+          onSelectDefinition={setSelectedDefinitionId}
         />
         {renderBookshelfContent(true)}
       </>
@@ -760,8 +811,8 @@ function HomePage({
       <HomeFooter
         isAuthenticated={isAuthenticated}
         onSelectPage={onSelectPage}
-        onStartGuide={startGuide}
-        onOpenDirectCreate={isAuthenticated ? openDirectCreate : undefined}
+        onStartGuide={startWriter}
+        onOpenDirectCreate={isAuthenticated ? () => openDirectCreate("architect") : undefined}
         onOpenTool={(view) => handleOpenTool(view)}
       />
 
@@ -770,12 +821,17 @@ function HomePage({
         summary={idea}
         client={shelf.client}
         offline={offline}
+        defaultRole={createRole}
         onClose={() => setCreateDialogOpen(false)}
-        onCreated={(novel) => {
+        onCreated={(novel, role, summaryText) => {
           setCreateDialogOpen(false);
           handleIdeaChange("");
           void queryClient.invalidateQueries({ queryKey: ["creator-home-books"] });
-          onOpenNovel(novel.id);
+          onOpenNovel(novel.id, {
+            role,
+            instruction: summaryText.trim() || undefined,
+            definitionId: selectedDefinitionId || undefined,
+          });
         }}
       />
     </div>

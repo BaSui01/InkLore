@@ -31,12 +31,21 @@ export function useAgentRun(open: boolean, novelId: string, chapterId: string) {
   const eventBuffer = useRef<RunEventBuffer | null>(null);
   const generation = useRef(0);
   const adopt = useCallback((value: AgentRun) => {
-    if (!value.resource || value.resource.resource_id !== chapterId || value.resource.novel_id !== novelId) {
+    const matchesChapter =
+      Boolean(chapterId) &&
+      value.resource?.resource_type === "chapter" &&
+      value.resource.resource_id === chapterId &&
+      value.resource.novel_id === novelId;
+    const matchesNovel =
+      Boolean(novelId) &&
+      value.resource?.resource_type === "novel" &&
+      value.resource.resource_id === novelId;
+    if (!value.resource || (!matchesChapter && !matchesNovel)) {
       throw new ApiError({ httpStatus: 403, code: "auth.forbidden" });
     }
     if (active.current?.id === value.id && value.revision < active.current.revision) return;
     if (active.current?.id !== value.id) { cursor.current = 0; eventBuffer.current = new RunEventBuffer(value.id); setSnapshot(null); setArtifacts([]); }
-    active.current = value; setRun(value); setStatus(value.status); setStale(false); setError(null); setDenied(false); setRestoreId(value.id); runPointer(value.id, chapterId);
+    active.current = value; setRun(value); setStatus(value.status); setStale(false); setError(null); setDenied(false); setRestoreId(value.id); runPointer(value.id, matchesChapter ? chapterId : undefined);
   }, [chapterId, novelId]);
   const clear = useCallback(() => {
     generation.current++; subscription.current?.getBuffer().clear(); subscription.current?.unsubscribe(); subscription.current = null;
@@ -73,7 +82,7 @@ export function useAgentRun(open: boolean, novelId: string, chapterId: string) {
   }, [api, clear]);
   useEffect(() => () => { generation.current++; subscription.current?.unsubscribe(); }, []);
   useEffect(() => {
-    if (!open || !chapterId || active.current || denied) return;
+    if (!open || (!chapterId && !novelId) || active.current || denied) return;
     const id = new URL(window.location.href).searchParams.get("agentRun");
     if (!id) return;
     const currentGeneration = generation.current;
@@ -83,7 +92,7 @@ export function useAgentRun(open: boolean, novelId: string, chapterId: string) {
       // A true clear/unmount increments the generation and fences stale work.
       if (currentGeneration === generation.current) setRestoring(false);
     });
-  }, [open, chapterId, denied, refresh]);
+  }, [open, chapterId, novelId, denied, refresh]);
 
   useEffect(() => {
     if (!open || !run?.id || terminalRun(run.status)) return;

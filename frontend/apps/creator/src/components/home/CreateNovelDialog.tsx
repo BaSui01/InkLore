@@ -1,16 +1,19 @@
 import { useEffect, useRef, useState } from "react";
-import { Feather } from "lucide-react";
+import { Compass, Feather, Sparkles } from "lucide-react";
 import { ApiError, type CreateNovelInput, type Novel } from "@inklore/contracts";
-import { type ApiClient } from "@inklore/transport";
-import { Button, Input, Modal, Textarea, isImeComposing } from "@inklore/ui";
+import { reportSafeDiagnostic, type ApiClient } from "@inklore/transport";
+import { Button, Input, Modal, Textarea, cn, isImeComposing } from "@inklore/ui";
 import { useI18n } from "@inklore/i18n";
 import { HomeNotice } from "./HomeNotice";
+
+export type CreateNovelAgentRole = "architect" | "writer";
 
 export function CreateNovelDialog({
   open,
   summary,
   client,
   offline,
+  defaultRole = "architect",
   onClose,
   onCreated,
 }: {
@@ -18,8 +21,9 @@ export function CreateNovelDialog({
   summary: string;
   client: ApiClient;
   offline: boolean;
+  defaultRole?: CreateNovelAgentRole;
   onClose: () => void;
-  onCreated: (novel: Novel) => void;
+  onCreated: (novel: Novel, role: CreateNovelAgentRole, summaryText: string) => void;
 }) {
   const { t } = useI18n();
   const titleInput = useRef<HTMLInputElement>(null);
@@ -30,6 +34,7 @@ export function CreateNovelDialog({
   const [description, setDescription] = useState(summary);
   const [target, setTarget] = useState("");
   const [completionDate, setCompletionDate] = useState("");
+  const [selectedRole, setSelectedRole] = useState<CreateNovelAgentRole>(defaultRole);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [invalid, setInvalid] = useState(false);
@@ -37,6 +42,7 @@ export function CreateNovelDialog({
   useEffect(() => {
     if (open) {
       setDescription(summary);
+      setSelectedRole(defaultRole);
       setInvalid(false);
       setError(null);
       const raf = window.requestAnimationFrame(() => {
@@ -44,7 +50,7 @@ export function CreateNovelDialog({
       });
       return () => window.cancelAnimationFrame(raf);
     }
-  }, [open, summary]);
+  }, [open, summary, defaultRole]);
 
   const isDirty = Boolean(
     title.trim() ||
@@ -111,7 +117,35 @@ export function CreateNovelDialog({
         body: input,
         idempotencyKey: attempt.current!.key,
       });
-      onCreated(response.data);
+      const createdNovel = response.data;
+      attempt.current = null;
+      if (selectedRole === "writer") {
+        try {
+          const volRes = await client.request<{ title: string; summary: string }, { id: string }>({
+            operationId: "content_createVolume",
+            method: "POST",
+            path: "/v1/content/novels/:novel_id/volumes",
+            pathParams: { novel_id: createdNovel.id },
+            body: {
+              title: t("outline.defaultVolumeTitle"),
+              summary: t("outline.defaultVolumeSummary"),
+            },
+          });
+          await client.request<{ volume_id: string; title: string }, { id: string }>({
+            operationId: "content_createChapter",
+            method: "POST",
+            path: "/v1/content/novels/:novel_id/chapters",
+            pathParams: { novel_id: createdNovel.id },
+            body: {
+              volume_id: volRes.data.id,
+              title: t("ws.newChapter"),
+            },
+          });
+        } catch (bootstrapErr) {
+          reportSafeDiagnostic("creator.writer_bootstrap_chapter_failed", bootstrapErr);
+        }
+      }
+      onCreated(createdNovel, selectedRole, input.summary ?? "");
     } catch (cause) {
       setError(cause);
       if (
@@ -141,10 +175,10 @@ export function CreateNovelDialog({
           </span>
           <div className="min-w-0">
             <h2 id="home-create-title" className="inklore-brand-serif text-lg font-semibold leading-snug text-[var(--text-primary)]">
-              {t("home.create.title")}
+              {selectedRole === "writer" ? t("home.create.writerTitle") : t("home.create.architectTitle")}
             </h2>
             <p className="mt-0.5 text-xs font-normal text-[var(--text-muted)]">
-              {t("home.create.subtitle")}
+              {selectedRole === "writer" ? t("home.create.writerSubtitle") : t("home.create.architectSubtitle")}
             </p>
           </div>
         </div>
@@ -161,7 +195,7 @@ export function CreateNovelDialog({
             loading={pending}
             disabled={offline}
           >
-            {t("home.create.submit")}
+            {selectedRole === "writer" ? t("home.create.writerSubmit") : t("home.create.architectSubmit")}
           </Button>
         </div>
       }
@@ -294,9 +328,41 @@ export function CreateNovelDialog({
           />
         </div>
 
-        <p className="text-xs leading-relaxed text-[var(--text-muted)]">
-          {t("home.create.help")}
-        </p>
+        <div className="space-y-1.5">
+          <span className="block text-xs font-medium text-[var(--text-primary)]">
+            {t("home.create.agentModeLabel")}
+          </span>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <button
+              type="button"
+              disabled={pending}
+              onClick={() => setSelectedRole("architect")}
+              className={cn(
+                "flex items-center gap-2 rounded-xl border px-3 py-2 text-left text-xs transition-colors cursor-pointer",
+                selectedRole === "architect"
+                  ? "border-[var(--action-primary)] bg-[var(--action-primary)]/10 font-semibold text-[var(--action-primary)]"
+                  : "border-[var(--border-decorative)] bg-[var(--bg-paper)] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]"
+              )}
+            >
+              <Compass size={14} aria-hidden="true" className="shrink-0" />
+              <span>{t("home.create.agentModeArchitect")}</span>
+            </button>
+            <button
+              type="button"
+              disabled={pending}
+              onClick={() => setSelectedRole("writer")}
+              className={cn(
+                "flex items-center gap-2 rounded-xl border px-3 py-2 text-left text-xs transition-colors cursor-pointer",
+                selectedRole === "writer"
+                  ? "border-[var(--action-primary)] bg-[var(--action-primary)]/10 font-semibold text-[var(--action-primary)]"
+                  : "border-[var(--border-decorative)] bg-[var(--bg-paper)] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]"
+              )}
+            >
+              <Sparkles size={14} aria-hidden="true" className="shrink-0" />
+              <span>{t("home.create.agentModeWriter")}</span>
+            </button>
+          </div>
+        </div>
       </form>
     </Modal>
   );
