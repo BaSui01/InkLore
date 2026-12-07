@@ -161,8 +161,12 @@ func (r *ProviderRouter) decideOpenAI(ctx context.Context, target upstreamTarget
 	if err != nil {
 		return domain.DecisionResult{}, err
 	}
+	base := strings.TrimRight(target.baseURL, "/")
 	path := "/v1/decisions"
-	if strings.HasSuffix(strings.TrimRight(target.baseURL, "/"), "/v1") {
+	switch {
+	case strings.HasSuffix(base, "/decisions"):
+		path = ""
+	case strings.HasSuffix(base, "/v1"):
 		path = "/decisions"
 	}
 	var decoded openAIDecisionResponse
@@ -254,7 +258,10 @@ func (r *ProviderRouter) decideGemini(ctx context.Context, target upstreamTarget
 	}
 	base := strings.TrimRight(target.baseURL, "/")
 	path := "/v1beta/decisions"
-	if strings.HasSuffix(base, "/v1beta") || strings.HasSuffix(base, "/v1") {
+	switch {
+	case strings.HasSuffix(base, "/decisions"):
+		path = ""
+	case strings.HasSuffix(base, "/v1beta") || strings.HasSuffix(base, "/v1"):
 		path = "/decisions"
 	}
 	var decoded geminiDecisionResponse
@@ -343,8 +350,12 @@ func (r *ProviderRouter) decideTypeSafe(ctx context.Context, target upstreamTarg
 	if err != nil {
 		return domain.DecisionResult{}, err
 	}
+	base := strings.TrimRight(target.baseURL, "/")
 	path := "/v1/systemone"
-	if strings.HasSuffix(strings.TrimRight(target.baseURL, "/"), "/v1") {
+	switch {
+	case strings.HasSuffix(base, "/systemone"):
+		path = ""
+	case strings.HasSuffix(base, "/v1"):
 		path = "/systemone"
 	}
 	var decoded typeSafeDecisionResponse

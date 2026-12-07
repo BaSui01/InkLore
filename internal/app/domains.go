@@ -105,6 +105,7 @@ func (a *App) registerDomainRoutes(engine *gin.Engine) error {
 		Secrets:       secrets,
 		ValidateInput: validateLLM,
 		Upstream:      &llminfra.UpstreamModelService{},
+		ChannelTester: llminfra.NewChannelProbeService(p.UoW),
 		OnMutation: func(ctx context.Context, m llmapp.Mutation) error {
 			kind := string(m.Kind)
 			if m.Kind == llmdomain.Policies {

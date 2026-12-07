@@ -149,7 +149,7 @@ func (r *ProviderRouter) GenerateImage(ctx context.Context, req domain.ImageGene
 	}
 
 	switch protocol {
-	case protocolOpenAI, protocolResponses:
+	case protocolOpenAI, protocolOpenAIImage, protocolResponses:
 		return r.generateImageOpenAI(ctx, target, req, model)
 	case protocolGemini:
 		if format == "gif" {
@@ -240,7 +240,7 @@ func (r *ProviderRouter) generateImageOpenAI(ctx context.Context, target upstrea
 		return domain.ImageGenerationResponse{}, platformerr.Internal("llm_marshal_failed", "llm.generation_failed", err.Error())
 	}
 
-	reqURL := strings.TrimRight(target.baseURL, "/") + "/images/generations"
+	reqURL := openAIImageEndpoint(target.baseURL, "/images/generations")
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, reqURL, bytes.NewReader(bodyBytes))
 	if err != nil {
 		return domain.ImageGenerationResponse{}, platformerr.Internal("llm_request_failed", "llm.generation_failed", err.Error())
@@ -341,7 +341,7 @@ func (r *ProviderRouter) generateImageOpenAIEdit(ctx context.Context, target ups
 		return domain.ImageGenerationResponse{}, platformerr.Internal("llm_multipart_failed", "llm.generation_failed", err.Error())
 	}
 
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(target.baseURL, "/")+"/images/edits", &body)
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, openAIImageEndpoint(target.baseURL, "/images/edits"), &body)
 	if err != nil {
 		return domain.ImageGenerationResponse{}, platformerr.Internal("llm_request_failed", "llm.generation_failed", err.Error())
 	}
@@ -639,6 +639,22 @@ func imageFilenameExtension(mimeType string) string {
 	default:
 		return ".jpg"
 	}
+}
+
+func openAIImageEndpoint(baseURL, action string) string {
+	base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if strings.HasSuffix(base, action) {
+		return base
+	}
+	if strings.HasSuffix(base, "/images/generations") || strings.HasSuffix(base, "/images/edits") {
+		base = strings.TrimSuffix(base, "/images/generations")
+		base = strings.TrimSuffix(base, "/images/edits")
+		base = strings.TrimRight(base, "/")
+	}
+	if strings.HasSuffix(base, "/v1") {
+		return base + action
+	}
+	return base + "/v1" + action
 }
 
 func geminiImageEndpoint(baseURL, model, action string) string {

@@ -70,7 +70,7 @@ func (r *GatewayRuntimeRepository) Plan(ctx context.Context, req d.TextGeneratio
 		JOIN llm_providers pr ON pr.tenant_id=c.tenant_id AND pr.id=c.provider_id
 		JOIN llm_keys k ON k.tenant_id=c.tenant_id AND k.channel_id=c.id
 		WHERE cm.tenant_id=? AND cm.model_id=? AND cm.enabled AND cm.deleted_at IS NULL
-		AND (m.provider_id=c.provider_id OR btrim(cm.upstream_model)<>'')
+		AND (btrim(cm.upstream_model)<>'' OR btrim(m.upstream_name)<>'')
 		AND c.enabled AND c.deleted_at IS NULL AND pr.enabled AND pr.deleted_at IS NULL
 		AND k.enabled AND k.deleted_at IS NULL AND k.health<>'invalid' AND k.fingerprint IS NOT NULL
 		ORDER BY cm.priority,c.id,k.id LIMIT 1001`, req.TenantID, req.ModelID).Scan(&candidates)
@@ -234,7 +234,7 @@ func (r *GatewayRuntimeRepository) ResolveDispatch(ctx context.Context, req d.Te
 		return TenantChannelTarget{}, err
 	}
 	var row tenantChannelRow
-	q := db.Raw(`SELECT c.base_url,c.provider_id,cm.upstream_model,m.upstream_name AS model_name,pr.protocol,k.secret_kind,k.secret_locator,k.secret_version
+	q := db.Raw(`SELECT c.base_url,c.provider_id,cm.upstream_model,m.upstream_name AS model_name,COALESCE(NULLIF(c.protocol, ''), pr.protocol) AS protocol,k.secret_kind,k.secret_locator,k.secret_version,k.encrypted_secret
 		FROM llm_reservations r
 		JOIN llm_channel_models cm ON cm.tenant_id=r.tenant_id AND cm.channel_id=r.channel_id AND cm.model_id=r.model_id
 		JOIN llm_channels c ON c.tenant_id=cm.tenant_id AND c.id=cm.channel_id

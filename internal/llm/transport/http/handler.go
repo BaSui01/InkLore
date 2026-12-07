@@ -286,7 +286,30 @@ func (h *Handler) Register(engine *gin.Engine) {
 	engine.GET("/v1/llm/budget", h.budget)
 	engine.PUT("/v1/llm/budget", h.budget)
 	engine.POST("/v1/llm/upstream-models", h.fetchUpstreamModels)
+	engine.POST("/v1/llm/channels/test", h.testChannel)
 	engine.POST("/v1/llm/images/generations", h.generateImage)
+}
+
+func (h *Handler) testChannel(c *gin.Context) {
+	p, ok := h.authenticate(c, true)
+	if !ok {
+		return
+	}
+	var input d.ChannelTestInput
+	if err := httpguard.DecodeJSON(c, &input); err != nil {
+		response.Fail(c, bad())
+		return
+	}
+	if strings.TrimSpace(input.ChannelID) != "" && !scope.ValidID(strings.TrimSpace(input.ChannelID)) {
+		response.Fail(c, bad())
+		return
+	}
+	res, err := h.Catalog.TestChannel(c.Request.Context(), p, input)
+	if err != nil {
+		response.Fail(c, err)
+		return
+	}
+	response.OK(c, 200, res)
 }
 
 func (h *Handler) generateImage(c *gin.Context) {

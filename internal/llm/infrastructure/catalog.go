@@ -56,6 +56,8 @@ func table(kind d.Kind) string {
 }
 func projection(kind d.Kind) string {
 	switch kind {
+	case d.Models:
+		return "(to_jsonb(t)-'tenant_id'-'deleted_at') || jsonb_build_object('channel_count', (SELECT count(*) FROM llm_channel_models cm JOIN llm_channels c ON c.tenant_id=cm.tenant_id AND c.id=cm.channel_id WHERE cm.tenant_id=t.tenant_id AND cm.model_id=t.id AND cm.deleted_at IS NULL AND c.deleted_at IS NULL), 'latest_pricing', (SELECT (to_jsonb(pr)-'tenant_id') FROM llm_pricing_revisions pr WHERE pr.tenant_id=t.tenant_id AND pr.model_id=t.id ORDER BY pr.version DESC LIMIT 1))"
 	case d.Channels:
 		return "(to_jsonb(t)-'tenant_id'-'deleted_at') || jsonb_build_object('model_ids', coalesce((SELECT jsonb_agg(m.model_id) FROM llm_channel_models m WHERE m.tenant_id=t.tenant_id AND m.channel_id=t.id AND m.deleted_at IS NULL), '[]'::jsonb), 'models', coalesce((SELECT jsonb_agg(jsonb_build_object('id', m.id, 'channel_id', m.channel_id, 'model_id', m.model_id, 'upstream_model', m.upstream_model, 'priority', m.priority, 'weight', m.weight, 'enabled', m.enabled)) FROM llm_channel_models m WHERE m.tenant_id=t.tenant_id AND m.channel_id=t.id AND m.deleted_at IS NULL), '[]'::jsonb))"
 	case d.Keys:
@@ -190,9 +192,9 @@ func columns(kind d.Kind) []string {
 	case d.Providers:
 		return strings.Fields("code title protocol enabled")
 	case d.Models:
-		return strings.Fields("provider_id upstream_name title model_type capabilities supported_thinking_efforts supported_service_tiers default_thinking_effort default_service_tier context_window max_output_tokens embedding_dimensions enabled")
+		return strings.Fields("provider_id vendor upstream_name title description tags metadata model_type capabilities supported_thinking_efforts supported_service_tiers default_thinking_effort default_service_tier context_window max_output_tokens embedding_dimensions enabled")
 	case d.Channels:
-		return strings.Fields("provider_id model_id title base_url upstream_model priority weight rpm concurrency enabled")
+		return strings.Fields("provider_id protocol model_id title base_url upstream_model priority weight rpm concurrency enabled")
 	case d.Keys:
 		return strings.Fields("channel_id title secret_kind secret_locator secret_version encrypted_secret fingerprint weight rpm concurrency enabled health")
 	}
@@ -207,6 +209,50 @@ func (s *Store) Put(ctx context.Context, tenant string, kind d.Kind, id string, 
 	if err != nil {
 		return nil, err
 	}
+	if kind == d.Models {
+		obj := map[string]any{}
+		if json.Unmarshal(raw, &obj) != nil {
+			return nil, d.ErrInvalid
+		}
+		if v, _ := obj["vendor"].(string); strings.TrimSpace(v) == "" {
+			obj["vendor"] = "openai"
+		}
+		if obj["description"] == nil {
+			obj["description"] = ""
+		}
+		if obj["tags"] == nil {
+			obj["tags"] = []string{}
+		}
+		if obj["metadata"] == nil {
+			obj["metadata"] = map[string]any{}
+		}
+		if v, _ := obj["model_type"].(string); strings.TrimSpace(v) == "" {
+			obj["model_type"] = d.ModelTypeLLM
+		}
+		if obj["supported_thinking_efforts"] == nil {
+			obj["supported_thinking_efforts"] = []string{"off"}
+		}
+		if obj["supported_service_tiers"] == nil {
+			obj["supported_service_tiers"] = []string{"standard"}
+		}
+		if v, _ := obj["default_thinking_effort"].(string); strings.TrimSpace(v) == "" {
+			obj["default_thinking_effort"] = "off"
+		}
+		if v, _ := obj["default_service_tier"].(string); strings.TrimSpace(v) == "" {
+			obj["default_service_tier"] = "standard"
+		}
+		raw, _ = json.Marshal(obj)
+	}
+	if kind == d.Channels {
+		obj := map[string]any{}
+		if json.Unmarshal(raw, &obj) != nil {
+			return nil, d.ErrInvalid
+		}
+		if v, _ := obj["protocol"].(string); strings.TrimSpace(v) == "" {
+			obj["protocol"] = "openai"
+		}
+		raw, _ = json.Marshal(obj)
+	}
 	if kind == d.Keys {
 		obj := map[string]any{}
 		if json.Unmarshal(raw, &obj) != nil {
@@ -216,13 +262,13 @@ func (s *Store) Put(ctx context.Context, tenant string, kind d.Kind, id string, 
 		if !ok {
 			return nil, d.ErrInvalid
 		}
-		kind, _ := ref["kind"].(string)
+		secretKind, _ := ref["kind"].(string)
 		loc, _ := ref["locator"].(string)
 		version, _ := ref["version"].(string)
-		if err := d.ValidateSecretRef(d.SecretRef{Kind: kind, Locator: loc, Version: version}); err != nil {
+		if err := d.ValidateSecretRef(d.SecretRef{Kind: secretKind, Locator: loc, Version: version}); err != nil {
 			return nil, err
 		}
-		obj["secret_kind"] = kind
+		obj["secret_kind"] = secretKind
 		obj["secret_locator"] = loc
 		obj["secret_version"] = version
 		delete(obj, "secret_ref")
@@ -242,6 +288,10 @@ func (s *Store) Put(ctx context.Context, tenant string, kind d.Kind, id string, 
 	} else {
 		setters := []string{}
 		for _, col := range cols {
+			if kind == d.Keys && col == "encrypted_secret" {
+				setters = append(setters, "encrypted_secret=CASE WHEN coalesce(v.encrypted_secret,'')='' THEN t.encrypted_secret ELSE v.encrypted_secret END")
+				continue
+			}
 			setters = append(setters, col+"=v."+col)
 		}
 		result := db.Exec("UPDATE "+tbl+" t SET "+strings.Join(setters, ",")+",revision=t.revision+1,updated_at=clock_timestamp() FROM jsonb_populate_record(NULL::"+tbl+",?::jsonb) v WHERE t.tenant_id=? AND t.id=? AND t.revision=? AND t.deleted_at IS NULL", string(raw), tenant, id, expected)

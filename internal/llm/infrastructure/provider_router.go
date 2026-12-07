@@ -723,9 +723,27 @@ func (r *ProviderRouter) Embeddings(ctx context.Context, req domain.EmbeddingReq
 		return domain.EmbeddingResult{Model: req.Model}, nil
 	}
 
-	target, targetErr := r.resolveUpstream(ctx)
-	if targetErr != nil {
-		return domain.EmbeddingResult{}, targetErr
+	var target upstreamTarget
+	if req.TenantID != "" || req.ModelID != "" || req.PolicyVersionID != "" {
+		resolvedTarget, resolvedModel, err := r.resolveChatTarget(ctx, domain.TextGenerationRequest{
+			TenantID:        req.TenantID,
+			ModelID:         req.ModelID,
+			PolicyVersionID: req.PolicyVersionID,
+			Model:           req.Model,
+		})
+		if err != nil {
+			return domain.EmbeddingResult{}, err
+		}
+		target = resolvedTarget
+		if strings.TrimSpace(resolvedModel) != "" {
+			req.Model = resolvedModel
+		}
+	} else {
+		resolvedTarget, targetErr := r.resolveUpstream(ctx, req.Model)
+		if targetErr != nil {
+			return domain.EmbeddingResult{}, targetErr
+		}
+		target = resolvedTarget
 	}
 	model := strings.TrimSpace(req.Model)
 	if model == "" {
@@ -736,7 +754,7 @@ func (r *ProviderRouter) Embeddings(ctx context.Context, req domain.EmbeddingReq
 	if err != nil {
 		return domain.EmbeddingResult{}, platformerr.Internal("llm_marshal_failed", "llm.generation_failed", err.Error())
 	}
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, target.baseURL+"/embeddings", bytes.NewReader(bodyBytes))
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, openAIEmbeddingsEndpoint(target.baseURL), bytes.NewReader(bodyBytes))
 	if err != nil {
 		return domain.EmbeddingResult{}, platformerr.Internal("llm_request_failed", "llm.generation_failed", err.Error())
 	}
@@ -788,3 +806,14 @@ func (r *ProviderRouter) Embeddings(ctx context.Context, req domain.EmbeddingReq
 
 // defaultEmbeddingModel 未显式指定嵌入模型时的默认值。
 const defaultEmbeddingModel = "text-embedding-3-small"
+
+func openAIEmbeddingsEndpoint(baseURL string) string {
+	base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if strings.HasSuffix(base, "/embeddings") {
+		return base
+	}
+	if strings.HasSuffix(base, "/v1") {
+		return base + "/embeddings"
+	}
+	return base + "/v1/embeddings"
+}

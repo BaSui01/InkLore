@@ -250,9 +250,12 @@ type ProviderInfo struct {
 
 // EmbeddingRequest 是一次批量向量化请求。
 type EmbeddingRequest struct {
-	Model      string
-	Inputs     []string
-	Dimensions int
+	TenantID        string   `json:"tenant_id,omitempty"`
+	ModelID         string   `json:"model_id,omitempty"`
+	PolicyVersionID string   `json:"policy_version_id,omitempty"`
+	Model           string   `json:"model,omitempty"`
+	Inputs          []string `json:"inputs"`
+	Dimensions      int      `json:"dimensions,omitempty"`
 }
 
 // EmbeddingResult 是批量向量化结果，维度与输入一一对应。

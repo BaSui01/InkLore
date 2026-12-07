@@ -108,39 +108,49 @@ func IsValidServiceTier(v string) bool {
 }
 
 type ModelInput struct {
-	ProviderID               string   `json:"provider_id"`
-	UpstreamName             string   `json:"upstream_name"`
-	Title                    string   `json:"title"`
-	ModelType                string   `json:"model_type,omitempty"`
-	Capabilities             []string `json:"capabilities"`
-	SupportedThinkingEfforts []string `json:"supported_thinking_efforts,omitempty"`
-	SupportedServiceTiers    []string `json:"supported_service_tiers,omitempty"`
-	DefaultThinkingEffort    string   `json:"default_thinking_effort,omitempty"`
-	DefaultServiceTier       string   `json:"default_service_tier,omitempty"`
-	ContextWindow            int64    `json:"context_window"`
-	MaxOutputTokens          int64    `json:"max_output_tokens"`
-	EmbeddingDimensions      *int64   `json:"embedding_dimensions"`
-	Enabled                  bool     `json:"enabled"`
+	ProviderID               string         `json:"provider_id"`
+	Vendor                   string         `json:"vendor,omitempty"`
+	UpstreamName             string         `json:"upstream_name"`
+	Title                    string         `json:"title"`
+	Description              string         `json:"description,omitempty"`
+	Tags                     []string       `json:"tags,omitempty"`
+	Metadata                 map[string]any `json:"metadata,omitempty"`
+	ModelType                string         `json:"model_type,omitempty"`
+	Capabilities             []string       `json:"capabilities"`
+	SupportedThinkingEfforts []string       `json:"supported_thinking_efforts,omitempty"`
+	SupportedServiceTiers    []string       `json:"supported_service_tiers,omitempty"`
+	DefaultThinkingEffort    string         `json:"default_thinking_effort,omitempty"`
+	DefaultServiceTier       string         `json:"default_service_tier,omitempty"`
+	ContextWindow            int64          `json:"context_window"`
+	MaxOutputTokens          int64          `json:"max_output_tokens"`
+	EmbeddingDimensions      *int64         `json:"embedding_dimensions"`
+	Enabled                  bool           `json:"enabled"`
 }
 
 type Model struct {
-	ID                       string   `json:"id"`
-	Revision                 int64    `json:"revision"`
-	CreatedAt                string   `json:"created_at"`
-	UpdatedAt                string   `json:"updated_at"`
-	ProviderID               string   `json:"provider_id"`
-	UpstreamName             string   `json:"upstream_name"`
-	Title                    string   `json:"title"`
-	ModelType                string   `json:"model_type,omitempty"`
-	Capabilities             []string `json:"capabilities"`
-	SupportedThinkingEfforts []string `json:"supported_thinking_efforts,omitempty"`
-	SupportedServiceTiers    []string `json:"supported_service_tiers,omitempty"`
-	DefaultThinkingEffort    string   `json:"default_thinking_effort,omitempty"`
-	DefaultServiceTier       string   `json:"default_service_tier,omitempty"`
-	ContextWindow            int64    `json:"context_window"`
-	MaxOutputTokens          int64    `json:"max_output_tokens"`
-	EmbeddingDimensions      *int64   `json:"embedding_dimensions"`
-	Enabled                  bool     `json:"enabled"`
+	ID                       string         `json:"id"`
+	Revision                 int64          `json:"revision"`
+	CreatedAt                string         `json:"created_at"`
+	UpdatedAt                string         `json:"updated_at"`
+	ProviderID               string         `json:"provider_id"`
+	Vendor                   string         `json:"vendor,omitempty"`
+	UpstreamName             string         `json:"upstream_name"`
+	Title                    string         `json:"title"`
+	Description              string         `json:"description,omitempty"`
+	Tags                     []string       `json:"tags,omitempty"`
+	Metadata                 map[string]any `json:"metadata,omitempty"`
+	ModelType                string         `json:"model_type,omitempty"`
+	Capabilities             []string       `json:"capabilities"`
+	SupportedThinkingEfforts []string       `json:"supported_thinking_efforts,omitempty"`
+	SupportedServiceTiers    []string       `json:"supported_service_tiers,omitempty"`
+	DefaultThinkingEffort    string         `json:"default_thinking_effort,omitempty"`
+	DefaultServiceTier       string         `json:"default_service_tier,omitempty"`
+	ContextWindow            int64          `json:"context_window"`
+	MaxOutputTokens          int64          `json:"max_output_tokens"`
+	EmbeddingDimensions      *int64         `json:"embedding_dimensions"`
+	Enabled                  bool           `json:"enabled"`
+	ChannelCount             int64          `json:"channel_count,omitempty"`
+	LatestPricing            *Pricing       `json:"latest_pricing,omitempty"`
 }
 
 type ChannelModelBindingInput struct {
@@ -153,6 +163,7 @@ type ChannelModelBindingInput struct {
 
 type ChannelInput struct {
 	ProviderID    string                     `json:"provider_id"`
+	Protocol      string                     `json:"protocol,omitempty"`
 	ModelID       string                     `json:"model_id,omitempty"`
 	ModelIDs      []string                   `json:"model_ids,omitempty"`
 	Models        []ChannelModelBindingInput `json:"models,omitempty"`
@@ -177,6 +188,28 @@ type UpstreamModelsQuery struct {
 	APIKey   string `json:"api_key,omitempty"`
 }
 
+type ChannelTestInput struct {
+	ChannelID string `json:"channel_id,omitempty"`
+	Protocol  string `json:"protocol,omitempty"`
+	BaseURL   string `json:"base_url,omitempty"`
+	APIKey    string `json:"api_key,omitempty"`
+	TestModel string `json:"test_model,omitempty"`
+}
+
+type ChannelTestResult struct {
+	OK         bool   `json:"ok"`
+	StatusCode int    `json:"status_code"`
+	LatencyMS  int64  `json:"latency_ms"`
+	Endpoint   string `json:"endpoint"`
+	Model      string `json:"model,omitempty"`
+	Protocol   string `json:"protocol,omitempty"`
+	Message    string `json:"message"`
+}
+
+type ChannelTester interface {
+	TestChannel(ctx context.Context, tenantID string, input ChannelTestInput) (ChannelTestResult, error)
+}
+
 type ChannelModelBinding struct {
 	ID            string `json:"id"`
 	ChannelID     string `json:"channel_id"`
@@ -193,6 +226,7 @@ type Channel struct {
 	CreatedAt          string                `json:"created_at"`
 	UpdatedAt          string                `json:"updated_at"`
 	ProviderID         string                `json:"provider_id"`
+	Protocol           string                `json:"protocol,omitempty"`
 	ModelID            string                `json:"model_id,omitempty"`
 	ModelIDs           []string              `json:"model_ids,omitempty"`
 	Models             []ChannelModelBinding `json:"models,omitempty"`

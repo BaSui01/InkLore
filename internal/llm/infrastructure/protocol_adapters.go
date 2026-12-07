@@ -16,6 +16,7 @@ import (
 
 const (
 	protocolOpenAI             = "openai"
+	protocolOpenAIImage        = "openai_image"
 	protocolAnthropic          = "anthropic"
 	protocolGemini             = "gemini"
 	protocolGeminiInteractions = "interactions"
@@ -35,7 +36,7 @@ func defaultBaseURLForProtocol(protocol string) string {
 		return defaultAnthropicBaseURL
 	case protocolGemini, protocolGeminiInteractions:
 		return defaultGeminiBaseURL
-	case protocolOpenAI, protocolResponses, protocolOpenAIDecisions:
+	case protocolOpenAI, protocolOpenAIImage, protocolResponses, protocolOpenAIDecisions:
 		return defaultOpenAIBaseURL
 	default:
 		return ""
@@ -44,7 +45,7 @@ func defaultBaseURLForProtocol(protocol string) string {
 
 func normalizeProtocol(value string) string {
 	switch strings.ToLower(strings.TrimSpace(value)) {
-	case protocolOpenAI, protocolAnthropic, protocolGemini, protocolGeminiInteractions, protocolResponses, protocolOpenAIDecisions, protocolGeminiDecisions, protocolTypeSafe:
+	case protocolOpenAI, protocolOpenAIImage, protocolAnthropic, protocolGemini, protocolGeminiInteractions, protocolResponses, protocolOpenAIDecisions, protocolGeminiDecisions, protocolTypeSafe:
 		return strings.ToLower(strings.TrimSpace(value))
 	default:
 		return ""
