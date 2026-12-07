@@ -167,6 +167,7 @@ func NewWithConfig(cfg *config.Config) (*App, error) {
 	})
 	application := &App{config: cfg, db: db, router: engine, platform: platform}
 	application.registerIdentityRoutes(engine)
+	application.registerProfileRoutes(engine)
 	application.registerMailRoutes(engine)
 	application.registerPasswordRoute(engine)
 	application.registerMembershipRoutes(engine)
@@ -177,6 +178,9 @@ func NewWithConfig(cfg *config.Config) (*App, error) {
 		return nil, err
 	}
 	if err = application.registerPlatformServices(engine); err != nil {
+		return nil, err
+	}
+	if err = application.registerMCPRoutes(engine); err != nil {
 		return nil, err
 	}
 	routes := make([]requestschema.Route, 0, len(engine.Routes()))

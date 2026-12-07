@@ -35,6 +35,17 @@ func (a *App) registerPlatformServices(engine *gin.Engine) error {
 	if p.Files == nil {
 		return pe.Contract(500, "platform.internal_error", nil)
 	}
+	if a.config != nil && a.config.Storage.ObjectStorage.Enabled {
+		obj := a.config.Storage.ObjectStorage
+		p.Files.SetS3Client(files.NewS3Client(files.S3Config{
+			Endpoint:        obj.Endpoint,
+			Region:          obj.Region,
+			Bucket:          obj.Bucket,
+			AccessKeyID:     obj.AccessKeyID,
+			SecretAccessKey: obj.SecretAccessKey,
+			ForcePathStyle:  obj.ForcePathStyle,
+		}))
+	}
 	var err error
 	p.Notifications, err = notifications.New(p.UoW, notifications.Options{Identity: p.Identity, Scope: p.Scope, Source: a.domains.Outbox, CreatorOrigin: p.CreatorOrigin, AdminOrigin: p.AdminOrigin})
 	if err != nil {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 
 	pe "InkLore/internal/platform/errors"
 	"InkLore/internal/platform/files"
@@ -119,6 +120,82 @@ func (a *App) registerFileRoutes(engine *gin.Engine) {
 		a.fileMutation(c, p, json.RawMessage("{}"), c.Request.URL.Query(), 200, func(ctx context.Context) error { return a.platform.Files.AuthorizeDelete(ctx, p, id) }, func(ctx context.Context) (files.Descriptor, error) {
 			return a.platform.Files.Delete(ctx, p, id, revision)
 		})
+	})
+
+	// Resumable chunked / S3 multipart upload endpoints
+	engine.POST("/v1/platform/files/uploads", func(c *gin.Context) {
+		p, ok := a.authenticate(c, "creator")
+		if !ok {
+			return
+		}
+		var in files.InitiateUploadInput
+		if err := httpguard.DecodeJSON(c, &in); err != nil {
+			response.Fail(c, err)
+			return
+		}
+		session, err := a.platform.Files.InitiateUpload(c.Request.Context(), p, in)
+		if err != nil {
+			response.Fail(c, err)
+			return
+		}
+		response.OK(c, http.StatusCreated, session)
+	})
+	engine.GET("/v1/platform/files/uploads/:upload_id", func(c *gin.Context) {
+		p, ok := a.authenticate(c, "creator")
+		if !ok {
+			return
+		}
+		session, err := a.platform.Files.GetUploadSession(c.Request.Context(), p, c.Param("upload_id"))
+		if err != nil {
+			response.Fail(c, err)
+			return
+		}
+		response.OK(c, http.StatusOK, session)
+	})
+	engine.PUT("/v1/platform/files/uploads/:upload_id/parts/:part_number", func(c *gin.Context) {
+		p, ok := a.authenticate(c, "creator")
+		if !ok {
+			return
+		}
+		partNumber, err := strconv.Atoi(c.Param("part_number"))
+		if err != nil {
+			response.Fail(c, pe.Contract(400, "platform.validation_failed", nil))
+			return
+		}
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, files.MaxChunkSize+(4<<10))
+		part, err := a.platform.Files.UploadPart(c.Request.Context(), p, c.Param("upload_id"), partNumber, c.Request.Body)
+		if err != nil {
+			response.Fail(c, err)
+			return
+		}
+		response.OK(c, http.StatusOK, part)
+	})
+	engine.POST("/v1/platform/files/uploads/:upload_id/complete", func(c *gin.Context) {
+		p, ok := a.authenticate(c, "creator")
+		if !ok {
+			return
+		}
+		var body struct {
+			SHA256 string `json:"sha256,omitempty"`
+		}
+		_ = httpguard.DecodeJSON(c, &body)
+		desc, err := a.platform.Files.CompleteUpload(c.Request.Context(), p, c.Param("upload_id"), body.SHA256)
+		if err != nil {
+			response.Fail(c, err)
+			return
+		}
+		response.OK(c, http.StatusOK, desc)
+	})
+	engine.DELETE("/v1/platform/files/uploads/:upload_id", func(c *gin.Context) {
+		p, ok := a.authenticate(c, "creator")
+		if !ok {
+			return
+		}
+		if err := a.platform.Files.AbortUpload(c.Request.Context(), p, c.Param("upload_id")); err != nil {
+			response.Fail(c, err)
+			return
+		}
+		response.OK(c, http.StatusOK, gin.H{"aborted": true})
 	})
 }
 func (a *App) fileMutation(c *gin.Context, p identity.Principal, body json.RawMessage, query map[string][]string, status int, authorize idempotency.Authorize, command func(context.Context) (files.Descriptor, error)) {
