@@ -15,7 +15,11 @@ import type {
 import { createLlmPricing, updateLlmChannel } from "../api/adminApi";
 import { useLlmProtocols } from "../hooks/useLlmProtocols";
 import { normalizeProtocolId } from "../utils/protocolPresets";
-import { parseExplicitModelType } from "../utils/modelCapabilities";
+import {
+  EXPR_TEMPLATE_OPTIONS,
+  parseExplicitModelType,
+  resolveChannelRoutePricing,
+} from "../utils/modelCapabilities";
 
 interface ModelChannelMappingsPanelProps {
   model: LlmModel;
@@ -44,39 +48,14 @@ const routeKey = (channelId: string, protocol: ChannelProtocol) =>
 
 function buildChannelModelsList(ch: LlmChannel): ChannelModelBindingInput[] {
   const chProto = normalizeProtocolId(ch.protocol) || "openai";
-  if (ch.models && ch.models.length > 0) {
-    return ch.models.map((bm) => ({
-      model_id: bm.model_id,
-      protocol: normalizeProtocolId(bm.protocol) || chProto,
-      upstream_model: bm.upstream_model || ch.upstream_model || "",
-      priority: bm.priority,
-      weight: bm.weight,
-      enabled: bm.enabled,
-    }));
-  }
-  if (ch.model_ids && ch.model_ids.length > 0) {
-    return ch.model_ids.map((mid) => ({
-      model_id: mid,
-      protocol: chProto,
-      upstream_model: ch.upstream_model || "",
-      priority: ch.priority,
-      weight: ch.weight,
-      enabled: ch.enabled,
-    }));
-  }
-  if (ch.model_id) {
-    return [
-      {
-        model_id: ch.model_id,
-        protocol: chProto,
-        upstream_model: ch.upstream_model || "",
-        priority: ch.priority,
-        weight: ch.weight,
-        enabled: ch.enabled,
-      },
-    ];
-  }
-  return [];
+  return (ch.models || []).map((bm) => ({
+    model_id: bm.model_id,
+    protocol: normalizeProtocolId(bm.protocol) || chProto,
+    upstream_model: bm.upstream_model || "",
+    priority: bm.priority,
+    weight: bm.weight,
+    enabled: bm.enabled,
+  }));
 }
 
 function clampPriority(raw: string, fallback: number): number {
@@ -114,28 +93,6 @@ function countMatchingKeys(
   return protoKeys.filter((k) => (k.model_ids?.length || 0) === 0).length;
 }
 
-function resolveChannelRoutePricing(
-  pricings: LlmPricing[],
-  modelId: string,
-  channelId: string,
-  routeProtocol: ChannelProtocol
-): LlmPricing | null {
-  const candidates = pricings.filter(
-    (p) => p.model_id === modelId && p.channel_id === channelId
-  );
-  if (candidates.length === 0) return null;
-
-  const exactProto = candidates
-    .filter((p) => normalizeProtocolId(p.protocol) === routeProtocol)
-    .sort((a, b) => b.version - a.version);
-  if (exactProto.length > 0) return exactProto[0];
-
-  const channelWide = candidates
-    .filter((p) => !p.protocol)
-    .sort((a, b) => b.version - a.version);
-  return channelWide[0] || null;
-}
-
 export function ModelChannelMappingsPanel({
   model,
   channels,
@@ -145,7 +102,13 @@ export function ModelChannelMappingsPanel({
 }: ModelChannelMappingsPanelProps) {
   const { t } = useTranslation();
   const toast = useToast();
-  const { channelProtocols, getCompatibleChannelProtocols } = useLlmProtocols();
+  const {
+    channelProtocols,
+    getCompatibleChannelProtocols,
+    getEndpointPath,
+    resolveChannelEndpoint,
+  } = useLlmProtocols();
+  const modelType = parseExplicitModelType(model.model_type);
 
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -178,42 +141,24 @@ export function ModelChannelMappingsPanel({
 
     channels.forEach((ch) => {
       const chProto = normalizeProtocolId(ch.protocol) || "openai";
-      if (ch.models && ch.models.length > 0) {
-        ch.models.forEach((bm) => {
-          if (bm.model_id !== model.id) return;
-          const rp = normalizeProtocolId(bm.protocol) || chProto;
-          const rk = routeKey(ch.id, rp);
-          if (seenKeys.has(rk)) return;
-          seenKeys.add(rk);
-          routes.push({
-            key: rk,
-            channel: ch,
-            protocol: rp,
-            initial: {
-              upstream_model: bm.upstream_model || "",
-              priority: String(bm.priority ?? ch.priority ?? 0),
-              weight: String(bm.weight ?? ch.weight ?? 100),
-              enabled: bm.enabled,
-            },
-          });
+      (ch.models || []).forEach((bm) => {
+        if (bm.model_id !== model.id) return;
+        const rp = normalizeProtocolId(bm.protocol) || chProto;
+        const rk = routeKey(ch.id, rp);
+        if (seenKeys.has(rk)) return;
+        seenKeys.add(rk);
+        routes.push({
+          key: rk,
+          channel: ch,
+          protocol: rp,
+          initial: {
+            upstream_model: bm.upstream_model || "",
+            priority: String(bm.priority ?? ch.priority ?? 0),
+            weight: String(bm.weight ?? ch.weight ?? 100),
+            enabled: bm.enabled,
+          },
         });
-      } else if (ch.model_ids?.includes(model.id) || ch.model_id === model.id) {
-        const rk = routeKey(ch.id, chProto);
-        if (!seenKeys.has(rk)) {
-          seenKeys.add(rk);
-          routes.push({
-            key: rk,
-            channel: ch,
-            protocol: chProto,
-            initial: {
-              upstream_model: ch.upstream_model || "",
-              priority: String(ch.priority ?? 0),
-              weight: String(ch.weight ?? 100),
-              enabled: ch.enabled,
-            },
-          });
-        }
-      }
+      });
     });
 
     routes.sort((a, b) => {
@@ -226,19 +171,16 @@ export function ModelChannelMappingsPanel({
     return { boundRoutes: routes, boundRouteKeySet: seenKeys };
   }, [channels, model.id]);
 
-  // 只要渠道还有至少一个兼容协议未关联此模型，就可以继续追加绑定
+  // 顶部「关联渠道」仅展示尚未绑定此模型的渠道，避免已绑定渠道重复出现在下拉框并误选其他协议；
+  // 若同一渠道确实需要追加第二种兼容协议，可在下方已绑定渠道卡片右上角一键追加。
   const bindableChannels = useMemo(() => {
-    return channels.filter((ch) =>
-      compatibleProtocols.some((p) => !boundRouteKeySet.has(routeKey(ch.id, p)))
-    );
-  }, [channels, compatibleProtocols, boundRouteKeySet]);
+    const boundChannelIds = new Set(boundRoutes.map((r) => r.channel.id));
+    return channels.filter((ch) => !boundChannelIds.has(ch.id));
+  }, [channels, boundRoutes]);
 
   const availableProtocolsForSelectedChannel = useMemo(() => {
-    if (!selectedBindChannelId) return compatibleProtocols;
-    return compatibleProtocols.filter(
-      (p) => !boundRouteKeySet.has(routeKey(selectedBindChannelId, p))
-    );
-  }, [selectedBindChannelId, compatibleProtocols, boundRouteKeySet]);
+    return compatibleProtocols;
+  }, [compatibleProtocols]);
 
   useEffect(() => {
     const nextDrafts: Record<string, RouteDraft> = {};
@@ -266,16 +208,14 @@ export function ModelChannelMappingsPanel({
 
   useEffect(() => {
     if (availableProtocolsForSelectedChannel.length === 0) return;
-    if (!availableProtocolsForSelectedChannel.includes(bindProtocol)) {
-      const ch = bindableChannels.find((c) => c.id === selectedBindChannelId);
-      const chProto = normalizeProtocolId(ch?.protocol);
-      if (chProto && availableProtocolsForSelectedChannel.includes(chProto)) {
-        setBindProtocol(chProto);
-      } else {
-        setBindProtocol(availableProtocolsForSelectedChannel[0]);
-      }
+    const ch = bindableChannels.find((c) => c.id === selectedBindChannelId);
+    const chProto = normalizeProtocolId(ch?.protocol);
+    if (chProto && availableProtocolsForSelectedChannel.includes(chProto)) {
+      setBindProtocol(chProto);
+    } else if (!availableProtocolsForSelectedChannel.includes(bindProtocol)) {
+      setBindProtocol(availableProtocolsForSelectedChannel[0]);
     }
-  }, [availableProtocolsForSelectedChannel, bindProtocol, bindableChannels, selectedBindChannelId]);
+  }, [availableProtocolsForSelectedChannel, bindableChannels, selectedBindChannelId]);
 
   const submitChannelModels = async (
     actionKey: string,
@@ -327,6 +267,23 @@ export function ModelChannelMappingsPanel({
     ];
     await submitChannelModels(routeKey(target.id, bindProtocol), target, nextModels);
     setBindUpstreamAlias("");
+  };
+
+  const handleBindProtocolVariant = async (ch: LlmChannel, extraProto: ChannelProtocol) => {
+    if (busyKey) return;
+    const existing = buildChannelModelsList(ch);
+    const nextModels: ChannelModelBindingInput[] = [
+      ...existing,
+      {
+        model_id: model.id,
+        protocol: extraProto,
+        upstream_model: model.upstream_name,
+        priority: clampPriority(String(ch.priority ?? 0), 0),
+        weight: clampWeight(String(ch.weight ?? 100), 100),
+        enabled: true,
+      },
+    ];
+    await submitChannelModels(routeKey(ch.id, extraProto), ch, nextModels);
   };
 
   const handleSaveBinding = async (route: BoundRouteItem) => {
@@ -451,7 +408,7 @@ export function ModelChannelMappingsPanel({
                 <option value="">{t("admin.models.channels_bind_select_ph")}</option>
                 {bindableChannels.map((ch) => (
                   <option key={ch.id} value={ch.id}>
-                    {ch.title} · {ch.base_url}
+                    {ch.title} ({normalizeProtocolId(ch.protocol) || "openai"}) · {ch.base_url}
                   </option>
                 ))}
               </select>
@@ -555,6 +512,9 @@ export function ModelChannelMappingsPanel({
               routeProtocol
             );
             const isEditingPrice = editingPriceKey === route.key;
+            const remainingProtos = compatibleProtocols.filter(
+              (p) => !boundRouteKeySet.has(routeKey(ch.id, p))
+            );
 
             return (
               <div
@@ -572,9 +532,22 @@ export function ModelChannelMappingsPanel({
                       {ch.title}
                     </span>
                     <span className="px-1.5 py-0.2 rounded text-[10px] font-mono bg-[var(--bg-subtle)] text-[var(--text-secondary)] border border-[var(--border-decorative)]">
-                      {routeProtocol}
+                      {getEndpointPath(routeProtocol, modelType)
+                        ? `${routeProtocol} · ${getEndpointPath(routeProtocol, modelType)}`
+                        : routeProtocol}
                     </span>
                     <StatusBadge status={ch.enabled ? "enabled" : "disabled"} />
+                    {remainingProtos.length > 0 && (
+                      <button
+                        type="button"
+                        disabled={busyKey !== null}
+                        onClick={() => void handleBindProtocolVariant(ch, remainingProtos[0])}
+                        title={t("admin.channels.add_protocol_variant")}
+                        className="h-5 px-1.5 rounded border border-dashed border-[var(--border-decorative)] text-[10px] font-mono text-[var(--action-primary)] hover:bg-[var(--action-primary)]/10 hover:border-[var(--action-primary)]/40 cursor-pointer whitespace-nowrap shrink-0 transition-colors disabled:opacity-50"
+                      >
+                        +{remainingProtos[0]}
+                      </button>
+                    )}
                   </div>
 
                   <div className="flex items-center gap-2 text-[11px] font-mono">
@@ -588,10 +561,13 @@ export function ModelChannelMappingsPanel({
                       <KeyRound className="w-3 h-3" />
                       {matchedKeysCount > 0
                         ? t("admin.models.channels_matched_keys", String(matchedKeysCount))
-                        : t("admin.models.channels_no_matched_keys")}
+                        : t("admin.models.channels_no_matched_keys_proto", routeProtocol)}
                     </span>
-                    <span className="max-w-[180px] truncate text-[var(--text-muted)]" title={ch.base_url}>
-                      {ch.base_url}
+                    <span
+                      className="max-w-[240px] truncate text-[var(--text-muted)]"
+                      title={resolveChannelEndpoint(ch.base_url, routeProtocol, modelType)}
+                    >
+                      {resolveChannelEndpoint(ch.base_url, routeProtocol, modelType)}
                     </span>
                   </div>
                 </div>
@@ -732,34 +708,54 @@ export function ModelChannelMappingsPanel({
                   </div>
 
                   {isEditingPrice && (
-                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end rounded-lg bg-[var(--bg-subtle)]/50 border border-[var(--border-decorative)] p-2.5">
-                      <label className="sm:col-span-2 space-y-1 text-[11px] text-[var(--text-secondary)]">
-                        <span>{t("admin.users.pricing_currency")}</span>
-                        <select
-                          value={priceCurrency}
-                          onChange={(e) => setPriceCurrency(e.target.value as "USD" | "CNY")}
-                          className="w-full h-8 px-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-decorative)] text-xs font-mono"
-                        >
-                          <option value="USD">USD</option>
-                          <option value="CNY">CNY</option>
-                        </select>
-                      </label>
-                      <label className="sm:col-span-7 space-y-1 text-[11px] text-[var(--text-secondary)]">
-                        <span>{t("admin.models.pricing_expr_label")}</span>
-                        <Input
-                          value={priceExpr}
-                          onChange={(e) => setPriceExpr(e.target.value)}
-                          placeholder='v1:tier("default", p*1 + c*2)'
-                          className="h-8 font-mono text-xs"
-                        />
-                      </label>
-                      <div className="sm:col-span-3 flex items-center justify-end gap-1.5">
+                    <div className="space-y-2 rounded-lg bg-[var(--bg-subtle)]/50 border border-[var(--border-decorative)] p-2.5">
+                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
+                        <label className="sm:col-span-2 space-y-1 text-[11px] text-[var(--text-secondary)]">
+                          <span>{t("admin.users.pricing_currency")}</span>
+                          <select
+                            value={priceCurrency}
+                            onChange={(e) => setPriceCurrency(e.target.value as "USD" | "CNY")}
+                            className="w-full h-8 px-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-decorative)] text-xs font-mono"
+                          >
+                            <option value="USD">USD</option>
+                            <option value="CNY">CNY</option>
+                          </select>
+                        </label>
+                        <label className="sm:col-span-3 space-y-1 text-[11px] text-[var(--text-secondary)]">
+                          <span>{t("admin.billing.expr_templates_label")}</span>
+                          <select
+                            value=""
+                            onChange={(e) => {
+                              const found = EXPR_TEMPLATE_OPTIONS.find((x) => x.id === e.target.value);
+                              if (found?.expr) setPriceExpr(found.expr);
+                            }}
+                            className="w-full h-8 px-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-decorative)] text-xs"
+                          >
+                            <option value="">{t("admin.channels.batch_expr_template_ph")}</option>
+                            {EXPR_TEMPLATE_OPTIONS.filter((x) => x.id).map((tpl) => (
+                              <option key={tpl.id} value={tpl.id}>
+                                {tpl.label}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <label className="sm:col-span-7 space-y-1 text-[11px] text-[var(--text-secondary)]">
+                          <span>{t("admin.models.pricing_expr_label")}</span>
+                          <Input
+                            value={priceExpr}
+                            onChange={(e) => setPriceExpr(e.target.value)}
+                            placeholder='v1:tier("default", p*1 + c*2)'
+                            className="h-8 font-mono text-xs"
+                          />
+                        </label>
+                      </div>
+                      <div className="flex items-center justify-end gap-1.5">
                         <Button
                           type="button"
                           size="sm"
                           variant="outline"
                           onClick={() => setEditingPriceKey(null)}
-                          className="h-8 px-2"
+                          className="h-8 px-2.5"
                         >
                           {t("common.cancel")}
                         </Button>
@@ -769,7 +765,7 @@ export function ModelChannelMappingsPanel({
                           variant="primary"
                           loading={savingPriceKey === route.key}
                           onClick={() => handleSaveRoutePricing(route)}
-                          className="h-8 px-2.5"
+                          className="h-8 px-3"
                         >
                           {t("admin.models.channels_pricing_save_btn")}
                         </Button>

@@ -4,6 +4,7 @@ import { Button, ConfirmDialog, Input, ModelBrandIcon, useToast } from "@inklore
 import { safeErrorText } from "@inklore/transport";
 import { useTranslation } from "@inklore/i18n";
 import { StatusBadge } from "../components/StatusBadge";
+import { IconSelect } from "../components/IconSelect";
 import type {
   ChannelProtocol,
   CreateKeyPayload,
@@ -20,11 +21,13 @@ export function ChannelKeysSection({
   channel,
   keys,
   models = [],
+  liveBoundBindings,
   onSaved,
 }: {
   channel: LlmChannel;
   keys: LlmKey[];
   models?: LlmModel[];
+  liveBoundBindings?: Array<{ canonicalName: string; protocol: ChannelProtocol }>;
   onSaved: () => Promise<void>;
 }) {
   const { t } = useTranslation();
@@ -40,6 +43,7 @@ export function ChannelKeysSection({
   const [protocol, setProtocol] = useState<ChannelProtocol>(
     normalizeProtocolId(channel.protocol) || "openai"
   );
+  const [scopeMode, setScopeMode] = useState<"all" | "custom">("all");
   const [selectedModelIds, setSelectedModelIds] = useState<string[]>([]);
   const [apiKey, setApiKey] = useState("");
   const [showKey, setShowKey] = useState(false);
@@ -66,15 +70,25 @@ export function ChannelKeysSection({
   const channelProtocolModels = useMemo(() => {
     const channelDefaultProto = normalizeProtocolId(channel.protocol) || "openai";
     const boundIds = new Set<string>();
-    (channel.models || []).forEach((bm) => {
-      const bmProto = normalizeProtocolId(bm.protocol) || channelDefaultProto;
-      if (bmProto === protocol) {
-        boundIds.add(bm.model_id);
+    if (liveBoundBindings && liveBoundBindings.length > 0) {
+      const modelByName = new Map(models.map((m) => [m.upstream_name, m.id]));
+      liveBoundBindings.forEach((b) => {
+        if (b.protocol === protocol) {
+          const mid = modelByName.get(b.canonicalName);
+          if (mid) boundIds.add(mid);
+        }
+      });
+    } else {
+      (channel.models || []).forEach((bm) => {
+        const bmProto = normalizeProtocolId(bm.protocol) || channelDefaultProto;
+        if (bmProto === protocol) {
+          boundIds.add(bm.model_id);
+        }
+      });
+      if (boundIds.size === 0 && protocol === channelDefaultProto) {
+        (channel.model_ids || []).forEach((id) => boundIds.add(id));
+        if (channel.model_id) boundIds.add(channel.model_id);
       }
-    });
-    if (boundIds.size === 0 && protocol === channelDefaultProto) {
-      (channel.model_ids || []).forEach((id) => boundIds.add(id));
-      if (channel.model_id) boundIds.add(channel.model_id);
     }
 
     const boundList: LlmModel[] = [];
@@ -90,7 +104,7 @@ export function ChannelKeysSection({
       }
     });
     return { boundList, compatibleOthers, boundIds };
-  }, [channel, models, protocol]);
+  }, [channel, models, protocol, liveBoundBindings, getCompatibleChannelProtocols]);
 
   useEffect(() => {
     setEditing(null);
@@ -105,6 +119,7 @@ export function ChannelKeysSection({
     setEditing(null);
     setTitle(`${channel.title}-${defProto}-key`);
     setProtocol(defProto);
+    setScopeMode("all");
     setSelectedModelIds([]);
     setApiKey("");
     setShowKey(false);
@@ -120,6 +135,8 @@ export function ChannelKeysSection({
     setEditing(key);
     setTitle(key.title);
     setProtocol(normalizeProtocolId(key.protocol || channel.protocol) || "openai");
+    const hasScopedModels = Boolean(key.model_ids && key.model_ids.length > 0);
+    setScopeMode(hasScopedModels ? "custom" : "all");
     setSelectedModelIds(key.model_ids ? [...key.model_ids] : []);
     setApiKey("");
     setShowKey(false);
@@ -242,6 +259,7 @@ export function ChannelKeysSection({
             variant="outline"
             icon={<Plus size={14} />}
             onClick={beginCreate}
+            className="shrink-0 whitespace-nowrap"
           >
             {t("admin.channel_keys.add")}
           </Button>
@@ -279,27 +297,34 @@ export function ChannelKeysSection({
               />
             </label>
 
-            <label className="space-y-1 text-xs">
-              <span className="text-[var(--text-secondary)]">{t("admin.channel_keys.protocol")}</span>
-              <select
+            <div className="space-y-1 text-xs">
+              <span className="text-[var(--text-secondary)] block">{t("admin.channel_keys.protocol")}</span>
+              <IconSelect
                 value={protocol}
-                onChange={(event) => {
-                  const next = normalizeProtocolId(event.target.value) || "openai";
+                onChange={(val) => {
+                  const next = normalizeProtocolId(val) || "openai";
                   setProtocol(next);
                 }}
                 disabled={busy}
-                className="w-full h-9 px-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-decorative)] text-xs font-mono text-[var(--text-primary)] focus:outline-none focus:border-[var(--action-primary)]"
-              >
-                {channelProtocols.map((opt) => (
-                  <option key={opt.id} value={opt.id}>
-                    {formatProtocolLabel(opt.id, t)}
-                  </option>
-                ))}
-              </select>
+                ariaLabel={t("admin.channel_keys.protocol")}
+                size="md"
+                className="w-full"
+                options={channelProtocols.map((opt) => ({
+                  value: opt.id,
+                  label: formatProtocolLabel(opt.id, t),
+                  icon: (
+                    <ModelBrandIcon
+                      protocol={opt.id}
+                      provider={"providerCode" in opt ? (opt.providerCode as string | undefined) : undefined}
+                      size={14}
+                    />
+                  ),
+                }))}
+              />
               <span className="block text-[10px] text-[var(--text-muted)]">
                 {t("admin.channel_keys.protocol_hint")}
               </span>
-            </label>
+            </div>
 
             <div className="space-y-1 text-xs sm:col-span-2">
               <div className="flex items-center justify-between">
@@ -330,23 +355,45 @@ export function ChannelKeysSection({
               />
             </div>
 
-            {/* 按模型对应的 Key 绑定范围 */}
+            {/* 按模型对应的 Key 绑定范围：默认跟随渠道全部模型，按需展开指定 */}
             <div className="space-y-1.5 text-xs sm:col-span-2">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
                 <span className="text-[var(--text-secondary)] font-medium">
                   {t("admin.channel_keys.models_scope")}
                 </span>
-                {selectedModelIds.length > 0 && (
+                <div className="inline-flex rounded-lg border border-[var(--border-decorative)] bg-[var(--bg-canvas)] p-0.5 text-[11px]">
                   <button
                     type="button"
-                    onClick={() => setSelectedModelIds([])}
-                    className="text-[11px] text-[var(--action-primary)] hover:underline cursor-pointer"
+                    disabled={busy}
+                    onClick={() => {
+                      setScopeMode("all");
+                      setSelectedModelIds([]);
+                    }}
+                    className={`px-2 py-0.5 rounded-md transition-colors cursor-pointer ${
+                      scopeMode === "all"
+                        ? "bg-[var(--bg-paper)] text-[var(--action-primary)] font-semibold shadow-2xs"
+                        : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    }`}
                   >
                     {t("admin.channel_keys.models_all_in_protocol")}
                   </button>
-                )}
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setScopeMode("custom")}
+                    className={`px-2 py-0.5 rounded-md transition-colors cursor-pointer ${
+                      scopeMode === "custom"
+                        ? "bg-[var(--bg-paper)] text-[var(--action-primary)] font-semibold shadow-2xs"
+                        : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    }`}
+                  >
+                    {selectedModelIds.length > 0
+                      ? t("admin.channel_keys.models_count_short", String(selectedModelIds.length))
+                      : t("admin.channels.models_select_all").slice(0, 4)}
+                  </button>
+                </div>
               </div>
-              {candidateModelChoices.length > 0 && (
+              {scopeMode === "custom" && candidateModelChoices.length > 0 && (
                 <div className="max-h-28 overflow-y-auto flex flex-wrap gap-1.5 rounded-lg border border-[var(--border-decorative)] bg-[var(--bg-canvas)] p-2">
                   {candidateModelChoices.map((m) => {
                     const checked = selectedModelIds.includes(m.id);
@@ -474,12 +521,12 @@ export function ChannelKeysSection({
                     <span className="font-medium text-[var(--text-primary)] truncate">
                       {key.title}
                     </span>
-                    <span className="px-1.5 py-0.2 rounded border border-[var(--border-decorative)] bg-[var(--bg-subtle)] font-mono text-[10px] text-[var(--text-secondary)]">
+                    <span className="px-1.5 py-0.5 rounded border border-[var(--border-decorative)] bg-[var(--bg-subtle)] font-mono text-[10px] text-[var(--text-secondary)]">
                       {keyProto}
                     </span>
                     <span
                       title={scopedNames || t("admin.channel_keys.models_all_in_protocol")}
-                      className={`px-1.5 py-0.2 rounded text-[10px] ${
+                      className={`px-1.5 py-0.5 rounded text-[10px] ${
                         scopedIds.length > 0
                           ? "bg-[var(--action-primary)]/10 text-[var(--action-primary)] font-mono"
                           : "bg-[var(--bg-subtle)] text-[var(--text-muted)]"
@@ -505,7 +552,7 @@ export function ChannelKeysSection({
                     />
                   </div>
                   <div className="flex items-center gap-2 flex-wrap font-mono text-[10px] text-[var(--text-muted)] tabular-nums">
-                    <span className="inline-flex items-center rounded border border-[var(--border-decorative)] bg-[var(--bg-subtle)] px-1 py-0.2 font-sans uppercase text-[var(--action-primary)]">
+                    <span className="inline-flex items-center rounded border border-[var(--border-decorative)] bg-[var(--bg-subtle)] px-1 py-0.5 font-sans uppercase text-[var(--action-primary)]">
                       AES-256-GCM
                     </span>
                     <span>{formatKeySummary(key)}</span>

@@ -14,6 +14,7 @@ import {
   KeyRound,
   LayoutGrid,
   List,
+  Loader2,
   Zap,
 } from "lucide-react";
 import {
@@ -35,30 +36,37 @@ import { useAdminSession } from "../context/AdminSessionContext";
 import { StatusBadge } from "../components/StatusBadge";
 import { EmptyState } from "../components/EmptyState";
 import { ChannelModal } from "./ChannelModal";
-import {
-  getProtocolOption,
-  normalizeProtocolId,
-  resolveEndpointPreview,
-} from "../utils/protocolPresets";
+import { normalizeProtocolId } from "../utils/protocolPresets";
+import { parseExplicitModelType } from "../utils/modelCapabilities";
 import { useLlmProtocols } from "../hooks/useLlmProtocols";
 import {
   LlmChannel,
   LlmKey,
   LlmModel,
+  LlmPricing,
   LlmProvider,
+  UpdateChannelPayload,
   fetchLlmChannels,
   fetchLlmKeys,
   fetchLlmModels,
+  fetchLlmPricings,
   fetchLlmProviders,
   deleteLlmChannel,
   testLlmChannel,
+  updateLlmChannel,
 } from "../api/adminApi";
 
 export function ChannelsRoute() {
   const { t } = useTranslation();
   const toast = useToast();
   const { isAuthenticated } = useAdminSession();
-  const { channelProtocols, formatProtocolLabel } = useLlmProtocols();
+  const {
+    channelProtocols,
+    formatProtocolLabel,
+    getEndpointPath,
+    resolveChannelEndpoint,
+    getProviderCode,
+  } = useLlmProtocols();
 
   const [loading, setLoading] = useState(true);
   const [loadedOnce, setLoadedOnce] = useState(false);
@@ -74,6 +82,7 @@ export function ChannelsRoute() {
   const [keys, setKeys] = useState<LlmKey[]>([]);
   const [providers, setProviders] = useState<LlmProvider[]>([]);
   const [models, setModels] = useState<LlmModel[]>([]);
+  const [pricings, setPricings] = useState<LlmPricing[]>([]);
 
   // Search & Filters state
   const [searchQuery, setSearchQuery] = useState("");
@@ -103,8 +112,60 @@ export function ChannelsRoute() {
   const [channelToDelete, setChannelToDelete] = useState<LlmChannel | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [togglingId, setTogglingId] = useState<string | null>(null);
   const [probingId, setProbingId] = useState<string | null>(null);
   const [probeLatencyMap, setProbeLatencyMap] = useState<Record<string, { ok: boolean; ms: number; message?: string }>>({});
+
+  const handleToggleChannelEnabled = async (ch: LlmChannel) => {
+    if (togglingId === ch.id) return;
+    setActionError(null);
+    setNoticeSuccess(null);
+    setTogglingId(ch.id);
+
+    const prov = providerMap.get(ch.provider_id);
+    const protocol = normalizeProtocolId(ch.protocol || prov?.protocol) || "openai";
+    const nextEnabled = !ch.enabled;
+
+    const payload: UpdateChannelPayload = {
+      expected_revision: ch.revision,
+      provider_id: ch.provider_id,
+      protocol,
+      title: ch.title,
+      base_url: ch.base_url,
+      priority: Math.max(0, Math.min(100, Number(ch.priority ?? 0))),
+      weight: Math.max(1, Math.min(1000, Number(ch.weight ?? 50))),
+      rpm: Math.max(1, Math.min(100000, Number(ch.rpm ?? 600))),
+      concurrency: Math.max(1, Math.min(1000, Number(ch.concurrency ?? 20))),
+      enabled: nextEnabled,
+    };
+
+    payload.models = (ch.models || []).map((bm) => ({
+      model_id: bm.model_id,
+      protocol: normalizeProtocolId(bm.protocol) || protocol,
+      upstream_model: bm.upstream_model || undefined,
+      priority: Math.max(0, Math.min(100, Number(bm.priority ?? ch.priority ?? 0))),
+      weight: Math.max(1, Math.min(1000, Number(bm.weight ?? ch.weight ?? 100))),
+      enabled: bm.enabled,
+    }));
+
+    try {
+      const updated = await updateLlmChannel(ch.id, payload);
+      setChannels((prev) => prev.map((item) => (item.id === ch.id ? updated : item)));
+      toast.success(
+        t(
+          updated.enabled ? "admin.channels.toast_enabled" : "admin.channels.toast_disabled",
+          ch.title
+        )
+      );
+      window.dispatchEvent(new CustomEvent("inklore:llm_catalog_changed"));
+    } catch (err) {
+      const msg = safeErrorText(err, t);
+      setActionError(err);
+      toast.error(msg);
+    } finally {
+      setTogglingId(null);
+    }
+  };
 
   const handleQuickTestChannel = async (ch: LlmChannel) => {
     if (probingId) return;
@@ -135,16 +196,18 @@ export function ChannelsRoute() {
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [c, k, p, m] = await Promise.all([
+      const [c, k, p, m, pr] = await Promise.all([
         fetchLlmChannels(),
         fetchLlmKeys(),
         fetchLlmProviders(),
         fetchLlmModels(),
+        fetchLlmPricings(200),
       ]);
       setChannels(c);
       setKeys(k);
       setProviders(p);
       setModels(m);
+      setPricings(pr);
       setLoadedOnce(true);
       setLoadError(null);
     } catch (err) {
@@ -233,23 +296,36 @@ export function ChannelsRoute() {
 
   const filteredChannels = useMemo(() => {
     return channels.filter((ch) => {
+      const prov = providerMap.get(ch.provider_id);
+      const defaultProto = normalizeProtocolId(ch.protocol || prov?.protocol);
+      const boundModels = ch.models || [];
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
-        const prov = providerMap.get(ch.provider_id);
-        const mdl = ch.model_id ? modelMap.get(ch.model_id) : undefined;
         const matches =
           ch.title.toLowerCase().includes(q) ||
-          (ch.upstream_model ? ch.upstream_model.toLowerCase().includes(q) : false) ||
-          (ch.models ? ch.models.some((bm) => bm.upstream_model?.toLowerCase().includes(q)) : false) ||
           ch.base_url.toLowerCase().includes(q) ||
           (prov ? prov.title.toLowerCase().includes(q) : false) ||
-          (mdl ? mdl.title.toLowerCase().includes(q) : false);
+          boundModels.some((bm) => {
+            const mdl = modelMap.get(bm.model_id);
+            return (
+              bm.upstream_model?.toLowerCase().includes(q) ||
+              bm.protocol?.toLowerCase().includes(q) ||
+              mdl?.title.toLowerCase().includes(q) ||
+              mdl?.upstream_name.toLowerCase().includes(q)
+            );
+          });
         if (!matches) return false;
       }
       if (selectedProviderFilter !== "all") {
-        const prov = providerMap.get(ch.provider_id);
-        const protoId = normalizeProtocolId(ch.protocol || prov?.protocol);
-        if (protoId !== selectedProviderFilter) return false;
+        const chProtocols = new Set<string>();
+        boundModels.forEach((bm) => {
+          const bp = normalizeProtocolId(bm.protocol) || defaultProto;
+          if (bp) chProtocols.add(bp);
+        });
+        if (chProtocols.size === 0 && defaultProto) {
+          chProtocols.add(defaultProto);
+        }
+        if (!chProtocols.has(selectedProviderFilter)) return false;
       }
       if (selectedStatusFilter !== "all") {
         if (selectedStatusFilter === "enabled" && !ch.enabled) return false;
@@ -299,54 +375,122 @@ export function ChannelsRoute() {
     setPage(1);
   };
 
+  const renderEnabledSwitch = (ch: LlmChannel) => {
+    const busy = togglingId === ch.id;
+    const tip = ch.enabled
+      ? t("admin.channels.toggle_disable_action")
+      : t("admin.channels.toggle_enable_action");
+
+    return (
+      <button
+        type="button"
+        role="switch"
+        aria-checked={ch.enabled}
+        aria-label={tip}
+        title={tip}
+        disabled={busy}
+        onClick={() => void handleToggleChannelEnabled(ch)}
+        className={`inline-flex items-center gap-1.5 h-6 pl-1.5 pr-2.5 rounded-full border text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60 disabled:cursor-wait focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
+          ch.enabled
+            ? "bg-[var(--status-success)]/12 text-[var(--status-success)] border-[var(--status-success)]/30 hover:bg-[var(--status-success)]/20"
+            : "bg-[var(--bg-subtle)] text-[var(--text-muted)] border-[var(--border-decorative)] hover:border-[var(--border-control)] hover:text-[var(--text-primary)]"
+        }`}
+      >
+        {busy ? (
+          <Loader2 className="w-3 h-3 animate-spin shrink-0" aria-hidden="true" />
+        ) : (
+          <span
+            aria-hidden="true"
+            className={`relative inline-flex items-center w-6 h-3.5 rounded-full transition-colors shrink-0 ${
+              ch.enabled ? "bg-[var(--status-success)]" : "bg-[var(--border-control)]"
+            }`}
+          >
+            <span
+              className={`inline-block w-2.5 h-2.5 rounded-full bg-white shadow-xs transition-transform ${
+                ch.enabled ? "translate-x-3" : "translate-x-0.5"
+              }`}
+            />
+          </span>
+        )}
+        <span>
+          {t(ch.enabled ? "admin.components.status_enabled" : "admin.components.status_disabled")}
+        </span>
+      </button>
+    );
+  };
+
   const renderChannelCard = (ch: LlmChannel) => {
     const prov = providerMap.get(ch.provider_id);
     const protoId = normalizeProtocolId(ch.protocol || prov?.protocol);
-    const protoOpt = protoId ? getProtocolOption(protoId) : undefined;
-    const resolvedUrl = protoId ? resolveEndpointPreview(protoId, ch.base_url) : ch.base_url;
     const boundKeys = keyMap.get(ch.id) || [];
     const probeStatus = probeLatencyMap[ch.id];
-    const isCooling = ch.breaker_state === "open" || ch.breaker_state === "cooling";
-    const breakerKey = "admin.dashboard.breaker_" + (ch.breaker_state || "closed");
 
-    const modelBadges: { id: string; name: string; upstream?: string; vendor?: string }[] = [];
-    if (ch.models && ch.models.length > 0) {
-      ch.models.forEach((bm) => {
-        const m = modelMap.get(bm.model_id);
-        modelBadges.push({
-          id: bm.id || bm.model_id,
-          name: m?.title || bm.upstream_model || bm.model_id,
-          upstream: bm.upstream_model && m && bm.upstream_model !== m.upstream_name ? `${m.upstream_name} -> ${bm.upstream_model}` : bm.upstream_model || m?.upstream_name,
-          vendor: m?.vendor || prov?.code,
-        });
-      });
-    } else if (ch.model_ids && ch.model_ids.length > 0) {
-      ch.model_ids.forEach((mid) => {
-        const m = modelMap.get(mid);
-        modelBadges.push({ id: mid, name: m?.title || mid, upstream: m?.upstream_name, vendor: m?.vendor || prov?.code });
-      });
-    } else if (ch.upstream_model || ch.model_id) {
-      const m = ch.model_id ? modelMap.get(ch.model_id) : undefined;
+    const modelBadges: {
+      id: string;
+      name: string;
+      upstream?: string;
+      vendor?: string;
+      protocol?: string;
+      endpointPath?: string;
+      resolvedUrl?: string;
+    }[] = [];
+    const activeProtoSet = new Set<string>();
+    const activeEndpointSet = new Set<string>();
+    const resolvedUrlSet = new Set<string>();
+
+    (ch.models || []).forEach((bm) => {
+      const m = modelMap.get(bm.model_id);
+      const bmProto = normalizeProtocolId(bm.protocol) || protoId || undefined;
+      const mt = parseExplicitModelType(m?.model_type);
+      const epPath = getEndpointPath(bmProto, mt);
+      const epUrl = bmProto ? resolveChannelEndpoint(ch.base_url, bmProto, mt) : ch.base_url;
+      if (bmProto) activeProtoSet.add(bmProto);
+      if (epPath) activeEndpointSet.add(epPath);
+      if (epUrl) resolvedUrlSet.add(epUrl);
       modelBadges.push({
-        id: ch.model_id || "single",
-        name: m?.title || ch.upstream_model || "-",
-        upstream: ch.upstream_model || m?.upstream_name,
+        id: bm.id || `${bm.model_id}:${bmProto || "default"}`,
+        name: m?.title || bm.upstream_model || bm.model_id,
+        upstream:
+          bm.upstream_model && m && bm.upstream_model !== m.upstream_name
+            ? `${m.upstream_name} -> ${bm.upstream_model}`
+            : bm.upstream_model || m?.upstream_name,
         vendor: m?.vendor || prov?.code,
+        protocol: bmProto,
+        endpointPath: epPath || undefined,
+        resolvedUrl: epUrl,
       });
+    });
+
+    const activeProtocols = Array.from(activeProtoSet);
+    if (activeProtocols.length === 0 && protoId) {
+      activeProtocols.push(protoId);
     }
+    const activeEndpoints = Array.from(activeEndpointSet);
+    if (activeEndpoints.length === 0 && protoId) {
+      const fallbackPath = getEndpointPath(protoId);
+      if (fallbackPath) activeEndpoints.push(fallbackPath);
+    }
+    const resolvedEndpointsTitle =
+      Array.from(resolvedUrlSet).join(" | ") ||
+      (protoId ? resolveChannelEndpoint(ch.base_url, protoId) : ch.base_url);
+    const primaryProto = activeProtocols[0] || protoId || undefined;
 
     return (
       <div
         key={ch.id}
-        className="inklore-glass-card group rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-decorative)] hover:border-[var(--action-primary)]/45 shadow-[0_1px_2px_rgba(24,32,26,0.03)] hover:shadow-[0_8px_24px_-8px_rgba(24,32,26,0.1)] transition-all duration-150 flex flex-col justify-between overflow-hidden"
+        className={`inklore-glass-card group rounded-2xl bg-[var(--bg-surface)] border transition-all duration-150 flex flex-col justify-between overflow-hidden shadow-[0_1px_2px_rgba(24,32,26,0.03)] hover:shadow-[0_8px_24px_-8px_rgba(24,32,26,0.1)] ${
+          ch.enabled
+            ? "border-[var(--border-decorative)] hover:border-[var(--action-primary)]/45"
+            : "border-[var(--border-decorative)]/80 hover:border-[var(--border-control)]"
+        }`}
       >
         {/* 卡片头部 */}
         <div className="px-4 py-3.5 border-b border-[var(--border-subtle)] bg-[var(--bg-paper)]/65 flex items-start justify-between gap-3">
           <div className="flex items-start gap-3 min-w-0">
             <ModelBrandIcon
               name={ch.title}
-              provider={protoOpt?.providerCode || prov?.code}
-              protocol={protoId || undefined}
+              provider={getProviderCode(primaryProto) || prov?.code}
+              protocol={primaryProto}
               size={18}
               withTile
             />
@@ -355,13 +499,24 @@ export function ChannelsRoute() {
                 {ch.title}
               </h3>
               <div className="flex items-center gap-1.5 mt-1 flex-wrap">
-                <span className="inline-flex items-center px-1.5 py-0.2 rounded text-[10px] font-mono font-medium bg-[var(--bg-subtle)] text-[var(--text-secondary)] border border-[var(--border-decorative)]">
-                  {protoOpt ? t(protoOpt.labelKey) : ch.protocol || t("admin.dashboard.protocol_unknown")}
-                </span>
+                {activeProtocols.length > 0 ? (
+                  activeProtocols.map((p) => (
+                    <span
+                      key={p}
+                      className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-mono font-medium bg-[var(--bg-subtle)] text-[var(--text-secondary)] border border-[var(--border-decorative)]"
+                    >
+                      {formatProtocolLabel(p, t)}
+                    </span>
+                  ))
+                ) : (
+                  <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-mono font-medium bg-[var(--bg-subtle)] text-[var(--text-secondary)] border border-[var(--border-decorative)]">
+                    {t("admin.dashboard.protocol_unknown")}
+                  </span>
+                )}
                 {probeStatus && (
                   <span
                     title={probeStatus.message}
-                    className={`inline-flex items-center px-1.5 py-0.2 rounded text-[10px] font-mono font-medium ${
+                    className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-mono font-medium ${
                       probeStatus.ok
                         ? "bg-[var(--status-success)]/12 text-[var(--status-success)]"
                         : "bg-[var(--status-danger)]/12 text-[var(--status-danger)]"
@@ -374,25 +529,37 @@ export function ChannelsRoute() {
             </div>
           </div>
           <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
-            <StatusBadge status={ch.enabled ? "enabled" : "disabled"} />
-            <StatusBadge status={isCooling ? "cooling" : "healthy"} label={t(breakerKey)} />
+            {renderEnabledSwitch(ch)}
           </div>
         </div>
 
         {/* 卡片主体 */}
-        <div className="p-4 space-y-3.5 flex-1 text-xs">
+        <div className={`p-4 space-y-3.5 flex-1 text-xs transition-opacity ${ch.enabled ? "" : "opacity-70"}`}>
           {/* 网关端点 */}
           <div className="space-y-1.5">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
               <span className="text-[11px] font-medium text-[var(--text-muted)]">
                 {t("admin.channels.col_endpoint")}
               </span>
-              <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-[var(--bg-subtle)] text-[var(--text-secondary)]">
-                {protoOpt?.endpointPath || "-"}
-              </span>
+              <div className="flex items-center gap-1 flex-wrap justify-end">
+                {activeEndpoints.length > 0 ? (
+                  activeEndpoints.map((ep) => (
+                    <span
+                      key={ep}
+                      className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--bg-subtle)] text-[var(--text-secondary)] border border-[var(--border-subtle)]"
+                    >
+                      {ep}
+                    </span>
+                  ))
+                ) : (
+                  <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--bg-subtle)] text-[var(--text-secondary)]">
+                    -
+                  </span>
+                )}
+              </div>
             </div>
             <div className="flex items-center justify-between gap-1.5 pl-2.5 pr-1 py-1 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-decorative)] font-mono text-[11px] text-[var(--text-secondary)]">
-              <span className="truncate" title={resolvedUrl}>
+              <span className="truncate" title={resolvedEndpointsTitle}>
                 {ch.base_url}
               </span>
               <CopyButton
@@ -413,7 +580,7 @@ export function ChannelsRoute() {
                 {t("admin.channels.models_bound_count", String(modelBadges.length))}
               </span>
             </div>
-            <div className="flex flex-wrap gap-1.5 max-h-20 overflow-y-auto pr-1">
+            <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto pr-1">
               {modelBadges.length === 0 ? (
                 <span className="text-[11px] text-[var(--text-muted)] italic">
                   {t("admin.models.no_channels")}
@@ -422,18 +589,20 @@ export function ChannelsRoute() {
                 modelBadges.slice(0, 4).map((b) => (
                   <span
                     key={b.id}
-                    title={b.upstream || b.name}
+                    title={b.resolvedUrl ? `${b.upstream || b.name} · ${b.resolvedUrl}` : b.upstream || b.name}
                     className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[11px] font-medium bg-[var(--action-primary)]/10 text-[var(--action-primary)] border border-[var(--action-primary)]/20"
                   >
                     <ModelBrandIcon
                       name={b.upstream || b.name}
-                      provider={b.vendor || protoOpt?.providerCode}
-                      protocol={protoId || undefined}
+                      provider={b.vendor || getProviderCode(b.protocol)}
+                      protocol={b.protocol}
                       size={13}
                     />
                     <span>{b.name}</span>
-                    {b.upstream && b.upstream !== b.name && (
-                      <span className="font-mono text-[10px] opacity-75">{b.upstream}</span>
+                    {b.protocol && (
+                      <span className="font-mono text-[10px] opacity-80">
+                        {b.endpointPath ? `${b.protocol} · ${b.endpointPath}` : b.protocol}
+                      </span>
                     )}
                   </span>
                 ))
@@ -520,6 +689,7 @@ export function ChannelsRoute() {
               variant="outline"
               icon={<Edit3 className="w-3.5 h-3.5" />}
               onClick={() => handleOpenEditModal(ch)}
+              className="whitespace-nowrap shrink-0"
             >
               {t("admin.channels.edit_btn")}
             </Button>
@@ -704,26 +874,45 @@ export function ChannelsRoute() {
                       {paginatedChannels.map((ch) => {
                         const prov = providerMap.get(ch.provider_id);
                         const protoId = normalizeProtocolId(ch.protocol || prov?.protocol);
-                        const protoOpt = protoId ? getProtocolOption(protoId) : undefined;
-                        const mdl = ch.model_id ? modelMap.get(ch.model_id) : undefined;
                         const boundKeys = keyMap.get(ch.id) || [];
                         const probeStatus = probeLatencyMap[ch.id];
                         const isCooling = ch.breaker_state === "open" || ch.breaker_state === "cooling";
                         const breakerKey = "admin.dashboard.breaker_" + (ch.breaker_state || "closed");
 
+                        const rowModels = ch.models || [];
+                        const rowProtoSet = new Set<string>();
+                        rowModels.forEach((bm) => {
+                          const bp = normalizeProtocolId(bm.protocol) || protoId;
+                          if (bp) rowProtoSet.add(bp);
+                        });
+                        if (rowProtoSet.size === 0 && protoId) rowProtoSet.add(protoId);
+                        const rowProtocols = Array.from(rowProtoSet);
+                        const primaryProto = rowProtocols[0] || protoId || undefined;
+
                         return (
                           <tr key={ch.id} className="hover:bg-[var(--bg-subtle)]/50 transition-colors">
                             <td className="px-4 py-3.5">
-                              <div className="flex items-center gap-2 flex-wrap">
+                              <div className="flex items-center gap-1.5 flex-wrap">
                                 <ModelBrandIcon
                                   name={ch.title}
-                                  provider={protoOpt?.providerCode || prov?.code}
-                                  protocol={protoId || undefined}
+                                  provider={getProviderCode(primaryProto) || prov?.code}
+                                  protocol={primaryProto}
                                   size={16}
                                 />
-                                <span className="px-1.5 py-0.5 rounded text-[11px] font-mono font-semibold bg-[var(--bg-subtle)] text-[var(--text-primary)] border border-[var(--border-decorative)]">
-                                  {protoOpt ? t(protoOpt.labelKey) : ch.protocol || t("admin.dashboard.protocol_unknown")}
-                                </span>
+                                {rowProtocols.length > 0 ? (
+                                  rowProtocols.map((rp) => (
+                                    <span
+                                      key={rp}
+                                      className="px-1.5 py-0.5 rounded text-[11px] font-mono font-semibold bg-[var(--bg-subtle)] text-[var(--text-primary)] border border-[var(--border-decorative)]"
+                                    >
+                                      {formatProtocolLabel(rp, t)}
+                                    </span>
+                                  ))
+                                ) : (
+                                  <span className="px-1.5 py-0.5 rounded text-[11px] font-mono font-semibold bg-[var(--bg-subtle)] text-[var(--text-primary)] border border-[var(--border-decorative)]">
+                                    {t("admin.dashboard.protocol_unknown")}
+                                  </span>
+                                )}
                                 {probeStatus && (
                                   <span
                                     title={probeStatus.message}
@@ -750,62 +939,41 @@ export function ChannelsRoute() {
                               </div>
                             </td>
                             <td className="px-4 py-3.5">
-                              {ch.models && ch.models.length > 0 ? (
+                              {rowModels.length > 0 ? (
                                 <div className="flex flex-wrap gap-1 max-w-xs">
-                                  {ch.models.slice(0, 3).map((bm) => {
+                                  {rowModels.slice(0, 3).map((bm) => {
                                     const m = modelMap.get(bm.model_id);
+                                    const bmProto = normalizeProtocolId(bm.protocol) || protoId || undefined;
+                                    const mt = parseExplicitModelType(m?.model_type);
+                                    const epPath = getEndpointPath(bmProto, mt);
+                                    const resolvedUrl = bmProto ? resolveChannelEndpoint(ch.base_url, bmProto, mt) : ch.base_url;
                                     return (
                                       <span
-                                        key={bm.id || bm.model_id}
+                                        key={bm.id || `${bm.model_id}:${bmProto || "default"}`}
                                         className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-mono bg-[var(--action-primary)]/10 text-[var(--action-primary)] border border-[var(--action-primary)]/20"
-                                        title={bm.upstream_model || undefined}
+                                        title={`${bm.upstream_model || m?.upstream_name || bm.model_id} · ${resolvedUrl}`}
                                       >
                                         <ModelBrandIcon
                                           name={bm.upstream_model || m?.upstream_name}
-                                          provider={prov?.code}
-                                          protocol={prov?.protocol}
+                                          provider={m?.vendor || getProviderCode(bmProto)}
+                                          protocol={bmProto}
                                           size={12}
                                         />
                                         <span>{m?.title || bm.upstream_model || bm.model_id}</span>
+                                        {epPath && (
+                                          <span className="text-[10px] opacity-80">{epPath}</span>
+                                        )}
                                       </span>
                                     );
                                   })}
-                                  {ch.models.length > 3 && (
+                                  {rowModels.length > 3 && (
                                     <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-[var(--bg-canvas)] border border-[var(--border-decorative)] text-[var(--text-muted)]">
-                                      +{ch.models.length - 3}
-                                    </span>
-                                  )}
-                                </div>
-                              ) : ch.model_ids && ch.model_ids.length > 0 ? (
-                                <div className="flex flex-wrap gap-1 max-w-xs">
-                                  {ch.model_ids.slice(0, 3).map((mid) => {
-                                    const m = modelMap.get(mid);
-                                    return (
-                                      <span
-                                        key={mid}
-                                        className="px-1.5 py-0.5 rounded text-[11px] font-mono bg-[var(--action-primary)]/10 text-[var(--action-primary)] border border-[var(--action-primary)]/20"
-                                      >
-                                        {m?.title || mid}
-                                      </span>
-                                    );
-                                  })}
-                                  {ch.model_ids.length > 3 && (
-                                    <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-[var(--bg-canvas)] border border-[var(--border-decorative)] text-[var(--text-muted)]">
-                                      +{ch.model_ids.length - 3}
+                                      +{rowModels.length - 3}
                                     </span>
                                   )}
                                 </div>
                               ) : (
-                                <div className="font-mono">
-                                  <div className="text-[var(--text-primary)] font-medium">
-                                    {mdl?.title || ch.upstream_model || "-"}
-                                  </div>
-                                  {ch.upstream_model && (
-                                    <div className="text-[10px] text-[var(--text-muted)]">
-                                      {ch.upstream_model}
-                                    </div>
-                                  )}
-                                </div>
+                                <span className="text-[var(--text-muted)]">-</span>
                               )}
                             </td>
                             <td className="px-4 py-3.5 font-mono text-[var(--text-muted)] max-w-xs" title={ch.base_url}>
@@ -829,7 +997,7 @@ export function ChannelsRoute() {
                               <StatusBadge status={isCooling ? "cooling" : "healthy"} label={t(breakerKey)} />
                             </td>
                             <td className="px-4 py-3.5">
-                              <StatusBadge status={ch.enabled ? "enabled" : "disabled"} />
+                              {renderEnabledSwitch(ch)}
                             </td>
                             <td className="px-4 py-3.5 text-right">
                               <div className="flex items-center justify-end gap-1">
@@ -894,10 +1062,15 @@ export function ChannelsRoute() {
       <ChannelModal
         open={modalOpen}
         onClose={() => setModalOpen(false)}
-        editingChannel={editingChannel}
+        editingChannel={
+          editingChannel
+            ? channels.find((c) => c.id === editingChannel.id) || editingChannel
+            : null
+        }
         providers={providers}
         models={models}
         keys={keys}
+        pricings={pricings}
         onSuccess={loadData}
       />
 

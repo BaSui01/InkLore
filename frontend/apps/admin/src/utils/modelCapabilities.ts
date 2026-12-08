@@ -3,7 +3,14 @@
  * Strictly reads explicit model_type, capabilities, and metadata with zero name-substring heuristics.
  */
 
-import type { ChannelProtocol, LlmModelType, ProviderProtocol } from "../api/adminApi";
+import type {
+  ChannelProtocol,
+  LlmModel,
+  LlmModelType,
+  LlmPricing,
+  ProviderProtocol,
+  UpdateModelPayload,
+} from "../api/adminApi";
 
 export type ModelType = LlmModelType;
 export type ThinkingEffort = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
@@ -173,4 +180,110 @@ export function composeModelCapabilities(options: ComposeCapabilitiesOptions): s
     case "rerank":
       return ["rerank"];
   }
+}
+
+export const EXPR_TEMPLATE_OPTIONS = [
+  {
+    id: "",
+    label: "--",
+    expr: "",
+  },
+  {
+    id: "llm_openai",
+    label: "LLM (OpenAI)",
+    expr: 'v1:tier("default", p*2.5 + cr*0.25 + c*10)',
+  },
+  {
+    id: "llm_claude",
+    label: "LLM (Claude Tiered)",
+    expr: 'v1:(len > 200000 ? tier("gt_200k", p*6 + cr*0.6 + cc*7.5 + cc1h*12 + c*22.5) : tier("base", p*3 + cr*0.3 + cc*3.75 + cc1h*6 + c*15))',
+  },
+  {
+    id: "image_per_image",
+    label: "Image (Per Image)",
+    expr: 'v1:tier("per_image", fixed(0.04) * image_count)',
+  },
+  {
+    id: "decision",
+    label: "Decision (Zero Output)",
+    expr: 'v1:tier("system_one", p*0.10 + img*0.10)',
+  },
+  {
+    id: "embedding",
+    label: "Embedding",
+    expr: 'v1:tier("embedding", p*0.13)',
+  },
+  {
+    id: "rerank",
+    label: "Rerank",
+    expr: 'v1:tier("rerank", p*0.05)',
+  },
+] as const;
+
+export function formatTokenShort(tokens: number): string {
+  if (!Number.isFinite(tokens)) return "-";
+  if (tokens === 0) return "0";
+  if (tokens >= 1_000_000) {
+    return `${(tokens / 1_000_000).toFixed(tokens % 1_000_000 === 0 ? 0 : 1)}M`;
+  }
+  if (tokens >= 1024) {
+    return `${Math.round(tokens / 1024)}K`;
+  }
+  return String(tokens);
+}
+
+export function resolveChannelRoutePricing(
+  pricings: readonly LlmPricing[],
+  modelId: string,
+  channelId: string,
+  routeProtocol: ChannelProtocol
+): LlmPricing | null {
+  const candidates = pricings.filter(
+    (p) => p.model_id === modelId && p.channel_id === channelId
+  );
+  if (candidates.length === 0) return null;
+
+  const normRouteProto = routeProtocol.trim().toLowerCase();
+  const exactProto = candidates
+    .filter((p) => (p.protocol || "").trim().toLowerCase() === normRouteProto)
+    .sort((a, b) => b.version - a.version);
+  if (exactProto.length > 0) return exactProto[0];
+
+  const channelWide = candidates
+    .filter((p) => !p.protocol)
+    .sort((a, b) => b.version - a.version);
+  return channelWide[0] || null;
+}
+
+export function buildModelUpdatePayload(
+  model: LlmModel,
+  overrides: Partial<UpdateModelPayload> & { fallbackVendor?: string }
+): UpdateModelPayload {
+  const { fallbackVendor, ...rest } = overrides;
+  const vendor = (rest.vendor ?? model.vendor ?? fallbackVendor ?? "").trim();
+  return {
+    expected_revision: model.revision,
+    provider_id: model.provider_id,
+    vendor,
+    upstream_name: model.upstream_name,
+    title: model.title,
+    description: model.description ?? "",
+    tags: model.tags ?? [],
+    metadata: model.metadata ?? {},
+    model_type: model.model_type,
+    capabilities: model.capabilities,
+    supported_thinking_efforts: model.supported_thinking_efforts?.length
+      ? model.supported_thinking_efforts
+      : ["off"],
+    default_thinking_effort: model.default_thinking_effort || "off",
+    supported_service_tiers: model.supported_service_tiers?.length
+      ? model.supported_service_tiers
+      : ["standard"],
+    default_service_tier: model.default_service_tier || "standard",
+    context_window: model.context_window,
+    max_output_tokens: model.max_output_tokens,
+    embedding_dimensions: model.embedding_dimensions ?? null,
+    enabled: model.enabled,
+    ...rest,
+  };
 }

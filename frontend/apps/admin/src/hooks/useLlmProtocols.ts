@@ -13,6 +13,7 @@ import {
   type ProviderProtocol,
 } from "../api/adminApi";
 import { useAdminSession } from "../context/AdminSessionContext";
+import { composeEndpointUrl } from "../utils/protocolPresets";
 
 let cachedMetadata: LlmCatalogMetadata | null = null;
 let inflightRequest: Promise<LlmCatalogMetadata> | null = null;
@@ -148,6 +149,35 @@ export function useLlmProtocols() {
     []
   );
 
+  const getEndpointPath = useCallback(
+    (protocol?: string | null, modelType?: LlmModelType | null): string => {
+      const meta = getProtocolMeta(protocol);
+      if (!meta) return "";
+      if (modelType && meta.endpoints_by_model_type?.[modelType]) {
+        return meta.endpoints_by_model_type[modelType];
+      }
+      return meta.endpoint_path;
+    },
+    [getProtocolMeta]
+  );
+
+  const resolveChannelEndpoint = useCallback(
+    (baseUrl: string, protocol?: string | null, modelType?: LlmModelType | null): string => {
+      const endpointPath = getEndpointPath(protocol, modelType);
+      return composeEndpointUrl(baseUrl, endpointPath);
+    },
+    [getEndpointPath]
+  );
+
+  const getProviderCode = useCallback(
+    (protocol?: string | null): string => {
+      const meta = getProtocolMeta(protocol);
+      if (!meta) return "";
+      return meta.provider_protocol === "gemini" ? "google" : meta.provider_protocol;
+    },
+    [getProtocolMeta]
+  );
+
   return {
     metadata,
     loading,
@@ -159,5 +189,8 @@ export function useLlmProtocols() {
     getCompatibleChannelProtocols,
     isServiceTierSupported,
     formatProtocolLabel,
+    getEndpointPath,
+    resolveChannelEndpoint,
+    getProviderCode,
   };
 }

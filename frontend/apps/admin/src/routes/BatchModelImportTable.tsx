@@ -25,6 +25,7 @@ import {
 } from "../utils/protocolPresets";
 import {
   EMBEDDING_DIMENSION_PRESETS,
+  EXPR_TEMPLATE_OPTIONS,
   IMAGE_API_MODES,
   ImageApiMode,
   MODEL_TYPE_OPTIONS,
@@ -33,6 +34,7 @@ import {
   RerankWireFormat,
   composeModelCapabilities,
   isProviderCompatibleWithModelType,
+  parseExplicitModelType,
   requiresZeroOutputTokens,
   supportsVisionForModelType,
 } from "../utils/modelCapabilities";
@@ -42,56 +44,24 @@ export interface BatchImportRow {
   selected: boolean;
   upstream_name: string;
   title: string;
+  description: string;
+  tags: string[];
+  supported_protocols: string[];
   protocol: ProviderProtocol;
   vendor: string;
   model_type: ModelType;
   context_window: string;
   max_output_tokens: string;
   vision: boolean;
+  tools: boolean;
+  structured: boolean;
+  reasoning: boolean;
   embedding_dimensions: string;
   image_api_mode: ImageApiMode;
   rerank_wire_format: RerankWireFormat;
   currency: "USD" | "CNY";
   expr_source: string;
 }
-
-const EXPR_TEMPLATE_OPTIONS = [
-  {
-    id: "",
-    label: "--",
-    expr: "",
-  },
-  {
-    id: "llm_openai",
-    label: "LLM (OpenAI)",
-    expr: 'v1:tier("default", p*2.5 + cr*0.25 + c*10)',
-  },
-  {
-    id: "llm_claude",
-    label: "LLM (Claude Tiered)",
-    expr: 'v1:(len > 200000 ? tier("gt_200k", p*6 + cr*0.6 + cc*7.5 + cc1h*12 + c*22.5) : tier("base", p*3 + cr*0.3 + cc*3.75 + cc1h*6 + c*15))',
-  },
-  {
-    id: "image_per_image",
-    label: "Image (Per Image)",
-    expr: 'v1:tier("per_image", fixed(0.04) * image_count)',
-  },
-  {
-    id: "decision",
-    label: "Decision (Zero Output)",
-    expr: 'v1:tier("system_one", p*0.10 + img*0.10)',
-  },
-  {
-    id: "embedding",
-    label: "Embedding",
-    expr: 'v1:tier("embedding", p*0.13)',
-  },
-  {
-    id: "rerank",
-    label: "Rerank",
-    expr: 'v1:tier("rerank", p*0.05)',
-  },
-] as const;
 
 interface BatchModelImportTableProps {
   open: boolean;
@@ -108,6 +78,24 @@ function deriveBatchVendor(protocol: ProviderProtocol, upstreamName: string): st
   if (brand === "gemini") return "google";
   if (brand !== "generic") return brand;
   return protocol === "gemini" ? "google" : protocol;
+}
+
+function deriveInitialRowProtocol(
+  item: UpstreamModelItem,
+  fallback: ProviderProtocol,
+  modelType: ModelType,
+  supportedProviderProtocols: ProviderProtocol[]
+): ProviderProtocol {
+  const candidates = (item.supported_protocols || [])
+    .map((p) => (p === "responses" ? "openai" : p))
+    .filter((p): p is ProviderProtocol =>
+      supportedProviderProtocols.includes(p as ProviderProtocol)
+    );
+  if (candidates.includes(fallback) && isProviderCompatibleWithModelType(fallback, modelType)) {
+    return fallback;
+  }
+  const compat = candidates.find((p) => isProviderCompatibleWithModelType(p, modelType));
+  return compat || fallback;
 }
 
 export function BatchModelImportTable({
@@ -145,6 +133,9 @@ export function BatchModelImportTable({
   const [batchContextWindow, setBatchContextWindow] = useState("128000");
   const [batchMaxOutput, setBatchMaxOutput] = useState("16384");
   const [batchVision, setBatchVision] = useState(false);
+  const [batchTools, setBatchTools] = useState(false);
+  const [batchStructured, setBatchStructured] = useState(false);
+  const [batchReasoning, setBatchReasoning] = useState(false);
   const [batchEmbeddingDims, setBatchEmbeddingDims] = useState("1536");
   const [batchCurrency, setBatchCurrency] = useState<"USD" | "CNY">("USD");
   const [batchExprSource, setBatchExprSource] = useState("");
@@ -160,24 +151,50 @@ export function BatchModelImportTable({
     setGlobalError(null);
     setRowErrors({});
     setRows(
-      items.map((item) => ({
-        selected: true,
-        upstream_name: item.id,
-        title: item.name || item.id,
-        protocol: proto,
-        vendor: deriveBatchVendor(proto, item.id),
-        model_type: "llm",
-        context_window: "",
-        max_output_tokens: "",
-        vision: false,
-        embedding_dimensions: "1536",
-        image_api_mode: "openai_images",
-        rerank_wire_format: "cohere_v2",
-        currency: "USD",
-        expr_source: "",
-      }))
+      items.map((item) => {
+        const parsedType = parseExplicitModelType(item.model_type) || "llm";
+        const rowProto = deriveInitialRowProtocol(
+          item,
+          proto,
+          parsedType,
+          providerProtocols
+        );
+        const caps = Array.isArray(item.capabilities) ? item.capabilities : [];
+        const zeroLocked = requiresZeroOutputTokens(parsedType);
+        return {
+          selected: true,
+          upstream_name: item.id,
+          title: item.name || item.id,
+          description: item.description || "",
+          tags: Array.isArray(item.tags) ? item.tags : [],
+          supported_protocols: Array.isArray(item.supported_protocols)
+            ? item.supported_protocols
+            : [],
+          protocol: rowProto,
+          vendor: item.vendor || deriveBatchVendor(rowProto, item.id),
+          model_type: parsedType,
+          context_window:
+            item.context_window && item.context_window > 0
+              ? String(item.context_window)
+              : "",
+          max_output_tokens: zeroLocked
+            ? "0"
+            : item.max_output_tokens && item.max_output_tokens > 0
+            ? String(item.max_output_tokens)
+            : "",
+          vision: supportsVisionForModelType(parsedType) && caps.includes("vision"),
+          tools: parsedType === "llm" && caps.includes("tools"),
+          structured: parsedType === "llm" && caps.includes("structured"),
+          reasoning: parsedType === "llm" && caps.includes("reasoning"),
+          embedding_dimensions: "1536",
+          image_api_mode: "openai_images",
+          rerank_wire_format: "cohere_v2",
+          currency: "USD",
+          expr_source: item.suggested_expr_source || "",
+        };
+      })
     );
-  }, [open, items, defaultProtocol, defaultProviderId, providerMap]);
+  }, [open, items, defaultProtocol, defaultProviderId, providerMap, providerProtocols]);
 
   if (!open || rows.length === 0) return null;
 
@@ -198,6 +215,11 @@ export function BatchModelImportTable({
           }
           if (!supportsVisionForModelType(patch.model_type)) {
             next.vision = false;
+          }
+          if (patch.model_type !== "llm") {
+            next.tools = false;
+            next.structured = false;
+            next.reasoning = false;
           }
         }
         return next;
@@ -227,6 +249,9 @@ export function BatchModelImportTable({
             ? "0"
             : batchMaxOutput.trim() || row.max_output_tokens,
           vision: visionAllowed ? batchVision : false,
+          tools: batchModelType === "llm" ? batchTools : false,
+          structured: batchModelType === "llm" ? batchStructured : false,
+          reasoning: batchModelType === "llm" ? batchReasoning : false,
           embedding_dimensions:
             batchModelType === "embedding"
               ? batchEmbeddingDims.trim() || row.embedding_dimensions
@@ -352,11 +377,18 @@ export function BatchModelImportTable({
           vendor: entry.vendor,
           upstream_name: entry.row.upstream_name,
           title: entry.row.title.trim(),
+          ...(entry.row.description.trim()
+            ? { description: entry.row.description.trim() }
+            : {}),
+          ...(entry.row.tags.length > 0 ? { tags: entry.row.tags } : {}),
           model_type: entry.row.model_type,
           capabilities: composeModelCapabilities({
             modelType: entry.row.model_type,
             vision:
               supportsVisionForModelType(entry.row.model_type) && entry.row.vision,
+            tools: entry.row.model_type === "llm" && entry.row.tools,
+            structured: entry.row.model_type === "llm" && entry.row.structured,
+            reasoning: entry.row.model_type === "llm" && entry.row.reasoning,
           }),
           supported_thinking_efforts: ["off"],
           default_thinking_effort: "off",
@@ -494,6 +526,11 @@ export function BatchModelImportTable({
               setBatchModelType(mt);
               if (requiresZeroOutputTokens(mt)) setBatchMaxOutput("0");
               if (!supportsVisionForModelType(mt)) setBatchVision(false);
+              if (mt !== "llm") {
+                setBatchTools(false);
+                setBatchStructured(false);
+                setBatchReasoning(false);
+              }
             }}
             aria-label={t("admin.models.col_type")}
             className="h-8 px-2 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-decorative)] text-[11px]"
@@ -526,16 +563,49 @@ export function BatchModelImportTable({
             className="h-8 text-[11px] font-mono"
           />
 
-          <label className="flex items-center gap-1.5 px-2 h-8 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-decorative)] cursor-pointer">
-            <input
-              type="checkbox"
-              disabled={!supportsVisionForModelType(batchModelType)}
-              checked={supportsVisionForModelType(batchModelType) && batchVision}
-              onChange={(e) => setBatchVision(e.target.checked)}
-              className="rounded accent-[var(--action-primary)] h-3.5 w-3.5"
-            />
-            <span>vision</span>
-          </label>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <label className="flex items-center gap-1 px-2 h-8 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-decorative)] cursor-pointer">
+              <input
+                type="checkbox"
+                disabled={!supportsVisionForModelType(batchModelType)}
+                checked={supportsVisionForModelType(batchModelType) && batchVision}
+                onChange={(e) => setBatchVision(e.target.checked)}
+                className="rounded accent-[var(--action-primary)] h-3.5 w-3.5"
+              />
+              <span>vision</span>
+            </label>
+            {batchModelType === "llm" && (
+              <>
+                <label className="flex items-center gap-1 px-2 h-8 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-decorative)] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={batchTools}
+                    onChange={(e) => setBatchTools(e.target.checked)}
+                    className="rounded accent-[var(--action-primary)] h-3.5 w-3.5"
+                  />
+                  <span>tools</span>
+                </label>
+                <label className="flex items-center gap-1 px-2 h-8 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-decorative)] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={batchStructured}
+                    onChange={(e) => setBatchStructured(e.target.checked)}
+                    className="rounded accent-[var(--action-primary)] h-3.5 w-3.5"
+                  />
+                  <span>structured</span>
+                </label>
+                <label className="flex items-center gap-1 px-2 h-8 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-decorative)] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={batchReasoning}
+                    onChange={(e) => setBatchReasoning(e.target.checked)}
+                    className="rounded accent-[var(--action-primary)] h-3.5 w-3.5"
+                  />
+                  <span>reasoning</span>
+                </label>
+              </>
+            )}
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 text-[11px]">
@@ -595,7 +665,7 @@ export function BatchModelImportTable({
               <th className="p-2">{t("admin.providers.modal_protocol")} / vendor</th>
               <th className="p-2">model_type</th>
               <th className="p-2">context / output / max_in</th>
-              <th className="p-2">vision</th>
+              <th className="p-2">{t("admin.models.col_capabilities")}</th>
               <th className="p-2">{t("admin.channels.batch_type_extra")}</th>
               <th className="p-2">expr_source (v1)</th>
             </tr>
@@ -639,6 +709,38 @@ export function BatchModelImportTable({
                       className="mt-1 w-full h-7 px-2 rounded bg-[var(--bg-canvas)] border border-[var(--border-decorative)] text-[11px]"
                       placeholder="title"
                     />
+                    {(row.tags.length > 0 || row.supported_protocols.length > 0 || row.description) && (
+                      <div className="mt-1 space-y-1">
+                        {row.description && (
+                          <p
+                            className="text-[10px] text-[var(--text-muted)] line-clamp-2 leading-snug"
+                            title={row.description}
+                          >
+                            {row.description}
+                          </p>
+                        )}
+                        {(row.tags.length > 0 || row.supported_protocols.length > 0) && (
+                          <div className="flex flex-wrap gap-1">
+                            {row.supported_protocols.map((sp) => (
+                              <span
+                                key={`proto-${sp}`}
+                                className="px-1.5 py-0.5 rounded bg-[var(--action-primary)]/10 text-[var(--action-primary)] text-[10px] font-mono"
+                              >
+                                {sp}
+                              </span>
+                            ))}
+                            {row.tags.map((tag) => (
+                              <span
+                                key={`tag-${tag}`}
+                                className="px-1.5 py-0.5 rounded bg-[var(--bg-subtle)] text-[var(--text-secondary)] text-[10px]"
+                              >
+                                {tag}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
                     {hasErr && (
                       <div className="mt-1 text-[10px] font-medium text-[var(--status-danger)] space-y-0.5">
                         {errs.map((msg, mIdx) => (
@@ -735,14 +837,54 @@ export function BatchModelImportTable({
                       </span>
                     </div>
                   </td>
-                  <td className="p-2 text-center">
-                    <input
-                      type="checkbox"
-                      disabled={!visionAllowed}
-                      checked={visionAllowed && row.vision}
-                      onChange={(e) => updateRow(idx, { vision: e.target.checked })}
-                      className="rounded accent-[var(--action-primary)] h-3.5 w-3.5 mt-1.5"
-                    />
+                  <td className="p-2 min-w-[140px]">
+                    <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[10px]">
+                      {visionAllowed && (
+                        <label className="inline-flex items-center gap-1 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={row.vision}
+                            onChange={(e) => updateRow(idx, { vision: e.target.checked })}
+                            className="rounded accent-[var(--action-primary)] h-3 w-3"
+                          />
+                          <span>vision</span>
+                        </label>
+                      )}
+                      {row.model_type === "llm" && (
+                        <>
+                          <label className="inline-flex items-center gap-1 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={row.tools}
+                              onChange={(e) => updateRow(idx, { tools: e.target.checked })}
+                              className="rounded accent-[var(--action-primary)] h-3 w-3"
+                            />
+                            <span>tools</span>
+                          </label>
+                          <label className="inline-flex items-center gap-1 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={row.structured}
+                              onChange={(e) => updateRow(idx, { structured: e.target.checked })}
+                              className="rounded accent-[var(--action-primary)] h-3 w-3"
+                            />
+                            <span>struct</span>
+                          </label>
+                          <label className="inline-flex items-center gap-1 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={row.reasoning}
+                              onChange={(e) => updateRow(idx, { reasoning: e.target.checked })}
+                              className="rounded accent-[var(--action-primary)] h-3 w-3"
+                            />
+                            <span>reason</span>
+                          </label>
+                        </>
+                      )}
+                      {!visionAllowed && row.model_type !== "llm" && (
+                        <span className="text-[var(--text-muted)]">-</span>
+                      )}
+                    </div>
                   </td>
                   <td className="p-2 min-w-[130px]">
                     {row.model_type === "embedding" && (

@@ -13,6 +13,7 @@ import {
   Eye,
   LayoutGrid,
   List,
+  Loader2,
   Plus,
   RefreshCw,
   Trash2,
@@ -28,18 +29,17 @@ import {
   SegmentedControl,
   UnifiedPagination,
   resolveModelBrand,
+  useToast,
 } from "@inklore/ui";
 import { safeErrorText } from "@inklore/transport";
 import { useTranslation } from "@inklore/i18n";
 import { AdminNotice } from "../components/AdminNotice";
 import { AdminHeader } from "../components/AdminHeader";
 import { EmptyState } from "../components/EmptyState";
-import { ModelStatsOverview } from "../components/ModelStatsOverview";
 import {
   ModelTokenFields,
   validateModelTokenTernary,
 } from "../components/ModelTokenFields";
-import { StatusBadge } from "../components/StatusBadge";
 import {
   LlmChannel,
   LlmKey,
@@ -72,7 +72,9 @@ import {
   ServiceTier,
   THINKING_EFFORT_OPTIONS,
   ThinkingEffort,
+  buildModelUpdatePayload,
   composeModelCapabilities,
+  formatTokenShort,
   hasCapability,
   hasVisionCapability,
   isProviderCompatibleWithModelType,
@@ -166,20 +168,9 @@ function getVisionCapabilityKeys(modelType: ModelType | null): {
   }
 }
 
-function formatTokenShort(tokens: number): string {
-  if (!Number.isFinite(tokens)) return "-";
-  if (tokens === 0) return "0";
-  if (tokens >= 1_000_000) {
-    return `${(tokens / 1_000_000).toFixed(tokens % 1_000_000 === 0 ? 0 : 1)}M`;
-  }
-  if (tokens >= 1024) {
-    return `${Math.round(tokens / 1024)}K`;
-  }
-  return String(tokens);
-}
-
 export function ModelConfigRoute() {
   const { t } = useTranslation();
+  const toast = useToast();
   const { isAuthenticated } = useAdminSession();
 
   const [loading, setLoading] = useState(true);
@@ -192,6 +183,7 @@ export function ModelConfigRoute() {
     setNoticeSuccess(null);
   }, []);
   const [submitting, setSubmitting] = useState(false);
+  const [togglingModelId, setTogglingModelId] = useState<string | null>(null);
 
   const [models, setModels] = useState<LlmModel[]>([]);
   const [providers, setProviders] = useState<LlmProvider[]>([]);
@@ -225,7 +217,10 @@ export function ModelConfigRoute() {
   const [modelModalOpen, setModelModalOpen] = useState(false);
   const [modelModalTab, setModelModalTab] = useState<"basic" | "channels" | "pricing">("basic");
   const [editingModel, setEditingModel] = useState<LlmModel | null>(null);
-  const { metadata: protocolMetadata, isServiceTierSupported } = useLlmProtocols();
+  const {
+    metadata: protocolMetadata,
+    isServiceTierSupported,
+  } = useLlmProtocols();
   const [formModelUpstreamName, setFormModelUpstreamName] = useState("");
   const [formModelTitle, setFormModelTitle] = useState("");
   const [titleManuallyChanged, setTitleManuallyChanged] = useState(false);
@@ -298,6 +293,21 @@ export function ModelConfigRoute() {
     }
   }, [loadData, isAuthenticated]);
 
+  useEffect(() => {
+    const handleCatalogChanged = () => {
+      void loadData();
+    };
+    window.addEventListener("inklore:llm_catalog_changed", handleCatalogChanged);
+    return () => {
+      window.removeEventListener("inklore:llm_catalog_changed", handleCatalogChanged);
+    };
+  }, [loadData]);
+
+  const activeEditingModel = useMemo(() => {
+    if (!editingModel) return null;
+    return models.find((m) => m.id === editingModel.id) || editingModel;
+  }, [editingModel, models]);
+
   const channelMap = useMemo(() => {
     const map = new Map<string, LlmChannel>();
     channels.forEach((c) => map.set(c.id, c));
@@ -305,10 +315,10 @@ export function ModelConfigRoute() {
   }, [channels]);
 
   const editingModelChannelOverrides = useMemo(() => {
-    if (!editingModel) return [];
+    if (!activeEditingModel) return [];
     const latestByScope = new Map<string, LlmPricing>();
     pricings.forEach((p) => {
-      if (p.model_id !== editingModel.id || !p.channel_id) return;
+      if (p.model_id !== activeEditingModel.id || !p.channel_id) return;
       const scopeKey = `${p.channel_id}::${p.protocol || ""}`;
       const existing = latestByScope.get(scopeKey);
       if (!existing || p.version > existing.version) {
@@ -316,7 +326,7 @@ export function ModelConfigRoute() {
       }
     });
     return Array.from(latestByScope.values()).sort((a, b) => b.version - a.version);
-  }, [editingModel, pricings]);
+  }, [activeEditingModel, pricings]);
 
   const providerMap = useMemo(() => {
     const map = new Map<string, LlmProvider>();
@@ -340,23 +350,6 @@ export function ModelConfigRoute() {
     });
     return map;
   }, [channels]);
-
-  const modelStats = useMemo(() => {
-    const total = models.length;
-    let llmCount = 0;
-    let visionCount = 0;
-    let unboundCount = 0;
-
-    models.forEach((m) => {
-      const mt = parseExplicitModelType(m.model_type);
-      if (mt === "llm") llmCount++;
-      if (hasVisionCapability(m.capabilities)) visionCount++;
-      const chCount = m.channel_count ?? (modelChannelsMap.get(m.id)?.length || 0);
-      if (chCount === 0) unboundCount++;
-    });
-
-    return { total, llmCount, visionCount, unboundCount };
-  }, [models, modelChannelsMap]);
 
   const handleOpenCreateModelModal = () => {
     setEditingModel(null);
@@ -628,6 +621,82 @@ export function ModelConfigRoute() {
     }
   };
 
+  const handleToggleModelEnabled = async (m: LlmModel) => {
+    if (togglingModelId === m.id) return;
+    setActionError(null);
+    setNoticeSuccess(null);
+    setTogglingModelId(m.id);
+
+    const prov = providerMap.get(m.provider_id);
+    const nextEnabled = !m.enabled;
+    const payload = buildModelUpdatePayload(m, {
+      fallbackVendor: prov?.code || deriveVendorCode(m.upstream_name, prov?.protocol || "openai"),
+      enabled: nextEnabled,
+    });
+
+    try {
+      const updated = await updateLlmModel(m.id, payload);
+      setModels((prev) => prev.map((item) => (item.id === m.id ? updated : item)));
+      toast.success(
+        t(
+          updated.enabled ? "admin.models.toast_enabled" : "admin.models.toast_disabled",
+          m.title
+        )
+      );
+      window.dispatchEvent(new CustomEvent("inklore:llm_catalog_changed"));
+    } catch (err: unknown) {
+      const msg = safeErrorText(err, t);
+      setActionError(err);
+      toast.error(msg);
+    } finally {
+      setTogglingModelId(null);
+    }
+  };
+
+  const renderEnabledSwitch = (m: LlmModel) => {
+    const busy = togglingModelId === m.id;
+    const tip = m.enabled
+      ? t("admin.models.toggle_disable_action")
+      : t("admin.models.toggle_enable_action");
+
+    return (
+      <button
+        type="button"
+        role="switch"
+        aria-checked={m.enabled}
+        aria-label={tip}
+        title={tip}
+        disabled={busy}
+        onClick={() => void handleToggleModelEnabled(m)}
+        className={`inline-flex items-center gap-1.5 h-6 pl-1.5 pr-2.5 rounded-full border text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60 disabled:cursor-wait focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
+          m.enabled
+            ? "bg-[var(--status-success)]/12 text-[var(--status-success)] border-[var(--status-success)]/30 hover:bg-[var(--status-success)]/20"
+            : "bg-[var(--bg-subtle)] text-[var(--text-muted)] border-[var(--border-decorative)] hover:border-[var(--border-control)] hover:text-[var(--text-primary)]"
+        }`}
+      >
+        {busy ? (
+          <Loader2 className="w-3 h-3 animate-spin shrink-0" aria-hidden="true" />
+        ) : (
+          <span
+            aria-hidden="true"
+            className={`relative inline-flex items-center w-6 h-3.5 rounded-full transition-colors shrink-0 ${
+              m.enabled ? "bg-[var(--status-success)]" : "bg-[var(--border-control)]"
+            }`}
+          >
+            <span
+              className={`inline-block w-2.5 h-2.5 rounded-full bg-white shadow-xs transition-transform ${
+                m.enabled ? "translate-x-3" : "translate-x-0.5"
+              }`}
+            />
+          </span>
+        )}
+        <span>
+          {t(m.enabled ? "admin.components.status_enabled" : "admin.components.status_disabled")}
+        </span>
+      </button>
+    );
+  };
+
   const handleDeleteModelClick = (m: LlmModel) => {
     setModelToDelete(m);
     setDeleteModelError(null);
@@ -880,8 +949,6 @@ export function ModelConfigRoute() {
 
       <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
         <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 space-y-4">
-          <ModelStatsOverview stats={modelStats} />
-
           <FilterToolbar
             searchQuery={modelSearchQuery}
             onSearchChange={(val) => {
@@ -979,7 +1046,11 @@ export function ModelConfigRoute() {
                 return (
                   <div
                     key={m.id}
-                    className="inklore-glass-card group rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-decorative)] hover:border-[var(--action-primary)]/45 shadow-[0_1px_2px_rgba(24,32,26,0.03)] hover:shadow-[0_8px_24px_-8px_rgba(24,32,26,0.1)] transition-all duration-150 flex flex-col justify-between overflow-hidden"
+                    className={`inklore-glass-card group rounded-2xl bg-[var(--bg-surface)] border transition-all duration-150 flex flex-col justify-between overflow-hidden shadow-[0_1px_2px_rgba(24,32,26,0.03)] hover:shadow-[0_8px_24px_-8px_rgba(24,32,26,0.1)] ${
+                      m.enabled
+                        ? "border-[var(--border-decorative)] hover:border-[var(--action-primary)]/45"
+                        : "border-[var(--border-decorative)]/80 hover:border-[var(--border-control)]"
+                    }`}
                   >
                     <div className="px-4 py-3.5 border-b border-[var(--border-subtle)] bg-[var(--bg-paper)]/65 flex items-start justify-between gap-3">
                       <div className="flex items-start gap-3 min-w-0">
@@ -999,15 +1070,12 @@ export function ModelConfigRoute() {
                           </p>
                         </div>
                       </div>
-                      <div className="flex flex-col items-end gap-1.5 shrink-0">
-                        <StatusBadge status={m.enabled ? "enabled" : "disabled"} />
-                        <span className="text-[10px] font-medium px-2 py-0.5 rounded-md bg-[var(--bg-subtle)] text-[var(--text-secondary)] border border-[var(--border-decorative)]">
-                          {formatVendorDisplay(vendorCode)} · {prov?.protocol || "-"}
-                        </span>
+                      <div className="flex items-center shrink-0">
+                        {renderEnabledSwitch(m)}
                       </div>
                     </div>
 
-                    <div className="p-4 space-y-3.5 flex-1 text-xs">
+                    <div className={`p-4 space-y-3.5 flex-1 text-xs transition-opacity ${m.enabled ? "" : "opacity-70"}`}>
                       {m.description && (
                         <p className="text-[11px] text-[var(--text-secondary)] line-clamp-2">{m.description}</p>
                       )}
@@ -1290,7 +1358,7 @@ export function ModelConfigRoute() {
                             )}
                           </td>
                           <td className="p-3.5 whitespace-nowrap">
-                            <StatusBadge status={m.enabled ? "enabled" : "disabled"} />
+                            {renderEnabledSwitch(m)}
                           </td>
                           <td className="p-3.5 text-right whitespace-nowrap">
                             <div className="flex items-center justify-end gap-1">
@@ -1718,19 +1786,9 @@ export function ModelConfigRoute() {
             </div>
           )}
 
-          {formModelPrimaryType === "decision" && (
-            <div className="rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-canvas)] p-3.5 space-y-1.5">
-              <div className="font-semibold text-[var(--text-primary)]">
-                {t("admin.models.decision_spec_title")}
-              </div>
-              <p className="text-[11px] text-[var(--text-secondary)]">
-                {t("admin.models.decision_spec_hint")}
-              </p>
-              {resolvedAutoProtocol === "anthropic" && (
-                <p className="text-[11px] font-medium text-[var(--status-danger)]">
-                  {t("admin.models.decision_protocol_error")}
-                </p>
-              )}
+          {formModelPrimaryType === "decision" && resolvedAutoProtocol === "anthropic" && (
+            <div className="rounded-xl border border-[var(--status-danger)]/40 bg-[var(--status-danger)]/10 p-3 text-[11px] font-medium text-[var(--status-danger)]">
+              {t("admin.models.decision_protocol_error")}
             </div>
           )}
 
@@ -1933,9 +1991,9 @@ export function ModelConfigRoute() {
           )}
 
           {modelModalTab === "channels" && (
-            editingModel ? (
+            activeEditingModel ? (
               <ModelChannelMappingsPanel
-                model={editingModel}
+                model={activeEditingModel}
                 channels={channels}
                 keys={keys}
                 pricings={pricings}
@@ -1956,13 +2014,13 @@ export function ModelConfigRoute() {
                     <Coins className="w-3.5 h-3.5 text-[var(--status-warning)]" />
                     <span>{t("admin.models.pricing_default_section_title")}</span>
                   </div>
-                  {editingModel?.latest_pricing ? (
+                  {activeEditingModel?.latest_pricing ? (
                     <span
                       className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-[var(--status-success)]/12 text-[var(--status-success)] max-w-xs truncate"
-                      title={editingModel.latest_pricing.expr_source}
+                      title={activeEditingModel.latest_pricing.expr_source}
                     >
-                      {editingModel.latest_pricing.currency} v{editingModel.latest_pricing.version}:{" "}
-                      {editingModel.latest_pricing.expr_source}
+                      {activeEditingModel.latest_pricing.currency} v{activeEditingModel.latest_pricing.version}:{" "}
+                      {activeEditingModel.latest_pricing.expr_source}
                     </span>
                   ) : (
                     <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-[var(--status-warning)]/12 text-[var(--status-warning)]">
