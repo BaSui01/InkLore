@@ -18,7 +18,7 @@
 - 已应用迁移不改路径身份、版本、内容和校验和；结构变化追加迁移。现有迁移流目录名、持久化值和缓存键有真实消费者时保持兼容。
 - 密钥可经数据库加密 Secret Store（AES-256-GCM）或受控部署绑定注入，不明文入库、输出日志或返回前端。诊断信息脱敏，不记录认证头、Cookie、密钥或用户正文。
 - 禁止在环境变量（`.env` / `.env.example` / `os.Getenv`）中配置任何 LLM 模型、供应商、渠道、端点、嵌入模型或写作/摘要兜底模型；所有 LLM 供应商、模型、渠道、端点白名单、嵌入配置与任务模型策略均只能在管理端数据库维护，禁止保留环境变量回退。
-- LLM 协议仅支持 `openai`、`anthropic`、`gemini` 及内部传输模式 `responses`、`interactions`；禁止使用或回退 `ollama`、`deepseek` 协议、`gemini_openai` 及旧名 `openai_responses`、`gemini_interactions`。
+- LLM 协议仅支持 `openai`、`anthropic`、`gemini`、`typesafe`（仅用于判别式决策模型 `/v1/systemone`）及内部传输模式 `responses`、`interactions`；禁止使用或回退 `ollama`、`deepseek` 协议、`gemini_openai`、`openai_decisions`、`openai_image`、`gemini_decisions` 及旧名 `openai_responses`、`gemini_interactions`。
 - API 兼容变更、破坏性数据操作、生产配置与部署须符合任务授权。内部重命名不能改变对外错误码、路由、请求响应或持久化语义。
 - 凡新增、修改或删除后端运维/管理端路由（`/v1/platform/*`、`/v1/llm/*`、`/v1/agents/*`、`/v1/auth/*`），须同步更新运维 MCP 服务（`internal/opsmcp` 与 `cmd/inklore-ops-mcp`）的工具定义与路由映射。
 
