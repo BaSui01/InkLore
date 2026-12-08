@@ -18,6 +18,7 @@ type geminiPart struct {
 	Text         string            `json:"text,omitempty"`
 	Thought      bool              `json:"thought,omitempty"`
 	InlineData   *geminiInlineData `json:"inlineData,omitempty"`
+	FileData     *geminiFileData   `json:"fileData,omitempty"`
 	FunctionCall *geminiFunction   `json:"functionCall,omitempty"`
 	FunctionResp *geminiFunction   `json:"functionResponse,omitempty"`
 }
@@ -25,6 +26,11 @@ type geminiPart struct {
 type geminiInlineData struct {
 	MimeType string `json:"mimeType"`
 	Data     string `json:"data"`
+}
+
+type geminiFileData struct {
+	MimeType string `json:"mimeType,omitempty"`
+	FileURI  string `json:"fileUri"`
 }
 
 type geminiFunction struct {
@@ -42,6 +48,12 @@ type geminiToolConfig struct {
 	FunctionCallingConfig *struct {
 		Mode string `json:"mode,omitempty"`
 	} `json:"functionCallingConfig,omitempty"`
+}
+
+type geminiThinkingConfig struct {
+	IncludeThoughts bool   `json:"includeThoughts"`
+	ThinkingBudget  *int   `json:"thinkingBudget,omitempty"`
+	ThinkingLevel   string `json:"thinkingLevel,omitempty"`
 }
 
 type geminiRequest struct {
@@ -62,21 +74,25 @@ type geminiRequest struct {
 	ToolConfig       *geminiToolConfig     `json:"toolConfig,omitempty"`
 	SafetySettings   []geminiSafetySetting `json:"safetySettings,omitempty"`
 	GenerationConfig struct {
-		Temperature      float64  `json:"temperature,omitempty"`
-		TopP             float64  `json:"topP,omitempty"`
-		PresencePenalty  float64  `json:"presencePenalty,omitempty"`
-		FrequencyPenalty float64  `json:"frequencyPenalty,omitempty"`
-		Seed             *int     `json:"seed,omitempty"`
-		ResponseMimeType string   `json:"responseMimeType,omitempty"`
-		ResponseSchema   any      `json:"responseSchema,omitempty"`
-		MaxOutputTokens  int      `json:"maxOutputTokens,omitempty"`
-		StopSequences    []string `json:"stopSequences,omitempty"`
-		ThinkingConfig   *struct {
-			IncludeThoughts bool   `json:"includeThoughts"`
-			ThinkingBudget  int    `json:"thinkingBudget,omitempty"`
-			ThinkingLevel   string `json:"thinkingLevel,omitempty"`
-		} `json:"thinkingConfig,omitempty"`
+		Temperature      float64               `json:"temperature,omitempty"`
+		TopP             float64               `json:"topP,omitempty"`
+		PresencePenalty  float64               `json:"presencePenalty,omitempty"`
+		FrequencyPenalty float64               `json:"frequencyPenalty,omitempty"`
+		Seed             *int                  `json:"seed,omitempty"`
+		ResponseMimeType string                `json:"responseMimeType,omitempty"`
+		ResponseSchema   any                   `json:"responseSchema,omitempty"`
+		MaxOutputTokens  int                   `json:"maxOutputTokens,omitempty"`
+		StopSequences    []string              `json:"stopSequences,omitempty"`
+		ThinkingConfig   *geminiThinkingConfig `json:"thinkingConfig,omitempty"`
 	} `json:"generationConfig,omitempty"`
+}
+
+type geminiUsageMetadata struct {
+	Prompt                  int `json:"promptTokenCount"`
+	Output                  int `json:"candidatesTokenCount"`
+	Total                   int `json:"totalTokenCount"`
+	CachedContentTokenCount int `json:"cachedContentTokenCount,omitempty"`
+	ThoughtsTokenCount      int `json:"thoughtsTokenCount,omitempty"`
 }
 
 type geminiResponse struct {
@@ -86,12 +102,7 @@ type geminiResponse struct {
 		} `json:"content"`
 		FinishReason string `json:"finishReason"`
 	} `json:"candidates"`
-	Usage struct {
-		Prompt             int `json:"promptTokenCount"`
-		Output             int `json:"candidatesTokenCount"`
-		Total              int `json:"totalTokenCount"`
-		ThoughtsTokenCount int `json:"thoughtsTokenCount,omitempty"`
-	} `json:"usageMetadata"`
+	Usage geminiUsageMetadata `json:"usageMetadata"`
 	Error *struct {
 		Code    int    `json:"code"`
 		Message string `json:"message"`
@@ -123,7 +134,74 @@ func toGeminiToolConfig(choice any) *geminiToolConfig {
 	}
 }
 
-func toGeminiRequest(req nativeTextRequest, stream bool) geminiRequest {
+func buildGeminiThinkingConfig(req nativeTextRequest) (*geminiThinkingConfig, error) {
+	effort, err := validateTargetReasoningEffort(req.SupportedThinkingEfforts, req.ReasoningEffort)
+	if err != nil {
+		return nil, err
+	}
+	if (req.ThinkingEnabled != nil && !*req.ThinkingEnabled) || effort == "off" || effort == "none" {
+		return nil, nil
+	}
+	shouldThink := (req.ThinkingEnabled != nil && *req.ThinkingEnabled) || effort != ""
+	if !shouldThink {
+		return nil, nil
+	}
+
+	mode := strings.ToLower(metadataString(req.Metadata, "gemini_thinking_mode"))
+	if mode == "" {
+		if _, hasBudget := metadataInt(req.Metadata, "gemini_thinking_budget"); hasBudget {
+			mode = "budget"
+		}
+	}
+
+	switch mode {
+	case "level":
+		level := strings.ToUpper(metadataString(req.Metadata, "gemini_default_thinking_level"))
+		switch effort {
+		case "minimal":
+			level = "MINIMAL"
+		case "low":
+			level = "LOW"
+		case "medium":
+			level = "MEDIUM"
+		case "high":
+			level = "HIGH"
+		case "xhigh", "max":
+			level = "XHIGH"
+		}
+		if level == "" {
+			level = "HIGH"
+		}
+		return &geminiThinkingConfig{
+			IncludeThoughts: true,
+			ThinkingLevel:   level,
+		}, nil
+
+	case "budget":
+		budget := -1 // Gemini dynamic thinking budget when no explicit override is configured in metadata
+		if budgetsRaw, ok := req.Metadata["gemini_thinking_budgets"].(map[string]any); ok && effort != "" {
+			if b, ok := metadataInt(budgetsRaw, effort); ok {
+				budget = b
+			}
+		} else if b, ok := metadataInt(req.Metadata, "gemini_thinking_budget"); ok {
+			budget = b
+		}
+		return &geminiThinkingConfig{
+			IncludeThoughts: true,
+			ThinkingBudget:  &budget,
+		}, nil
+
+	case "":
+		return &geminiThinkingConfig{
+			IncludeThoughts: true,
+		}, nil
+
+	default:
+		return nil, fmt.Errorf("%w: unsupported gemini_thinking_mode %q", domain.ErrInvalid, mode)
+	}
+}
+
+func toGeminiRequest(req nativeTextRequest) (geminiRequest, error) {
 	result := geminiRequest{}
 	if strings.TrimSpace(req.SystemPrompt) != "" {
 		result.SystemInstruction = &struct {
@@ -150,8 +228,40 @@ func toGeminiRequest(req nativeTextRequest, stream bool) geminiRequest {
 				result.Contents[len(result.Contents)-1].Parts = append(result.Contents[len(result.Contents)-1].Parts, parts...)
 				continue
 			}
-		} else if strings.TrimSpace(message.Content) != "" {
-			parts = append(parts, geminiPart{Text: message.Content})
+		} else {
+			for _, block := range effectiveContentBlocks(message) {
+				switch block.Type {
+				case domain.ContentBlockText:
+					if strings.TrimSpace(block.Text) != "" {
+						parts = append(parts, geminiPart{Text: block.Text})
+					}
+				case domain.ContentBlockImageBase64, domain.ContentBlockImageURL:
+					mimeType, b64Data, imgURL, err := resolveContentBlockImage(block)
+					if err != nil {
+						return geminiRequest{}, err
+					}
+					if b64Data != "" {
+						parts = append(parts, geminiPart{
+							InlineData: &geminiInlineData{
+								MimeType: mimeType,
+								Data:     b64Data,
+							},
+						})
+					} else {
+						if mimeType == "" {
+							return geminiRequest{}, fmt.Errorf("%w: gemini fileData image_url requires mime_type or base64 inlineData", domain.ErrInvalid)
+						}
+						parts = append(parts, geminiPart{
+							FileData: &geminiFileData{
+								MimeType: mimeType,
+								FileURI:  imgURL,
+							},
+						})
+					}
+				default:
+					return geminiRequest{}, fmt.Errorf("%w: unsupported content block type %q", domain.ErrInvalid, block.Type)
+				}
+			}
 		}
 
 		for _, call := range message.ToolCalls {
@@ -193,86 +303,76 @@ func toGeminiRequest(req nativeTextRequest, stream bool) geminiRequest {
 	result.GenerationConfig.MaxOutputTokens = req.MaxTokens
 	result.GenerationConfig.StopSequences = req.Stop
 	if req.ResponseFormat != nil {
-		if req.ResponseFormat.Type == domain.ResponseFormatJSONSchema && req.ResponseFormat.JSONSchema != nil {
+		switch strings.ToLower(strings.TrimSpace(req.ResponseFormat.Type)) {
+		case domain.ResponseFormatJSONSchema:
+			if req.ResponseFormat.JSONSchema == nil || req.ResponseFormat.JSONSchema.Schema == nil {
+				return geminiRequest{}, fmt.Errorf("%w: json_schema response_format requires schema", domain.ErrStructured)
+			}
 			result.GenerationConfig.ResponseMimeType = "application/json"
 			result.GenerationConfig.ResponseSchema = req.ResponseFormat.JSONSchema.Schema
-		} else if req.ResponseFormat.Type == domain.ResponseFormatJSONObject {
+		case domain.ResponseFormatJSONObject:
 			result.GenerationConfig.ResponseMimeType = "application/json"
+		case domain.ResponseFormatText:
+		default:
+			return geminiRequest{}, fmt.Errorf("%w: unsupported response_format type %q", domain.ErrStructured, req.ResponseFormat.Type)
 		}
 	}
 
-	lowerModel := strings.ToLower(req.Model)
-	effort := strings.ToLower(strings.TrimSpace(req.ReasoningEffort))
-	usesThinkingLevel := strings.Contains(lowerModel, "gemini-3") || strings.Contains(lowerModel, "gemini-4")
-	shouldThink := (req.ThinkingEnabled != nil && *req.ThinkingEnabled) ||
-		strings.Contains(lowerModel, "thinking") || strings.Contains(lowerModel, "gemini-2.5") || usesThinkingLevel
-	if (req.ThinkingEnabled != nil && !*req.ThinkingEnabled) || effort == "off" {
-		shouldThink = false
+	thinkingCfg, err := buildGeminiThinkingConfig(req)
+	if err != nil {
+		return geminiRequest{}, err
 	}
-	if shouldThink {
-		if usesThinkingLevel {
-			level := "HIGH"
-			switch effort {
-			case "minimal":
-				level = "MINIMAL"
-			case "low":
-				level = "LOW"
-			case "medium":
-				level = "MEDIUM"
-			case "high":
-				level = "HIGH"
-			case "xhigh", "max":
-				level = "XHIGH"
-			}
-			result.GenerationConfig.ThinkingConfig = &struct {
-				IncludeThoughts bool   `json:"includeThoughts"`
-				ThinkingBudget  int    `json:"thinkingBudget,omitempty"`
-				ThinkingLevel   string `json:"thinkingLevel,omitempty"`
-			}{
-				IncludeThoughts: true,
-				ThinkingLevel:   level,
-			}
-		} else {
-			budget := -1
-			switch effort {
-			case "minimal":
-				budget = 1024
-			case "low":
-				budget = 2048
-			case "medium":
-				budget = 8192
-			case "high":
-				budget = 16384
-			case "xhigh":
-				budget = 24576
-			case "max":
-				budget = 32768
-			}
-			result.GenerationConfig.ThinkingConfig = &struct {
-				IncludeThoughts bool   `json:"includeThoughts"`
-				ThinkingBudget  int    `json:"thinkingBudget,omitempty"`
-				ThinkingLevel   string `json:"thinkingLevel,omitempty"`
-			}{
-				IncludeThoughts: true,
-				ThinkingBudget:  budget,
-			}
-		}
+	result.GenerationConfig.ThinkingConfig = thinkingCfg
+	return result, nil
+}
+
+func geminiAPIPrefix(baseURL string, metadata map[string]any) string {
+	base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if strings.HasSuffix(base, "/v1beta") || strings.HasSuffix(base, "/v1") || strings.HasSuffix(base, "/v1alpha") {
+		return ""
 	}
-	return result
+	ver := strings.Trim(metadataString(metadata, "gemini_api_version"), "/")
+	if ver == "" {
+		ver = "v1beta"
+	}
+	return "/" + ver
+}
+
+func extractGeminiTokenUsage(u geminiUsageMetadata) *domain.TokenUsage {
+	cached := u.CachedContentTokenCount
+	miss := 0
+	if u.Prompt >= cached {
+		miss = u.Prompt - cached
+	}
+	total := u.Total
+	if total == 0 {
+		total = u.Prompt + u.Output
+	}
+	return &domain.TokenUsage{
+		PromptTokens:          u.Prompt,
+		CompletionTokens:      u.Output,
+		TotalTokens:           total,
+		ReasoningTokens:       u.ThoughtsTokenCount,
+		CachedTokens:          cached,
+		PromptCacheHitTokens:  cached,
+		PromptCacheMissTokens: miss,
+		InputTokens:           u.Prompt,
+		OutputTokens:          u.Output,
+	}
 }
 
 func (r *ProviderRouter) geminiChat(ctx context.Context, target upstreamTarget, req nativeTextRequest) (domain.TextGenerationResponse, error) {
-	body, err := json.Marshal(toGeminiRequest(req, false))
+	payload, err := toGeminiRequest(req)
+	if err != nil {
+		return domain.TextGenerationResponse{}, err
+	}
+	body, err := json.Marshal(payload)
 	if err != nil {
 		return domain.TextGenerationResponse{}, err
 	}
 	var decoded geminiResponse
-	base := strings.TrimRight(target.baseURL, "/")
-	prefix := ""
-	if !strings.HasSuffix(base, "/v1beta") && !strings.HasSuffix(base, "/v1") {
-		prefix = "/v1beta"
-	}
-	path := prefix + "/models/" + url.PathEscape(req.Model) + ":generateContent?key=" + url.QueryEscape(target.apiKey)
+	prefix := geminiAPIPrefix(target.baseURL, req.Metadata)
+	path := prefix + "/models/" + url.PathEscape(strings.TrimPrefix(req.Model, "models/")) + ":generateContent"
 	if _, err = r.doJSON(ctx, target, path, body, func(request *http.Request) {
 		request.Header.Set("x-goog-api-key", target.apiKey)
 	}, &decoded); err != nil {
@@ -287,14 +387,7 @@ func (r *ProviderRouter) geminiChat(ctx context.Context, target upstreamTarget, 
 func geminiResult(decoded geminiResponse, requestedModel string) domain.TextGenerationResponse {
 	result := domain.TextGenerationResponse{
 		Model: requestedModel,
-		Usage: &domain.TokenUsage{
-			PromptTokens:     decoded.Usage.Prompt,
-			CompletionTokens: decoded.Usage.Output,
-			TotalTokens:      decoded.Usage.Total,
-			ReasoningTokens:  decoded.Usage.ThoughtsTokenCount,
-			InputTokens:      decoded.Usage.Prompt,
-			OutputTokens:     decoded.Usage.Output,
-		},
+		Usage: extractGeminiTokenUsage(decoded.Usage),
 	}
 	if len(decoded.Candidates) == 0 {
 		return result
@@ -322,31 +415,31 @@ func geminiResult(decoded geminiResponse, requestedModel string) domain.TextGene
 }
 
 func (r *ProviderRouter) geminiStream(ctx context.Context, target upstreamTarget, req nativeTextRequest, onEvent domain.StreamEventHandler) error {
-	body, err := json.Marshal(toGeminiRequest(req, true))
+	payload, err := toGeminiRequest(req)
 	if err != nil {
 		return err
 	}
-	base := strings.TrimRight(target.baseURL, "/")
-	prefix := ""
-	if !strings.HasSuffix(base, "/v1beta") && !strings.HasSuffix(base, "/v1") {
-		prefix = "/v1beta"
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return err
 	}
-	path := prefix + "/models/" + url.PathEscape(req.Model) + ":streamGenerateContent?alt=sse&key=" + url.QueryEscape(target.apiKey)
-	usage := domain.GenerationUsage{}
+	prefix := geminiAPIPrefix(target.baseURL, req.Metadata)
+	path := prefix + "/models/" + url.PathEscape(strings.TrimPrefix(req.Model, "models/")) + ":streamGenerateContent?alt=sse"
+	var latestMeta geminiUsageMetadata
 	toolIndex := 0
 
 	err = r.nativeSSE(ctx, target, path, body, func(request *http.Request) {
 		request.Header.Set("x-goog-api-key", target.apiKey)
 	}, func(_ string, data []byte) error {
-		var payload geminiResponse
-		if json.Unmarshal(data, &payload) != nil {
+		var ssePayload geminiResponse
+		if json.Unmarshal(data, &ssePayload) != nil {
 			return nil
 		}
-		if payload.Error != nil && payload.Error.Message != "" {
-			return platformerr.New(http.StatusInternalServerError, "upstream_stream_error", payload.Error.Message)
+		if ssePayload.Error != nil && ssePayload.Error.Message != "" {
+			return platformerr.New(http.StatusInternalServerError, "upstream_stream_error", ssePayload.Error.Message)
 		}
-		if len(payload.Candidates) > 0 {
-			for _, part := range payload.Candidates[0].Content.Parts {
+		if len(ssePayload.Candidates) > 0 {
+			for _, part := range ssePayload.Candidates[0].Content.Parts {
 				if part.Thought && part.Text != "" {
 					if err := onEvent(domain.StreamEvent{Type: domain.StreamEventThink, Delta: part.Text}); err != nil {
 						return err
@@ -368,31 +461,57 @@ func (r *ProviderRouter) geminiStream(ctx context.Context, target upstreamTarget
 				}
 			}
 		}
-		if payload.Usage.Prompt > 0 {
-			usage.InputTokens = payload.Usage.Prompt
+		if ssePayload.Usage.Prompt > 0 {
+			latestMeta.Prompt = ssePayload.Usage.Prompt
 		}
-		if payload.Usage.Output > 0 {
-			usage.OutputTokens = payload.Usage.Output
+		if ssePayload.Usage.Output > 0 {
+			latestMeta.Output = ssePayload.Usage.Output
+		}
+		if ssePayload.Usage.Total > 0 {
+			latestMeta.Total = ssePayload.Usage.Total
+		}
+		if ssePayload.Usage.CachedContentTokenCount > 0 {
+			latestMeta.CachedContentTokenCount = ssePayload.Usage.CachedContentTokenCount
+		}
+		if ssePayload.Usage.ThoughtsTokenCount > 0 {
+			latestMeta.ThoughtsTokenCount = ssePayload.Usage.ThoughtsTokenCount
 		}
 		return nil
 	})
 	if err == nil {
-		usage.TotalTokens = usage.InputTokens + usage.OutputTokens
-		err = onEvent(domain.StreamEvent{Type: domain.StreamEventDone, Usage: &usage})
+		tu := extractGeminiTokenUsage(latestMeta)
+		if req.OnTokenUsage != nil {
+			req.OnTokenUsage(tu)
+		}
+		gu := domain.GenerationUsage{
+			InputTokens:  tu.InputTokens,
+			OutputTokens: tu.OutputTokens,
+			TotalTokens:  tu.TotalTokens,
+			CachedTokens: tu.CachedTokens,
+		}
+		err = onEvent(domain.StreamEvent{Type: domain.StreamEventDone, Usage: &gu})
 	}
 	return err
 }
 
-// --- Google Gemini Interactions API Protocol (POST /v1beta/interactions) ---
+// --- Google Gemini Interactions GA API Protocol (POST /{api_version}/interactions) ---
+
+type geminiInteractionsResultPart struct {
+	Type string `json:"type"`
+	Text string `json:"text"`
+}
 
 type geminiInteractionsInputItem struct {
-	Type      string `json:"type,omitempty"`
-	Role      string `json:"role,omitempty"`
-	Text      string `json:"text,omitempty"`
-	CallID    string `json:"call_id,omitempty"`
-	Name      string `json:"name,omitempty"`
-	Arguments any    `json:"arguments,omitempty"`
-	Output    string `json:"output,omitempty"`
+	Type       string                         `json:"type,omitempty"`
+	Role       string                         `json:"role,omitempty"`
+	Text       string                         `json:"text,omitempty"`
+	InlineData *geminiInlineData              `json:"inlineData,omitempty"`
+	URI        string                         `json:"uri,omitempty"`
+	MimeType   string                         `json:"mime_type,omitempty"`
+	CallID     string                         `json:"call_id,omitempty"`
+	Name       string                         `json:"name,omitempty"`
+	Arguments  any                            `json:"arguments,omitempty"`
+	Result     []geminiInteractionsResultPart `json:"result,omitempty"`
 }
 
 type geminiInteractionsTool struct {
@@ -400,6 +519,14 @@ type geminiInteractionsTool struct {
 	Name        string `json:"name"`
 	Description string `json:"description,omitempty"`
 	Parameters  any    `json:"parameters,omitempty"`
+}
+
+type geminiInteractionsGenConfig struct {
+	Temperature     float64 `json:"temperature,omitempty"`
+	TopP            float64 `json:"top_p,omitempty"`
+	MaxOutputTokens int     `json:"max_output_tokens,omitempty"`
+	ThinkingLevel   string  `json:"thinking_level,omitempty"`
+	ThinkingBudget  *int    `json:"thinking_budget,omitempty"`
 }
 
 type geminiInteractionsRequest struct {
@@ -410,25 +537,23 @@ type geminiInteractionsRequest struct {
 	ResponseFormat        any                           `json:"response_format,omitempty"`
 	ResponseMimeType      string                        `json:"response_mime_type,omitempty"`
 	PreviousInteractionID string                        `json:"previous_interaction_id,omitempty"`
+	Store                 *bool                         `json:"store,omitempty"`
+	GenerationConfig      *geminiInteractionsGenConfig  `json:"generation_config,omitempty"`
 	Stream                bool                          `json:"stream,omitempty"`
 }
 
 type geminiInteractionsResponse struct {
-	ID      string `json:"id"`
-	Object  string `json:"object"`
-	Model   string `json:"model"`
-	Status  string `json:"status"`
-	Outputs []struct {
-		Type      string `json:"type"`
-		Text      string `json:"text,omitempty"`
-		CallID    string `json:"call_id,omitempty"`
-		Name      string `json:"name,omitempty"`
-		Arguments any    `json:"arguments,omitempty"`
-	} `json:"outputs"`
-	Steps []struct {
+	ID     string `json:"id"`
+	Object string `json:"object"`
+	Model  string `json:"model"`
+	Status string `json:"status"`
+	Steps  []struct {
+		ID      string `json:"id,omitempty"`
 		Type    string `json:"type"`
+		Name    string `json:"name,omitempty"`
 		Content []struct {
 			Type      string `json:"type"`
+			ID        string `json:"id,omitempty"`
 			Text      string `json:"text,omitempty"`
 			CallID    string `json:"call_id,omitempty"`
 			Name      string `json:"name,omitempty"`
@@ -439,6 +564,8 @@ type geminiInteractionsResponse struct {
 		PromptTokens     int `json:"prompt_tokens"`
 		CompletionTokens int `json:"completion_tokens"`
 		TotalTokens      int `json:"total_tokens"`
+		CachedTokens     int `json:"cached_tokens,omitempty"`
+		ReasoningTokens  int `json:"reasoning_tokens,omitempty"`
 	} `json:"usage"`
 	Error *struct {
 		Message string `json:"message"`
@@ -446,7 +573,7 @@ type geminiInteractionsResponse struct {
 	} `json:"error,omitempty"`
 }
 
-func toGeminiInteractionsInput(req nativeTextRequest) []geminiInteractionsInputItem {
+func toGeminiInteractionsInput(req nativeTextRequest) ([]geminiInteractionsInputItem, error) {
 	result := make([]geminiInteractionsInputItem, 0, len(req.Messages))
 	for _, m := range req.Messages {
 		role := m.Role
@@ -455,18 +582,45 @@ func toGeminiInteractionsInput(req nativeTextRequest) []geminiInteractionsInputI
 		}
 		if m.Role == domain.ChatMessageRoleTool {
 			result = append(result, geminiInteractionsInputItem{
-				Type:   "function_call_output",
+				Type:   "function_result",
 				CallID: m.ToolCallID,
-				Output: m.Content,
+				Name:   strings.TrimSpace(m.Name),
+				Result: []geminiInteractionsResultPart{{Type: "text", Text: m.Content}},
 			})
 			continue
 		}
-		if strings.TrimSpace(m.Content) != "" {
-			result = append(result, geminiInteractionsInputItem{
-				Type: "text",
-				Role: role,
-				Text: m.Content,
-			})
+		for _, block := range effectiveContentBlocks(m) {
+			switch block.Type {
+			case domain.ContentBlockText:
+				if strings.TrimSpace(block.Text) != "" {
+					result = append(result, geminiInteractionsInputItem{
+						Type: "text",
+						Role: role,
+						Text: block.Text,
+					})
+				}
+			case domain.ContentBlockImageBase64, domain.ContentBlockImageURL:
+				mimeType, b64Data, imgURL, err := resolveContentBlockImage(block)
+				if err != nil {
+					return nil, err
+				}
+				if b64Data != "" {
+					result = append(result, geminiInteractionsInputItem{
+						Type:       "image",
+						Role:       role,
+						InlineData: &geminiInlineData{MimeType: mimeType, Data: b64Data},
+					})
+				} else {
+					result = append(result, geminiInteractionsInputItem{
+						Type:     "image",
+						Role:     role,
+						URI:      imgURL,
+						MimeType: mimeType,
+					})
+				}
+			default:
+				return nil, fmt.Errorf("%w: unsupported content block type %q", domain.ErrInvalid, block.Type)
+			}
 		}
 		for _, call := range m.ToolCalls {
 			var args any
@@ -481,7 +635,7 @@ func toGeminiInteractionsInput(req nativeTextRequest) []geminiInteractionsInputI
 			})
 		}
 	}
-	return result
+	return result, nil
 }
 
 func toGeminiInteractionsTools(tools []domain.Tool) []geminiInteractionsTool {
@@ -500,37 +654,91 @@ func toGeminiInteractionsTools(tools []domain.Tool) []geminiInteractionsTool {
 	return res
 }
 
-func (r *ProviderRouter) geminiInteractionsChat(ctx context.Context, target upstreamTarget, req nativeTextRequest) (domain.TextGenerationResponse, error) {
+func buildGeminiInteractionsRequest(req nativeTextRequest, stream bool) (geminiInteractionsRequest, error) {
+	inputItems, err := toGeminiInteractionsInput(req)
+	if err != nil {
+		return geminiInteractionsRequest{}, err
+	}
+
 	mimeType := ""
 	var responseFormat any
 	if req.ResponseFormat != nil {
-		if req.ResponseFormat.Type == domain.ResponseFormatJSONSchema && req.ResponseFormat.JSONSchema != nil {
+		switch strings.ToLower(strings.TrimSpace(req.ResponseFormat.Type)) {
+		case domain.ResponseFormatJSONSchema:
+			if req.ResponseFormat.JSONSchema == nil || req.ResponseFormat.JSONSchema.Schema == nil {
+				return geminiInteractionsRequest{}, fmt.Errorf("%w: json_schema response_format requires schema", domain.ErrStructured)
+			}
 			mimeType = "application/json"
 			responseFormat = req.ResponseFormat.JSONSchema.Schema
-		} else if req.ResponseFormat.Type == domain.ResponseFormatJSONObject {
+		case domain.ResponseFormatJSONObject:
 			mimeType = "application/json"
+		case domain.ResponseFormatText:
+		default:
+			return geminiInteractionsRequest{}, fmt.Errorf("%w: unsupported response_format type %q", domain.ErrStructured, req.ResponseFormat.Type)
 		}
 	}
 
-	body, err := json.Marshal(geminiInteractionsRequest{
-		Model:             req.Model,
-		Input:             toGeminiInteractionsInput(req),
-		SystemInstruction: req.SystemPrompt,
-		Tools:             toGeminiInteractionsTools(req.Tools),
-		ResponseFormat:    responseFormat,
-		ResponseMimeType:  mimeType,
-		Stream:            false,
-	})
+	thinkingCfg, err := buildGeminiThinkingConfig(req)
+	if err != nil {
+		return geminiInteractionsRequest{}, err
+	}
+	var genCfg *geminiInteractionsGenConfig
+	if req.Temperature > 0 || req.TopP > 0 || req.MaxTokens > 0 || thinkingCfg != nil {
+		genCfg = &geminiInteractionsGenConfig{
+			Temperature:     req.Temperature,
+			TopP:            req.TopP,
+			MaxOutputTokens: req.MaxTokens,
+		}
+		if thinkingCfg != nil {
+			genCfg.ThinkingLevel = strings.ToLower(thinkingCfg.ThinkingLevel)
+			genCfg.ThinkingBudget = thinkingCfg.ThinkingBudget
+		}
+	}
+
+	prevID := metadataString(req.Metadata, "previous_interaction_id")
+	var storePtr *bool
+	if prevID == "" {
+		stateless := false
+		storePtr = &stateless
+	}
+
+	return geminiInteractionsRequest{
+		Model:                 req.Model,
+		Input:                 inputItems,
+		SystemInstruction:     req.SystemPrompt,
+		Tools:                 toGeminiInteractionsTools(req.Tools),
+		ResponseFormat:        responseFormat,
+		ResponseMimeType:      mimeType,
+		PreviousInteractionID: prevID,
+		Store:                 storePtr,
+		GenerationConfig:      genCfg,
+		Stream:                stream,
+	}, nil
+}
+
+func geminiInteractionsPath(baseURL string, metadata map[string]any, stream bool) string {
+	base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	path := ""
+	if !strings.HasSuffix(base, "/interactions") {
+		path = geminiAPIPrefix(base, metadata) + "/interactions"
+	}
+	if stream {
+		return path + "?alt=sse"
+	}
+	return path
+}
+
+func (r *ProviderRouter) geminiInteractionsChat(ctx context.Context, target upstreamTarget, req nativeTextRequest) (domain.TextGenerationResponse, error) {
+	payload, err := buildGeminiInteractionsRequest(req, false)
+	if err != nil {
+		return domain.TextGenerationResponse{}, err
+	}
+	body, err := json.Marshal(payload)
 	if err != nil {
 		return domain.TextGenerationResponse{}, err
 	}
 
-	base := strings.TrimRight(target.baseURL, "/")
-	prefix := ""
-	if !strings.HasSuffix(base, "/v1beta") && !strings.HasSuffix(base, "/v1") {
-		prefix = "/v1beta"
-	}
-	path := prefix + "/interactions"
+	path := geminiInteractionsPath(target.baseURL, req.Metadata, false)
 	var decoded geminiInteractionsResponse
 	if _, err = r.doJSON(ctx, target, path, body, func(request *http.Request) {
 		request.Header.Set("x-goog-api-key", target.apiKey)
@@ -541,58 +749,58 @@ func (r *ProviderRouter) geminiInteractionsChat(ctx context.Context, target upst
 		return domain.TextGenerationResponse{}, platformerr.New(http.StatusInternalServerError, "upstream_error", decoded.Error.Message)
 	}
 
+	cached := decoded.Usage.CachedTokens
+	miss := 0
+	if decoded.Usage.PromptTokens >= cached {
+		miss = decoded.Usage.PromptTokens - cached
+	}
 	result := domain.TextGenerationResponse{
 		Model: decoded.Model,
 		Usage: &domain.TokenUsage{
-			PromptTokens:     decoded.Usage.PromptTokens,
-			CompletionTokens: decoded.Usage.CompletionTokens,
-			TotalTokens:      decoded.Usage.TotalTokens,
-			InputTokens:      decoded.Usage.PromptTokens,
-			OutputTokens:     decoded.Usage.CompletionTokens,
+			PromptTokens:          decoded.Usage.PromptTokens,
+			CompletionTokens:      decoded.Usage.CompletionTokens,
+			TotalTokens:           decoded.Usage.TotalTokens,
+			ReasoningTokens:       decoded.Usage.ReasoningTokens,
+			CachedTokens:          cached,
+			PromptCacheHitTokens:  cached,
+			PromptCacheMissTokens: miss,
+			InputTokens:           decoded.Usage.PromptTokens,
+			OutputTokens:          decoded.Usage.CompletionTokens,
 		},
 	}
 	if result.Model == "" {
 		result.Model = req.Model
 	}
 
-	for _, out := range decoded.Outputs {
-		switch out.Type {
-		case "thought", "reasoning":
-			result.Thinking += out.Text
-		case "text":
-			result.Content += out.Text
-		case "function_call":
-			argsBytes, _ := json.Marshal(out.Arguments)
-			result.ToolCalls = append(result.ToolCalls, domain.ToolCall{
-				ID:   out.CallID,
-				Type: "function",
-				Function: domain.ToolCallFunction{
-					Name:      out.Name,
-					Arguments: string(argsBytes),
-				},
-			})
-		}
-	}
-
-	if len(result.ToolCalls) == 0 && len(result.Content) == 0 {
-		for _, step := range decoded.Steps {
-			for _, c := range step.Content {
-				switch c.Type {
-				case "thought", "reasoning":
-					result.Thinking += c.Text
-				case "text":
-					result.Content += c.Text
-				case "function_call":
-					argsBytes, _ := json.Marshal(c.Arguments)
-					result.ToolCalls = append(result.ToolCalls, domain.ToolCall{
-						ID:   c.CallID,
-						Type: "function",
-						Function: domain.ToolCallFunction{
-							Name:      c.Name,
-							Arguments: string(argsBytes),
-						},
-					})
+	// Parse strictly from Interactions GA steps[] (deprecated Outputs removed).
+	for _, step := range decoded.Steps {
+		for _, c := range step.Content {
+			switch c.Type {
+			case "thought", "reasoning":
+				result.Thinking += c.Text
+			case "text":
+				result.Content += c.Text
+			case "function_call":
+				callID := c.CallID
+				if callID == "" {
+					callID = c.ID
 				}
+				if callID == "" {
+					callID = step.ID
+				}
+				name := c.Name
+				if name == "" {
+					name = step.Name
+				}
+				argsBytes, _ := json.Marshal(c.Arguments)
+				result.ToolCalls = append(result.ToolCalls, domain.ToolCall{
+					ID:   callID,
+					Type: "function",
+					Function: domain.ToolCallFunction{
+						Name:      name,
+						Arguments: string(argsBytes),
+					},
+				})
 			}
 		}
 	}
@@ -601,36 +809,16 @@ func (r *ProviderRouter) geminiInteractionsChat(ctx context.Context, target upst
 }
 
 func (r *ProviderRouter) geminiInteractionsStream(ctx context.Context, target upstreamTarget, req nativeTextRequest, onEvent domain.StreamEventHandler) error {
-	mimeType := ""
-	var responseFormat any
-	if req.ResponseFormat != nil {
-		if req.ResponseFormat.Type == domain.ResponseFormatJSONSchema && req.ResponseFormat.JSONSchema != nil {
-			mimeType = "application/json"
-			responseFormat = req.ResponseFormat.JSONSchema.Schema
-		} else if req.ResponseFormat.Type == domain.ResponseFormatJSONObject {
-			mimeType = "application/json"
-		}
+	payload, err := buildGeminiInteractionsRequest(req, true)
+	if err != nil {
+		return err
 	}
-
-	body, err := json.Marshal(geminiInteractionsRequest{
-		Model:             req.Model,
-		Input:             toGeminiInteractionsInput(req),
-		SystemInstruction: req.SystemPrompt,
-		Tools:             toGeminiInteractionsTools(req.Tools),
-		ResponseFormat:    responseFormat,
-		ResponseMimeType:  mimeType,
-		Stream:            true,
-	})
+	body, err := json.Marshal(payload)
 	if err != nil {
 		return err
 	}
 
-	base := strings.TrimRight(target.baseURL, "/")
-	prefix := ""
-	if !strings.HasSuffix(base, "/v1beta") && !strings.HasSuffix(base, "/v1") {
-		prefix = "/v1beta"
-	}
-	path := prefix + "/interactions?alt=sse"
+	path := geminiInteractionsPath(target.baseURL, req.Metadata, true)
 	usage := domain.GenerationUsage{}
 	doneSent := false
 	toolCallArgs := make(map[string]*strings.Builder)
@@ -652,7 +840,7 @@ func (r *ProviderRouter) geminiInteractionsStream(ctx context.Context, target up
 			return platformerr.New(http.StatusInternalServerError, "upstream_stream_error", msg)
 		}
 
-		var payload struct {
+		var ssePayload struct {
 			Delta struct {
 				Type      string `json:"type"`
 				Text      string `json:"text"`
@@ -662,51 +850,77 @@ func (r *ProviderRouter) geminiInteractionsStream(ctx context.Context, target up
 			} `json:"delta"`
 			Response geminiInteractionsResponse `json:"response"`
 		}
-		if json.Unmarshal(data, &payload) != nil {
+		if json.Unmarshal(data, &ssePayload) != nil {
 			return nil
 		}
 
-		if payload.Delta.Type == "thought" || payload.Delta.Type == "reasoning" {
-			if payload.Delta.Text != "" {
-				_ = onEvent(domain.StreamEvent{Type: domain.StreamEventThink, Delta: payload.Delta.Text})
+		switch ssePayload.Delta.Type {
+		case "thought", "reasoning":
+			if ssePayload.Delta.Text != "" {
+				if err := onEvent(domain.StreamEvent{Type: domain.StreamEventThink, Delta: ssePayload.Delta.Text}); err != nil {
+					return err
+				}
 			}
-		} else if payload.Delta.Type == "text" || (payload.Delta.Type == "" && payload.Delta.Text != "") {
-			if payload.Delta.Text != "" {
-				_ = onEvent(domain.StreamEvent{Type: domain.StreamEventMessage, Delta: payload.Delta.Text})
+		case "text":
+			if ssePayload.Delta.Text != "" {
+				if err := onEvent(domain.StreamEvent{Type: domain.StreamEventMessage, Delta: ssePayload.Delta.Text}); err != nil {
+					return err
+				}
 			}
-		} else if payload.Delta.Type == "function_call" {
-			if payload.Delta.CallID != "" {
-				b, exists := toolCallArgs[payload.Delta.CallID]
+		case "function_call":
+			if ssePayload.Delta.CallID != "" {
+				b, exists := toolCallArgs[ssePayload.Delta.CallID]
 				if !exists {
 					b = &strings.Builder{}
-					toolCallArgs[payload.Delta.CallID] = b
+					toolCallArgs[ssePayload.Delta.CallID] = b
 				}
-				b.WriteString(payload.Delta.Arguments)
+				b.WriteString(ssePayload.Delta.Arguments)
+			}
+		default:
+			if ssePayload.Delta.Text != "" && (event == "step.delta" || event == "") {
+				if err := onEvent(domain.StreamEvent{Type: domain.StreamEventMessage, Delta: ssePayload.Delta.Text}); err != nil {
+					return err
+				}
 			}
 		}
 
-		if event == "step.delta" && payload.Delta.Text != "" {
-			_ = onEvent(domain.StreamEvent{Type: domain.StreamEventMessage, Delta: payload.Delta.Text})
-		}
-
-		if event == "interaction.output_item.done" && payload.Delta.CallID != "" {
+		if event == "interaction.output_item.done" && ssePayload.Delta.CallID != "" {
 			args := ""
-			if b, exists := toolCallArgs[payload.Delta.CallID]; exists {
+			if b, exists := toolCallArgs[ssePayload.Delta.CallID]; exists {
 				args = b.String()
 			}
 			_ = onEvent(domain.StreamEvent{
 				Type:       domain.StreamEventToolCall,
-				ToolCallID: payload.Delta.CallID,
-				ToolName:   payload.Delta.Name,
+				ToolCallID: ssePayload.Delta.CallID,
+				ToolName:   ssePayload.Delta.Name,
 				ToolArgs:   args,
 			})
 		}
 
 		if event == "interaction.completed" {
+			cached := ssePayload.Response.Usage.CachedTokens
+			miss := 0
+			if ssePayload.Response.Usage.PromptTokens >= cached {
+				miss = ssePayload.Response.Usage.PromptTokens - cached
+			}
+			if req.OnTokenUsage != nil {
+				req.OnTokenUsage(&domain.TokenUsage{
+					PromptTokens:          ssePayload.Response.Usage.PromptTokens,
+					CompletionTokens:      ssePayload.Response.Usage.CompletionTokens,
+					TotalTokens:           ssePayload.Response.Usage.TotalTokens,
+					ReasoningTokens:       ssePayload.Response.Usage.ReasoningTokens,
+					CachedTokens:          cached,
+					PromptCacheHitTokens:  cached,
+					PromptCacheMissTokens: miss,
+					InputTokens:           ssePayload.Response.Usage.PromptTokens,
+					OutputTokens:          ssePayload.Response.Usage.CompletionTokens,
+				})
+			}
 			usage = domain.GenerationUsage{
-				InputTokens:  payload.Response.Usage.PromptTokens,
-				OutputTokens: payload.Response.Usage.CompletionTokens,
-				TotalTokens:  payload.Response.Usage.TotalTokens,
+				InputTokens:  ssePayload.Response.Usage.PromptTokens,
+				OutputTokens: ssePayload.Response.Usage.CompletionTokens,
+				TotalTokens:  ssePayload.Response.Usage.TotalTokens,
+				CachedTokens: cached,
 			}
 			doneSent = true
 			return onEvent(domain.StreamEvent{Type: domain.StreamEventDone, Usage: &usage})

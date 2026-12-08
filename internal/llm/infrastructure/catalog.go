@@ -2,6 +2,7 @@
 package infrastructure
 
 import (
+	"InkLore/internal/llm/billingexpr"
 	d "InkLore/internal/llm/domain"
 	"InkLore/internal/platform/scope"
 	"InkLore/internal/platform/uow"
@@ -215,7 +216,22 @@ func (s *Store) Put(ctx context.Context, tenant string, kind d.Kind, id string, 
 			return nil, d.ErrInvalid
 		}
 		if v, _ := obj["vendor"].(string); strings.TrimSpace(v) == "" {
-			obj["vendor"] = "openai"
+			return nil, d.ErrInvalid
+		}
+		if v, _ := obj["model_type"].(string); !d.IsValidModelType(v) {
+			return nil, d.ErrCapability
+		}
+		if efforts, ok := obj["supported_thinking_efforts"].([]any); !ok || len(efforts) == 0 {
+			return nil, d.ErrCapability
+		}
+		if v, _ := obj["default_thinking_effort"].(string); !d.IsValidThinkingEffort(v) {
+			return nil, d.ErrCapability
+		}
+		if tiers, ok := obj["supported_service_tiers"].([]any); !ok || len(tiers) == 0 {
+			return nil, d.ErrCapability
+		}
+		if v, _ := obj["default_service_tier"].(string); !d.IsValidServiceTier(v) {
+			return nil, d.ErrCapability
 		}
 		if obj["description"] == nil {
 			obj["description"] = ""
@@ -226,21 +242,7 @@ func (s *Store) Put(ctx context.Context, tenant string, kind d.Kind, id string, 
 		if obj["metadata"] == nil {
 			obj["metadata"] = map[string]any{}
 		}
-		if v, _ := obj["model_type"].(string); strings.TrimSpace(v) == "" {
-			obj["model_type"] = d.ModelTypeLLM
-		}
-		if obj["supported_thinking_efforts"] == nil {
-			obj["supported_thinking_efforts"] = []string{"off"}
-		}
-		if obj["supported_service_tiers"] == nil {
-			obj["supported_service_tiers"] = []string{"standard"}
-		}
-		if v, _ := obj["default_thinking_effort"].(string); strings.TrimSpace(v) == "" {
-			obj["default_thinking_effort"] = "off"
-		}
-		if v, _ := obj["default_service_tier"].(string); strings.TrimSpace(v) == "" {
-			obj["default_service_tier"] = "standard"
-		}
+		delete(obj, "max_input_tokens")
 		raw, _ = json.Marshal(obj)
 	}
 	if kind == d.Channels {
@@ -248,9 +250,11 @@ func (s *Store) Put(ctx context.Context, tenant string, kind d.Kind, id string, 
 		if json.Unmarshal(raw, &obj) != nil {
 			return nil, d.ErrInvalid
 		}
-		if v, _ := obj["protocol"].(string); strings.TrimSpace(v) == "" {
-			obj["protocol"] = "openai"
+		proto, _ := obj["protocol"].(string)
+		if !d.IsValidChannelProtocol(proto) {
+			return nil, d.ErrInvalid
 		}
+		obj["protocol"] = strings.ToLower(strings.TrimSpace(proto))
 		raw, _ = json.Marshal(obj)
 	}
 	if kind == d.Keys {
@@ -303,12 +307,14 @@ func (s *Store) Put(ctx context.Context, tenant string, kind d.Kind, id string, 
 		}
 	}
 	if kind == d.Channels {
-		syncChannelModels(db, tenant, id, raw)
+		if err := syncChannelModels(db, tenant, id, raw); err != nil {
+			return nil, dbError(err)
+		}
 	}
 	return s.Get(ctx, tenant, kind, id)
 }
 
-func syncChannelModels(db *gorm.DB, tenant, channelID string, raw json.RawMessage) {
+func syncChannelModels(db *gorm.DB, tenant, channelID string, raw json.RawMessage) error {
 	var input struct {
 		ModelID       string                       `json:"model_id"`
 		ModelIDs      []string                     `json:"model_ids"`
@@ -318,8 +324,8 @@ func syncChannelModels(db *gorm.DB, tenant, channelID string, raw json.RawMessag
 		Weight        int64                        `json:"weight"`
 		Enabled       bool                         `json:"enabled"`
 	}
-	if json.Unmarshal(raw, &input) != nil {
-		return
+	if err := json.Unmarshal(raw, &input); err != nil {
+		return err
 	}
 
 	type modelItem struct {
@@ -387,21 +393,23 @@ func syncChannelModels(db *gorm.DB, tenant, channelID string, raw json.RawMessag
 	}
 
 	if len(targetModels) == 0 {
-		return
+		return nil
 	}
 
 	mids := make([]string, 0, len(targetModels))
 	for _, tm := range targetModels {
 		mids = append(mids, tm.modelID)
 	}
-	_ = db.Exec("DELETE FROM llm_channel_models WHERE tenant_id = ? AND channel_id = ? AND model_id NOT IN (?)", tenant, channelID, mids)
+	if err := db.Exec("DELETE FROM llm_channel_models WHERE tenant_id = ? AND channel_id = ? AND model_id NOT IN (?)", tenant, channelID, mids).Error; err != nil {
+		return err
+	}
 
 	for _, tm := range targetModels {
 		w := tm.weight
 		if w < 1 {
 			w = 100
 		}
-		_ = db.Exec(`
+		if err := db.Exec(`
 			INSERT INTO llm_channel_models (tenant_id, channel_id, model_id, upstream_model, priority, weight, enabled, updated_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, clock_timestamp())
 			ON CONFLICT (tenant_id, channel_id, model_id)
@@ -411,8 +419,11 @@ func syncChannelModels(db *gorm.DB, tenant, channelID string, raw json.RawMessag
 			              enabled = EXCLUDED.enabled,
 			              deleted_at = NULL,
 			              updated_at = clock_timestamp()
-		`, tenant, channelID, tm.modelID, tm.upstreamModel, tm.priority, w, tm.enabled)
+		`, tenant, channelID, tm.modelID, tm.upstreamModel, tm.priority, w, tm.enabled).Error; err != nil {
+			return err
+		}
 	}
+	return nil
 }
 
 func (s *Store) Delete(ctx context.Context, tenant string, kind d.Kind, id string, expected int64) error {
@@ -597,6 +608,19 @@ func (s *Store) Publish(ctx context.Context, tenant, id string, expected int64, 
 }
 func (s *Store) Price(ctx context.Context, tenant string, input d.PricingInput) (d.Pricing, error) {
 	var out d.Pricing
+	currency := strings.ToUpper(strings.TrimSpace(input.Currency))
+	if currency != "USD" && currency != "CNY" {
+		return out, d.ErrInvalid
+	}
+	compiled, err := billingexpr.Compile(input.ExprSource)
+	if err != nil {
+		return out, d.ErrInvalid
+	}
+	if input.InputMicrosPerMillion < 0 || input.InputMicrosPerMillion > d.MaxPrice ||
+		input.OutputMicrosPerMillion < 0 || input.OutputMicrosPerMillion > d.MaxPrice ||
+		input.CacheMicrosPerMillion < 0 || input.CacheMicrosPerMillion > d.MaxPrice {
+		return out, d.ErrInvalid
+	}
 	db, err := s.manager.Require(ctx)
 	if err != nil {
 		return out, err
@@ -606,7 +630,7 @@ func (s *Store) Price(ctx context.Context, tenant string, input d.PricingInput) 
 		return out, dbError(err)
 	}
 	effective, err := time.Parse(time.RFC3339Nano, input.EffectiveAt)
-	if err != nil || effective.Before(current) {
+	if err != nil || effective.Before(current.Add(-60*time.Second)) {
 		return out, d.ErrPricingConflict
 	}
 	var version int64
@@ -618,8 +642,18 @@ func (s *Store) Price(ctx context.Context, tenant string, input d.PricingInput) 
 		return out, d.ErrInvalid
 	}
 	id := uuid.NewString()
-	raw, _ := json.Marshal(input)
-	err = db.Exec("INSERT INTO llm_pricing_revisions(id,tenant_id,model_id,version,currency,input_micros_per_million,output_micros_per_million,cache_micros_per_million,effective_at) SELECT ?::uuid,?::uuid,model_id,?,currency,input_micros_per_million,output_micros_per_million,cache_micros_per_million,effective_at FROM jsonb_populate_record(NULL::llm_pricing_revisions,?::jsonb)", id, tenant, version, string(raw)).Error
+	err = db.Exec(
+		`INSERT INTO llm_pricing_revisions(
+			id, tenant_id, model_id, version, currency,
+			expr_source, compiled_ast_hash,
+			input_micros_per_million, output_micros_per_million, cache_micros_per_million,
+			effective_at
+		) VALUES (?::uuid, ?::uuid, ?::uuid, ?, ?, ?, ?, ?, ?, ?, ?::timestamptz)`,
+		id, tenant, input.ModelID, version, currency,
+		compiled.Source(), compiled.Hash(),
+		input.InputMicrosPerMillion, input.OutputMicrosPerMillion, input.CacheMicrosPerMillion,
+		effective.UTC().Format(time.RFC3339Nano),
+	).Error
 	if err != nil {
 		return out, dbError(err)
 	}
@@ -703,7 +737,7 @@ func (s *Secrets) ValidateEndpoint(protocol, endpoint string) error {
 	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 		return d.ErrInvalid
 	}
-	if u.Scheme == "https" || (u.Scheme == "http" && (protocol == "ollama" || isLocalOrPrivateHost(u.Host))) {
+	if u.Scheme == "https" || (u.Scheme == "http" && isLocalOrPrivateHost(u.Host)) {
 		return nil
 	}
 	return d.ErrInvalid

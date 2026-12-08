@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/url"
 	"strconv"
 	"strings"
@@ -27,6 +28,7 @@ import (
 	"InkLore/internal/platform/timeutil"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 )
 
 type HTTPOptions struct {
@@ -57,17 +59,25 @@ func logCatalogStep(c *gin.Context, step string) {
 }
 
 func (h *Handler) authenticate(c *gin.Context, write bool) (identity.Principal, bool) {
+	aud := "admin"
+	if !write {
+		aud = "either"
+	}
+	return h.authenticateAudience(c, aud, write)
+}
+
+func (h *Handler) authenticateAdminRead(c *gin.Context) (identity.Principal, bool) {
+	return h.authenticateAudience(c, "admin", false)
+}
+
+func (h *Handler) authenticateAudience(c *gin.Context, aud string, write bool) (identity.Principal, bool) {
 	header := c.GetHeader("Authorization")
 	if !strings.HasPrefix(header, "Bearer ") || strings.Count(header, " ") != 1 {
 		response.Fail(c, pe.Contract(401, "auth.unauthenticated", nil))
 		return identity.Principal{}, false
 	}
-	aud := "admin"
-	if !write {
-		aud = "either"
-	}
 	p, err := h.Identity.Authenticate(c.Request.Context(), strings.TrimPrefix(header, "Bearer "), aud)
-	if err == nil {
+	if err == nil && aud != "creator" {
 		p, err = h.Catalog.Authorize(c.Request.Context(), p, write)
 	}
 	if err != nil {
@@ -238,9 +248,15 @@ func (h *Handler) budget(c *gin.Context) {
 		return
 	}
 	obj, raw, err := readObject(c)
-	if err != nil || len(obj) != 2 {
+	if err != nil || (len(obj) != 2 && len(obj) != 3) {
 		response.Fail(c, bad())
 		return
+	}
+	for k := range obj {
+		if k != "expected_revision" && k != "daily_limit_micros" && k != "usd_to_cny_rate" {
+			response.Fail(c, bad())
+			return
+		}
 	}
 	expected, err := revision(obj["expected_revision"])
 	if err != nil {
@@ -257,8 +273,22 @@ func (h *Handler) budget(c *gin.Context) {
 		response.Fail(c, bad())
 		return
 	}
+	update := d.BudgetUpdate{ExpectedRevision: expected, DailyLimitMicros: limit}
+	if rawRate, hasRate := obj["usd_to_cny_rate"]; hasRate {
+		rateNum, ok := rawRate.(json.Number)
+		if !ok {
+			response.Fail(c, bad())
+			return
+		}
+		rate, err := rateNum.Float64()
+		if err != nil || math.IsNaN(rate) || math.IsInf(rate, 0) || rate <= 0 || rate > 1000 {
+			response.Fail(c, bad())
+			return
+		}
+		update.USDToCNYRate = &rate
+	}
 	h.command(c, p, raw, 200, func(ctx context.Context) (any, error) {
-		return h.Budget.Configure(ctx, p, d.BudgetUpdate{ExpectedRevision: expected, DailyLimitMicros: limit})
+		return h.Budget.Configure(ctx, p, update)
 	})
 }
 
@@ -281,10 +311,19 @@ func (h *Handler) Register(engine *gin.Engine) {
 	engine.GET("/v1/llm/pricing", func(c *gin.Context) { h.list(c, d.Prices) })
 	engine.POST("/v1/llm/pricing", func(c *gin.Context) { h.write(c, d.Prices, "") })
 	engine.GET("/v1/llm/pricing/:pricing_id", func(c *gin.Context) { h.get(c, d.Prices, "pricing_id") })
+	engine.POST("/v1/llm/pricing/preview", h.previewPricing)
 	engine.GET("/v1/llm/usage", func(c *gin.Context) { h.list(c, d.Usages) })
 	engine.GET("/v1/llm/usage/:usage_id", func(c *gin.Context) { h.get(c, d.Usages, "usage_id") })
 	engine.GET("/v1/llm/budget", h.budget)
 	engine.PUT("/v1/llm/budget", h.budget)
+	engine.POST("/v1/llm/models/batch", h.batchCreateModels)
+	engine.GET("/v1/llm/billing-groups", h.listBillingGroups)
+	engine.POST("/v1/llm/billing-groups", h.createBillingGroup)
+	engine.PUT("/v1/llm/billing-groups/:group_id", h.updateBillingGroup)
+	engine.GET("/v1/llm/wallets", h.listWallets)
+	engine.GET("/v1/llm/wallets/:user_id/transactions", h.listWalletTransactions)
+	engine.POST("/v1/llm/wallets/:user_id/adjust", h.adjustWallet)
+	engine.GET("/v1/llm/creator/wallet", h.creatorWallet)
 	engine.POST("/v1/llm/upstream-models", h.fetchUpstreamModels)
 	engine.POST("/v1/llm/channels/test", h.testChannel)
 	engine.POST("/v1/llm/images/generations", h.generateImage)
@@ -317,21 +356,49 @@ func (h *Handler) generateImage(c *gin.Context) {
 	if !ok {
 		return
 	}
+	if query, err := parseQuery(c); err != nil || len(query) != 0 {
+		response.Fail(c, bad())
+		return
+	}
 	if h.Gateway == nil {
 		response.Fail(c, pe.Contract(503, "llm.provider_unavailable", nil))
 		return
 	}
 	var req d.ImageGenerationRequest
 	if err := httpguard.DecodeJSON(c, &req); err != nil {
-		response.Fail(c, bad())
+		response.Fail(c, err)
 		return
 	}
 	req.TenantID = p.TenantID
+	if strings.TrimSpace(req.ExecutionKey) == "" {
+		req.ExecutionKey = strings.TrimSpace(c.GetHeader("Idempotency-Key"))
+	}
+	if strings.TrimSpace(req.ExecutionKey) == "" {
+		req.ExecutionKey = uuid.NewString()
+	}
+	if strings.TrimSpace(req.RequestID) == "" {
+		req.RequestID, _ = response.IDs(c)
+	}
+	if strings.TrimSpace(req.ModelID) != "" && !scope.ValidID(strings.TrimSpace(req.ModelID)) {
+		response.Fail(c, bad())
+		return
+	}
+	if strings.TrimSpace(req.PolicyVersionID) != "" && !scope.ValidID(strings.TrimSpace(req.PolicyVersionID)) {
+		response.Fail(c, bad())
+		return
+	}
+	for _, media := range req.ReferenceMedia {
+		if strings.TrimSpace(media.Data) == "" && strings.TrimSpace(media.URL) == "" {
+			response.Fail(c, bad())
+			return
+		}
+	}
 	if strings.TrimSpace(req.Prompt) == "" || (strings.TrimSpace(req.Model) == "" && strings.TrimSpace(req.ModelID) == "") {
 		response.Fail(c, bad())
 		return
 	}
-	res, err := h.Gateway.GenerateImage(c.Request.Context(), req)
+	callCtx := d.WithGatewayActorUserID(c.Request.Context(), p.UserID)
+	res, err := h.Gateway.GenerateImage(callCtx, req)
 	if err != nil {
 		response.Fail(c, err)
 		return
@@ -385,13 +452,21 @@ func (h *Handler) fetchUpstreamModels(c *gin.Context) {
 	if !ok {
 		return
 	}
+	if query, err := parseQuery(c); err != nil || len(query) != 0 {
+		response.Fail(c, bad())
+		return
+	}
 	var input struct {
 		Protocol string `json:"protocol"`
 		BaseURL  string `json:"base_url"`
 		APIKey   string `json:"api_key"`
 	}
 	if err := httpguard.DecodeJSON(c, &input); err != nil {
-		response.Fail(c, bad())
+		response.Fail(c, err)
+		return
+	}
+	if strings.TrimSpace(input.Protocol) == "" || strings.TrimSpace(input.BaseURL) == "" {
+		response.Fail(c, pe.Contract(422, "llm.invalid_configuration", nil))
 		return
 	}
 	items, err := h.Catalog.FetchUpstreamModels(c.Request.Context(), p, d.UpstreamModelsQuery{
@@ -399,14 +474,12 @@ func (h *Handler) fetchUpstreamModels(c *gin.Context) {
 		BaseURL:  input.BaseURL,
 		APIKey:   input.APIKey,
 	})
-	if err != nil && len(items) == 0 {
+	if err != nil {
 		// Avoid logging a caller-controlled URL or upstream response body: both
 		// may contain query secrets or credential-bearing diagnostic text.
 		logger.FromContext(c.Request.Context()).Warn("fetch_upstream_models_failed",
 			"protocol", input.Protocol, "reason", "upstream_model_probe_failed")
-		response.OK(c, 200, gin.H{
-			"items": []any{},
-		})
+		response.Fail(c, mapUpstreamModelsError(err))
 		return
 	}
 	if items == nil {
@@ -415,6 +488,343 @@ func (h *Handler) fetchUpstreamModels(c *gin.Context) {
 	response.OK(c, 200, gin.H{
 		"items": items,
 	})
+}
+
+func mapUpstreamModelsError(err error) error {
+	if err == nil {
+		return nil
+	}
+	var appErr *pe.AppError
+	if errors.As(err, &appErr) {
+		return appErr
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return pe.Contract(504, "llm.upstream_timeout", nil)
+	}
+	if errors.Is(err, d.ErrInvalid) || errors.Is(err, d.ErrCapability) {
+		return pe.Contract(422, "llm.invalid_configuration", nil)
+	}
+	msg := strings.ToLower(err.Error())
+	if strings.Contains(msg, "unsafe") ||
+		strings.Contains(msg, "requires https") ||
+		strings.Contains(msg, "invalid upstream model request") ||
+		strings.Contains(msg, "unsupported") {
+		return pe.Contract(422, "llm.invalid_configuration", nil)
+	}
+	return pe.Contract(502, "llm.upstream_protocol_error", nil)
+}
+
+func (h *Handler) batchCreateModels(c *gin.Context) {
+	p, ok := h.authenticate(c, true)
+	if !ok {
+		return
+	}
+	if query, err := parseQuery(c); err != nil || len(query) != 0 {
+		response.Fail(c, bad())
+		return
+	}
+	var input d.ModelBatchInput
+	body, err := httpguard.DecodeJSONBytes(c, &input)
+	if err != nil {
+		response.Fail(c, err)
+		return
+	}
+	logCatalogStep(c, "input_validated")
+	h.command(c, p, body, 201, func(ctx context.Context) (any, error) {
+		return h.Catalog.BatchCreateModels(ctx, p, input)
+	})
+}
+
+func (h *Handler) previewPricing(c *gin.Context) {
+	p, ok := h.authenticateAdminRead(c)
+	if !ok {
+		return
+	}
+	if query, err := parseQuery(c); err != nil || len(query) != 0 {
+		response.Fail(c, bad())
+		return
+	}
+	var req d.PricingPreviewRequest
+	if err := httpguard.DecodeJSON(c, &req); err != nil {
+		response.Fail(c, err)
+		return
+	}
+	res, err := h.Catalog.PreviewPricing(c.Request.Context(), p, req)
+	if err != nil {
+		response.Fail(c, err)
+		return
+	}
+	response.OK(c, 200, res)
+}
+
+func (h *Handler) listBillingGroups(c *gin.Context) {
+	p, ok := h.authenticateAdminRead(c)
+	if !ok {
+		return
+	}
+	_, limit, binding, beforeTime, beforeID, ok := h.parseCursorParams(c, p, map[string]bool{"cursor": true, "limit": true}, "GET /v1/llm/billing-groups", "updated_at desc,id desc", nil)
+	if !ok {
+		return
+	}
+	rows, err := h.Budget.ListBillingGroups(c.Request.Context(), p, d.BillingGroupListQuery{
+		Limit:      limit + 1,
+		BeforeTime: beforeTime,
+		BeforeID:   beforeID,
+	})
+	if err != nil {
+		response.Fail(c, err)
+		return
+	}
+	respondCursorPage(c, h, binding, limit, rows, func(item d.BillingGroup) (string, string) {
+		return item.UpdatedAt, item.ID
+	})
+}
+
+func (h *Handler) createBillingGroup(c *gin.Context) {
+	p, ok := h.authenticate(c, true)
+	if !ok {
+		return
+	}
+	if query, err := parseQuery(c); err != nil || len(query) != 0 {
+		response.Fail(c, bad())
+		return
+	}
+	var input d.BillingGroupInput
+	body, err := httpguard.DecodeJSONBytes(c, &input)
+	if err != nil {
+		response.Fail(c, err)
+		return
+	}
+	h.command(c, p, body, 201, func(ctx context.Context) (any, error) {
+		return h.Budget.CreateBillingGroup(ctx, p, input)
+	})
+}
+
+func (h *Handler) updateBillingGroup(c *gin.Context) {
+	p, ok := h.authenticate(c, true)
+	if !ok {
+		return
+	}
+	if query, err := parseQuery(c); err != nil || len(query) != 0 {
+		response.Fail(c, bad())
+		return
+	}
+	var input d.BillingGroupUpdate
+	body, err := httpguard.DecodeJSONBytes(c, &input)
+	if err != nil {
+		response.Fail(c, err)
+		return
+	}
+	groupID := c.Param("group_id")
+	h.command(c, p, body, 200, func(ctx context.Context) (any, error) {
+		return h.Budget.UpdateBillingGroup(ctx, p, groupID, input)
+	})
+}
+
+func (h *Handler) listWallets(c *gin.Context) {
+	p, ok := h.authenticateAdminRead(c)
+	if !ok {
+		return
+	}
+	values, limit, binding, beforeTime, beforeID, ok := h.parseCursorParams(
+		c,
+		p,
+		map[string]bool{"cursor": true, "limit": true, "user_id": true},
+		"GET /v1/llm/wallets",
+		"updated_at desc,user_id desc",
+		func(q url.Values) (map[string]any, error) {
+			userID := q.Get("user_id")
+			if userID != "" && !scope.ValidID(userID) {
+				return nil, bad()
+			}
+			return map[string]any{"user_id": userID}, nil
+		},
+	)
+	if !ok {
+		return
+	}
+	rows, err := h.Budget.ListWallets(c.Request.Context(), p, d.WalletListQuery{
+		Limit:      limit + 1,
+		UserID:     values.Get("user_id"),
+		BeforeTime: beforeTime,
+		BeforeID:   beforeID,
+	})
+	if err != nil {
+		response.Fail(c, err)
+		return
+	}
+	respondCursorPage(c, h, binding, limit, rows, func(item d.UserWallet) (string, string) {
+		return item.UpdatedAt, item.UserID
+	})
+}
+
+func (h *Handler) listWalletTransactions(c *gin.Context) {
+	p, ok := h.authenticateAdminRead(c)
+	if !ok {
+		return
+	}
+	userID := c.Param("user_id")
+	_, limit, binding, beforeTime, beforeID, ok := h.parseCursorParams(
+		c,
+		p,
+		map[string]bool{"cursor": true, "limit": true},
+		"GET /v1/llm/wallets/:user_id/transactions",
+		"created_at desc,id desc",
+		func(_ url.Values) (map[string]any, error) {
+			return map[string]any{"user_id": userID}, nil
+		},
+	)
+	if !ok {
+		return
+	}
+	rows, err := h.Budget.ListWalletTransactions(c.Request.Context(), p, d.WalletTransactionListQuery{
+		Limit:      limit + 1,
+		UserID:     userID,
+		BeforeTime: beforeTime,
+		BeforeID:   beforeID,
+	})
+	if err != nil {
+		response.Fail(c, err)
+		return
+	}
+	respondCursorPage(c, h, binding, limit, rows, func(item d.WalletTransaction) (string, string) {
+		return item.CreatedAt, item.ID
+	})
+}
+
+func (h *Handler) adjustWallet(c *gin.Context) {
+	p, ok := h.authenticate(c, true)
+	if !ok {
+		return
+	}
+	if query, err := parseQuery(c); err != nil || len(query) != 0 {
+		response.Fail(c, bad())
+		return
+	}
+	var input d.WalletAdjustInput
+	body, err := httpguard.DecodeJSONBytes(c, &input)
+	if err != nil {
+		response.Fail(c, err)
+		return
+	}
+	userID := c.Param("user_id")
+	h.command(c, p, body, 200, func(ctx context.Context) (any, error) {
+		return h.Budget.AdjustWallet(ctx, p, userID, input)
+	})
+}
+
+func (h *Handler) creatorWallet(c *gin.Context) {
+	p, ok := h.authenticateAudience(c, "creator", false)
+	if !ok {
+		return
+	}
+	if query, err := parseQuery(c); err != nil || len(query) != 0 || !noBody(c) {
+		response.Fail(c, bad())
+		return
+	}
+	out, err := h.Budget.GetCreatorWalletSummary(c.Request.Context(), p)
+	if err != nil {
+		response.Fail(c, err)
+		return
+	}
+	response.OK(c, 200, out)
+}
+
+func (h *Handler) parseCursorParams(
+	c *gin.Context,
+	p identity.Principal,
+	allowed map[string]bool,
+	operation, sort string,
+	extraFilters func(url.Values) (map[string]any, error),
+) (url.Values, int, cursor.Binding, string, string, bool) {
+	values, err := parseQuery(c)
+	if err != nil || !noBody(c) {
+		response.Fail(c, bad())
+		return nil, 0, cursor.Binding{}, "", "", false
+	}
+	for key := range values {
+		if !allowed[key] {
+			response.Fail(c, bad())
+			return nil, 0, cursor.Binding{}, "", "", false
+		}
+	}
+	limit := 50
+	if value, exists := values["limit"]; exists {
+		limit, err = strconv.Atoi(value[0])
+		if err != nil || limit < 1 || limit > 100 {
+			response.Fail(c, bad())
+			return nil, 0, cursor.Binding{}, "", "", false
+		}
+	}
+	filters := map[string]any{"limit": limit}
+	if extraFilters != nil {
+		extra, extraErr := extraFilters(values)
+		if extraErr != nil {
+			response.Fail(c, extraErr)
+			return nil, 0, cursor.Binding{}, "", "", false
+		}
+		for k, v := range extra {
+			filters[k] = v
+		}
+	}
+	filterJSON, _ := json.Marshal(filters)
+	binding := cursor.Binding{
+		TenantID:           p.TenantID,
+		ActorID:            p.UserID,
+		Audience:           p.Audience,
+		Operation:          operation,
+		PermissionRevision: p.MembershipRevision,
+		Filters:            filterJSON,
+		Sort:               sort,
+	}
+	var beforeTime, beforeID string
+	if token := values.Get("cursor"); token != "" {
+		var key anchor
+		if err = h.Cursor.Decode(token, binding, &key); err != nil {
+			response.Fail(c, err)
+			return nil, 0, cursor.Binding{}, "", "", false
+		}
+		at, parseErr := time.Parse(time.RFC3339Nano, key.At)
+		if parseErr != nil || at.IsZero() || !scope.ValidID(key.ID) {
+			response.Fail(c, pe.Contract(400, "platform.cursor_invalid", nil))
+			return nil, 0, cursor.Binding{}, "", "", false
+		}
+		beforeTime = key.At
+		beforeID = key.ID
+	}
+	return values, limit, binding, beforeTime, beforeID, true
+}
+
+func respondCursorPage[T any](
+	c *gin.Context,
+	h *Handler,
+	binding cursor.Binding,
+	limit int,
+	rows []T,
+	extractAnchor func(T) (string, string),
+) {
+	if rows == nil {
+		rows = make([]T, 0)
+	}
+	hasMore := len(rows) > limit
+	if hasMore {
+		rows = rows[:limit]
+	}
+	var next *string
+	if hasMore {
+		at, id := extractAnchor(rows[len(rows)-1])
+		if at == "" || !scope.ValidID(id) {
+			response.Fail(c, pe.Contract(500, "platform.internal_error", nil))
+			return
+		}
+		token, err := h.Cursor.Encode(binding, anchor{at, id})
+		if err != nil {
+			response.Fail(c, err)
+			return
+		}
+		next = &token
+	}
+	response.OK(c, 200, map[string]any{"items": rows, "has_more": hasMore, "next_cursor": next})
 }
 
 type anchor struct {

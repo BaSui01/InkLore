@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"InkLore/internal/llm/billingexpr"
 	"context"
 	"errors"
 	"math/big"
@@ -12,23 +13,30 @@ const MaxPrice int64 = 1000000000000
 const MaxRevision int64 = 9007199254740991
 
 var (
-	ErrInvalid             = errors.New("llm.invalid_configuration")
-	ErrConflict            = errors.New("llm.version_conflict")
-	ErrInUse               = errors.New("llm.resource_in_use")
-	ErrNotFound            = errors.New("platform.resource_not_found")
-	ErrCapacity            = errors.New("llm.capacity_exceeded")
-	ErrCapacityUnavailable = errors.New("llm.capacity_unavailable")
-	ErrBudget              = errors.New("llm.budget_exceeded")
-	ErrBudgetMissing       = errors.New("llm.budget_not_configured")
-	ErrCommitted           = errors.New("llm.budget_below_committed")
-	ErrPricing             = errors.New("llm.pricing_missing")
-	ErrPricingConflict     = errors.New("llm.pricing_effective_conflict")
-	ErrPolicy              = errors.New("llm.policy_unavailable")
-	ErrCapability          = errors.New("llm.capability_mismatch")
-	ErrSecret              = errors.New("llm.secret_unavailable")
-	ErrStructured          = errors.New("llm.structured_output_invalid")
-	ErrOutcomeUnknown      = errors.New("llm.upstream_outcome_unknown")
-	ErrBudgetState         = errors.New("llm.budget_state_invalid")
+	ErrInvalid              = errors.New("llm.invalid_configuration")
+	ErrConflict             = errors.New("llm.version_conflict")
+	ErrInUse                = errors.New("llm.resource_in_use")
+	ErrNotFound             = errors.New("platform.resource_not_found")
+	ErrCapacity             = errors.New("llm.capacity_exceeded")
+	ErrCapacityUnavailable  = errors.New("llm.capacity_unavailable")
+	ErrBudget               = errors.New("llm.budget_exceeded")
+	ErrBudgetMissing        = errors.New("llm.budget_not_configured")
+	ErrCommitted            = errors.New("llm.budget_below_committed")
+	ErrPricing              = errors.New("llm.pricing_missing")
+	ErrPricingConflict      = errors.New("llm.pricing_effective_conflict")
+	ErrPolicy               = errors.New("llm.policy_unavailable")
+	ErrCapability           = errors.New("llm.capability_mismatch")
+	ErrSecret               = errors.New("llm.secret_unavailable")
+	ErrStructured           = errors.New("llm.structured_output_invalid")
+	ErrOutcomeUnknown       = errors.New("llm.upstream_outcome_unknown")
+	ErrBudgetState          = errors.New("llm.budget_state_invalid")
+	ErrChannelUnavailable   = errors.New("llm.channel_unavailable")
+	ErrVisionNotSupported   = errors.New("llm.vision_not_supported")
+	ErrOutputTokensExceeded = errors.New("llm.output_tokens_exceeded")
+	ErrInputTokensExceeded  = errors.New("llm.input_tokens_exceeded")
+	ErrUsageMissing         = errors.New("llm.usage_missing")
+	ErrWalletInsufficient   = errors.New("llm.wallet_insufficient")
+	ErrBillingGroupInvalid  = errors.New("llm.billing_group_invalid")
 )
 
 type Tokens struct{ Input, Output, Cached int64 }
@@ -56,14 +64,25 @@ func Cost(price PriceSnapshot, t Tokens) (int64, error) {
 
 type ReserveInput struct {
 	TenantID, InvocationID, PolicyVersionID, ModelID string
+	ActorUserID                                      *string
 	Attempt                                          int
 	InputTokens, MaxOutputTokens                     int64
+	EstimatedImageCount                              int64
 	MaxCostMicros                                    *int64
+	Protocol                                         string
+	RequestParams                                    map[string]any
+	RequestHeaders                                   map[string]string
 }
 
 type Reservation struct {
 	ID, TenantID, InvocationID, PolicyVersionID, ModelID, PricingRevisionID, BusinessDate, Status string
 	ChannelID, KeyID                                                                              *string
+	ActorUserID, BillingGroupCode                                                                 *string
+	FrozenExprSource                                                                              string
+	FrozenGroupRatio                                                                              float64
+	FrozenUSDToCNYRate                                                                            float64
+	ReservedNanoUSD                                                                               int64
+	SettledNanoUSD                                                                                *int64
 	Attempt                                                                                       int
 	ReservedMicros                                                                                int64
 	LeaseUntil                                                                                    time.Time
@@ -75,6 +94,10 @@ type Settlement struct {
 	TenantID, ReservationID, TraceID, Status string
 	ActorID                                  *string
 	Tokens                                   *Tokens
+	RawUsage                                 *billingexpr.RawUsage
+	Protocol                                 string
+	RequestParams                            map[string]any
+	RequestHeaders                           map[string]string
 	EstimateReason                           string
 	ErrorCode                                *string
 	DurationMS                               int64
@@ -88,8 +111,112 @@ type Selection struct {
 
 // BudgetUpdate is the complete frozen PUT body; HTTP validates required fields.
 type BudgetUpdate struct {
-	ExpectedRevision int64 `json:"expected_revision"`
-	DailyLimitMicros int64 `json:"daily_limit_micros"`
+	ExpectedRevision int64    `json:"expected_revision"`
+	DailyLimitMicros int64    `json:"daily_limit_micros"`
+	USDToCNYRate     *float64 `json:"usd_to_cny_rate,omitempty"`
+}
+
+type BillingGroup struct {
+	ID                   string  `json:"id"`
+	Revision             int64   `json:"revision"`
+	CreatedAt            string  `json:"created_at"`
+	UpdatedAt            string  `json:"updated_at"`
+	Code                 string  `json:"code"`
+	Name                 string  `json:"name"`
+	GroupRatio           float64 `json:"group_ratio"`
+	PreConsumeMultiplier float64 `json:"pre_consume_multiplier"`
+	IsDefault            bool    `json:"is_default"`
+}
+
+type BillingGroupInput struct {
+	Code                 string  `json:"code"`
+	Name                 string  `json:"name"`
+	GroupRatio           float64 `json:"group_ratio"`
+	PreConsumeMultiplier float64 `json:"pre_consume_multiplier"`
+	IsDefault            bool    `json:"is_default"`
+}
+
+type BillingGroupUpdate struct {
+	Code                 string  `json:"code"`
+	Name                 string  `json:"name"`
+	GroupRatio           float64 `json:"group_ratio"`
+	PreConsumeMultiplier float64 `json:"pre_consume_multiplier"`
+	IsDefault            bool    `json:"is_default"`
+	ExpectedRevision     int64   `json:"expected_revision"`
+}
+
+type UserWallet struct {
+	UserID                string `json:"user_id"`
+	GroupCode             string `json:"group_code"`
+	BalanceNanoUSD        int64  `json:"balance_nano_usd"`
+	TotalRechargedNanoUSD int64  `json:"total_recharged_nano_usd"`
+	TotalConsumedNanoUSD  int64  `json:"total_consumed_nano_usd"`
+	Status                string `json:"status"`
+	Revision              int64  `json:"revision"`
+	UpdatedAt             string `json:"updated_at"`
+}
+
+type WalletTransaction struct {
+	ID                  string  `json:"id"`
+	UserID              string  `json:"user_id"`
+	TxKind              string  `json:"tx_kind"`
+	AmountNanoUSD       int64   `json:"amount_nano_usd"`
+	BalanceAfterNanoUSD int64   `json:"balance_after_nano_usd"`
+	ReferenceID         *string `json:"reference_id"`
+	Note                string  `json:"note"`
+	CreatedAt           string  `json:"created_at"`
+}
+
+type WalletAdjustInput struct {
+	DeltaNanoUSD     int64   `json:"delta_nano_usd"`
+	TxKind           string  `json:"tx_kind,omitempty"`
+	GroupCode        *string `json:"group_code,omitempty"`
+	Status           *string `json:"status,omitempty"`
+	Note             string  `json:"note,omitempty"`
+	ExpectedRevision *int64  `json:"expected_revision,omitempty"`
+}
+
+type CreatorWalletReceipt struct {
+	UsageID           string         `json:"usage_id"`
+	ModelID           string         `json:"model_id"`
+	MatchedTier       string         `json:"matched_tier"`
+	InputTokens       int64          `json:"input_tokens"`
+	OutputTokens      int64          `json:"output_tokens"`
+	CachedInputTokens int64          `json:"cached_input_tokens"`
+	CostNanoUSD       int64          `json:"cost_nano_usd"`
+	CostMicros        int64          `json:"cost_micros"`
+	Currency          string         `json:"currency"`
+	BillingTrace      map[string]any `json:"billing_trace,omitempty"`
+	CreatedAt         string         `json:"created_at"`
+}
+
+type CreatorWalletSummary struct {
+	Wallet               UserWallet             `json:"wallet"`
+	GroupName            string                 `json:"group_name"`
+	GroupRatio           float64                `json:"group_ratio"`
+	PreConsumeMultiplier float64                `json:"pre_consume_multiplier"`
+	USDToCNYRate         float64                `json:"usd_to_cny_rate"`
+	RecentReceipts       []CreatorWalletReceipt `json:"recent_receipts"`
+}
+
+type BillingGroupListQuery struct {
+	Limit      int
+	BeforeTime string
+	BeforeID   string
+}
+
+type WalletListQuery struct {
+	Limit      int
+	UserID     string
+	BeforeTime string
+	BeforeID   string
+}
+
+type WalletTransactionListQuery struct {
+	Limit      int
+	UserID     string
+	BeforeTime string
+	BeforeID   string
 }
 
 type BudgetEvent struct {
@@ -124,6 +251,16 @@ type BudgetRepository interface {
 	ReleasePrepared(context.Context, Reservation, time.Time) (int64, error)
 	Settle(context.Context, SettlementInput, time.Time) (*Usage, bool, error)
 	Expired(context.Context, time.Time, int) ([]Reservation, error)
+}
+
+type WalletRepository interface {
+	ListBillingGroups(context.Context, string, BillingGroupListQuery) ([]BillingGroup, error)
+	CreateBillingGroup(context.Context, string, BillingGroupInput, time.Time) (BillingGroup, error)
+	UpdateBillingGroup(context.Context, string, string, BillingGroupUpdate, time.Time) (BillingGroup, error)
+	ListWallets(context.Context, string, WalletListQuery) ([]UserWallet, error)
+	ListWalletTransactions(context.Context, string, WalletTransactionListQuery) ([]WalletTransaction, error)
+	AdjustWallet(context.Context, string, string, WalletAdjustInput, time.Time) (UserWallet, error)
+	GetCreatorWalletSummary(context.Context, string, string) (CreatorWalletSummary, error)
 }
 
 // DependencyGap identifies missing trusted inputs without inventing a policy or receipt.

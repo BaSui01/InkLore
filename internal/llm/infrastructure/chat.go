@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -25,7 +26,7 @@ type openAIToolCallPayload struct {
 
 type openAIToolMessagePayload struct {
 	Role             string                  `json:"role"`
-	Content          string                  `json:"content"`
+	Content          any                     `json:"content"`
 	ReasoningContent string                  `json:"reasoning_content,omitempty"`
 	ToolCalls        []openAIToolCallPayload `json:"tool_calls,omitempty"`
 	ToolCallID       string                  `json:"tool_call_id,omitempty"`
@@ -41,6 +42,17 @@ type openAIToolDefinitionPayload struct {
 	} `json:"function"`
 }
 
+type openAIJSONSchemaPayload struct {
+	Name   string `json:"name"`
+	Strict bool   `json:"strict"`
+	Schema any    `json:"schema"`
+}
+
+type openAIResponseFormatPayload struct {
+	Type       string                   `json:"type"`
+	JSONSchema *openAIJSONSchemaPayload `json:"json_schema,omitempty"`
+}
+
 type streamOptionsPayload struct {
 	IncludeUsage bool `json:"include_usage"`
 }
@@ -50,7 +62,7 @@ type openAIToolChatRequest struct {
 	Messages            []openAIToolMessagePayload    `json:"messages"`
 	Tools               []openAIToolDefinitionPayload `json:"tools,omitempty"`
 	ToolChoice          any                           `json:"tool_choice,omitempty"`
-	ResponseFormat      *domain.ResponseFormat        `json:"response_format,omitempty"`
+	ResponseFormat      *openAIResponseFormatPayload  `json:"response_format,omitempty"`
 	Thinking            any                           `json:"thinking,omitempty"`
 	ReasoningEffort     string                        `json:"reasoning_effort,omitempty"`
 	Temperature         float64                       `json:"temperature,omitempty"`
@@ -67,6 +79,22 @@ type openAIToolChatRequest struct {
 	StreamOptions       *streamOptionsPayload         `json:"stream_options,omitempty"`
 }
 
+type openAIUsagePayload struct {
+	PromptTokens          int `json:"prompt_tokens"`
+	CompletionTokens      int `json:"completion_tokens"`
+	TotalTokens           int `json:"total_tokens"`
+	PromptCacheHitTokens  int `json:"prompt_cache_hit_tokens,omitempty"`
+	PromptCacheMissTokens int `json:"prompt_cache_miss_tokens,omitempty"`
+	PromptTokensDetails   struct {
+		CachedTokens int `json:"cached_tokens"`
+		AudioTokens  int `json:"audio_tokens,omitempty"`
+	} `json:"prompt_tokens_details,omitempty"`
+	CompletionTokensDetails struct {
+		ReasoningTokens int `json:"reasoning_tokens"`
+		AudioTokens     int `json:"audio_tokens,omitempty"`
+	} `json:"completion_tokens_details,omitempty"`
+}
+
 type openAIToolChatResponse struct {
 	ID      string `json:"id"`
 	Model   string `json:"model"`
@@ -78,77 +106,135 @@ type openAIToolChatResponse struct {
 			ToolCalls        []openAIToolCallPayload `json:"tool_calls"`
 		} `json:"message"`
 	} `json:"choices"`
-	Usage struct {
-		PromptTokens          int `json:"prompt_tokens"`
-		CompletionTokens      int `json:"completion_tokens"`
-		TotalTokens           int `json:"total_tokens"`
-		PromptCacheHitTokens  int `json:"prompt_cache_hit_tokens,omitempty"`
-		PromptCacheMissTokens int `json:"prompt_cache_miss_tokens,omitempty"`
-		PromptTokensDetails   struct {
-			CachedTokens int `json:"cached_tokens"`
-		} `json:"prompt_tokens_details,omitempty"`
-		CompletionTokensDetails struct {
-			ReasoningTokens int `json:"reasoning_tokens"`
-		} `json:"completion_tokens_details,omitempty"`
-	} `json:"usage"`
+	Usage openAIUsagePayload `json:"usage"`
 	Error *struct {
 		Message string `json:"message"`
 		Type    string `json:"type"`
 	} `json:"error"`
 }
 
-func isReasoningModel(model string) bool {
-	m := strings.ToLower(model)
-	return strings.HasPrefix(m, "o1") ||
-		strings.HasPrefix(m, "o3") ||
-		strings.HasPrefix(m, "o4") ||
-		strings.HasPrefix(m, "gpt-5") ||
-		strings.HasPrefix(m, "gpt-6") ||
-		strings.Contains(m, "-reasoner") ||
-		strings.Contains(m, "deepseek-r1") ||
-		strings.Contains(m, "deepseek-r2") ||
-		strings.Contains(m, "deepseek-v4") ||
-		strings.Contains(m, "glm-5") ||
-		strings.Contains(m, "kimi-k2") ||
-		strings.Contains(m, "kimi-k3") ||
-		strings.Contains(m, "qwq") ||
-		strings.Contains(m, "qwen3-max")
-}
-
-func normalizeOpenAIReasoningEffort(model, effort string) string {
-	e := strings.ToLower(strings.TrimSpace(effort))
-	m := strings.ToLower(strings.TrimSpace(model))
-	switch e {
-	case "":
-		return ""
-	case "off":
-		if strings.HasPrefix(m, "gpt-5") || strings.HasPrefix(m, "gpt-6") {
-			return "none"
-		}
-		return ""
-	case "minimal", "low", "medium", "high":
-		return e
-	case "xhigh", "max":
-		if strings.HasPrefix(m, "gpt-5") || strings.HasPrefix(m, "gpt-6") {
-			return e
-		}
-		return "high"
-	default:
-		return e
+func extractOpenAITokenUsage(u openAIUsagePayload) *domain.TokenUsage {
+	cached := u.PromptCacheHitTokens
+	if cached == 0 {
+		cached = u.PromptTokensDetails.CachedTokens
+	}
+	miss := u.PromptCacheMissTokens
+	if miss == 0 && u.PromptTokens >= cached {
+		miss = u.PromptTokens - cached
+	}
+	return &domain.TokenUsage{
+		PromptTokens:          u.PromptTokens,
+		CompletionTokens:      u.CompletionTokens,
+		TotalTokens:           u.TotalTokens,
+		ReasoningTokens:       u.CompletionTokensDetails.ReasoningTokens,
+		CachedTokens:          cached,
+		PromptCacheHitTokens:  cached,
+		PromptCacheMissTokens: miss,
+		InputTokens:           u.PromptTokens,
+		OutputTokens:          u.CompletionTokens,
+		AudioInputTokens:      u.PromptTokensDetails.AudioTokens,
+		AudioOutputTokens:     u.CompletionTokensDetails.AudioTokens,
 	}
 }
 
-// Chat-compatible providers do not share OpenAI's reasoning token parameter.
-// Send only one output limit; DeepSeek, Ollama and other compatible models
-// continue to use max_tokens even when their names describe reasoning models.
-func chatTokenLimits(protocol, model string, limit int) (maxTokens, maxCompletionTokens int) {
+func chatTokenLimits(target upstreamTarget, model string, limit int) (maxTokens, maxCompletionTokens int) {
+	if field := strings.ToLower(metadataString(target.metadata, "token_limit_field")); field != "" {
+		if field == "max_completion_tokens" {
+			return 0, limit
+		}
+		return limit, 0
+	}
+	if useMaxCompletion, ok := metadataBool(target.metadata, "use_max_completion_tokens"); ok {
+		if useMaxCompletion {
+			return 0, limit
+		}
+		return limit, 0
+	}
+	// Fallback only when no model metadata override is present (preserves wire-contract fixtures).
 	m := strings.ToLower(model)
-	if normalizeProtocol(protocol) == protocolOpenAI &&
+	if normalizeProtocol(target.protocol) == protocolOpenAI &&
 		(strings.HasPrefix(m, "o1") || strings.HasPrefix(m, "o3") ||
 			strings.HasPrefix(m, "o4") || strings.HasPrefix(m, "gpt-5") || strings.HasPrefix(m, "gpt-6")) {
 		return 0, limit
 	}
 	return limit, 0
+}
+
+func buildOpenAIResponseFormat(rf *domain.ResponseFormat) (*openAIResponseFormatPayload, error) {
+	if rf == nil {
+		return nil, nil
+	}
+	switch strings.ToLower(strings.TrimSpace(rf.Type)) {
+	case domain.ResponseFormatText:
+		return &openAIResponseFormatPayload{Type: domain.ResponseFormatText}, nil
+	case domain.ResponseFormatJSONObject:
+		return &openAIResponseFormatPayload{Type: domain.ResponseFormatJSONObject}, nil
+	case domain.ResponseFormatJSONSchema:
+		if rf.JSONSchema == nil || rf.JSONSchema.Schema == nil || strings.TrimSpace(rf.JSONSchema.Name) == "" {
+			return nil, fmt.Errorf("%w: json_schema response_format requires name and schema", domain.ErrStructured)
+		}
+		return &openAIResponseFormatPayload{
+			Type: domain.ResponseFormatJSONSchema,
+			JSONSchema: &openAIJSONSchemaPayload{
+				Name:   strings.TrimSpace(rf.JSONSchema.Name),
+				Strict: true,
+				Schema: rf.JSONSchema.Schema,
+			},
+		}, nil
+	default:
+		return nil, fmt.Errorf("%w: unsupported response_format type %q", domain.ErrStructured, rf.Type)
+	}
+}
+
+func buildOpenAIChatRequest(target upstreamTarget, model string, req domain.TextGenerationRequest, stream bool) (openAIToolChatRequest, error) {
+	effort, err := validateTargetReasoningEffort(target.supportedThinkingEfforts, req.ReasoningEffort)
+	if err != nil {
+		return openAIToolChatRequest{}, err
+	}
+	messages, err := toOpenAIToolMessages(req)
+	if err != nil {
+		return openAIToolChatRequest{}, err
+	}
+	respFormat, err := buildOpenAIResponseFormat(req.ResponseFormat)
+	if err != nil {
+		return openAIToolChatRequest{}, err
+	}
+
+	var thinking any
+	if req.ThinkingEnabled != nil {
+		if *req.ThinkingEnabled {
+			thinking = map[string]string{"type": "enabled"}
+		} else {
+			thinking = map[string]string{"type": "disabled"}
+		}
+	}
+
+	maxTokens, maxCompletionTokens := chatTokenLimits(target, model, req.MaxTokens)
+
+	payload := openAIToolChatRequest{
+		Model:               model,
+		Messages:            messages,
+		Tools:               toOpenAIToolDefinitions(req.Tools),
+		ToolChoice:          req.ToolChoice,
+		ResponseFormat:      respFormat,
+		Thinking:            thinking,
+		ReasoningEffort:     effort,
+		Temperature:         req.Temperature,
+		TopP:                req.TopP,
+		MaxTokens:           maxTokens,
+		MaxCompletionTokens: maxCompletionTokens,
+		Stop:                req.Stop,
+		PresencePenalty:     req.PresencePenalty,
+		FrequencyPenalty:    req.FrequencyPenalty,
+		Seed:                req.Seed,
+		ParallelToolCalls:   req.ParallelToolCalls,
+		ServiceTier:         resolveServiceTier(req.ServiceTier, req.FastMode),
+		Stream:              stream,
+	}
+	if stream {
+		payload.StreamOptions = &streamOptionsPayload{IncludeUsage: true}
+	}
+	return payload, nil
 }
 
 func (r *ProviderRouter) GenerateChat(ctx context.Context, req domain.TextGenerationRequest) (response domain.TextGenerationResponse, err error) {
@@ -158,6 +244,9 @@ func (r *ProviderRouter) GenerateChat(ctx context.Context, req domain.TextGenera
 	target, model, targetErr := r.resolveChatTarget(ctx, req)
 	if targetErr != nil {
 		return domain.TextGenerationResponse{}, targetErr
+	}
+	if capErr := validateChatTargetCapabilities(target, req); capErr != nil {
+		return domain.TextGenerationResponse{}, capErr
 	}
 	if nativeProtocol(target.protocol) {
 		return r.generateNativeToolChat(ctx, target, req, model)
@@ -174,42 +263,9 @@ func (r *ProviderRouter) GenerateChat(ctx context.Context, req domain.TextGenera
 		r.recordUsage(ctx, req.RequestID, req.TaskKey, model, target, startedAt, inputTokens, outputTokens, err)
 	}()
 
-	var thinking any
-	if req.ThinkingEnabled != nil {
-		if *req.ThinkingEnabled {
-			thinking = map[string]string{"type": "enabled"}
-		} else {
-			thinking = map[string]string{"type": "disabled"}
-		}
-	}
-
-	reasoning := isReasoningModel(model)
-	temp := req.Temperature
-	maxTokens, maxCompletionTokens := chatTokenLimits(target.protocol, model, req.MaxTokens)
-	if reasoning {
-		// Reasoning models may reject custom sampling parameters.
-		temp = 0
-	}
-
-	payload := openAIToolChatRequest{
-		Model:               model,
-		Messages:            toOpenAIToolMessages(req),
-		Tools:               toOpenAIToolDefinitions(req.Tools),
-		ToolChoice:          req.ToolChoice,
-		ResponseFormat:      req.ResponseFormat,
-		Thinking:            thinking,
-		ReasoningEffort:     normalizeOpenAIReasoningEffort(model, req.ReasoningEffort),
-		Temperature:         temp,
-		TopP:                req.TopP,
-		MaxTokens:           maxTokens,
-		MaxCompletionTokens: maxCompletionTokens,
-		Stop:                req.Stop,
-		PresencePenalty:     req.PresencePenalty,
-		FrequencyPenalty:    req.FrequencyPenalty,
-		Seed:                req.Seed,
-		ParallelToolCalls:   req.ParallelToolCalls,
-		ServiceTier:         resolveServiceTier(req.ServiceTier, req.FastMode),
-		Stream:              false,
+	payload, buildErr := buildOpenAIChatRequest(target, model, req, false)
+	if buildErr != nil {
+		return domain.TextGenerationResponse{}, buildErr
 	}
 
 	bodyBytes, err := json.Marshal(payload)
@@ -217,7 +273,7 @@ func (r *ProviderRouter) GenerateChat(ctx context.Context, req domain.TextGenera
 		return domain.TextGenerationResponse{}, platformerr.Internal("llm_marshal_failed", "llm.generation_failed", err.Error())
 	}
 
-	httpReq, err := http.NewRequestWithContext(ctx, "POST", target.baseURL+"/chat/completions", bytes.NewReader(bodyBytes))
+	httpReq, err := http.NewRequestWithContext(ctx, "POST", strings.TrimRight(target.baseURL, "/")+"/chat/completions", bytes.NewReader(bodyBytes))
 	if err != nil {
 		return domain.TextGenerationResponse{}, platformerr.Internal("llm_request_failed", "llm.generation_failed", err.Error())
 	}
@@ -245,36 +301,18 @@ func (r *ProviderRouter) GenerateChat(ctx context.Context, req domain.TextGenera
 		return domain.TextGenerationResponse{}, platformerr.Wrap(newUpstreamStatusError(http.StatusBadGateway, "missing chat completion choices"), http.StatusInternalServerError, "upstream_error", "llm.generation_failed")
 	}
 
-	cached := chatResp.Usage.PromptCacheHitTokens
-	if cached == 0 {
-		cached = chatResp.Usage.PromptTokensDetails.CachedTokens
-	}
-	reasoningTokens := chatResp.Usage.CompletionTokensDetails.ReasoningTokens
-
 	result := domain.TextGenerationResponse{
 		Model: model,
-		Usage: &domain.TokenUsage{
-			PromptTokens:          chatResp.Usage.PromptTokens,
-			CompletionTokens:      chatResp.Usage.CompletionTokens,
-			TotalTokens:           chatResp.Usage.TotalTokens,
-			ReasoningTokens:       reasoningTokens,
-			CachedTokens:          cached,
-			PromptCacheHitTokens:  chatResp.Usage.PromptCacheHitTokens,
-			PromptCacheMissTokens: chatResp.Usage.PromptCacheMissTokens,
-			InputTokens:           chatResp.Usage.PromptTokens,
-			OutputTokens:          chatResp.Usage.CompletionTokens,
-		},
+		Usage: extractOpenAITokenUsage(chatResp.Usage),
 	}
-	if len(chatResp.Choices) > 0 {
-		choice := chatResp.Choices[0]
-		result.Content = choice.Message.Content
-		result.Thinking = choice.Message.ReasoningContent
-		if result.Thinking == "" && strings.Contains(result.Content, "<think>") {
-			result.Thinking, result.Content = extractThinkTag(result.Content)
-		}
-		result.FinishReason = choice.FinishReason
-		result.ToolCalls = fromOpenAIToolCalls(choice.Message.ToolCalls)
+	choice := chatResp.Choices[0]
+	result.Content = choice.Message.Content
+	result.Thinking = choice.Message.ReasoningContent
+	if result.Thinking == "" && strings.Contains(result.Content, "<think>") {
+		result.Thinking, result.Content = extractThinkTag(result.Content)
 	}
+	result.FinishReason = choice.FinishReason
+	result.ToolCalls = fromOpenAIToolCalls(choice.Message.ToolCalls)
 	if chatResp.Model != "" {
 		result.Model = chatResp.Model
 	}
@@ -295,7 +333,7 @@ func extractThinkTag(content string) (thinking, cleanContent string) {
 	return thinking, cleanContent
 }
 
-func toOpenAIToolMessages(req domain.TextGenerationRequest) []openAIToolMessagePayload {
+func toOpenAIToolMessages(req domain.TextGenerationRequest) ([]openAIToolMessagePayload, error) {
 	messages := make([]openAIToolMessagePayload, 0, len(req.Messages)+1)
 	if strings.TrimSpace(req.SystemPrompt) != "" {
 		messages = append(messages, openAIToolMessagePayload{Role: domain.ChatMessageRoleSystem, Content: req.SystemPrompt})
@@ -303,14 +341,48 @@ func toOpenAIToolMessages(req domain.TextGenerationRequest) []openAIToolMessageP
 	for _, message := range req.Messages {
 		content := message.Content
 		reasoning := message.ReasoningContent
-		// 针对 DeepSeek-Reasoner 等多轮思考模型：若历史 assistant 消息中思考过程内嵌在 content 里，自动提取并分流回传
+		// 针对多轮思考模型：若历史 assistant 消息中思考过程内嵌在 content 里，自动提取并分流回传
 		if message.Role == domain.ChatMessageRoleAssistant && reasoning == "" && strings.Contains(content, "<think>") {
 			reasoning, content = extractThinkTag(content)
 		}
 
+		var wireContent any = content
+		if len(message.ContentBlocks) > 0 {
+			parts := make([]map[string]any, 0, len(message.ContentBlocks))
+			for _, block := range message.ContentBlocks {
+				switch block.Type {
+				case domain.ContentBlockText:
+					parts = append(parts, map[string]any{
+						"type": "text",
+						"text": block.Text,
+					})
+				case domain.ContentBlockImageBase64, domain.ContentBlockImageURL:
+					_, _, imgURL, err := resolveContentBlockImage(block)
+					if err != nil {
+						return nil, err
+					}
+					detail, err := normalizeImageDetail(block.Detail)
+					if err != nil {
+						return nil, err
+					}
+					imgObj := map[string]any{"url": imgURL}
+					if detail != "" {
+						imgObj["detail"] = detail
+					}
+					parts = append(parts, map[string]any{
+						"type":      "image_url",
+						"image_url": imgObj,
+					})
+				default:
+					return nil, fmt.Errorf("%w: unsupported content block type %q", domain.ErrInvalid, block.Type)
+				}
+			}
+			wireContent = parts
+		}
+
 		payload := openAIToolMessagePayload{
 			Role:             message.Role,
-			Content:          content,
+			Content:          wireContent,
 			ReasoningContent: reasoning,
 			ToolCallID:       message.ToolCallID,
 			Name:             message.Name,
@@ -327,7 +399,7 @@ func toOpenAIToolMessages(req domain.TextGenerationRequest) []openAIToolMessageP
 		}
 		messages = append(messages, payload)
 	}
-	return messages
+	return messages, nil
 }
 
 func toOpenAIToolDefinitions(tools []domain.Tool) []openAIToolDefinitionPayload {
@@ -381,7 +453,7 @@ func resolveServiceTier(tier string, fastMode bool) string {
 	return ""
 }
 
-// openAIStreamChunk 覆盖 OpenAI 及 DeepSeek 最新流式协议规范，
+// openAIStreamChunk 覆盖 OpenAI 兼容最新流式协议规范，
 // 包含 reasoning_content、tool_calls 增量、stream_options 触发的细粒度用量与缓存统计，以及中途错误块。
 type openAIStreamChunk struct {
 	ID      string `json:"id"`
@@ -396,19 +468,7 @@ type openAIStreamChunk struct {
 			ToolCalls        []openAIStreamToolDelta `json:"tool_calls"`
 		} `json:"delta"`
 	} `json:"choices"`
-	Usage *struct {
-		PromptTokens          int `json:"prompt_tokens"`
-		CompletionTokens      int `json:"completion_tokens"`
-		TotalTokens           int `json:"total_tokens"`
-		PromptCacheHitTokens  int `json:"prompt_cache_hit_tokens,omitempty"`
-		PromptCacheMissTokens int `json:"prompt_cache_miss_tokens,omitempty"`
-		PromptTokensDetails   struct {
-			CachedTokens int `json:"cached_tokens"`
-		} `json:"prompt_tokens_details,omitempty"`
-		CompletionTokensDetails struct {
-			ReasoningTokens int `json:"reasoning_tokens"`
-		} `json:"completion_tokens_details,omitempty"`
-	} `json:"usage"`
+	Usage *openAIUsagePayload `json:"usage"`
 	Error *struct {
 		Message string `json:"message"`
 		Type    string `json:"type"`
@@ -495,7 +555,7 @@ func (a *toolCallAccumulator) Build() []domain.ToolCall {
 	return result
 }
 
-// decodeOpenAIChatStream 解码 OpenAI/DeepSeek 兼容的 SSE 生成流，
+// decodeOpenAIChatStream 解码 OpenAI 兼容的 SSE 生成流，
 // 支持实时提取思考过程、打字机正文、流式累加工具调用、截取中途错误块并捕获终态用量统计。
 // 接入 context 级联超时与取消检测，扩充 scanner 缓冲区防止长文本崩溃。
 func decodeOpenAIChatStream(ctx context.Context, body io.Reader, req domain.TextGenerationRequest) (*domain.TokenUsage, error) {
@@ -543,22 +603,7 @@ func decodeOpenAIChatStream(ctx context.Context, body io.Reader, req domain.Text
 		}
 
 		if chunk.Usage != nil {
-			cached := chunk.Usage.PromptCacheHitTokens
-			if cached == 0 {
-				cached = chunk.Usage.PromptTokensDetails.CachedTokens
-			}
-			reasoning := chunk.Usage.CompletionTokensDetails.ReasoningTokens
-			finalUsage = &domain.TokenUsage{
-				PromptTokens:          chunk.Usage.PromptTokens,
-				CompletionTokens:      chunk.Usage.CompletionTokens,
-				TotalTokens:           chunk.Usage.TotalTokens,
-				ReasoningTokens:       reasoning,
-				CachedTokens:          cached,
-				PromptCacheHitTokens:  chunk.Usage.PromptCacheHitTokens,
-				PromptCacheMissTokens: chunk.Usage.PromptCacheMissTokens,
-				InputTokens:           chunk.Usage.PromptTokens,
-				OutputTokens:          chunk.Usage.CompletionTokens,
-			}
+			finalUsage = extractOpenAITokenUsage(*chunk.Usage)
 		}
 
 		if len(chunk.Choices) > 0 {
@@ -621,9 +666,13 @@ func decodeOpenAIChatStream(ctx context.Context, body io.Reader, req domain.Text
 // parseUpstreamHTTPError 提取上游非 200 HTTP 响应中的结构化错误详情，兼容各供应商响应格式
 func parseUpstreamHTTPError(resp *http.Response) error {
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 16384))
+	return newUpstreamStatusError(resp.StatusCode, extractUpstreamErrorBodyMessage(body, resp.StatusCode))
+}
+
+func extractUpstreamErrorBodyMessage(body []byte, status int) string {
 	msg := ""
 
-	// 1. 标准 OpenAI / DeepSeek / 通用格式
+	// 1. 标准 OpenAI / Anthropic / 通用格式
 	var errPayload struct {
 		Error struct {
 			Message string `json:"message"`
@@ -668,7 +717,7 @@ func parseUpstreamHTTPError(resp *http.Response) error {
 		}
 	}
 	if msg == "" {
-		msg = http.StatusText(resp.StatusCode)
+		msg = http.StatusText(status)
 	}
-	return newUpstreamStatusError(resp.StatusCode, msg)
+	return msg
 }

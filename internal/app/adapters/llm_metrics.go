@@ -4,7 +4,6 @@ import (
 	"strings"
 
 	llmdomain "InkLore/internal/llm/domain"
-	"InkLore/internal/llm/routing"
 	"InkLore/internal/platform/metrics"
 )
 
@@ -34,7 +33,7 @@ const (
 // 标签只含模型名与渠道名（低基数、非敏感）：请求 ID、Prompt 正文与密钥一律不入标签（ADR-0004）。
 type LLMMetrics struct {
 	registry *metrics.Registry
-	breakers func() []routing.ChannelBreakerSnapshot
+	breakers func() []llmdomain.ChannelBreakerSnapshot
 }
 
 // NewLLMMetrics 创建桥接器并注册拉取式采集。
@@ -47,7 +46,7 @@ func NewLLMMetrics(registry *metrics.Registry) *LLMMetrics {
 }
 
 // SetBreakerSource 注入熔断快照来源（组合根在 ProviderRouter 构造完成后调用）。
-func (m *LLMMetrics) SetBreakerSource(source func() []routing.ChannelBreakerSnapshot) {
+func (m *LLMMetrics) SetBreakerSource(source func() []llmdomain.ChannelBreakerSnapshot) {
 	if m == nil {
 		return
 	}

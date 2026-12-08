@@ -55,25 +55,72 @@ type ToolCallFunction struct {
 }
 
 type TokenUsage struct {
-	PromptTokens          int  `json:"prompt_tokens"`
-	CompletionTokens      int  `json:"completion_tokens"`
-	TotalTokens           int  `json:"total_tokens"`
-	ReasoningTokens       int  `json:"reasoning_tokens,omitempty"`
-	CachedTokens          int  `json:"cached_tokens,omitempty"`
-	PromptCacheHitTokens  int  `json:"prompt_cache_hit_tokens,omitempty"`
-	PromptCacheMissTokens int  `json:"prompt_cache_miss_tokens,omitempty"`
-	InputTokens           int  `json:"input_tokens,omitempty"`
-	OutputTokens          int  `json:"output_tokens,omitempty"`
-	Estimated             bool `json:"estimated,omitempty"`
+	PromptTokens           int  `json:"prompt_tokens"`
+	CompletionTokens       int  `json:"completion_tokens"`
+	TotalTokens            int  `json:"total_tokens"`
+	ReasoningTokens        int  `json:"reasoning_tokens,omitempty"`
+	CachedTokens           int  `json:"cached_tokens,omitempty"`
+	PromptCacheHitTokens   int  `json:"prompt_cache_hit_tokens,omitempty"`
+	PromptCacheMissTokens  int  `json:"prompt_cache_miss_tokens,omitempty"`
+	InputTokens            int  `json:"input_tokens,omitempty"`
+	OutputTokens           int  `json:"output_tokens,omitempty"`
+	CacheCreation5mTokens  int  `json:"cache_creation_5m_tokens,omitempty"`
+	CacheCreation1hTokens  int  `json:"cache_creation_1h_tokens,omitempty"`
+	CacheCreation12hTokens int  `json:"cache_creation_12h_tokens,omitempty"`
+	ImageInputTokens       int  `json:"image_input_tokens,omitempty"`
+	ImageCachedReadTokens  int  `json:"image_cached_read_tokens,omitempty"`
+	AudioInputTokens       int  `json:"audio_input_tokens,omitempty"`
+	ImageOutputTokens      int  `json:"image_output_tokens,omitempty"`
+	AudioOutputTokens      int  `json:"audio_output_tokens,omitempty"`
+	Estimated              bool `json:"estimated,omitempty"`
+}
+
+type ContentBlockType string
+
+const (
+	ContentBlockText        ContentBlockType = "text"
+	ContentBlockImageBase64 ContentBlockType = "image_base64"
+	ContentBlockImageURL    ContentBlockType = "image_url"
+)
+
+type ContentBlock struct {
+	Type     ContentBlockType `json:"type"`
+	Text     string           `json:"text,omitempty"`
+	MimeType string           `json:"mime_type,omitempty"`
+	Data     string           `json:"data,omitempty"`
+	URL      string           `json:"url,omitempty"`
+	Detail   string           `json:"detail,omitempty"` // "auto" | "low" | "high" | "original"
+}
+
+func (b ContentBlock) IsVision() bool {
+	return b.Type == ContentBlockImageBase64 || b.Type == ContentBlockImageURL
+}
+
+// BinaryMedia represents raw or URL-referenced binary media (e.g. reference images).
+type BinaryMedia struct {
+	MimeType string `json:"mime_type,omitempty"`
+	Data     string `json:"data,omitempty"`
+	URL      string `json:"url,omitempty"`
+	Detail   string `json:"detail,omitempty"`
 }
 
 type ChatMessage struct {
-	Role             string     `json:"role"`
-	Content          string     `json:"content"`
-	ReasoningContent string     `json:"reasoning_content,omitempty"`
-	ToolCalls        []ToolCall `json:"tool_calls,omitempty"`
-	ToolCallID       string     `json:"tool_call_id,omitempty"`
-	Name             string     `json:"name,omitempty"`
+	Role             string         `json:"role"`
+	Content          string         `json:"content"`
+	ContentBlocks    []ContentBlock `json:"content_blocks,omitempty"`
+	ReasoningContent string         `json:"reasoning_content,omitempty"`
+	ToolCalls        []ToolCall     `json:"tool_calls,omitempty"`
+	ToolCallID       string         `json:"tool_call_id,omitempty"`
+	Name             string         `json:"name,omitempty"`
+}
+
+func (m ChatMessage) HasVisionBlock() bool {
+	for _, block := range m.ContentBlocks {
+		if block.IsVision() {
+			return true
+		}
+	}
+	return false
 }
 
 const (
@@ -121,6 +168,15 @@ type TextGenerationRequest struct {
 	OnReceipt         func(receipt *Usage)     `json:"-"`
 }
 
+func (r TextGenerationRequest) HasVisionInput() bool {
+	for _, msg := range r.Messages {
+		if msg.HasVisionBlock() {
+			return true
+		}
+	}
+	return false
+}
+
 type TextGenerationResponse struct {
 	Content      string      `json:"content"`
 	Thinking     string      `json:"thinking,omitempty"`
@@ -150,16 +206,24 @@ func AddTokenUsage(a, b *TokenUsage) *TokenUsage {
 		return CloneTokenUsage(a)
 	}
 	return &TokenUsage{
-		PromptTokens:          a.PromptTokens + b.PromptTokens,
-		CompletionTokens:      a.CompletionTokens + b.CompletionTokens,
-		TotalTokens:           a.TotalTokens + b.TotalTokens,
-		ReasoningTokens:       a.ReasoningTokens + b.ReasoningTokens,
-		CachedTokens:          a.CachedTokens + b.CachedTokens,
-		PromptCacheHitTokens:  a.PromptCacheHitTokens + b.PromptCacheHitTokens,
-		PromptCacheMissTokens: a.PromptCacheMissTokens + b.PromptCacheMissTokens,
-		InputTokens:           a.InputTokens + b.InputTokens,
-		OutputTokens:          a.OutputTokens + b.OutputTokens,
-		Estimated:             a.Estimated || b.Estimated,
+		PromptTokens:           a.PromptTokens + b.PromptTokens,
+		CompletionTokens:       a.CompletionTokens + b.CompletionTokens,
+		TotalTokens:            a.TotalTokens + b.TotalTokens,
+		ReasoningTokens:        a.ReasoningTokens + b.ReasoningTokens,
+		CachedTokens:           a.CachedTokens + b.CachedTokens,
+		PromptCacheHitTokens:   a.PromptCacheHitTokens + b.PromptCacheHitTokens,
+		PromptCacheMissTokens:  a.PromptCacheMissTokens + b.PromptCacheMissTokens,
+		InputTokens:            a.InputTokens + b.InputTokens,
+		OutputTokens:           a.OutputTokens + b.OutputTokens,
+		CacheCreation5mTokens:  a.CacheCreation5mTokens + b.CacheCreation5mTokens,
+		CacheCreation1hTokens:  a.CacheCreation1hTokens + b.CacheCreation1hTokens,
+		CacheCreation12hTokens: a.CacheCreation12hTokens + b.CacheCreation12hTokens,
+		ImageInputTokens:       a.ImageInputTokens + b.ImageInputTokens,
+		ImageCachedReadTokens:  a.ImageCachedReadTokens + b.ImageCachedReadTokens,
+		AudioInputTokens:       a.AudioInputTokens + b.AudioInputTokens,
+		ImageOutputTokens:      a.ImageOutputTokens + b.ImageOutputTokens,
+		AudioOutputTokens:      a.AudioOutputTokens + b.AudioOutputTokens,
+		Estimated:              a.Estimated || b.Estimated,
 	}
 }
 
@@ -250,18 +314,33 @@ type ProviderInfo struct {
 
 // EmbeddingRequest 是一次批量向量化请求。
 type EmbeddingRequest struct {
-	TenantID        string   `json:"tenant_id,omitempty"`
-	ModelID         string   `json:"model_id,omitempty"`
-	PolicyVersionID string   `json:"policy_version_id,omitempty"`
-	Model           string   `json:"model,omitempty"`
-	Inputs          []string `json:"inputs"`
-	Dimensions      int      `json:"dimensions,omitempty"`
+	TenantID         string         `json:"tenant_id,omitempty"`
+	ModelID          string         `json:"model_id,omitempty"`
+	PolicyVersionID  string         `json:"policy_version_id,omitempty"`
+	ExecutionKey     string         `json:"execution_key,omitempty"`
+	TaskKey          string         `json:"task_key,omitempty"`
+	Model            string         `json:"model,omitempty"`
+	Inputs           []string       `json:"inputs"`
+	MultimodalInputs []ContentBlock `json:"multimodal_inputs,omitempty"`
+	TaskType         string         `json:"task_type,omitempty"`
+	Dimensions       int            `json:"dimensions,omitempty"`
+	EncodingFormat   string         `json:"encoding_format,omitempty"`
+}
+
+func (r EmbeddingRequest) HasVisionInput() bool {
+	for _, block := range r.MultimodalInputs {
+		if block.IsVision() {
+			return true
+		}
+	}
+	return false
 }
 
 // EmbeddingResult 是批量向量化结果，维度与输入一一对应。
 type EmbeddingResult struct {
 	Model   string
 	Vectors [][]float32
+	Usage   *TokenUsage `json:"usage,omitempty"`
 }
 
 // EmbeddingGateway 是可选的向量化能力。
@@ -274,31 +353,37 @@ var ErrEmbeddingsUnavailable = errors.New("embeddings are not available on the c
 
 // ImageGenerationRequest 定义文生图与图生图通用请求契约。
 type ImageGenerationRequest struct {
-	TenantID          string   `json:"tenant_id,omitempty"`
-	ModelID           string   `json:"model_id,omitempty"`
-	PolicyVersionID   string   `json:"policy_version_id,omitempty"`
-	Model             string   `json:"model,omitempty"`
-	Prompt            string   `json:"prompt"`
-	NegativePrompt    string   `json:"negative_prompt,omitempty"`
-	ReferenceImages   []string `json:"reference_images,omitempty"`
-	ReferenceStrength *float64 `json:"reference_strength,omitempty"`
-	Mode              string   `json:"mode,omitempty"`
-	Size              string   `json:"size,omitempty"`
-	AspectRatio       string   `json:"aspect_ratio,omitempty"`
-	ImageSize         string   `json:"image_size,omitempty"`
-	Quality           string   `json:"quality,omitempty"`
-	Complexity        string   `json:"complexity,omitempty"`
-	Style             string   `json:"style,omitempty"`
-	Background        string   `json:"background,omitempty"`
-	Moderation        string   `json:"moderation,omitempty"`
-	InputFidelity     string   `json:"input_fidelity,omitempty"`
-	OutputCompression *int     `json:"output_compression,omitempty"`
-	FrameCount        *int     `json:"frame_count,omitempty"`
-	FrameDurationMS   *int     `json:"frame_duration_ms,omitempty"`
-	N                 int      `json:"n,omitempty"`
-	OutputFormat      string   `json:"output_format,omitempty"`
-	RequestID         string   `json:"request_id,omitempty"`
-	TaskKey           string   `json:"task_key,omitempty"`
+	TenantID          string        `json:"tenant_id,omitempty"`
+	ModelID           string        `json:"model_id,omitempty"`
+	PolicyVersionID   string        `json:"policy_version_id,omitempty"`
+	ExecutionKey      string        `json:"execution_key,omitempty"`
+	Model             string        `json:"model,omitempty"`
+	Prompt            string        `json:"prompt"`
+	NegativePrompt    string        `json:"negative_prompt,omitempty"`
+	ReferenceImages   []string      `json:"reference_images,omitempty"`
+	ReferenceMedia    []BinaryMedia `json:"reference_media,omitempty"`
+	ReferenceStrength *float64      `json:"reference_strength,omitempty"`
+	Mode              string        `json:"mode,omitempty"`
+	Size              string        `json:"size,omitempty"`
+	AspectRatio       string        `json:"aspect_ratio,omitempty"`
+	ImageSize         string        `json:"image_size,omitempty"`
+	Quality           string        `json:"quality,omitempty"`
+	Complexity        string        `json:"complexity,omitempty"`
+	Style             string        `json:"style,omitempty"`
+	Background        string        `json:"background,omitempty"`
+	Moderation        string        `json:"moderation,omitempty"`
+	InputFidelity     string        `json:"input_fidelity,omitempty"`
+	OutputCompression *int          `json:"output_compression,omitempty"`
+	FrameCount        *int          `json:"frame_count,omitempty"`
+	FrameDurationMS   *int          `json:"frame_duration_ms,omitempty"`
+	N                 int           `json:"n,omitempty"`
+	OutputFormat      string        `json:"output_format,omitempty"`
+	RequestID         string        `json:"request_id,omitempty"`
+	TaskKey           string        `json:"task_key,omitempty"`
+}
+
+func (r ImageGenerationRequest) HasVisionInput() bool {
+	return len(r.ReferenceMedia) > 0 || len(r.ReferenceImages) > 0
 }
 
 // GeneratedImage 单张生成图片的产物。
@@ -323,10 +408,15 @@ type ImageGateway interface {
 
 // RerankRequest 是检索重排模型请求契约。
 type RerankRequest struct {
+	TenantID        string   `json:"tenant_id,omitempty"`
+	ModelID         string   `json:"model_id,omitempty"`
+	PolicyVersionID string   `json:"policy_version_id,omitempty"`
+	ExecutionKey    string   `json:"execution_key,omitempty"`
 	Model           string   `json:"model"`
 	Query           string   `json:"query"`
 	Documents       []string `json:"documents"`
 	TopN            int      `json:"top_n,omitempty"`
+	TopK            int      `json:"top_k,omitempty"`
 	ReturnDocuments bool     `json:"return_documents,omitempty"`
 	RequestID       string   `json:"request_id,omitempty"`
 	TaskKey         string   `json:"task_key,omitempty"`
@@ -353,23 +443,68 @@ type RerankGateway interface {
 
 var ErrRerankUnavailable = errors.New("rerank is not available on the current gateway")
 
+type DecisionQuestionKind string
+
+const (
+	DecisionKindBoolean DecisionQuestionKind = "boolean"
+	DecisionKindChoice  DecisionQuestionKind = "choice"
+	DecisionKindScore   DecisionQuestionKind = "score"
+)
+
+type DecisionOption struct {
+	Key         string `json:"key"`
+	Description string `json:"description"`
+}
+
+type DecisionQuestion struct {
+	Name    string               `json:"name"`
+	Kind    DecisionQuestionKind `json:"kind"`
+	Prompt  string               `json:"prompt"`
+	Options []DecisionOption     `json:"options,omitempty"`
+}
+
+type DecisionAnswer struct {
+	Kind          DecisionQuestionKind `json:"kind"`
+	SelectedKey   string               `json:"selected_key,omitempty"`
+	Probability   float64              `json:"probability,omitempty"`
+	ExpectedScore float64              `json:"expected_score,omitempty"`
+	Distribution  map[string]float64   `json:"distribution,omitempty"`
+	Confidence    float64              `json:"confidence"`
+}
+
 // DecisionRequest 是轻量决策/路由/分类模型请求契约。
 type DecisionRequest struct {
-	Model      string   `json:"model"`
-	Prompt     string   `json:"prompt"`
-	Context    string   `json:"context,omitempty"`
-	Candidates []string `json:"candidates"`
-	RequestID  string   `json:"request_id,omitempty"`
-	TaskKey    string   `json:"task_key,omitempty"`
+	TenantID        string             `json:"tenant_id,omitempty"`
+	ModelID         string             `json:"model_id,omitempty"`
+	PolicyVersionID string             `json:"policy_version_id,omitempty"`
+	ExecutionKey    string             `json:"execution_key,omitempty"`
+	Model           string             `json:"model"`
+	Prompt          string             `json:"prompt"`
+	Context         string             `json:"context,omitempty"`
+	Candidates      []string           `json:"candidates"`
+	Inputs          []ContentBlock     `json:"inputs,omitempty"`
+	Questions       []DecisionQuestion `json:"questions,omitempty"`
+	RequestID       string             `json:"request_id,omitempty"`
+	TaskKey         string             `json:"task_key,omitempty"`
+}
+
+func (r DecisionRequest) HasVisionInput() bool {
+	for _, block := range r.Inputs {
+		if block.IsVision() {
+			return true
+		}
+	}
+	return false
 }
 
 // DecisionResult 是决策模型的结构化判定结果。
 type DecisionResult struct {
-	Model      string      `json:"model"`
-	Selected   string      `json:"selected"`
-	Confidence float64     `json:"confidence"`
-	Reason     string      `json:"reason,omitempty"`
-	Usage      *TokenUsage `json:"usage,omitempty"`
+	Model      string                    `json:"model"`
+	Selected   string                    `json:"selected"`
+	Confidence float64                   `json:"confidence"`
+	Reason     string                    `json:"reason,omitempty"`
+	Answers    map[string]DecisionAnswer `json:"answers,omitempty"`
+	Usage      *TokenUsage               `json:"usage,omitempty"`
 }
 
 // DecisionGateway 是可选的决策路由能力接口。
@@ -381,9 +516,10 @@ var ErrDecisionUnavailable = errors.New("decision gateway is not available on th
 
 // CallMetric 是一次上游调用的指标样本（模型 / 渠道 / 模型类型维度）。
 type CallMetric struct {
-	Model        string
-	ModelType    string
-	Channel      string
+	Model     string
+	ModelType string
+	Channel   string
+	// ChannelID remains int64 for Gate 2 compatibility with infrastructure/provider_router.go:447; migrate to string in Wave 3.
 	ChannelID    int64
 	Status       string
 	LatencyMS    int64
@@ -411,8 +547,9 @@ type UsageRecord struct {
 	Status       string
 	InputTokens  int
 	OutputTokens int
-	ChannelID    int64
-	LatencyMS    int64
+	// ChannelID remains int64 for Gate 2 compatibility with infrastructure/provider_router.go:447; migrate to string in Wave 3.
+	ChannelID int64
+	LatencyMS int64
 }
 
 // UsageRecorder 记录模型调用用量。
@@ -537,13 +674,17 @@ const (
 	StructuredPathPromptConstrained = "prompt_constrained"
 )
 
-// 结构化模式，控制是否允许回退。
+// 结构化模式（单标准架构禁止隐式 auto 回退）。
 const (
-	// StructuredModeAuto 先试 json_schema，上游不支持时自动回退到 prompt 约束。
+	// StructuredModeAuto Deprecated: retained solely for Gate 2 compilation of application/validation.go; rejected by NormalizeStructuredMode.
 	StructuredModeAuto = "auto"
-	// StructuredModeJSONSchema 只允许 json_schema，失败即报错（用于验证上游能力）。
+	// StructuredModeJSONSchema 只允许 json_schema，失败即报错。
 	StructuredModeJSONSchema = "json_schema"
-	// StructuredModePrompt 直接走 prompt 约束（上游明确不支持 response_format 时使用）。
+	// StructuredModeStrict 严格 json_schema 模式别名。
+	StructuredModeStrict = "strict"
+	// StructuredModeText 普通文本输出模式。
+	StructuredModeText = "text"
+	// StructuredModePrompt 直接走 prompt 约束。
 	StructuredModePrompt = "prompt_constrained"
 )
 
@@ -574,18 +715,23 @@ func NewJSONSchemaResponseFormat(name string, strict bool, schema any) *Response
 	}
 }
 
-// NormalizeStructuredMode 归一化模式；空值按 auto 处理。
+// NormalizeStructuredMode 归一化结构化输出模式；空值默认使用严格 json_schema，禁止 auto 回退。
 func NormalizeStructuredMode(mode string) (string, error) {
 	switch strings.ToLower(strings.TrimSpace(mode)) {
-	case "", StructuredModeAuto:
-		return StructuredModeAuto, nil
-	case StructuredModeJSONSchema:
+	case "", StructuredModeJSONSchema, StructuredModeStrict:
 		return StructuredModeJSONSchema, nil
+	case StructuredModeText:
+		return StructuredModeText, nil
 	case StructuredModePrompt, "prompt":
 		return StructuredModePrompt, nil
 	default:
-		return "", fmt.Errorf("未知的结构化模式: %s", mode)
+		return "", fmt.Errorf("未知或已废弃的结构化模式: %s", mode)
 	}
+}
+
+// NormalizeStructuredOutputMode is an alias for NormalizeStructuredMode.
+func NormalizeStructuredOutputMode(mode string) (string, error) {
+	return NormalizeStructuredMode(mode)
 }
 
 // ExtractJSON 从模型输出里抽出一个 JSON 文本。

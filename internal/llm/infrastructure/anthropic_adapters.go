@@ -38,11 +38,25 @@ type anthropicRequest struct {
 	Tools         []anthropicTool    `json:"tools,omitempty"`
 	ToolChoice    any                `json:"tool_choice,omitempty"`
 	Thinking      *anthropicThinking `json:"thinking,omitempty"`
+	CacheControl  any                `json:"cache_control,omitempty"`
 	MaxTokens     int                `json:"max_tokens"`
 	Temperature   *float64           `json:"temperature,omitempty"`
 	TopP          *float64           `json:"top_p,omitempty"`
 	StopSequences []string           `json:"stop_sequences,omitempty"`
 	Stream        bool               `json:"stream,omitempty"`
+}
+
+type anthropicCacheCreation struct {
+	Ephemeral5mInputTokens int `json:"ephemeral_5m_input_tokens,omitempty"`
+	Ephemeral1hInputTokens int `json:"ephemeral_1h_input_tokens,omitempty"`
+}
+
+type anthropicUsagePayload struct {
+	InputTokens              int                     `json:"input_tokens"`
+	OutputTokens             int                     `json:"output_tokens"`
+	CacheCreationInputTokens int                     `json:"cache_creation_input_tokens,omitempty"`
+	CacheReadInputTokens     int                     `json:"cache_read_input_tokens,omitempty"`
+	CacheCreation            *anthropicCacheCreation `json:"cache_creation,omitempty"`
 }
 
 type anthropicResponse struct {
@@ -57,23 +71,37 @@ type anthropicResponse struct {
 		Name     string          `json:"name"`
 		Input    json.RawMessage `json:"input"`
 	} `json:"content"`
-	Usage struct {
-		InputTokens              int `json:"input_tokens"`
-		OutputTokens             int `json:"output_tokens"`
-		CacheCreationInputTokens int `json:"cache_creation_input_tokens,omitempty"`
-		CacheReadInputTokens     int `json:"cache_read_input_tokens,omitempty"`
-	} `json:"usage"`
+	Usage anthropicUsagePayload `json:"usage"`
 }
 
-func isAnthropicThinkingEnabled(req nativeTextRequest) bool {
-	if req.ThinkingEnabled != nil {
-		return *req.ThinkingEnabled
+func resolveAnthropicThinkingEnabled(req nativeTextRequest) (enabled bool, effort string, err error) {
+	effort, err = validateTargetReasoningEffort(req.SupportedThinkingEfforts, req.ReasoningEffort)
+	if err != nil {
+		return false, "", err
 	}
-	m := strings.ToLower(req.Model)
-	return strings.Contains(m, "claude-3-7") || strings.Contains(m, "claude-4")
+	if req.ThinkingEnabled != nil {
+		if !*req.ThinkingEnabled {
+			return false, effort, nil
+		}
+		return true, effort, nil
+	}
+	if effort != "" && effort != "off" && effort != "none" {
+		return true, effort, nil
+	}
+	return false, effort, nil
 }
 
-func calculateAnthropicBudget(effort string, maxTokens int) int {
+func calculateAnthropicBudget(effort string, maxTokens int, metadata map[string]any) int {
+	if override, ok := metadataInt(metadata, "anthropic_thinking_budget"); ok && override >= 1024 {
+		budget := override
+		if budget >= maxTokens {
+			budget = maxTokens - 1024
+		}
+		if budget < 1024 {
+			budget = 1024
+		}
+		return budget
+	}
 	budget := 4096
 	switch strings.ToLower(strings.TrimSpace(effort)) {
 	case "minimal":
@@ -98,7 +126,31 @@ func calculateAnthropicBudget(effort string, maxTokens int) int {
 	return budget
 }
 
-func toAnthropicMessages(messages []domain.ChatMessage) []anthropicMessage {
+func resolveAnthropicCacheControl(metadata map[string]any) (enabled bool, cacheControl map[string]string, autoTopLevel bool) {
+	if v, ok := metadataBool(metadata, "prompt_cache_enabled"); ok && !v {
+		return false, nil, false
+	}
+	ttl := strings.ToLower(metadataString(metadata, "anthropic_cache_ttl"))
+	if ttl == "" {
+		ttl = strings.ToLower(metadataString(metadata, "prompt_cache_ttl"))
+	}
+	if ttl == "" {
+		ttl = strings.ToLower(metadataString(metadata, "cache_ttl"))
+	}
+	if ttl == "1h" {
+		cacheControl = map[string]string{"type": "ephemeral", "ttl": "1h"}
+	} else {
+		cacheControl = map[string]string{"type": "ephemeral"}
+	}
+	if auto, ok := metadataBool(metadata, "anthropic_auto_cache"); ok && auto {
+		autoTopLevel = true
+	} else if auto, ok := metadataBool(metadata, "prompt_cache_auto"); ok && auto {
+		autoTopLevel = true
+	}
+	return true, cacheControl, autoTopLevel
+}
+
+func toAnthropicMessages(messages []domain.ChatMessage) ([]anthropicMessage, error) {
 	result := make([]anthropicMessage, 0, len(messages))
 	for _, message := range messages {
 		if message.Role == domain.ChatMessageRoleSystem {
@@ -123,15 +175,56 @@ func toAnthropicMessages(messages []domain.ChatMessage) []anthropicMessage {
 			continue
 		}
 
-		if len(message.ToolCalls) == 0 {
+		if len(message.ContentBlocks) == 0 && len(message.ToolCalls) == 0 {
 			result = append(result, anthropicMessage{Role: message.Role, Content: message.Content})
 			continue
 		}
 
-		blocks := make([]map[string]any, 0, len(message.ToolCalls)+1)
-		if strings.TrimSpace(message.Content) != "" {
-			blocks = append(blocks, map[string]any{"type": "text", "text": message.Content})
+		blocksIn := effectiveContentBlocks(message)
+		blocks := make([]map[string]any, 0, len(blocksIn)+len(message.ToolCalls))
+		for _, block := range blocksIn {
+			switch block.Type {
+			case domain.ContentBlockText:
+				if strings.TrimSpace(block.Text) != "" {
+					blocks = append(blocks, map[string]any{
+						"type": "text",
+						"text": block.Text,
+					})
+				}
+			case domain.ContentBlockImageBase64, domain.ContentBlockImageURL:
+				mimeType, b64Data, imgURL, err := resolveContentBlockImage(block)
+				if err != nil {
+					return nil, err
+				}
+				if b64Data != "" {
+					blocks = append(blocks, map[string]any{
+						"type": "image",
+						"source": map[string]any{
+							"type":       "base64",
+							"media_type": mimeType,
+							"data":       b64Data,
+						},
+						"transformations": map[string]any{
+							"oversized_image": "error",
+						},
+					})
+				} else {
+					blocks = append(blocks, map[string]any{
+						"type": "image",
+						"source": map[string]any{
+							"type": "url",
+							"url":  imgURL,
+						},
+						"transformations": map[string]any{
+							"oversized_image": "error",
+						},
+					})
+				}
+			default:
+				return nil, fmt.Errorf("%w: unsupported content block type %q", domain.ErrInvalid, block.Type)
+			}
 		}
+
 		for _, call := range message.ToolCalls {
 			var input any
 			if json.Unmarshal([]byte(call.Function.Arguments), &input) != nil {
@@ -144,20 +237,24 @@ func toAnthropicMessages(messages []domain.ChatMessage) []anthropicMessage {
 				"input": input,
 			})
 		}
-		result = append(result, anthropicMessage{Role: "assistant", Content: blocks})
+		role := message.Role
+		if len(message.ToolCalls) > 0 {
+			role = "assistant"
+		}
+		result = append(result, anthropicMessage{Role: role, Content: blocks})
 	}
-	return result
+	return result, nil
 }
 
-func toAnthropicTools(tools []domain.Tool) []anthropicTool {
+func toAnthropicTools(tools []domain.Tool, cacheEnabled bool, cacheControl map[string]string) []anthropicTool {
 	if len(tools) == 0 {
 		return nil
 	}
 	result := make([]anthropicTool, 0, len(tools))
 	for i, tool := range tools {
 		t := anthropicTool{Name: tool.Function.Name, Description: tool.Function.Description, InputSchema: tool.Function.Parameters}
-		if i == len(tools)-1 {
-			t.CacheControl = map[string]string{"type": "ephemeral"}
+		if cacheEnabled && i == len(tools)-1 && cacheControl != nil {
+			t.CacheControl = cacheControl
 		}
 		result = append(result, t)
 	}
@@ -185,31 +282,51 @@ func toAnthropicToolChoice(choice any) any {
 
 // Anthropic reports uncached input separately from cache creation and reads.
 // The ledger's Input convention is inclusive, with cached reads as a subset.
-func anthropicTokenUsage(uncached, created, read, output int) *domain.TokenUsage {
-	input := uncached + created + read
+func anthropicTokenUsage(uncached, createdTotal, read, output int, breakdown *anthropicCacheCreation) *domain.TokenUsage {
+	cc5m := 0
+	cc1h := 0
+	if breakdown != nil && (breakdown.Ephemeral5mInputTokens > 0 || breakdown.Ephemeral1hInputTokens > 0) {
+		cc5m = breakdown.Ephemeral5mInputTokens
+		cc1h = breakdown.Ephemeral1hInputTokens
+		if createdTotal == 0 {
+			createdTotal = cc5m + cc1h
+		}
+	} else if createdTotal > 0 {
+		cc5m = createdTotal
+	}
+	input := uncached + createdTotal + read
 	return &domain.TokenUsage{
-		PromptTokens: input, InputTokens: input,
-		CompletionTokens: output, OutputTokens: output,
-		TotalTokens: input + output, CachedTokens: read,
-		PromptCacheHitTokens: read, PromptCacheMissTokens: uncached + created,
+		PromptTokens:          input,
+		InputTokens:           input,
+		CompletionTokens:      output,
+		OutputTokens:          output,
+		TotalTokens:           input + output,
+		CachedTokens:          read,
+		PromptCacheHitTokens:  read,
+		PromptCacheMissTokens: uncached + createdTotal,
+		CacheCreation5mTokens: cc5m,
+		CacheCreation1hTokens: cc1h,
 	}
 }
 
-func (r *ProviderRouter) anthropicChat(ctx context.Context, target upstreamTarget, req nativeTextRequest) (domain.TextGenerationResponse, error) {
-	maxTokens := req.MaxTokens
-	if maxTokens < 1 {
-		maxTokens = 8192
+func buildAnthropicRequest(req nativeTextRequest, stream bool) (anthropicRequest, error) {
+	if req.MaxTokens < 1 {
+		return anthropicRequest{}, fmt.Errorf("%w: Anthropic messages API requires max_tokens >= 1 (got %d)", domain.ErrInvalid, req.MaxTokens)
+	}
+	thinkingEnabled, effort, err := resolveAnthropicThinkingEnabled(req)
+	if err != nil {
+		return anthropicRequest{}, err
 	}
 
 	var thinking *anthropicThinking
 	var tempPtr *float64
 	var topPPtr *float64
 
-	if isAnthropicThinkingEnabled(req) {
-		if maxTokens <= 1024 {
-			return domain.TextGenerationResponse{}, fmt.Errorf("%w: Anthropic thinking needs max_tokens above 1024", domain.ErrCapability)
+	if thinkingEnabled {
+		if req.MaxTokens <= 1024 {
+			return anthropicRequest{}, fmt.Errorf("%w: Anthropic thinking needs max_tokens above 1024", domain.ErrCapability)
 		}
-		budget := calculateAnthropicBudget(req.ReasoningEffort, maxTokens)
+		budget := calculateAnthropicBudget(effort, req.MaxTokens, req.Metadata)
 		thinking = &anthropicThinking{Type: "enabled", BudgetTokens: budget}
 		tempPtr = nil
 		topPPtr = nil
@@ -224,28 +341,51 @@ func (r *ProviderRouter) anthropicChat(ctx context.Context, target upstreamTarge
 		}
 	}
 
-	var systemPrompt any
-	if strings.TrimSpace(req.SystemPrompt) != "" {
-		systemPrompt = []map[string]any{{
-			"type":          "text",
-			"text":          req.SystemPrompt,
-			"cache_control": map[string]string{"type": "ephemeral"},
-		}}
+	messages, err := toAnthropicMessages(req.Messages)
+	if err != nil {
+		return anthropicRequest{}, err
 	}
 
-	body, err := json.Marshal(anthropicRequest{
+	cacheEnabled, cacheControl, autoTopLevel := resolveAnthropicCacheControl(req.Metadata)
+	var systemPrompt any
+	if strings.TrimSpace(req.SystemPrompt) != "" {
+		sysBlock := map[string]any{
+			"type": "text",
+			"text": req.SystemPrompt,
+		}
+		if cacheEnabled && cacheControl != nil {
+			sysBlock["cache_control"] = cacheControl
+		}
+		systemPrompt = []map[string]any{sysBlock}
+	}
+
+	var topLevelCacheControl any
+	if cacheEnabled && autoTopLevel && cacheControl != nil {
+		topLevelCacheControl = cacheControl
+	}
+
+	return anthropicRequest{
 		Model:         req.Model,
 		System:        systemPrompt,
-		Messages:      toAnthropicMessages(req.Messages),
-		Tools:         toAnthropicTools(req.Tools),
+		Messages:      messages,
+		Tools:         toAnthropicTools(req.Tools, cacheEnabled, cacheControl),
 		ToolChoice:    toAnthropicToolChoice(req.ToolChoice),
 		Thinking:      thinking,
-		MaxTokens:     maxTokens,
+		CacheControl:  topLevelCacheControl,
+		MaxTokens:     req.MaxTokens,
 		Temperature:   tempPtr,
 		TopP:          topPPtr,
 		StopSequences: req.Stop,
-		Stream:        false,
-	})
+		Stream:        stream,
+	}, nil
+}
+
+func (r *ProviderRouter) anthropicChat(ctx context.Context, target upstreamTarget, req nativeTextRequest) (domain.TextGenerationResponse, error) {
+	payload, err := buildAnthropicRequest(req, false)
+	if err != nil {
+		return domain.TextGenerationResponse{}, err
+	}
+	body, err := json.Marshal(payload)
 	if err != nil {
 		return domain.TextGenerationResponse{}, err
 	}
@@ -261,8 +401,13 @@ func (r *ProviderRouter) anthropicChat(ctx context.Context, target upstreamTarge
 	result := domain.TextGenerationResponse{
 		Model:        decoded.Model,
 		FinishReason: decoded.Stop,
-		Usage: anthropicTokenUsage(decoded.Usage.InputTokens, decoded.Usage.CacheCreationInputTokens,
-			decoded.Usage.CacheReadInputTokens, decoded.Usage.OutputTokens),
+		Usage: anthropicTokenUsage(
+			decoded.Usage.InputTokens,
+			decoded.Usage.CacheCreationInputTokens,
+			decoded.Usage.CacheReadInputTokens,
+			decoded.Usage.OutputTokens,
+			decoded.Usage.CacheCreation,
+		),
 	}
 	for _, block := range decoded.Content {
 		if block.Type == "thinking" {
@@ -286,67 +431,39 @@ func (r *ProviderRouter) anthropicChat(ctx context.Context, target upstreamTarge
 }
 
 func (r *ProviderRouter) anthropicStream(ctx context.Context, target upstreamTarget, req nativeTextRequest, onEvent domain.StreamEventHandler) error {
-	maxTokens := req.MaxTokens
-	if maxTokens < 1 {
-		maxTokens = 8192
+	payload, err := buildAnthropicRequest(req, true)
+	if err != nil {
+		return err
 	}
-	var thinking *anthropicThinking
-	var tempPtr *float64
-	var topPPtr *float64
-
-	if isAnthropicThinkingEnabled(req) {
-		if maxTokens <= 1024 {
-			return fmt.Errorf("%w: Anthropic thinking needs max_tokens above 1024", domain.ErrCapability)
-		}
-		budget := calculateAnthropicBudget(req.ReasoningEffort, maxTokens)
-		thinking = &anthropicThinking{Type: "enabled", BudgetTokens: budget}
-		tempPtr = nil
-		topPPtr = nil
-	} else {
-		if req.Temperature > 0 {
-			t := req.Temperature
-			tempPtr = &t
-		}
-		if req.TopP > 0 {
-			tp := req.TopP
-			topPPtr = &tp
-		}
-	}
-
-	var systemPrompt any
-	if strings.TrimSpace(req.SystemPrompt) != "" {
-		systemPrompt = []map[string]any{{
-			"type":          "text",
-			"text":          req.SystemPrompt,
-			"cache_control": map[string]string{"type": "ephemeral"},
-		}}
-	}
-
-	body, err := json.Marshal(anthropicRequest{
-		Model:         req.Model,
-		System:        systemPrompt,
-		Messages:      toAnthropicMessages(req.Messages),
-		Tools:         toAnthropicTools(req.Tools),
-		ToolChoice:    toAnthropicToolChoice(req.ToolChoice),
-		Thinking:      thinking,
-		MaxTokens:     maxTokens,
-		Temperature:   tempPtr,
-		TopP:          topPPtr,
-		StopSequences: req.Stop,
-		Stream:        true,
-	})
+	body, err := json.Marshal(payload)
 	if err != nil {
 		return err
 	}
 
-	usage := domain.GenerationUsage{}
-	var uncachedInput, cacheCreation, cacheRead int
+	var uncachedInput, cacheCreation, cacheRead, outputTokens int
+	var breakdown *anthropicCacheCreation
 	usageSeen := false
+	buildTokenUsage := func() *domain.TokenUsage {
+		return anthropicTokenUsage(uncachedInput, cacheCreation, cacheRead, outputTokens, breakdown)
+	}
+	buildGenUsage := func(tu *domain.TokenUsage) domain.GenerationUsage {
+		return domain.GenerationUsage{
+			InputTokens:  tu.InputTokens,
+			OutputTokens: tu.OutputTokens,
+			TotalTokens:  tu.TotalTokens,
+			CachedTokens: tu.CachedTokens,
+		}
+	}
+
 	defer func() {
 		if err != nil && usageSeen {
 			// Report measured usage without treating an interrupted stream as done.
-			usage.TotalTokens = usage.InputTokens + usage.OutputTokens
-			_ = onEvent(domain.StreamEvent{Type: domain.StreamEventUsage, Usage: &usage})
+			tu := buildTokenUsage()
+			if req.OnTokenUsage != nil {
+				req.OnTokenUsage(tu)
+			}
+			gu := buildGenUsage(tu)
+			_ = onEvent(domain.StreamEvent{Type: domain.StreamEventUsage, Usage: &gu})
 		}
 	}()
 	doneSent := false
@@ -370,7 +487,7 @@ func (r *ProviderRouter) anthropicStream(ctx context.Context, target upstreamTar
 			return platformerr.New(http.StatusInternalServerError, "upstream_stream_error", msg)
 		}
 
-		var payload struct {
+		var ssePayload struct {
 			Index        int `json:"index"`
 			ContentBlock struct {
 				Type string `json:"type"`
@@ -378,11 +495,7 @@ func (r *ProviderRouter) anthropicStream(ctx context.Context, target upstreamTar
 				Name string `json:"name"`
 			} `json:"content_block"`
 			Message struct {
-				Usage struct {
-					InputTokens              int `json:"input_tokens"`
-					CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
-					CacheReadInputTokens     int `json:"cache_read_input_tokens"`
-				} `json:"usage"`
+				Usage anthropicUsagePayload `json:"usage"`
 			} `json:"message"`
 			Delta struct {
 				Type        string `json:"type"`
@@ -390,58 +503,59 @@ func (r *ProviderRouter) anthropicStream(ctx context.Context, target upstreamTar
 				Thinking    string `json:"thinking"`
 				PartialJSON string `json:"partial_json"`
 			} `json:"delta"`
-			Usage struct {
-				InputTokens              int `json:"input_tokens"`
-				CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
-				CacheReadInputTokens     int `json:"cache_read_input_tokens"`
-				OutputTokens             int `json:"output_tokens"`
-			} `json:"usage"`
+			Usage anthropicUsagePayload `json:"usage"`
 		}
-		if json.Unmarshal(data, &payload) != nil {
+		if json.Unmarshal(data, &ssePayload) != nil {
 			return nil
 		}
 
 		if event == "message_start" {
-			uncachedInput = payload.Message.Usage.InputTokens
-			cacheCreation = payload.Message.Usage.CacheCreationInputTokens
-			cacheRead = payload.Message.Usage.CacheReadInputTokens
-			usageSeen = uncachedInput > 0 || cacheCreation > 0 || cacheRead > 0
+			uncachedInput = ssePayload.Message.Usage.InputTokens
+			cacheCreation = ssePayload.Message.Usage.CacheCreationInputTokens
+			cacheRead = ssePayload.Message.Usage.CacheReadInputTokens
+			if ssePayload.Message.Usage.CacheCreation != nil {
+				breakdown = ssePayload.Message.Usage.CacheCreation
+			}
+			usageSeen = uncachedInput > 0 || cacheCreation > 0 || cacheRead > 0 || breakdown != nil
 		}
 		if event == "message_delta" {
-			if payload.Usage.InputTokens > 0 {
-				uncachedInput = payload.Usage.InputTokens
+			if ssePayload.Usage.InputTokens > 0 {
+				uncachedInput = ssePayload.Usage.InputTokens
 			}
-			if payload.Usage.CacheCreationInputTokens > 0 {
-				cacheCreation = payload.Usage.CacheCreationInputTokens
+			if ssePayload.Usage.CacheCreationInputTokens > 0 {
+				cacheCreation = ssePayload.Usage.CacheCreationInputTokens
 			}
-			if payload.Usage.CacheReadInputTokens > 0 {
-				cacheRead = payload.Usage.CacheReadInputTokens
+			if ssePayload.Usage.CacheReadInputTokens > 0 {
+				cacheRead = ssePayload.Usage.CacheReadInputTokens
 			}
-			usage.OutputTokens = payload.Usage.OutputTokens
-			usageSeen = usageSeen || uncachedInput > 0 || cacheCreation > 0 || cacheRead > 0 || usage.OutputTokens > 0
+			if ssePayload.Usage.CacheCreation != nil {
+				breakdown = ssePayload.Usage.CacheCreation
+			}
+			if ssePayload.Usage.OutputTokens > 0 {
+				outputTokens = ssePayload.Usage.OutputTokens
+			}
+			usageSeen = usageSeen || uncachedInput > 0 || cacheCreation > 0 || cacheRead > 0 || outputTokens > 0 || breakdown != nil
 		}
-		usage.InputTokens = uncachedInput + cacheCreation + cacheRead
-		usage.CachedTokens = cacheRead
 
-		if event == "content_block_start" && payload.ContentBlock.Type == "tool_use" {
-			toolBuilders[payload.Index] = &toolCallBuilder{
-				id:   payload.ContentBlock.ID,
-				name: payload.ContentBlock.Name,
+		if event == "content_block_start" && ssePayload.ContentBlock.Type == "tool_use" {
+			toolBuilders[ssePayload.Index] = &toolCallBuilder{
+				id:   ssePayload.ContentBlock.ID,
+				name: ssePayload.ContentBlock.Name,
 			}
 		}
 		if event == "content_block_delta" {
-			if payload.Delta.Type == "input_json_delta" {
-				if b, ok := toolBuilders[payload.Index]; ok {
-					b.arguments.WriteString(payload.Delta.PartialJSON)
+			if ssePayload.Delta.Type == "input_json_delta" {
+				if b, ok := toolBuilders[ssePayload.Index]; ok {
+					b.arguments.WriteString(ssePayload.Delta.PartialJSON)
 				}
 			}
-			if payload.Delta.Text != "" {
-				if err := onEvent(domain.StreamEvent{Type: domain.StreamEventMessage, Delta: payload.Delta.Text}); err != nil {
+			if ssePayload.Delta.Text != "" {
+				if err := onEvent(domain.StreamEvent{Type: domain.StreamEventMessage, Delta: ssePayload.Delta.Text}); err != nil {
 					return err
 				}
 			}
-			if payload.Delta.Thinking != "" {
-				if err := onEvent(domain.StreamEvent{Type: domain.StreamEventThink, Delta: payload.Delta.Thinking}); err != nil {
+			if ssePayload.Delta.Thinking != "" {
+				if err := onEvent(domain.StreamEvent{Type: domain.StreamEventThink, Delta: ssePayload.Delta.Thinking}); err != nil {
 					return err
 				}
 			}
@@ -462,14 +576,22 @@ func (r *ProviderRouter) anthropicStream(ctx context.Context, target upstreamTar
 				})
 			}
 			doneSent = true
-			usage.TotalTokens = usage.InputTokens + usage.OutputTokens
-			return onEvent(domain.StreamEvent{Type: domain.StreamEventDone, Usage: &usage})
+			tu := buildTokenUsage()
+			if req.OnTokenUsage != nil {
+				req.OnTokenUsage(tu)
+			}
+			gu := buildGenUsage(tu)
+			return onEvent(domain.StreamEvent{Type: domain.StreamEventDone, Usage: &gu})
 		}
 		return nil
 	})
 	if err == nil && !doneSent {
-		usage.TotalTokens = usage.InputTokens + usage.OutputTokens
-		err = onEvent(domain.StreamEvent{Type: domain.StreamEventDone, Usage: &usage})
+		tu := buildTokenUsage()
+		if req.OnTokenUsage != nil {
+			req.OnTokenUsage(tu)
+		}
+		gu := buildGenUsage(tu)
+		err = onEvent(domain.StreamEvent{Type: domain.StreamEventDone, Usage: &gu})
 	}
 	return err
 }

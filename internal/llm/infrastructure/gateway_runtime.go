@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"InkLore/internal/llm/billingexpr"
 	d "InkLore/internal/llm/domain"
 	"InkLore/internal/platform/scope"
 	"InkLore/internal/platform/uow"
@@ -26,8 +27,41 @@ func NewGatewayRuntimeRepository(manager *uow.Manager) (*GatewayRuntimeRepositor
 }
 
 func (r *GatewayRuntimeRepository) Plan(ctx context.Context, req d.TextGenerationRequest) (d.GatewayPlan, error) {
+	plan, err := r.PlanForInvocation(ctx, d.InvocationChat, req.TenantID, req.ModelID, req.PolicyVersionID, req.TaskKey, req.ExecutionKey)
+	if err != nil {
+		return plan, err
+	}
+	if req.MaxTokens < 0 {
+		return plan, d.ErrCapability
+	}
+	if int64(req.MaxTokens) > plan.MaxOutputTokens {
+		return plan, d.ErrOutputTokensExceeded
+	}
+	if req.HasVisionInput() && !plan.HasCapability(string(d.CapabilityVision)) {
+		return plan, d.ErrVisionNotSupported
+	}
+	if len(req.Tools) > 0 && !plan.HasCapability("tools") {
+		return plan, d.ErrCapability
+	}
+	if req.ResponseFormat != nil && strings.TrimSpace(req.ResponseFormat.Type) != "" && req.ResponseFormat.Type != d.ResponseFormatText && !plan.HasCapability("structured") {
+		return plan, d.ErrCapability
+	}
+	if effort := strings.TrimSpace(req.ReasoningEffort); effort != "" && !plan.SupportsThinkingEffort(effort) {
+		return plan, d.ErrCapability
+	}
+	return plan, nil
+}
+
+func (r *GatewayRuntimeRepository) PlanForInvocation(ctx context.Context, kind d.InvocationKind, tenantID, modelID, policyVersionID, taskKey, executionKey string) (d.GatewayPlan, error) {
 	var plan d.GatewayPlan
-	if !scope.ValidID(req.TenantID) || !scope.ValidID(req.ModelID) || !scope.ValidID(req.PolicyVersionID) || strings.TrimSpace(req.ExecutionKey) == "" || len(req.ExecutionKey) > 256 {
+	expectedModelType, ok := kind.ExpectedModelType()
+	if !ok {
+		return plan, d.ErrInvalid
+	}
+	if !scope.ValidID(tenantID) || !scope.ValidID(modelID) || strings.TrimSpace(executionKey) == "" || len(executionKey) > 256 {
+		return plan, d.ErrInvalid
+	}
+	if policyVersionID != "" && !scope.ValidID(policyVersionID) {
 		return plan, d.ErrInvalid
 	}
 	db, err := r.manager.DB(ctx)
@@ -35,35 +69,93 @@ func (r *GatewayRuntimeRepository) Plan(ctx context.Context, req d.TextGeneratio
 		return plan, err
 	}
 	var row struct {
-		TimeoutSeconds, MaxOutputTokens int
-		Temperature                     float64
-		Tools, Structured               bool
+		TimeoutSeconds      int
+		MaxOutputTokens     int64
+		Temperature         float64
+		ModelType           string
+		ProviderProtocol    string
+		ContextWindow       int64
+		MaxInputTokens      int64
+		EmbeddingDimensions *int64
+		CapabilitiesJSON    string
+		MetadataJSON        string
+		ThinkingEffortsJSON string
 	}
-	q := db.Raw(`SELECT v.timeout_seconds,LEAST(v.max_output_tokens,m.max_output_tokens) AS max_output_tokens,v.temperature,
-		'tools'=ANY(m.capabilities) AS tools,'structured'=ANY(m.capabilities) AS structured
-		FROM llm_task_policy_versions v
-		JOIN llm_task_policies p ON p.tenant_id=v.tenant_id AND p.id=v.policy_id
-		JOIN llm_models m ON m.tenant_id=v.tenant_id AND (m.id=v.primary_model_id OR m.id=ANY(v.fallback_model_ids))
-		JOIN llm_providers pr ON pr.tenant_id=m.tenant_id AND pr.id=m.provider_id
-		WHERE v.tenant_id=? AND v.id=? AND m.id=? AND p.task_key=?
-		AND p.enabled AND p.deleted_at IS NULL AND m.enabled AND m.deleted_at IS NULL
-		AND pr.enabled AND pr.deleted_at IS NULL AND v.required_capabilities <@ m.capabilities
-		AND 'text'=ANY(m.capabilities)`, req.TenantID, req.PolicyVersionID, req.ModelID, req.TaskKey).Scan(&row)
-	if q.Error != nil {
-		return plan, q.Error
+	if policyVersionID != "" {
+		q := db.Raw(`SELECT v.timeout_seconds,
+			LEAST(v.max_output_tokens, m.max_output_tokens) AS max_output_tokens,
+			v.temperature,
+			m.model_type,
+			COALESCE(NULLIF(pr.protocol, ''), '') AS provider_protocol,
+			m.context_window,
+			m.max_input_tokens,
+			m.embedding_dimensions,
+			COALESCE(array_to_json(m.capabilities), '[]'::json)::text AS capabilities_json,
+			COALESCE(m.metadata, '{}'::jsonb)::text AS metadata_json,
+			COALESCE(array_to_json(m.supported_thinking_efforts), '[]'::json)::text AS thinking_efforts_json
+			FROM llm_task_policy_versions v
+			JOIN llm_task_policies p ON p.tenant_id=v.tenant_id AND p.id=v.policy_id
+			JOIN llm_models m ON m.tenant_id=v.tenant_id AND (m.id=v.primary_model_id OR m.id=ANY(v.fallback_model_ids))
+			JOIN llm_providers pr ON pr.tenant_id=m.tenant_id AND pr.id=m.provider_id
+			WHERE v.tenant_id=? AND v.id=? AND m.id=? AND p.task_key=?
+			AND p.enabled AND p.deleted_at IS NULL AND m.enabled AND m.deleted_at IS NULL
+			AND pr.enabled AND pr.deleted_at IS NULL AND v.required_capabilities <@ m.capabilities`,
+			tenantID, policyVersionID, modelID, taskKey).Scan(&row)
+		if q.Error != nil {
+			return plan, q.Error
+		}
+		if q.RowsAffected != 1 {
+			return plan, d.ErrPolicy
+		}
+	} else {
+		q := db.Raw(`SELECT 180 AS timeout_seconds,
+			m.max_output_tokens,
+			0::float8 AS temperature,
+			m.model_type,
+			COALESCE(NULLIF(pr.protocol, ''), '') AS provider_protocol,
+			m.context_window,
+			m.max_input_tokens,
+			m.embedding_dimensions,
+			COALESCE(array_to_json(m.capabilities), '[]'::json)::text AS capabilities_json,
+			COALESCE(m.metadata, '{}'::jsonb)::text AS metadata_json,
+			COALESCE(array_to_json(m.supported_thinking_efforts), '[]'::json)::text AS thinking_efforts_json
+			FROM llm_models m
+			JOIN llm_providers pr ON pr.tenant_id=m.tenant_id AND pr.id=m.provider_id
+			WHERE m.tenant_id=? AND m.id=?
+			AND m.enabled AND m.deleted_at IS NULL
+			AND pr.enabled AND pr.deleted_at IS NULL`,
+			tenantID, modelID).Scan(&row)
+		if q.Error != nil {
+			return plan, q.Error
+		}
+		if q.RowsAffected != 1 {
+			return plan, d.ErrPolicy
+		}
 	}
-	if q.RowsAffected != 1 {
-		return plan, d.ErrPolicy
-	}
-	if req.MaxTokens < 0 || req.MaxTokens > row.MaxOutputTokens || (len(req.Tools) > 0 && !row.Tools) || (req.ResponseFormat != nil && req.ResponseFormat.Type != d.ResponseFormatText && !row.Structured) {
+	if strings.TrimSpace(row.ModelType) != expectedModelType {
 		return plan, d.ErrCapability
 	}
+	capabilities, err := parseStringArrayJSON(row.CapabilitiesJSON)
+	if err != nil {
+		return plan, d.ErrPolicy
+	}
+	thinkingEfforts, err := parseStringArrayJSON(row.ThinkingEffortsJSON)
+	if err != nil {
+		return plan, d.ErrPolicy
+	}
+	metadata, err := parseMetadataJSON(row.MetadataJSON)
+	if err != nil {
+		return plan, d.ErrPolicy
+	}
+
 	var candidates []struct {
 		d.Selection
 		SecretVersion string
+		Protocol      string
 	}
-	q = db.Raw(`SELECT c.id AS channel_id,k.id AS key_id,cm.priority AS channel_priority,cm.weight AS channel_weight,
-		k.weight AS key_weight,c.rpm AS channel_rpm,k.rpm AS key_rpm,c.concurrency AS channel_concurrency,k.concurrency AS key_concurrency,k.secret_version
+	q := db.Raw(`SELECT c.id AS channel_id,k.id AS key_id,cm.priority AS channel_priority,cm.weight AS channel_weight,
+		k.weight AS key_weight,c.rpm AS channel_rpm,k.rpm AS key_rpm,c.concurrency AS channel_concurrency,k.concurrency AS key_concurrency,k.secret_version,
+		COALESCE(NULLIF(c.protocol,''), pr.protocol) AS protocol
 		FROM llm_channel_models cm
 		JOIN llm_channels c ON c.tenant_id=cm.tenant_id AND c.id=cm.channel_id
 		JOIN llm_models m ON m.tenant_id=cm.tenant_id AND m.id=cm.model_id
@@ -73,15 +165,63 @@ func (r *GatewayRuntimeRepository) Plan(ctx context.Context, req d.TextGeneratio
 		AND (btrim(cm.upstream_model)<>'' OR btrim(m.upstream_name)<>'')
 		AND c.enabled AND c.deleted_at IS NULL AND pr.enabled AND pr.deleted_at IS NULL
 		AND k.enabled AND k.deleted_at IS NULL AND k.health<>'invalid' AND k.fingerprint IS NOT NULL
-		ORDER BY cm.priority,c.id,k.id LIMIT 1001`, req.TenantID, req.ModelID).Scan(&candidates)
+		ORDER BY cm.priority,cm.weight DESC,c.id,k.id LIMIT 1001`, tenantID, modelID).Scan(&candidates)
 	if q.Error != nil {
 		return plan, q.Error
 	}
 	if len(candidates) > 1000 {
 		return plan, d.ErrPolicy
 	}
-	plan.TimeoutSeconds, plan.MaxOutputTokens, plan.Temperature = row.TimeoutSeconds, row.MaxOutputTokens, row.Temperature
-	plan.KeyVersions = make(map[string]string, len(candidates))
+
+	dominantProtocol := strings.ToLower(strings.TrimSpace(row.ProviderProtocol))
+	if len(candidates) > 0 {
+		if candidateProto := strings.ToLower(strings.TrimSpace(candidates[0].Protocol)); candidateProto != "" {
+			dominantProtocol = candidateProto
+		}
+	}
+
+	var embeddingDims *int64
+	if row.EmbeddingDimensions != nil {
+		dim := *row.EmbeddingDimensions
+		embeddingDims = &dim
+	}
+
+	perImageFixedPricing := false
+	if kind == d.InvocationImage {
+		var exprSource string
+		pq := db.Raw(`SELECT expr_source FROM llm_pricing_revisions
+			WHERE tenant_id=? AND model_id=? AND effective_at<=clock_timestamp()
+			ORDER BY version DESC LIMIT 1`, tenantID, modelID).Scan(&exprSource)
+		if pq.Error != nil {
+			return plan, pq.Error
+		}
+		if pq.RowsAffected == 1 && strings.TrimSpace(exprSource) != "" {
+			if compiled, cErr := billingexpr.Compile(exprSource); cErr == nil {
+				refs := compiled.ReferencedVars()
+				hasTokenVar := refs.P || refs.C || refs.Cr || refs.Cc || refs.Cc1h || refs.Cc12h ||
+					refs.Img || refs.ImgCr || refs.Ai || refs.ImgO || refs.Ao
+				perImageFixedPricing = !hasTokenVar
+			}
+		}
+	}
+
+	plan = d.GatewayPlan{
+		InvocationKind:           kind,
+		ModelType:                strings.TrimSpace(row.ModelType),
+		Protocol:                 dominantProtocol,
+		Capabilities:             capabilities,
+		Metadata:                 metadata,
+		ContextWindow:            row.ContextWindow,
+		MaxInputTokens:           row.MaxInputTokens,
+		MaxOutputTokens:          row.MaxOutputTokens,
+		EmbeddingDimensions:      embeddingDims,
+		SupportedThinkingEfforts: thinkingEfforts,
+		PerImageFixedPricing:     perImageFixedPricing,
+		TimeoutSeconds:           row.TimeoutSeconds,
+		Temperature:              row.Temperature,
+		KeyVersions:              make(map[string]string, len(candidates)),
+	}
+	plan.SupportsVision = plan.HasCapability(string(d.CapabilityVision))
 	for _, candidate := range candidates {
 		plan.Candidates = append(plan.Candidates, candidate.Selection)
 		plan.KeyVersions[candidate.KeyID] = candidate.SecretVersion
@@ -90,13 +230,38 @@ func (r *GatewayRuntimeRepository) Plan(ctx context.Context, req d.TextGeneratio
 }
 
 func (r *GatewayRuntimeRepository) BindInvocation(ctx context.Context, req d.TextGenerationRequest) (d.GatewayInvocation, error) {
-	var out d.GatewayInvocation
 	// Include trusted fields explicitly: they are deliberately absent from the
 	// provider JSON payload, but must be part of replay identity.
-	raw, err := json.Marshal(struct {
+	payload := struct {
 		Tenant, Policy, Model string
 		Request               d.TextGenerationRequest
-	}{req.TenantID, req.PolicyVersionID, req.ModelID, req})
+	}{req.TenantID, req.PolicyVersionID, req.ModelID, req}
+	out, err := r.bindInvocation(ctx, req.TenantID, req.ExecutionKey, payload)
+	if err != nil {
+		return out, err
+	}
+	if len(out.RawResponse) > 0 {
+		var response d.TextGenerationResponse
+		if err = json.Unmarshal(out.RawResponse, &response); err != nil {
+			return d.GatewayInvocation{}, err
+		}
+		response.Receipt = out.Receipt
+		out.Response = &response
+	}
+	return out, nil
+}
+
+func (r *GatewayRuntimeRepository) BindOperation(ctx context.Context, tenantID, policyVersionID, modelID, executionKey string, requestPayload any) (d.GatewayInvocation, error) {
+	payload := struct {
+		Tenant, Policy, Model string
+		Request               any
+	}{tenantID, policyVersionID, modelID, requestPayload}
+	return r.bindInvocation(ctx, tenantID, executionKey, payload)
+}
+
+func (r *GatewayRuntimeRepository) bindInvocation(ctx context.Context, tenantID, executionKey string, payload any) (d.GatewayInvocation, error) {
+	var out d.GatewayInvocation
+	raw, err := json.Marshal(payload)
 	if err != nil {
 		return out, d.ErrInvalid
 	}
@@ -108,7 +273,7 @@ func (r *GatewayRuntimeRepository) BindInvocation(ctx context.Context, req d.Tex
 			return err
 		}
 		if err = db.Exec(`INSERT INTO llm_generation_invocations(tenant_id,operation_key,request_hash)
-			VALUES(?,?,?) ON CONFLICT(tenant_id,operation_key) DO NOTHING`, req.TenantID, req.ExecutionKey, hash).Error; err != nil {
+			VALUES(?,?,?) ON CONFLICT(tenant_id,operation_key) DO NOTHING`, tenantID, executionKey, hash).Error; err != nil {
 			return err
 		}
 		var row struct {
@@ -117,7 +282,7 @@ func (r *GatewayRuntimeRepository) BindInvocation(ctx context.Context, req d.Tex
 			UsageRecordID   *string
 		}
 		q := db.Raw(`SELECT id,request_hash,response::text AS raw_response,usage_record_id FROM llm_generation_invocations
-			WHERE tenant_id=? AND operation_key=? FOR UPDATE`, req.TenantID, req.ExecutionKey).Scan(&row)
+			WHERE tenant_id=? AND operation_key=? FOR UPDATE`, tenantID, executionKey).Scan(&row)
 		if q.Error != nil {
 			return q.Error
 		}
@@ -129,28 +294,24 @@ func (r *GatewayRuntimeRepository) BindInvocation(ctx context.Context, req d.Tex
 		}
 		out.ID = row.ID
 		if len(row.RawResponse) > 0 {
-			var response d.TextGenerationResponse
-			if err = json.Unmarshal(row.RawResponse, &response); err != nil {
-				return err
-			}
+			out.RawResponse = append(json.RawMessage(nil), row.RawResponse...)
 			var usage string
-			q = db.Raw(`SELECT row_to_json(u)::text FROM llm_usage_records u WHERE tenant_id=? AND id=? AND invocation_id=?`, req.TenantID, row.UsageRecordID, row.ID).Scan(&usage)
+			q = db.Raw(`SELECT row_to_json(u)::text FROM llm_usage_records u WHERE tenant_id=? AND id=? AND invocation_id=?`, tenantID, row.UsageRecordID, row.ID).Scan(&usage)
 			if q.Error != nil {
 				return q.Error
 			}
 			if q.RowsAffected != 1 {
 				return d.ErrBudgetState
 			}
-			if err = json.Unmarshal([]byte(usage), &response.Receipt); err != nil {
+			if err = json.Unmarshal([]byte(usage), &out.Receipt); err != nil {
 				return err
 			}
-			out.Response = &response
 		} else {
 			// Recovery can settle an interrupted dispatch without a reusable model
 			// response. Return its durable accounting receipt without dispatching
 			// the operation again or treating its absent result as success.
 			var usage string
-			q = db.Raw(`SELECT row_to_json(u)::text FROM llm_usage_records u WHERE tenant_id=? AND invocation_id=? AND attempt=1`, req.TenantID, row.ID).Scan(&usage)
+			q = db.Raw(`SELECT row_to_json(u)::text FROM llm_usage_records u WHERE tenant_id=? AND invocation_id=? AND attempt=1`, tenantID, row.ID).Scan(&usage)
 			if q.Error != nil {
 				return q.Error
 			}
@@ -169,16 +330,23 @@ func (r *GatewayRuntimeRepository) SaveResult(ctx context.Context, tenant, invoc
 	if response.Receipt == nil || response.Receipt.InvocationID != invocation {
 		return d.ErrInvalid
 	}
-	db, err := r.manager.Require(ctx)
-	if err != nil {
-		return err
-	}
 	raw, err := json.Marshal(response)
 	if err != nil {
 		return err
 	}
+	return r.SaveRawResult(ctx, tenant, invocation, response.Receipt.ID, raw)
+}
+
+func (r *GatewayRuntimeRepository) SaveRawResult(ctx context.Context, tenantID, invocationID, usageRecordID string, responseJSON json.RawMessage) error {
+	if strings.TrimSpace(tenantID) == "" || strings.TrimSpace(invocationID) == "" || strings.TrimSpace(usageRecordID) == "" || len(responseJSON) == 0 {
+		return d.ErrInvalid
+	}
+	db, err := r.manager.Require(ctx)
+	if err != nil {
+		return err
+	}
 	q := db.Exec(`UPDATE llm_generation_invocations SET response=?::jsonb,usage_record_id=?,updated_at=clock_timestamp()
-		WHERE tenant_id=? AND id=? AND response IS NULL`, string(raw), response.Receipt.ID, tenant, invocation)
+		WHERE tenant_id=? AND id=? AND response IS NULL`, string(responseJSON), usageRecordID, tenantID, invocationID)
 	if q.Error != nil {
 		return q.Error
 	}
@@ -225,27 +393,58 @@ func (r *GatewayRuntimeRepository) InvalidateCredential(ctx context.Context, ten
 // ResolveDispatch cannot pick another channel/key or fall back to process
 // credentials. Both the PG dispatch and current secret version must match.
 func (r *GatewayRuntimeRepository) ResolveDispatch(ctx context.Context, req d.TextGenerationRequest) (TenantChannelTarget, error) {
-	if req.Dispatch == nil {
+	dispatch := req.Dispatch
+	if dispatch == nil {
+		if ctxDispatch := d.GatewayDispatchFromContext(ctx); ctxDispatch != nil {
+			dispatch = ctxDispatch
+		}
+	}
+	if dispatch == nil {
 		return TenantChannelTarget{}, d.ErrPolicy
 	}
-	l := req.Dispatch.Lease
+	l := dispatch.Lease
+	tenantID := req.TenantID
+	if tenantID == "" {
+		tenantID = l.TenantID
+	}
+	modelID := req.ModelID
+	if modelID == "" {
+		modelID = l.ModelID
+	}
 	db, err := r.manager.DB(ctx)
 	if err != nil {
 		return TenantChannelTarget{}, err
 	}
 	var row tenantChannelRow
-	q := db.Raw(`SELECT c.base_url,c.provider_id,cm.upstream_model,m.upstream_name AS model_name,COALESCE(NULLIF(c.protocol, ''), pr.protocol) AS protocol,k.secret_kind,k.secret_locator,k.secret_version,k.encrypted_secret
+	query := `SELECT c.id::text AS channel_id, k.id::text AS key_id,
+		c.base_url, c.provider_id, cm.upstream_model, m.upstream_name AS model_name,
+		COALESCE(NULLIF(c.protocol, ''), pr.protocol) AS protocol,
+		m.model_type,
+		COALESCE(array_to_json(m.capabilities), '[]'::json)::text AS capabilities_json,
+		COALESCE(m.metadata, '{}'::jsonb)::text AS metadata_json,
+		m.embedding_dimensions,
+		COALESCE(array_to_json(m.supported_thinking_efforts), '[]'::json)::text AS thinking_efforts_json,
+		k.secret_kind, k.secret_locator, k.secret_version, k.encrypted_secret
 		FROM llm_reservations r
 		JOIN llm_channel_models cm ON cm.tenant_id=r.tenant_id AND cm.channel_id=r.channel_id AND cm.model_id=r.model_id
 		JOIN llm_channels c ON c.tenant_id=cm.tenant_id AND c.id=cm.channel_id
 		JOIN llm_models m ON m.tenant_id=cm.tenant_id AND m.id=cm.model_id
 		JOIN llm_providers pr ON pr.tenant_id=c.tenant_id AND pr.id=c.provider_id
 		JOIN llm_keys k ON k.tenant_id=r.tenant_id AND k.id=r.key_id AND k.channel_id=c.id
-		WHERE r.tenant_id=? AND r.id=? AND r.invocation_id=? AND r.model_id=? AND r.policy_version_id=?
-		AND r.status='dispatched' AND r.lease_until>clock_timestamp() AND r.channel_id=? AND r.key_id=? AND k.secret_version=?
+		WHERE r.tenant_id=? AND r.id=? AND r.invocation_id=? AND r.model_id=?`
+	args := []any{tenantID, dispatch.ReservationID, l.InvocationID, modelID}
+	if strings.TrimSpace(req.PolicyVersionID) != "" {
+		query += ` AND r.policy_version_id=?`
+		args = append(args, req.PolicyVersionID)
+	} else {
+		query += ` AND r.policy_version_id IS NULL`
+	}
+	query += ` AND r.status='dispatched' AND r.lease_until>clock_timestamp() AND r.channel_id=? AND r.key_id=? AND k.secret_version=?
 		AND cm.enabled AND cm.deleted_at IS NULL AND c.enabled AND c.deleted_at IS NULL
 		AND m.enabled AND m.deleted_at IS NULL AND pr.enabled AND pr.deleted_at IS NULL
-		AND k.enabled AND k.deleted_at IS NULL AND k.health<>'invalid'`, req.TenantID, req.Dispatch.ReservationID, l.InvocationID, req.ModelID, req.PolicyVersionID, l.ChannelID, l.KeyID, l.KeyVersion).Scan(&row)
+		AND k.enabled AND k.deleted_at IS NULL AND k.health<>'invalid'`
+	args = append(args, l.ChannelID, l.KeyID, l.KeyVersion)
+	q := db.Raw(query, args...).Scan(&row)
 	if q.Error != nil {
 		return TenantChannelTarget{}, q.Error
 	}

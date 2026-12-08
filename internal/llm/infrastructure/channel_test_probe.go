@@ -12,11 +12,13 @@ import (
 	"time"
 
 	d "InkLore/internal/llm/domain"
+	platformerr "InkLore/internal/platform/errors"
 	"InkLore/internal/platform/httpguard"
+	"InkLore/internal/platform/logger"
 	"InkLore/internal/platform/uow"
 )
 
-// ChannelProbeService executes real backend connectivity and inference/decision
+// ChannelProbeService executes real backend connectivity and capability-specific
 // probes against a stored channel or unsaved channel form configuration.
 type ChannelProbeService struct {
 	manager *uow.Manager
@@ -26,102 +28,229 @@ func NewChannelProbeService(manager *uow.Manager) *ChannelProbeService {
 	return &ChannelProbeService{manager: manager}
 }
 
+func probeValidationError(base error, msg string) error {
+	appErr := platformerr.Contract(http.StatusUnprocessableEntity, base.Error(), nil)
+	appErr.Err = fmt.Errorf("%w: %s", base, msg)
+	return appErr
+}
+
+func providerProtocolForChannelProtocol(protocol string) string {
+	switch normalizeProtocol(protocol) {
+	case protocolOpenAI, protocolResponses:
+		return d.ProtocolOpenAI
+	case protocolGemini, protocolGeminiInteractions:
+		return d.ProtocolGemini
+	case protocolAnthropic:
+		return d.ProtocolAnthropic
+	case protocolTypeSafe:
+		return d.ProtocolTypeSafe
+	default:
+		return ""
+	}
+}
+
 func (s *ChannelProbeService) TestChannel(ctx context.Context, tenantID string, input d.ChannelTestInput) (d.ChannelTestResult, error) {
-	protocol := normalizeProtocol(input.Protocol)
+	rawProtocol := strings.TrimSpace(input.Protocol)
+	protocol := normalizeProtocol(rawProtocol)
+	if rawProtocol != "" && protocol == "" {
+		return d.ChannelTestResult{}, probeValidationError(d.ErrInvalid, fmt.Sprintf("unsupported protocol %q", input.Protocol))
+	}
+
 	baseURL := strings.TrimRight(strings.TrimSpace(input.BaseURL), "/")
 	apiKey := strings.TrimSpace(input.APIKey)
 	testModel := strings.TrimSpace(input.TestModel)
+	channelID := strings.TrimSpace(input.ChannelID)
 
-	if strings.TrimSpace(input.ChannelID) != "" && s != nil && s.manager != nil {
+	var modelType string
+	var metadata map[string]any
+
+	if s != nil && s.manager != nil {
 		db, err := s.manager.DB(ctx)
 		if err != nil {
 			return d.ChannelTestResult{}, err
 		}
-		var chRow struct {
-			BaseURL       string
-			ProviderID    string
-			Protocol      string
-			UpstreamModel string
-		}
-		res := db.Raw(`SELECT c.base_url, c.provider_id, COALESCE(NULLIF(c.protocol, ''), pr.protocol) AS protocol, c.upstream_model
-			FROM llm_channels c
-			JOIN llm_providers pr ON pr.tenant_id=c.tenant_id AND pr.id=c.provider_id
-			WHERE c.tenant_id=? AND c.id=? AND c.deleted_at IS NULL`, tenantID, input.ChannelID).Scan(&chRow)
-		if res.Error != nil {
-			return d.ChannelTestResult{}, res.Error
-		}
-		if res.RowsAffected != 1 {
-			return d.ChannelTestResult{}, d.ErrNotFound
-		}
-		if protocol == "" {
-			protocol = normalizeProtocol(chRow.Protocol)
-		}
-		if baseURL == "" {
-			baseURL = strings.TrimRight(strings.TrimSpace(chRow.BaseURL), "/")
-		}
-		if testModel == "" {
-			var boundModel struct {
+
+		if channelID != "" {
+			var chRow struct {
+				BaseURL       string
+				ProviderID    string
+				Protocol      string
+				UpstreamModel string
+			}
+			res := db.Raw(`SELECT c.base_url, c.provider_id, COALESCE(NULLIF(c.protocol, ''), pr.protocol) AS protocol, c.upstream_model
+				FROM llm_channels c
+				JOIN llm_providers pr ON pr.tenant_id=c.tenant_id AND pr.id=c.provider_id
+				WHERE c.tenant_id=? AND c.id=? AND c.deleted_at IS NULL AND pr.deleted_at IS NULL`, tenantID, channelID).Scan(&chRow)
+			if res.Error != nil {
+				return d.ChannelTestResult{}, res.Error
+			}
+			if res.RowsAffected != 1 {
+				return d.ChannelTestResult{}, d.ErrNotFound
+			}
+			if protocol == "" {
+				protocol = normalizeProtocol(chRow.Protocol)
+			}
+			if baseURL == "" {
+				baseURL = strings.TrimRight(strings.TrimSpace(chRow.BaseURL), "/")
+			}
+
+			type boundModelRow struct {
 				UpstreamModel string
 				ModelName     string
+				ModelType     string
+				MetadataJSON  string
 			}
-			_ = db.Raw(`SELECT cm.upstream_model, m.upstream_name AS model_name
-				FROM llm_channel_models cm
-				JOIN llm_models m ON m.tenant_id=cm.tenant_id AND m.id=cm.model_id
-				WHERE cm.tenant_id=? AND cm.channel_id=? AND cm.deleted_at IS NULL AND m.deleted_at IS NULL
-				ORDER BY cm.enabled DESC, cm.priority ASC LIMIT 1`, tenantID, input.ChannelID).Scan(&boundModel)
-			testModel = strings.TrimSpace(boundModel.UpstreamModel)
-			if testModel == "" {
-				testModel = strings.TrimSpace(boundModel.ModelName)
-			}
-			if testModel == "" {
-				testModel = strings.TrimSpace(chRow.UpstreamModel)
-			}
-		}
-		if apiKey == "" {
-			var keyRow struct {
-				SecretKind      string
-				SecretLocator   string
-				SecretVersion   string
-				EncryptedSecret string
-			}
-			kq := db.Raw(`SELECT secret_kind, secret_locator, secret_version, encrypted_secret
-				FROM llm_keys
-				WHERE tenant_id=? AND channel_id=? AND deleted_at IS NULL
-				ORDER BY enabled DESC, weight DESC, created_at DESC LIMIT 1`, tenantID, input.ChannelID).Scan(&keyRow)
-			if kq.Error == nil && kq.RowsAffected == 1 {
-				if keyRow.SecretKind == "secret_store" && strings.TrimSpace(keyRow.EncryptedSecret) != "" {
-					if dec, decErr := DecryptKeySecret(keyRow.EncryptedSecret); decErr == nil {
-						apiKey = string(dec)
-						clear(dec)
+			var bound boundModelRow
+			if testModel != "" {
+				q := db.Raw(`SELECT cm.upstream_model, m.upstream_name AS model_name, m.model_type,
+						COALESCE(m.metadata, '{}'::jsonb)::text AS metadata_json
+					FROM llm_channel_models cm
+					JOIN llm_models m ON m.tenant_id=cm.tenant_id AND m.id=cm.model_id
+					WHERE cm.tenant_id=? AND cm.channel_id=? AND cm.deleted_at IS NULL AND m.deleted_at IS NULL
+					  AND (btrim(cm.upstream_model)=? OR btrim(m.upstream_name)=? OR m.id::text=?)
+					ORDER BY cm.enabled DESC, cm.priority ASC LIMIT 1`,
+					tenantID, channelID, testModel, testModel, testModel).Scan(&bound)
+				if q.Error != nil {
+					return d.ChannelTestResult{}, q.Error
+				}
+				if q.RowsAffected != 1 {
+					q2 := db.Raw(`SELECT '' AS upstream_model, m.upstream_name AS model_name, m.model_type,
+							COALESCE(m.metadata, '{}'::jsonb)::text AS metadata_json
+						FROM llm_models m
+						WHERE m.tenant_id=? AND m.provider_id=?
+						  AND (btrim(m.upstream_name)=? OR m.id::text=?)
+						  AND m.deleted_at IS NULL
+						ORDER BY m.enabled DESC, m.updated_at DESC LIMIT 1`,
+						tenantID, chRow.ProviderID, testModel, testModel).Scan(&bound)
+					if q2.Error != nil {
+						return d.ChannelTestResult{}, q2.Error
 					}
-				} else if keyRow.SecretKind == "env" {
-					if dec, decErr := resolveDeploymentSecret(SecretBinding{
-						ProviderID: chRow.ProviderID,
-						Ref: d.SecretRef{
-							Kind:    keyRow.SecretKind,
-							Locator: keyRow.SecretLocator,
-							Version: keyRow.SecretVersion,
-						},
-					}); decErr == nil {
-						apiKey = string(dec)
-						clear(dec)
+				}
+			} else {
+				q := db.Raw(`SELECT cm.upstream_model, m.upstream_name AS model_name, m.model_type,
+						COALESCE(m.metadata, '{}'::jsonb)::text AS metadata_json
+					FROM llm_channel_models cm
+					JOIN llm_models m ON m.tenant_id=cm.tenant_id AND m.id=cm.model_id
+					WHERE cm.tenant_id=? AND cm.channel_id=? AND cm.deleted_at IS NULL AND m.deleted_at IS NULL
+					ORDER BY cm.enabled DESC, cm.priority ASC LIMIT 1`,
+					tenantID, channelID).Scan(&bound)
+				if q.Error != nil {
+					return d.ChannelTestResult{}, q.Error
+				}
+				if q.RowsAffected == 1 {
+					testModel = strings.TrimSpace(bound.UpstreamModel)
+					if testModel == "" {
+						testModel = strings.TrimSpace(bound.ModelName)
 					}
+				} else if strings.TrimSpace(chRow.UpstreamModel) != "" {
+					testModel = strings.TrimSpace(chRow.UpstreamModel)
+					q2 := db.Raw(`SELECT '' AS upstream_model, m.upstream_name AS model_name, m.model_type,
+							COALESCE(m.metadata, '{}'::jsonb)::text AS metadata_json
+						FROM llm_models m
+						WHERE m.tenant_id=? AND m.provider_id=? AND btrim(m.upstream_name)=? AND m.deleted_at IS NULL
+						ORDER BY m.enabled DESC, m.updated_at DESC LIMIT 1`,
+						tenantID, chRow.ProviderID, testModel).Scan(&bound)
+					if q2.Error != nil {
+						return d.ChannelTestResult{}, q2.Error
+					}
+				}
+			}
+
+			modelType = strings.TrimSpace(bound.ModelType)
+			if bound.MetadataJSON != "" {
+				parsedMeta, metaErr := parseMetadataJSON(bound.MetadataJSON)
+				if metaErr != nil {
+					return d.ChannelTestResult{}, probeValidationError(d.ErrInvalid, "invalid bound model metadata")
+				}
+				metadata = parsedMeta
+			}
+
+			if apiKey == "" {
+				var keyRow struct {
+					SecretKind      string
+					SecretLocator   string
+					SecretVersion   string
+					EncryptedSecret string
+				}
+				kq := db.Raw(`SELECT secret_kind, secret_locator, secret_version, encrypted_secret
+					FROM llm_keys
+					WHERE tenant_id=? AND channel_id=? AND deleted_at IS NULL
+					ORDER BY enabled DESC, weight DESC, created_at DESC LIMIT 1`, tenantID, channelID).Scan(&keyRow)
+				if kq.Error != nil {
+					return d.ChannelTestResult{}, kq.Error
+				}
+				if kq.RowsAffected == 1 {
+					if keyRow.SecretKind == "secret_store" && strings.TrimSpace(keyRow.EncryptedSecret) != "" {
+						if dec, decErr := DecryptKeySecret(keyRow.EncryptedSecret); decErr == nil {
+							apiKey = string(dec)
+							clear(dec)
+						}
+					} else if keyRow.SecretKind == "env" {
+						if dec, decErr := resolveDeploymentSecret(SecretBinding{
+							ProviderID: chRow.ProviderID,
+							Ref: d.SecretRef{
+								Kind:    keyRow.SecretKind,
+								Locator: keyRow.SecretLocator,
+								Version: keyRow.SecretVersion,
+							},
+						}); decErr == nil {
+							apiKey = string(dec)
+							clear(dec)
+						}
+					}
+				}
+			}
+		} else if testModel != "" && protocol != "" {
+			var modelRow struct {
+				ModelType    string
+				MetadataJSON string
+			}
+			provProto := providerProtocolForChannelProtocol(protocol)
+			q := db.Raw(`SELECT m.model_type, COALESCE(m.metadata, '{}'::jsonb)::text AS metadata_json
+				FROM llm_models m
+				JOIN llm_providers pr ON pr.tenant_id=m.tenant_id AND pr.id=m.provider_id
+				WHERE m.tenant_id=? AND pr.protocol=?
+				  AND (btrim(m.upstream_name)=? OR m.id::text=?)
+				  AND m.deleted_at IS NULL AND pr.deleted_at IS NULL
+				ORDER BY m.enabled DESC, m.updated_at DESC LIMIT 1`,
+				tenantID, provProto, testModel, testModel).Scan(&modelRow)
+			if q.Error != nil {
+				return d.ChannelTestResult{}, q.Error
+			}
+			if q.RowsAffected == 1 {
+				modelType = strings.TrimSpace(modelRow.ModelType)
+				if modelRow.MetadataJSON != "" {
+					parsedMeta, metaErr := parseMetadataJSON(modelRow.MetadataJSON)
+					if metaErr != nil {
+						return d.ChannelTestResult{}, probeValidationError(d.ErrInvalid, "invalid model metadata")
+					}
+					metadata = parsedMeta
 				}
 			}
 		}
 	}
 
 	if protocol == "" {
-		protocol = protocolOpenAI
+		return d.ChannelTestResult{}, probeValidationError(d.ErrInvalid, "protocol is required")
 	}
 	if baseURL == "" {
-		baseURL = defaultBaseURLForProtocol(protocol)
+		return d.ChannelTestResult{}, probeValidationError(d.ErrInvalid, "base_url is required")
 	}
 	if testModel == "" {
-		testModel = defaultProbeModelForProtocol(protocol)
+		return d.ChannelTestResult{}, probeValidationError(d.ErrInvalid, "test_model is required")
+	}
+	if !d.IsValidModelType(modelType) {
+		return d.ChannelTestResult{}, probeValidationError(d.ErrInvalid, "bound model model_type is missing or unknown")
+	}
+	if !d.ValidateProviderModelType(providerProtocolForChannelProtocol(protocol), modelType) {
+		return d.ChannelTestResult{}, probeValidationError(d.ErrCapability, fmt.Sprintf("protocol %q does not support model_type %q", protocol, modelType))
 	}
 
-	endpoint, method, headers, body := buildProbeRequest(protocol, baseURL, apiKey, testModel)
+	endpoint, method, headers, body, err := buildProbeRequest(protocol, modelType, metadata, baseURL, apiKey, testModel)
+	if err != nil {
+		return d.ChannelTestResult{}, err
+	}
+
 	parsedURL, err := url.Parse(endpoint)
 	if err != nil || parsedURL.Host == "" {
 		return d.ChannelTestResult{
@@ -221,63 +350,81 @@ func (s *ChannelProbeService) TestChannel(ctx context.Context, tenantID string, 
 	}, nil
 }
 
-func defaultProbeModelForProtocol(protocol string) string {
-	switch protocol {
-	case protocolAnthropic:
-		return "claude-sonnet-5-5"
-	case protocolGemini, protocolGeminiInteractions:
-		return "gemini-4-hydrogen"
-	case protocolOpenAIDecisions:
-		return "gpt-6-luna"
-	case protocolGeminiDecisions:
-		return "gemini-decision-1"
-	case protocolTypeSafe:
-		return "jev"
-	case protocolOpenAIImage:
-		return "gpt-image-1.5"
+func buildProbeRequest(protocol, modelType string, metadata map[string]any, baseURL, apiKey, model string) (endpoint, method string, headers map[string]string, body []byte, err error) {
+	switch modelType {
+	case d.ModelTypeLLM:
+		return buildLLMProbeRequest(protocol, metadata, baseURL, apiKey, model)
+	case d.ModelTypeEmbedding:
+		return buildEmbeddingProbeRequest(protocol, baseURL, apiKey, model)
+	case d.ModelTypeDecision:
+		return buildDecisionProbeRequest(protocol, baseURL, apiKey, model)
+	case d.ModelTypeRerank:
+		return buildRerankProbeRequest(protocol, metadata, baseURL, apiKey, model)
+	case d.ModelTypeImage:
+		return buildImageProbeRequest(protocol, metadata, baseURL, apiKey, model)
 	default:
-		return "gpt-5.5"
+		return "", "", nil, nil, probeValidationError(d.ErrInvalid, fmt.Sprintf("unsupported model_type %q", modelType))
 	}
 }
 
-func buildProbeRequest(protocol, baseURL, apiKey, model string) (endpoint, method string, headers map[string]string, body []byte) {
+func buildLLMProbeRequest(protocol string, metadata map[string]any, baseURL, apiKey, model string) (endpoint, method string, headers map[string]string, body []byte, err error) {
 	headers = map[string]string{"Content-Type": "application/json"}
 	base := strings.TrimRight(baseURL, "/")
 
 	switch protocol {
-	case protocolOpenAIImage:
-		endpoint = openAIModelsURL(base)
-		method = http.MethodGet
+	case protocolOpenAI:
+		switch {
+		case strings.HasSuffix(base, "/chat/completions"):
+			endpoint = base
+		case strings.HasSuffix(base, "/v1"):
+			endpoint = base + "/chat/completions"
+		default:
+			endpoint = base + "/v1/chat/completions"
+		}
+		method = http.MethodPost
 		if apiKey != "" {
 			headers["Authorization"] = "Bearer " + apiKey
 		}
-		return endpoint, method, headers, nil
+		payload := map[string]any{
+			"model":    model,
+			"messages": []map[string]string{{"role": "user", "content": "ping"}},
+		}
+		maxTok, maxCompTok := chatTokenLimits(upstreamTarget{protocol: protocolOpenAI, metadata: metadata}, model, 16)
+		if maxCompTok > 0 {
+			payload["max_completion_tokens"] = maxCompTok
+		} else {
+			payload["max_tokens"] = maxTok
+		}
+		body, err = json.Marshal(payload)
+		return endpoint, method, headers, body, err
 
 	case protocolResponses:
-		if strings.HasSuffix(base, "/responses") {
+		switch {
+		case strings.HasSuffix(base, "/responses"):
 			endpoint = base
-		} else if strings.HasSuffix(base, "/v1") {
+		case strings.HasSuffix(base, "/v1"):
 			endpoint = base + "/responses"
-		} else {
+		default:
 			endpoint = base + "/v1/responses"
 		}
 		method = http.MethodPost
 		if apiKey != "" {
 			headers["Authorization"] = "Bearer " + apiKey
 		}
-		body, _ = json.Marshal(map[string]any{
+		body, err = json.Marshal(map[string]any{
 			"model":             model,
 			"input":             "ping",
 			"max_output_tokens": 16,
 		})
-		return endpoint, method, headers, body
+		return endpoint, method, headers, body, err
 
 	case protocolAnthropic:
-		if strings.HasSuffix(base, "/messages") {
+		switch {
+		case strings.HasSuffix(base, "/messages"):
 			endpoint = base
-		} else if strings.HasSuffix(base, "/v1") {
+		case strings.HasSuffix(base, "/v1"):
 			endpoint = base + "/messages"
-		} else {
+		default:
 			endpoint = base + "/v1/messages"
 		}
 		method = http.MethodPost
@@ -285,47 +432,97 @@ func buildProbeRequest(protocol, baseURL, apiKey, model string) (endpoint, metho
 		if apiKey != "" {
 			headers["x-api-key"] = apiKey
 		}
-		body, _ = json.Marshal(map[string]any{
+		body, err = json.Marshal(map[string]any{
 			"model":      model,
-			"max_tokens": 1,
+			"max_tokens": 16,
 			"messages":   []map[string]string{{"role": "user", "content": "ping"}},
 		})
-		return endpoint, method, headers, body
+		return endpoint, method, headers, body, err
 
 	case protocolGemini:
-		endpoint = geminiImageEndpoint(base, model, ":generateContent")
+		trimmed := strings.TrimRight(strings.TrimSuffix(base, "/interactions"), "/")
+		prefix := geminiAPIPrefix(trimmed, metadata)
+		endpoint = fmt.Sprintf("%s%s/models/%s:generateContent", trimmed, prefix, url.PathEscape(strings.TrimPrefix(model, "models/")))
 		method = http.MethodPost
 		if apiKey != "" {
 			headers["x-goog-api-key"] = apiKey
 		}
-		body, _ = json.Marshal(map[string]any{
+		body, err = json.Marshal(map[string]any{
 			"contents": []map[string]any{
 				{"role": "user", "parts": []map[string]string{{"text": "ping"}}},
 			},
-			"generationConfig": map[string]any{"maxOutputTokens": 4},
+			"generationConfig": map[string]any{"maxOutputTokens": 16},
 		})
-		return endpoint, method, headers, body
+		return endpoint, method, headers, body, err
 
 	case protocolGeminiInteractions:
-		if strings.HasSuffix(base, "/interactions") {
-			endpoint = base
-		} else if strings.HasSuffix(base, "/v1beta") || strings.HasSuffix(base, "/v1") {
-			endpoint = base + "/interactions"
-		} else {
-			endpoint = base + "/v1beta/interactions"
-		}
+		endpoint = base + geminiInteractionsPath(base, metadata, false)
 		method = http.MethodPost
 		if apiKey != "" {
 			headers["x-goog-api-key"] = apiKey
 		}
-		body, _ = json.Marshal(map[string]any{
-			"model":  model,
-			"input":  "ping",
-			"stream": false,
+		stateless := false
+		body, err = json.Marshal(geminiInteractionsRequest{
+			Model: model,
+			Input: []geminiInteractionsInputItem{{
+				Type: "text",
+				Role: "user",
+				Text: "ping",
+			}},
+			Store:  &stateless,
+			Stream: false,
+			GenerationConfig: &geminiInteractionsGenConfig{
+				MaxOutputTokens: 16,
+			},
 		})
-		return endpoint, method, headers, body
+		return endpoint, method, headers, body, err
 
-	case protocolOpenAIDecisions:
+	default:
+		return "", "", nil, nil, probeValidationError(d.ErrCapability, fmt.Sprintf("llm does not support protocol %q", protocol))
+	}
+}
+
+func buildEmbeddingProbeRequest(protocol, baseURL, apiKey, model string) (endpoint, method string, headers map[string]string, body []byte, err error) {
+	headers = map[string]string{"Content-Type": "application/json"}
+	base := strings.TrimRight(baseURL, "/")
+
+	switch protocol {
+	case protocolOpenAI:
+		endpoint = openAIEmbeddingsEndpoint(base)
+		method = http.MethodPost
+		if apiKey != "" {
+			headers["Authorization"] = "Bearer " + apiKey
+		}
+		body, err = json.Marshal(openAIEmbeddingRequest{
+			Model: model,
+			Input: []string{"ping"},
+		})
+		return endpoint, method, headers, body, err
+
+	case protocolGemini:
+		endpoint = geminiEmbeddingsEndpoint(base, model, ":embedContent")
+		method = http.MethodPost
+		if apiKey != "" {
+			headers["x-goog-api-key"] = apiKey
+		}
+		body, err = json.Marshal(geminiEmbedContentRequest{
+			Content: geminiEmbeddingContent{
+				Parts: []geminiEmbeddingPart{{Text: "ping"}},
+			},
+		})
+		return endpoint, method, headers, body, err
+
+	default:
+		return "", "", nil, nil, probeValidationError(d.ErrCapability, fmt.Sprintf("embedding does not support protocol %q", protocol))
+	}
+}
+
+func buildDecisionProbeRequest(protocol, baseURL, apiKey, model string) (endpoint, method string, headers map[string]string, body []byte, err error) {
+	headers = map[string]string{"Content-Type": "application/json"}
+	base := strings.TrimRight(baseURL, "/")
+
+	switch protocol {
+	case protocolOpenAI:
 		switch {
 		case strings.HasSuffix(base, "/decisions"):
 			endpoint = base
@@ -338,16 +535,16 @@ func buildProbeRequest(protocol, baseURL, apiKey, model string) (endpoint, metho
 		if apiKey != "" {
 			headers["Authorization"] = "Bearer " + apiKey
 		}
-		body, _ = json.Marshal(map[string]any{
-			"model": model,
-			"input": "ping",
-			"questions": []map[string]any{
-				{"type": "predicate", "name": "ok", "instructions": "Is this text non-empty?"},
+		body, err = json.Marshal(openAIDecisionRequest{
+			Model: model,
+			Input: "ping",
+			Questions: []openAIDecisionQuestion{
+				{Type: "predicate", Name: "ok", Instructions: "Is this text non-empty?"},
 			},
 		})
-		return endpoint, method, headers, body
+		return endpoint, method, headers, body, err
 
-	case protocolGeminiDecisions:
+	case protocolGemini:
 		switch {
 		case strings.HasSuffix(base, "/decisions"):
 			endpoint = base
@@ -359,16 +556,15 @@ func buildProbeRequest(protocol, baseURL, apiKey, model string) (endpoint, metho
 		method = http.MethodPost
 		if apiKey != "" {
 			headers["x-goog-api-key"] = apiKey
-			headers["Authorization"] = "Bearer " + apiKey
 		}
-		body, _ = json.Marshal(map[string]any{
-			"model": model,
-			"input": "ping",
-			"questions": map[string]any{
-				"ok": map[string]any{"type": "noul", "instructions": "Is this text non-empty?"},
+		body, err = json.Marshal(geminiDecisionRequest{
+			Model: model,
+			Input: "ping",
+			Questions: map[string]any{
+				"ok": map[string]any{"type": "noul", "question": "Is this text non-empty?"},
 			},
 		})
-		return endpoint, method, headers, body
+		return endpoint, method, headers, body, err
 
 	case protocolTypeSafe:
 		switch {
@@ -383,61 +579,153 @@ func buildProbeRequest(protocol, baseURL, apiKey, model string) (endpoint, metho
 		if apiKey != "" {
 			headers["Authorization"] = "Bearer " + apiKey
 		}
-		body, _ = json.Marshal(map[string]any{
-			"model": model,
-			"state": "ping",
-			"questions": map[string]any{
-				"ok": map[string]any{"type": "noul", "instructions": "Is this text non-empty?"},
+		body, err = json.Marshal(typeSafeDecisionRequest{
+			Model: model,
+			State: "ping",
+			Questions: map[string]any{
+				"ok": map[string]any{"type": "noul", "question": "Is this text non-empty?"},
 			},
 		})
-		return endpoint, method, headers, body
+		return endpoint, method, headers, body, err
 
 	default:
-		if strings.HasSuffix(base, "/chat/completions") {
-			endpoint = base
-		} else if strings.HasSuffix(base, "/v1") {
-			endpoint = base + "/chat/completions"
-		} else {
-			endpoint = base + "/v1/chat/completions"
-		}
-		method = http.MethodPost
+		return "", "", nil, nil, probeValidationError(d.ErrCapability, fmt.Sprintf("decision does not support protocol %q", protocol))
+	}
+}
+
+func buildRerankProbeRequest(protocol string, metadata map[string]any, baseURL, apiKey, model string) (endpoint, method string, headers map[string]string, body []byte, err error) {
+	if protocol != protocolOpenAI {
+		return "", "", nil, nil, probeValidationError(d.ErrCapability, fmt.Sprintf("rerank requires openai protocol, got %q", protocol))
+	}
+	headers = map[string]string{"Content-Type": "application/json"}
+	if apiKey != "" {
+		headers["Authorization"] = "Bearer " + apiKey
+	}
+	base := strings.TrimRight(baseURL, "/")
+	wireFormat := strings.ToLower(strings.TrimSpace(metadataString(metadata, "rerank_wire_format")))
+
+	switch wireFormat {
+	case rerankWireCohereV2:
+		endpoint = cohereV2RerankEndpoint(base)
+		body, err = json.Marshal(cohereV2RerankRequest{
+			Model:     model,
+			Query:     "ping",
+			Documents: []string{"ping"},
+			TopN:      1,
+		})
+		return endpoint, http.MethodPost, headers, body, err
+
+	case rerankWireVoyageV1:
+		endpoint = openAIRerankEndpoint(base)
+		body, err = json.Marshal(voyageV1RerankRequest{
+			Model:     model,
+			Query:     "ping",
+			Documents: []string{"ping"},
+			TopK:      1,
+		})
+		return endpoint, http.MethodPost, headers, body, err
+
+	case rerankWireOpenAIV1:
+		endpoint = openAIRerankEndpoint(base)
+		body, err = json.Marshal(openAIV1RerankRequest{
+			Model:     model,
+			Query:     "ping",
+			Documents: []string{"ping"},
+			TopN:      1,
+		})
+		return endpoint, http.MethodPost, headers, body, err
+
+	default:
+		return "", "", nil, nil, probeValidationError(d.ErrCapability, fmt.Sprintf("rerank model requires valid metadata.rerank_wire_format, got %q", wireFormat))
+	}
+}
+
+func buildImageProbeRequest(protocol string, metadata map[string]any, baseURL, apiKey, model string) (endpoint, method string, headers map[string]string, body []byte, err error) {
+	headers = map[string]string{"Content-Type": "application/json"}
+	base := strings.TrimRight(baseURL, "/")
+	mode := strings.ToLower(strings.TrimSpace(metadataString(metadata, "image_api_mode")))
+
+	switch protocol {
+	case protocolOpenAI:
 		if apiKey != "" {
 			headers["Authorization"] = "Bearer " + apiKey
 		}
-		body, _ = json.Marshal(map[string]any{
-			"model":      model,
-			"messages":   []map[string]string{{"role": "user", "content": "ping"}},
-			"max_tokens": 1,
-		})
-		return endpoint, method, headers, body
-	}
-}
+		switch mode {
+		case "", "openai_images":
+			endpoint = openAIImageEndpoint(base, "/images/generations")
+			body, err = json.Marshal(openAIImageGenerateRequest{
+				Model:  model,
+				Prompt: "ping",
+				N:      1,
+			})
+			return endpoint, http.MethodPost, headers, body, err
+		case "responses_tool":
+			endpoint = openAIImageEndpoint(base, "/responses")
+			body, err = json.Marshal(map[string]any{
+				"model":       model,
+				"input":       "ping",
+				"tools":       []map[string]any{{"type": "image_generation"}},
+				"tool_choice": map[string]any{"type": "image_generation"},
+			})
+			return endpoint, http.MethodPost, headers, body, err
+		default:
+			return "", "", nil, nil, probeValidationError(d.ErrCapability, fmt.Sprintf("unsupported image_api_mode %q for protocol %q", mode, protocol))
+		}
 
-func openAIModelsURL(base string) string {
-	b := strings.TrimRight(base, "/")
-	if strings.HasSuffix(b, "/models") {
-		return b
+	case protocolResponses:
+		if apiKey != "" {
+			headers["Authorization"] = "Bearer " + apiKey
+		}
+		switch mode {
+		case "", "responses_tool":
+			endpoint = openAIImageEndpoint(base, "/responses")
+			body, err = json.Marshal(map[string]any{
+				"model":       model,
+				"input":       "ping",
+				"tools":       []map[string]any{{"type": "image_generation"}},
+				"tool_choice": map[string]any{"type": "image_generation"},
+			})
+			return endpoint, http.MethodPost, headers, body, err
+		default:
+			return "", "", nil, nil, probeValidationError(d.ErrCapability, fmt.Sprintf("unsupported image_api_mode %q for protocol %q", mode, protocol))
+		}
+
+	case protocolGemini, protocolGeminiInteractions:
+		if apiKey != "" {
+			headers["x-goog-api-key"] = apiKey
+		}
+		switch mode {
+		case "", "gemini_content":
+			endpoint = geminiImageEndpoint(base, model, ":generateContent")
+			body, err = json.Marshal(map[string]any{
+				"contents": []map[string]any{
+					{"role": "user", "parts": []map[string]string{{"text": "ping"}}},
+				},
+				"generationConfig": map[string]any{
+					"responseModalities": []string{"IMAGE"},
+				},
+			})
+			return endpoint, http.MethodPost, headers, body, err
+		case "gemini_predict":
+			endpoint = geminiImageEndpoint(base, model, ":predict")
+			body, err = json.Marshal(map[string]any{
+				"instances":  []map[string]any{{"prompt": "ping"}},
+				"parameters": map[string]any{"sampleCount": 1},
+			})
+			return endpoint, http.MethodPost, headers, body, err
+		default:
+			return "", "", nil, nil, probeValidationError(d.ErrCapability, fmt.Sprintf("unsupported image_api_mode %q for protocol %q", mode, protocol))
+		}
+
+	default:
+		return "", "", nil, nil, probeValidationError(d.ErrCapability, fmt.Sprintf("image does not support protocol %q", protocol))
 	}
-	if strings.HasSuffix(b, "/v1") || strings.Contains(b, "/v1/") {
-		return b + "/models"
-	}
-	return b + "/v1/models"
 }
 
 func extractProbeErrorMessage(raw []byte, status int) string {
-	var parsed struct {
-		Error *struct {
-			Message string `json:"message"`
-		} `json:"error"`
-		Message string `json:"message"`
+	msg := logger.SanitizeTransportErrorMessage(extractUpstreamErrorBodyMessage(raw, status))
+	if msg == "" {
+		msg = http.StatusText(status)
 	}
-	if json.Unmarshal(raw, &parsed) == nil {
-		if parsed.Error != nil && strings.TrimSpace(parsed.Error.Message) != "" {
-			return fmt.Sprintf("HTTP %d: %s", status, strings.TrimSpace(parsed.Error.Message))
-		}
-		if strings.TrimSpace(parsed.Message) != "" {
-			return fmt.Sprintf("HTTP %d: %s", status, strings.TrimSpace(parsed.Message))
-		}
-	}
-	return fmt.Sprintf("HTTP %d %s", status, http.StatusText(status))
+	return fmt.Sprintf("HTTP %d: %s", status, msg)
 }

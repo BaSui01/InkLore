@@ -3,6 +3,7 @@ package adapters
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	llmapp "InkLore/internal/llm/application"
 	llmdomain "InkLore/internal/llm/domain"
@@ -30,7 +31,7 @@ func (g *ModelExecutionGateway) Execute(ctx context.Context, req llmgateway.Exec
 	if req.Text == nil {
 		return nil, fmt.Errorf("文本执行请求缺少 text 负载")
 	}
-	response, err := g.llm.GenerateChat(ctx, toTextGenerationRequest(req))
+	response, err := g.llm.GenerateChat(ctx, buildTextGenerationRequest(req.Model, req.AuditRef.RequestID, req.Text))
 	if err != nil {
 		return nil, err
 	}
@@ -44,6 +45,7 @@ func (g *ModelExecutionGateway) Execute(ctx context.Context, req llmgateway.Exec
 // 这是工具调用与用量回传的**唯一**通道 —— TextStreamRequest.OnChunk 只能传文本，
 // 无法承载 tool_calls。因此本方法必须优先消费 Raw 回调，且不得同时调用
 // TextStreamRequest.OnChunk，否则正文会被重复累加。
+// 当未传 Raw 时，同样完整保留 Tools/Options/Temperature/MaxTokens/RequestID 走 GenerateChatStream。
 func (g *ModelExecutionGateway) ExecuteTextStream(ctx context.Context, req llmgateway.TextStreamRequest) error {
 	if g == nil || g.llm == nil {
 		return fmt.Errorf("模型执行网关未配置")
@@ -56,20 +58,13 @@ func (g *ModelExecutionGateway) ExecuteTextStream(ctx context.Context, req llmga
 		return g.executeRawTurn(ctx, req, *raw)
 	}
 
-	// 无 Raw 上下文（非 TAO 调用方）：退化为普通文本流。
-	err := g.llm.GenerateStream(ctx, llmdomain.GenerateRequest{
-		Model:        req.Model,
-		SystemPrompt: req.Text.SystemPrompt,
-		Messages:     toSimpleMessages(req.Text.Messages),
-		Temperature:  req.Text.Temperature,
-		RequestID:    req.AuditRef.RequestID,
-	}, func(chunk string) error {
-		if req.OnChunk == nil {
-			return nil
+	converted := buildTextGenerationRequest(req.Model, req.AuditRef.RequestID, req.Text)
+	if req.OnChunk != nil {
+		converted.OnTextChunk = func(chunk string) error {
+			return req.OnChunk(chunk, false)
 		}
-		return req.OnChunk(chunk, false)
-	})
-	if err != nil {
+	}
+	if err := g.llm.GenerateChatStream(ctx, converted); err != nil {
 		return err
 	}
 	if req.OnChunk != nil {
@@ -94,11 +89,14 @@ func (g *ModelExecutionGateway) executeRawTurn(ctx context.Context, req llmgatew
 	return g.llm.GenerateChatStream(ctx, raw)
 }
 
-func toTextGenerationRequest(req llmgateway.ExecutionRequest) llmdomain.TextGenerationRequest {
-	text := req.Text
+func buildTextGenerationRequest(model, requestID string, text *llmgateway.TextRequest) llmdomain.TextGenerationRequest {
+	resolvedModel := strings.TrimSpace(model)
+	if resolvedModel == "" {
+		resolvedModel = strings.TrimSpace(text.Model)
+	}
 	request := llmdomain.TextGenerationRequest{
-		Model:        req.Model,
-		RequestID:    req.AuditRef.RequestID,
+		Model:        resolvedModel,
+		RequestID:    requestID,
 		SystemPrompt: text.SystemPrompt,
 		Temperature:  text.Temperature,
 		TopP:         text.TopP,
@@ -124,6 +122,12 @@ func toTextGenerationRequest(req llmgateway.ExecutionRequest) llmdomain.TextGene
 		}
 		request.Messages = append(request.Messages, converted)
 	}
+	if len(request.Messages) == 0 && strings.TrimSpace(text.Prompt) != "" {
+		request.Messages = append(request.Messages, llmdomain.ChatMessage{
+			Role:    llmdomain.ChatMessageRoleUser,
+			Content: text.Prompt,
+		})
+	}
 	for _, tool := range text.Tools {
 		request.Tools = append(request.Tools, llmdomain.Tool{
 			Type: tool.Type,
@@ -135,12 +139,4 @@ func toTextGenerationRequest(req llmgateway.ExecutionRequest) llmdomain.TextGene
 		})
 	}
 	return request
-}
-
-func toSimpleMessages(messages []llmgateway.TextMessage) []llmdomain.Message {
-	converted := make([]llmdomain.Message, 0, len(messages))
-	for _, message := range messages {
-		converted = append(converted, llmdomain.Message{Role: message.Role, Content: message.Content})
-	}
-	return converted
 }

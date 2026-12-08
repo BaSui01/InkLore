@@ -1,6 +1,7 @@
 package app
 
 import (
+	api "InkLore/docs/system-design/api"
 	"InkLore/internal/app/adapters"
 	"context"
 	"errors"
@@ -89,7 +90,10 @@ func (a *App) registerDomainRoutes(engine *gin.Engine) error {
 	}
 	a.domains.Outline = outline
 	a.domains.Worldview = world
-	validateLLM := func(llmdomain.Kind, []byte) error { return nil }
+	validateLLM, err := llmapp.NewInputValidator(api.CommonJSON, api.LLMSchemasJSON)
+	if err != nil {
+		return err
+	}
 	secrets, err := adapters.NewLLMSecrets()
 	if err != nil {
 		return err

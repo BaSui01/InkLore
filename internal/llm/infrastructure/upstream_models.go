@@ -12,6 +12,7 @@ import (
 
 	d "InkLore/internal/llm/domain"
 	"InkLore/internal/platform/httpguard"
+	"InkLore/internal/platform/logger"
 )
 
 type UpstreamModelService struct{}
@@ -20,17 +21,23 @@ func (s *UpstreamModelService) FetchUpstreamModels(ctx context.Context, q d.Upst
 	return FetchUpstreamModels(ctx, q)
 }
 
-// FetchUpstreamModels 向上游供应商/端点请求获取可用模型标识列表，严格基于上游响应，无静态假数据
+// FetchUpstreamModels 向上游供应商/端点请求获取可用模型标识列表，严格基于上游响应，无静态假数据或隐式回退。
 func FetchUpstreamModels(ctx context.Context, q d.UpstreamModelsQuery) ([]d.UpstreamModelItem, error) {
-	protocol := strings.ToLower(strings.TrimSpace(q.Protocol))
+	protocol := normalizeProtocol(q.Protocol)
+	if protocol == "" {
+		return nil, fmt.Errorf("%w: unsupported protocol %q", d.ErrInvalid, q.Protocol)
+	}
+	if protocol == protocolTypeSafe {
+		return nil, fmt.Errorf("%w: typesafe protocol does not support upstream model listing", d.ErrCapability)
+	}
+
 	baseURL := strings.TrimRight(strings.TrimSpace(q.BaseURL), "/")
+	if baseURL == "" {
+		return nil, fmt.Errorf("%w: base_url is required", d.ErrInvalid)
+	}
 	// Never resolve a client-supplied key string as a server environment variable.
 	// Catalog discovery may use only the literal key explicitly supplied by the operator.
 	apiKey := strings.TrimSpace(q.APIKey)
-
-	if baseURL == "" {
-		baseURL = defaultBaseURLForProtocol(protocol)
-	}
 
 	reqCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -42,11 +49,12 @@ func FetchUpstreamModels(ctx context.Context, q d.UpstreamModelsQuery) ([]d.Upst
 	}
 	validated, err := httpguard.ValidateURL(reqCtx, baseURL, policy)
 	if err != nil {
-		return nil, errors.New("unsafe upstream model endpoint")
+		return nil, fmt.Errorf("%w: unsafe upstream model endpoint", d.ErrInvalid)
 	}
 	if !strings.EqualFold(validated.Scheme, "https") || validated.RawQuery != "" || validated.Fragment != "" {
-		return nil, errors.New("upstream model endpoint requires HTTPS without query or fragment")
+		return nil, fmt.Errorf("%w: upstream model endpoint requires HTTPS without query or fragment", d.ErrInvalid)
 	}
+
 	client := httpguard.NewClient(policy)
 	// Never follow provider-controlled redirects.
 	// A redirect could otherwise change the destination or forward credentials.
@@ -55,45 +63,38 @@ func FetchUpstreamModels(ctx context.Context, q d.UpstreamModelsQuery) ([]d.Upst
 	}
 
 	switch protocol {
-	case "anthropic":
+	case protocolAnthropic:
 		return fetchAnthropicModels(reqCtx, client, baseURL, apiKey)
-	case "gemini", "interactions":
+	case protocolGemini, protocolGeminiInteractions:
 		return fetchGeminiModels(reqCtx, client, baseURL, apiKey)
-	default: // openai, responses, 以及基于 openai 规范兼容的各类端点
+	case protocolOpenAI, protocolResponses:
 		return fetchOpenAIModels(reqCtx, client, baseURL, apiKey)
+	default:
+		return nil, fmt.Errorf("%w: unsupported protocol %q", d.ErrInvalid, q.Protocol)
 	}
 }
 
-func fetchOpenAIModels(ctx context.Context, client *http.Client, baseURL, apiKey string) ([]d.UpstreamModelItem, error) {
-	buildURL := func(base string) string {
-		base = strings.TrimRight(base, "/")
-		if strings.HasSuffix(base, "/models") {
-			return base
-		}
-		if !strings.HasSuffix(base, "/v1") && !strings.Contains(base, "/v1/") {
-			return base + "/v1/models"
-		}
-		return base + "/models"
+func openAIModelsURL(base string) string {
+	b := strings.TrimRight(strings.TrimSpace(base), "/")
+	b = strings.TrimRight(strings.TrimSuffix(b, "/responses"), "/")
+	b = strings.TrimRight(strings.TrimSuffix(b, "/chat/completions"), "/")
+	if strings.HasSuffix(b, "/models") {
+		return b
 	}
+	if strings.HasSuffix(b, "/v1") || strings.Contains(b, "/v1/") {
+		return b + "/models"
+	}
+	return b + "/v1/models"
+}
 
-	targetURL := buildURL(baseURL)
-	items, err := doFetchOpenAIModels(ctx, client, targetURL, apiKey)
-	if err != nil && !strings.HasSuffix(baseURL, "/models") {
-		// 若初次尝试失败（如某些代理只支持 /models），尝试回退探测
-		fallbackURL := strings.TrimRight(baseURL, "/") + "/models"
-		if fallbackURL != targetURL {
-			if fallbackItems, fallbackErr := doFetchOpenAIModels(ctx, client, fallbackURL, apiKey); fallbackErr == nil && len(fallbackItems) > 0 {
-				return fallbackItems, nil
-			}
-		}
-	}
-	return items, err
+func fetchOpenAIModels(ctx context.Context, client *http.Client, baseURL, apiKey string) ([]d.UpstreamModelItem, error) {
+	return doFetchOpenAIModels(ctx, client, openAIModelsURL(baseURL), apiKey)
 }
 
 func doFetchOpenAIModels(ctx context.Context, client *http.Client, targetURL, apiKey string) ([]d.UpstreamModelItem, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
 	if err != nil {
-		return nil, errors.New("invalid upstream model request")
+		return nil, fmt.Errorf("%w: invalid upstream model request", d.ErrInvalid)
 	}
 
 	req.Header.Set("Accept", "application/json")
@@ -104,9 +105,9 @@ func doFetchOpenAIModels(ctx context.Context, client *http.Client, targetURL, ap
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, errors.New("upstream connection failed")
+		return nil, fmt.Errorf("upstream connection failed: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
@@ -114,7 +115,7 @@ func doFetchOpenAIModels(ctx context.Context, client *http.Client, targetURL, ap
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("upstream HTTP %d", resp.StatusCode)
+		return nil, newUpstreamStatusError(resp.StatusCode, extractUpstreamErrorBodyMessage(body, resp.StatusCode))
 	}
 
 	var parsed struct {
@@ -125,9 +126,15 @@ func doFetchOpenAIModels(ctx context.Context, client *http.Client, targetURL, ap
 			Name string `json:"name"`
 			ID   string `json:"id"`
 		} `json:"models"`
+		Error *struct {
+			Message string `json:"message"`
+		} `json:"error,omitempty"`
 	}
 	if err := json.Unmarshal(body, &parsed); err != nil {
 		return nil, fmt.Errorf("parse upstream models json failed: %w", err)
+	}
+	if parsed.Error != nil && strings.TrimSpace(parsed.Error.Message) != "" {
+		return nil, newUpstreamStatusError(http.StatusBadGateway, logger.SanitizeTransportErrorMessage(parsed.Error.Message))
 	}
 
 	seen := make(map[string]bool)
@@ -157,14 +164,19 @@ func doFetchOpenAIModels(ctx context.Context, client *http.Client, targetURL, ap
 }
 
 func fetchAnthropicModels(ctx context.Context, client *http.Client, baseURL, apiKey string) ([]d.UpstreamModelItem, error) {
-	targetURL := baseURL
+	targetURL := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	targetURL = strings.TrimRight(strings.TrimSuffix(targetURL, "/messages"), "/")
 	if !strings.HasSuffix(targetURL, "/models") {
-		targetURL = targetURL + "/models"
+		if strings.HasSuffix(targetURL, "/v1") || strings.Contains(targetURL, "/v1/") {
+			targetURL += "/models"
+		} else {
+			targetURL += "/v1/models"
+		}
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
 	if err != nil {
-		return nil, errors.New("invalid upstream model request")
+		return nil, fmt.Errorf("%w: invalid upstream model request", d.ErrInvalid)
 	}
 
 	req.Header.Set("Accept", "application/json")
@@ -176,9 +188,9 @@ func fetchAnthropicModels(ctx context.Context, client *http.Client, baseURL, api
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, errors.New("anthropic connection failed")
+		return nil, fmt.Errorf("anthropic connection failed: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
@@ -186,7 +198,7 @@ func fetchAnthropicModels(ctx context.Context, client *http.Client, baseURL, api
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("anthropic HTTP %d", resp.StatusCode)
+		return nil, newUpstreamStatusError(resp.StatusCode, extractUpstreamErrorBodyMessage(body, resp.StatusCode))
 	}
 
 	var parsed struct {
@@ -194,9 +206,15 @@ func fetchAnthropicModels(ctx context.Context, client *http.Client, baseURL, api
 			ID          string `json:"id"`
 			DisplayName string `json:"display_name"`
 		} `json:"data"`
+		Error *struct {
+			Message string `json:"message"`
+		} `json:"error,omitempty"`
 	}
 	if err := json.Unmarshal(body, &parsed); err != nil {
 		return nil, fmt.Errorf("parse anthropic models json failed: %w", err)
+	}
+	if parsed.Error != nil && strings.TrimSpace(parsed.Error.Message) != "" {
+		return nil, newUpstreamStatusError(http.StatusBadGateway, logger.SanitizeTransportErrorMessage(parsed.Error.Message))
 	}
 
 	if len(parsed.Data) == 0 {
@@ -216,20 +234,23 @@ func fetchAnthropicModels(ctx context.Context, client *http.Client, baseURL, api
 			items = append(items, d.UpstreamModelItem{ID: id, Name: name})
 		}
 	}
+	if len(items) == 0 {
+		return nil, errors.New("anthropic returned empty model list")
+	}
 	return items, nil
 }
 
 func fetchGeminiModels(ctx context.Context, client *http.Client, baseURL, apiKey string) ([]d.UpstreamModelItem, error) {
-	targetURL := baseURL
+	targetURL := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	targetURL = strings.TrimRight(strings.TrimSuffix(targetURL, "/interactions"), "/")
 	if !strings.HasSuffix(targetURL, "/models") {
-		targetURL = targetURL + "/models"
+		targetURL = targetURL + geminiAPIPrefix(targetURL, nil) + "/models"
 	}
 
 	// Gemini accepts x-goog-api-key; never duplicate a secret in the URL query.
-
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
 	if err != nil {
-		return nil, errors.New("invalid upstream model request")
+		return nil, fmt.Errorf("%w: invalid upstream model request", d.ErrInvalid)
 	}
 
 	req.Header.Set("Accept", "application/json")
@@ -240,9 +261,9 @@ func fetchGeminiModels(ctx context.Context, client *http.Client, baseURL, apiKey
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, errors.New("gemini connection failed")
+		return nil, fmt.Errorf("gemini connection failed: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
@@ -250,7 +271,7 @@ func fetchGeminiModels(ctx context.Context, client *http.Client, baseURL, apiKey
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("gemini HTTP %d", resp.StatusCode)
+		return nil, newUpstreamStatusError(resp.StatusCode, extractUpstreamErrorBodyMessage(body, resp.StatusCode))
 	}
 
 	var parsed struct {
@@ -258,9 +279,15 @@ func fetchGeminiModels(ctx context.Context, client *http.Client, baseURL, apiKey
 			Name        string `json:"name"`
 			DisplayName string `json:"displayName"`
 		} `json:"models"`
+		Error *struct {
+			Message string `json:"message"`
+		} `json:"error,omitempty"`
 	}
 	if err := json.Unmarshal(body, &parsed); err != nil {
 		return nil, fmt.Errorf("parse gemini models json failed: %w", err)
+	}
+	if parsed.Error != nil && strings.TrimSpace(parsed.Error.Message) != "" {
+		return nil, newUpstreamStatusError(http.StatusBadGateway, logger.SanitizeTransportErrorMessage(parsed.Error.Message))
 	}
 
 	if len(parsed.Models) == 0 {
@@ -279,6 +306,9 @@ func fetchGeminiModels(ctx context.Context, client *http.Client, baseURL, apiKey
 			}
 			items = append(items, d.UpstreamModelItem{ID: cleanID, Name: name})
 		}
+	}
+	if len(items) == 0 {
+		return nil, errors.New("gemini returned empty model list")
 	}
 	return items, nil
 }

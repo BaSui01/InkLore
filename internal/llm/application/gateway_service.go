@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"InkLore/internal/llm/domain"
@@ -69,6 +70,13 @@ func (s *GatewayService) GenerateEventsStream(ctx context.Context, request domai
 	return normalizeProviderError(s.gateway.GenerateEventsStream(ctx, request, onEvent))
 }
 
+func hasTenantBinding(tenantID, modelID, policyVersionID, executionKey string) bool {
+	return strings.TrimSpace(tenantID) != "" ||
+		strings.TrimSpace(modelID) != "" ||
+		strings.TrimSpace(policyVersionID) != "" ||
+		strings.TrimSpace(executionKey) != ""
+}
+
 func (s *GatewayService) Embeddings(ctx context.Context, request domain.EmbeddingRequest) (domain.EmbeddingResult, error) {
 	started := time.Now()
 	if s == nil || s.gateway == nil {
@@ -84,7 +92,19 @@ func (s *GatewayService) Embeddings(ctx context.Context, request domain.Embeddin
 		logModelInvocation(ctx, domain.ModelTypeEmbedding, request.Model, "embedding", "", "", false, started, 0, 0, err)
 		return domain.EmbeddingResult{}, err
 	}
-	res, err := embedder.Embeddings(ctx, request)
+	var (
+		res domain.EmbeddingResult
+		err error
+	)
+	switch {
+	case s.runtime != nil:
+		res, err = s.runtime.embed(ctx, embedder, request)
+		err = runtimePublicError(err)
+	case hasTenantBinding(request.TenantID, request.ModelID, request.PolicyVersionID, request.ExecutionKey):
+		err = budgetPublic(domain.ErrCapacityUnavailable)
+	default:
+		res, err = embedder.Embeddings(ctx, request)
+	}
 	logModelInvocation(ctx, domain.ModelTypeEmbedding, request.Model, "embedding", "", "", false, started, len(request.Inputs), len(res.Vectors), err)
 	return res, err
 }
@@ -105,7 +125,19 @@ func (s *GatewayService) GenerateImage(ctx context.Context, request domain.Image
 		logModelInvocation(ctx, domain.ModelTypeImage, request.Model, request.TaskKey, "", "", false, started, 0, 0, err)
 		return domain.ImageGenerationResponse{}, err
 	}
-	res, err := imageGateway.GenerateImage(ctx, request)
+	var (
+		res domain.ImageGenerationResponse
+		err error
+	)
+	switch {
+	case s.runtime != nil:
+		res, err = s.runtime.generateImage(ctx, imageGateway, request)
+		err = runtimePublicError(err)
+	case hasTenantBinding(request.TenantID, request.ModelID, request.PolicyVersionID, request.ExecutionKey):
+		err = budgetPublic(domain.ErrCapacityUnavailable)
+	default:
+		res, err = imageGateway.GenerateImage(ctx, request)
+	}
 	inTok, outTok := 0, 0
 	if res.Usage != nil {
 		inTok, outTok = res.Usage.InputTokens, res.Usage.OutputTokens
@@ -130,7 +162,19 @@ func (s *GatewayService) Rerank(ctx context.Context, request domain.RerankReques
 		logModelInvocation(ctx, domain.ModelTypeRerank, request.Model, request.TaskKey, "", "", false, started, len(request.Documents), 0, err)
 		return domain.RerankResult{}, err
 	}
-	res, err := reranker.Rerank(ctx, request)
+	var (
+		res domain.RerankResult
+		err error
+	)
+	switch {
+	case s.runtime != nil:
+		res, err = s.runtime.rerank(ctx, reranker, request)
+		err = runtimePublicError(err)
+	case hasTenantBinding(request.TenantID, request.ModelID, request.PolicyVersionID, request.ExecutionKey):
+		err = budgetPublic(domain.ErrCapacityUnavailable)
+	default:
+		res, err = reranker.Rerank(ctx, request)
+	}
 	inTok, outTok := len(request.Documents), len(res.Results)
 	if res.Usage != nil {
 		inTok, outTok = res.Usage.InputTokens, res.Usage.OutputTokens
@@ -155,7 +199,19 @@ func (s *GatewayService) Decide(ctx context.Context, request domain.DecisionRequ
 		logModelInvocation(ctx, domain.ModelTypeDecision, request.Model, request.TaskKey, "", "", false, started, 0, 0, err)
 		return domain.DecisionResult{}, err
 	}
-	res, err := decider.Decide(ctx, request)
+	var (
+		res domain.DecisionResult
+		err error
+	)
+	switch {
+	case s.runtime != nil:
+		res, err = s.runtime.decide(ctx, decider, request)
+		err = runtimePublicError(err)
+	case hasTenantBinding(request.TenantID, request.ModelID, request.PolicyVersionID, request.ExecutionKey):
+		err = budgetPublic(domain.ErrCapacityUnavailable)
+	default:
+		res, err = decider.Decide(ctx, request)
+	}
 	inTok, outTok := 0, 0
 	if res.Usage != nil {
 		inTok, outTok = res.Usage.InputTokens, res.Usage.OutputTokens
@@ -171,12 +227,12 @@ func (s *GatewayService) GenerateChatStream(ctx context.Context, request domain.
 		return providerNotConfiguredError()
 	}
 	var err error
-	if tenantChat(request) {
-		if s.runtime == nil {
-			return public(domain.ErrCapacityUnavailable)
-		}
+	switch {
+	case s.runtime != nil:
 		err = runtimePublicError(s.runtime.generateStream(ctx, s.gateway, request))
-	} else {
+	case hasTenantBinding(request.TenantID, request.ModelID, request.PolicyVersionID, request.ExecutionKey) || request.Dispatch != nil:
+		err = budgetPublic(domain.ErrCapacityUnavailable)
+	default:
 		err = normalizeProviderError(s.gateway.GenerateChatStream(ctx, request))
 	}
 	logModelInvocation(ctx, domain.ModelTypeLLM, request.Model, request.TaskKey, request.ReasoningEffort, request.ServiceTier, request.FastMode, started, 0, 0, err)
@@ -190,13 +246,13 @@ func (s *GatewayService) GenerateChat(ctx context.Context, request domain.TextGe
 	}
 	var resp domain.TextGenerationResponse
 	var err error
-	if tenantChat(request) {
-		if s.runtime == nil {
-			return domain.TextGenerationResponse{}, public(domain.ErrCapacityUnavailable)
-		}
+	switch {
+	case s.runtime != nil:
 		resp, err = s.runtime.generate(ctx, s.gateway, request)
 		err = runtimePublicError(err)
-	} else {
+	case hasTenantBinding(request.TenantID, request.ModelID, request.PolicyVersionID, request.ExecutionKey) || request.Dispatch != nil:
+		err = budgetPublic(domain.ErrCapacityUnavailable)
+	default:
 		resp, err = s.gateway.GenerateChat(ctx, request)
 		if err != nil {
 			err = normalizeProviderError(err)
@@ -208,7 +264,7 @@ func (s *GatewayService) GenerateChat(ctx context.Context, request domain.TextGe
 	}
 	logModelInvocation(ctx, domain.ModelTypeLLM, request.Model, request.TaskKey, request.ReasoningEffort, request.ServiceTier, request.FastMode, started, inTok, outTok, err)
 	if err != nil {
-		return domain.TextGenerationResponse{}, err
+		return domain.TextGenerationResponse{Receipt: resp.Receipt}, err
 	}
 	return resp, nil
 }

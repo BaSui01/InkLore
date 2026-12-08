@@ -2,6 +2,7 @@ package infrastructure
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/url"
 	"strings"
@@ -12,10 +13,17 @@ import (
 
 // TenantChannelTarget is the resolved route for one authorized tenant/model pair.
 type TenantChannelTarget struct {
-	BaseURL       string
-	APIKey        string
-	UpstreamModel string
-	Protocol      string
+	BaseURL                  string
+	APIKey                   string
+	UpstreamModel            string
+	Protocol                 string
+	Capabilities             []string
+	ModelType                string
+	Metadata                 map[string]any
+	EmbeddingDimensions      *int64
+	SupportedThinkingEfforts []string
+	ChannelID                string
+	KeyID                    string
 }
 
 type TenantChannelResolver func(context.Context, string, string) (TenantChannelTarget, error)
@@ -35,8 +43,15 @@ func NewTenantChannelResolver(manager *uow.Manager) (TenantChannelResolver, erro
 			return TenantChannelTarget{}, err
 		}
 		var row tenantChannelRow
-		result := db.Raw(`SELECT c.base_url, c.provider_id, cm.upstream_model, m.upstream_name AS model_name,
-				COALESCE(NULLIF(c.protocol, ''), pr.protocol) AS protocol, k.secret_kind, k.secret_locator, k.secret_version, k.encrypted_secret
+		result := db.Raw(`SELECT c.id::text AS channel_id, k.id::text AS key_id,
+				c.base_url, c.provider_id, cm.upstream_model, m.upstream_name AS model_name,
+				COALESCE(NULLIF(c.protocol, ''), pr.protocol) AS protocol,
+				m.model_type,
+				COALESCE(array_to_json(m.capabilities), '[]'::json)::text AS capabilities_json,
+				COALESCE(m.metadata, '{}'::jsonb)::text AS metadata_json,
+				m.embedding_dimensions,
+				COALESCE(array_to_json(m.supported_thinking_efforts), '[]'::json)::text AS thinking_efforts_json,
+				k.secret_kind, k.secret_locator, k.secret_version, k.encrypted_secret
 			FROM llm_channel_models cm
 			JOIN llm_channels c ON c.tenant_id=cm.tenant_id AND c.id=cm.channel_id
 			JOIN llm_models m ON m.tenant_id=cm.tenant_id AND m.id=cm.model_id
@@ -62,22 +77,27 @@ func NewTenantChannelResolver(manager *uow.Manager) (TenantChannelResolver, erro
 }
 
 type tenantChannelRow struct {
-	BaseURL         string
-	ProviderID      string
-	UpstreamModel   string
-	ModelName       string
-	Protocol        string
-	SecretKind      string
-	SecretLocator   string
-	SecretVersion   string
-	EncryptedSecret string
+	ChannelID           string
+	KeyID               string
+	BaseURL             string
+	ProviderID          string
+	UpstreamModel       string
+	ModelName           string
+	Protocol            string
+	ModelType           string
+	CapabilitiesJSON    string
+	MetadataJSON        string
+	EmbeddingDimensions *int64
+	ThinkingEffortsJSON string
+	SecretKind          string
+	SecretLocator       string
+	SecretVersion       string
+	EncryptedSecret     string
 }
 
 func resolveTenantChannelRow(row tenantChannelRow) (TenantChannelTarget, error) {
 	protocol := strings.ToLower(strings.TrimSpace(row.Protocol))
-	switch protocol {
-	case "openai", "openai_image", "responses", "anthropic", "gemini", "interactions", "openai_decisions", "gemini_decisions", "typesafe":
-	default:
+	if !d.IsValidChannelProtocol(protocol) {
 		return TenantChannelTarget{}, d.ErrPolicy
 	}
 	endpoint := strings.TrimRight(strings.TrimSpace(row.BaseURL), "/")
@@ -93,6 +113,23 @@ func resolveTenantChannelRow(row tenantChannelRow) (TenantChannelTarget, error) 
 	if modelName == "" {
 		return TenantChannelTarget{}, d.ErrPolicy
 	}
+	capabilities, err := parseStringArrayJSON(row.CapabilitiesJSON)
+	if err != nil {
+		return TenantChannelTarget{}, d.ErrPolicy
+	}
+	thinkingEfforts, err := parseStringArrayJSON(row.ThinkingEffortsJSON)
+	if err != nil {
+		return TenantChannelTarget{}, d.ErrPolicy
+	}
+	metadata, err := parseMetadataJSON(row.MetadataJSON)
+	if err != nil {
+		return TenantChannelTarget{}, d.ErrPolicy
+	}
+	var embeddingDims *int64
+	if row.EmbeddingDimensions != nil {
+		dim := *row.EmbeddingDimensions
+		embeddingDims = &dim
+	}
 	var secret []byte
 	if row.SecretKind == "secret_store" && strings.TrimSpace(row.EncryptedSecret) != "" {
 		secret, err = DecryptKeySecret(row.EncryptedSecret)
@@ -104,7 +141,43 @@ func resolveTenantChannelRow(row tenantChannelRow) (TenantChannelTarget, error) 
 	}
 	defer clear(secret)
 	return TenantChannelTarget{
-		BaseURL: endpoint, APIKey: string(secret),
-		UpstreamModel: modelName, Protocol: protocol,
+		BaseURL:                  endpoint,
+		APIKey:                   string(secret),
+		UpstreamModel:            modelName,
+		Protocol:                 protocol,
+		Capabilities:             capabilities,
+		ModelType:                strings.TrimSpace(row.ModelType),
+		Metadata:                 metadata,
+		EmbeddingDimensions:      embeddingDims,
+		SupportedThinkingEfforts: thinkingEfforts,
+		ChannelID:                strings.TrimSpace(row.ChannelID),
+		KeyID:                    strings.TrimSpace(row.KeyID),
 	}, nil
+}
+
+func parseStringArrayJSON(raw string) ([]string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil, nil
+	}
+	var out []string
+	if err := json.Unmarshal([]byte(trimmed), &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func parseMetadataJSON(raw string) (map[string]any, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return map[string]any{}, nil
+	}
+	var out map[string]any
+	if err := json.Unmarshal([]byte(trimmed), &out); err != nil {
+		return nil, err
+	}
+	if out == nil {
+		out = map[string]any{}
+	}
+	return out, nil
 }

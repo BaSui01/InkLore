@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -11,41 +12,20 @@ import (
 	"time"
 
 	"InkLore/internal/llm/domain"
-	platformerr "InkLore/internal/platform/errors"
 )
 
 const (
 	protocolOpenAI             = "openai"
-	protocolOpenAIImage        = "openai_image"
+	protocolResponses          = "responses"
 	protocolAnthropic          = "anthropic"
 	protocolGemini             = "gemini"
 	protocolGeminiInteractions = "interactions"
-	protocolResponses          = "responses"
-	protocolOpenAIDecisions    = "openai_decisions"
-	protocolGeminiDecisions    = "gemini_decisions"
 	protocolTypeSafe           = "typesafe"
-
-	defaultOpenAIBaseURL    = "https://api.openai.com/v1"
-	defaultAnthropicBaseURL = "https://api.anthropic.com/v1"
-	defaultGeminiBaseURL    = "https://generativelanguage.googleapis.com/v1beta"
 )
-
-func defaultBaseURLForProtocol(protocol string) string {
-	switch normalizeProtocol(protocol) {
-	case protocolAnthropic:
-		return defaultAnthropicBaseURL
-	case protocolGemini, protocolGeminiInteractions:
-		return defaultGeminiBaseURL
-	case protocolOpenAI, protocolOpenAIImage, protocolResponses, protocolOpenAIDecisions:
-		return defaultOpenAIBaseURL
-	default:
-		return ""
-	}
-}
 
 func normalizeProtocol(value string) string {
 	switch strings.ToLower(strings.TrimSpace(value)) {
-	case protocolOpenAI, protocolOpenAIImage, protocolAnthropic, protocolGemini, protocolGeminiInteractions, protocolResponses, protocolOpenAIDecisions, protocolGeminiDecisions, protocolTypeSafe:
+	case protocolOpenAI, protocolResponses, protocolAnthropic, protocolGemini, protocolGeminiInteractions, protocolTypeSafe:
 		return strings.ToLower(strings.TrimSpace(value))
 	default:
 		return ""
@@ -66,38 +46,221 @@ func configuredProvider() (protocol, key, baseURL string) {
 	return "", "", ""
 }
 
-func nativeRequest(req domain.GenerateRequest, model string) nativeTextRequest {
-	messages := make([]domain.ChatMessage, 0, len(req.Messages))
-	for _, message := range req.Messages {
-		messages = append(messages, domain.ChatMessage{Role: message.Role, Content: message.Content})
+// effectiveContentBlocks returns ContentBlocks when present, or wraps plain Text content as a single text block.
+func effectiveContentBlocks(msg domain.ChatMessage) []domain.ContentBlock {
+	if len(msg.ContentBlocks) > 0 {
+		return msg.ContentBlocks
 	}
-	return nativeTextRequest{
-		Model:        model,
-		SystemPrompt: req.SystemPrompt,
-		Messages:     messages,
-		Temperature:  req.Temperature,
-		MaxTokens:    req.MaxTokens,
+	if msg.Content != "" {
+		return []domain.ContentBlock{{Type: domain.ContentBlockText, Text: msg.Content}}
+	}
+	return nil
+}
+
+// parseImageDataURI parses a data:<mime>;base64,<b64> URI into mimeType and base64 payload.
+func parseImageDataURI(uri string) (mimeType, b64Data string, ok bool, err error) {
+	trimmed := strings.TrimSpace(uri)
+	if !strings.HasPrefix(strings.ToLower(trimmed), "data:") {
+		return "", "", false, nil
+	}
+	comma := strings.IndexByte(trimmed, ',')
+	if comma < 0 {
+		return "", "", true, fmt.Errorf("%w: malformed image data URI", domain.ErrInvalid)
+	}
+	header := trimmed[len("data:"):comma]
+	lowerHeader := strings.ToLower(header)
+	if !strings.Contains(lowerHeader, ";base64") {
+		return "", "", true, fmt.Errorf("%w: image data URI must be base64-encoded", domain.ErrInvalid)
+	}
+	mimeType = strings.TrimSpace(strings.SplitN(header, ";", 2)[0])
+	b64Data = strings.TrimSpace(trimmed[comma+1:])
+	if mimeType == "" || b64Data == "" {
+		return "", "", true, fmt.Errorf("%w: image data URI requires media type and base64 payload", domain.ErrInvalid)
+	}
+	return mimeType, b64Data, true, nil
+}
+
+// resolveContentBlockImage extracts normalized (mimeType, b64Data, fullURL) from an image ContentBlock.
+func resolveContentBlockImage(block domain.ContentBlock) (mimeType, b64Data, fullURL string, err error) {
+	switch block.Type {
+	case domain.ContentBlockImageBase64:
+		rawData := strings.TrimSpace(block.Data)
+		if rawData == "" {
+			return "", "", "", fmt.Errorf("%w: image_base64 block requires non-empty data", domain.ErrInvalid)
+		}
+		if uriMime, uriB64, isURI, uriErr := parseImageDataURI(rawData); isURI {
+			if uriErr != nil {
+				return "", "", "", uriErr
+			}
+			if _, decErr := decodeBase64Flexible(uriB64); decErr != nil {
+				return "", "", "", fmt.Errorf("%w: invalid base64 image payload", domain.ErrInvalid)
+			}
+			return uriMime, uriB64, "data:" + uriMime + ";base64," + uriB64, nil
+		}
+		if _, decErr := decodeBase64Flexible(rawData); decErr != nil {
+			return "", "", "", fmt.Errorf("%w: invalid base64 image payload", domain.ErrInvalid)
+		}
+		mimeType = strings.TrimSpace(block.MimeType)
+		if mimeType == "" {
+			return "", "", "", fmt.Errorf("%w: image_base64 block requires mime_type", domain.ErrInvalid)
+		}
+		return mimeType, rawData, "data:" + mimeType + ";base64," + rawData, nil
+
+	case domain.ContentBlockImageURL:
+		rawURL := strings.TrimSpace(block.URL)
+		if rawURL == "" {
+			return "", "", "", fmt.Errorf("%w: image_url block requires non-empty url", domain.ErrInvalid)
+		}
+		if uriMime, uriB64, isURI, uriErr := parseImageDataURI(rawURL); isURI {
+			if uriErr != nil {
+				return "", "", "", uriErr
+			}
+			if _, decErr := decodeBase64Flexible(uriB64); decErr != nil {
+				return "", "", "", fmt.Errorf("%w: invalid base64 image payload", domain.ErrInvalid)
+			}
+			return uriMime, uriB64, "data:" + uriMime + ";base64," + uriB64, nil
+		}
+		return strings.TrimSpace(block.MimeType), "", rawURL, nil
+
+	default:
+		return "", "", "", fmt.Errorf("%w: block type %q is not an image", domain.ErrInvalid, block.Type)
 	}
 }
 
-func nativeToolRequest(req domain.TextGenerationRequest, model string) nativeTextRequest {
+func decodeBase64Flexible(encoded string) ([]byte, error) {
+	if raw, err := base64.StdEncoding.DecodeString(encoded); err == nil && len(raw) > 0 {
+		return raw, nil
+	}
+	if raw, err := base64.RawStdEncoding.DecodeString(encoded); err == nil && len(raw) > 0 {
+		return raw, nil
+	}
+	return nil, fmt.Errorf("invalid base64")
+}
+
+func normalizeImageDetail(detail string) (string, error) {
+	d := strings.ToLower(strings.TrimSpace(detail))
+	switch d {
+	case "":
+		return "", nil
+	case "auto", "low", "high", "original":
+		return d, nil
+	default:
+		return "", fmt.Errorf("%w: unsupported image detail %q", domain.ErrInvalid, detail)
+	}
+}
+
+func validateTargetReasoningEffort(supported []string, effort string) (string, error) {
+	e := strings.ToLower(strings.TrimSpace(effort))
+	if e == "" {
+		return "", nil
+	}
+	if len(supported) > 0 {
+		matched := false
+		for _, s := range supported {
+			if strings.EqualFold(strings.TrimSpace(s), e) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return "", fmt.Errorf("%w: reasoning_effort %q is not supported by model", domain.ErrCapability, e)
+		}
+	}
+	return e, nil
+}
+
+func targetHasCapability(capabilities []string, cap string) bool {
+	want := strings.ToLower(strings.TrimSpace(cap))
+	if want == "" {
+		return false
+	}
+	for _, c := range capabilities {
+		if strings.EqualFold(strings.TrimSpace(c), want) {
+			return true
+		}
+	}
+	return false
+}
+
+func validateChatTargetCapabilities(target upstreamTarget, req domain.TextGenerationRequest) error {
+	if req.HasVisionInput() && len(target.capabilities) > 0 && !targetHasCapability(target.capabilities, string(domain.CapabilityVision)) {
+		return domain.ErrVisionNotSupported
+	}
+	if _, err := validateTargetReasoningEffort(target.supportedThinkingEfforts, req.ReasoningEffort); err != nil {
+		return err
+	}
+	return nil
+}
+
+func metadataString(meta map[string]any, key string) string {
+	if len(meta) == 0 {
+		return ""
+	}
+	v, ok := meta[key]
+	if !ok || v == nil {
+		return ""
+	}
+	s, ok := v.(string)
+	if !ok {
+		return ""
+	}
+	return strings.TrimSpace(s)
+}
+
+func metadataBool(meta map[string]any, key string) (bool, bool) {
+	if len(meta) == 0 {
+		return false, false
+	}
+	v, ok := meta[key]
+	if !ok || v == nil {
+		return false, false
+	}
+	b, ok := v.(bool)
+	return b, ok
+}
+
+func metadataInt(meta map[string]any, key string) (int, bool) {
+	if len(meta) == 0 {
+		return 0, false
+	}
+	v, ok := meta[key]
+	if !ok || v == nil {
+		return 0, false
+	}
+	switch n := v.(type) {
+	case int:
+		return n, true
+	case int64:
+		return int(n), true
+	case float64:
+		return int(n), true
+	default:
+		return 0, false
+	}
+}
+
+func nativeToolRequest(target upstreamTarget, req domain.TextGenerationRequest, model string) nativeTextRequest {
 	return nativeTextRequest{
-		Model:             model,
-		SystemPrompt:      req.SystemPrompt,
-		Messages:          req.Messages,
-		Tools:             req.Tools,
-		ToolChoice:        req.ToolChoice,
-		ResponseFormat:    req.ResponseFormat,
-		ReasoningEffort:   req.ReasoningEffort,
-		ThinkingEnabled:   req.ThinkingEnabled,
-		Stop:              req.Stop,
-		Temperature:       req.Temperature,
-		TopP:              req.TopP,
-		PresencePenalty:   req.PresencePenalty,
-		FrequencyPenalty:  req.FrequencyPenalty,
-		Seed:              req.Seed,
-		ParallelToolCalls: req.ParallelToolCalls,
-		MaxTokens:         req.MaxTokens,
+		Model:                    model,
+		SystemPrompt:             req.SystemPrompt,
+		Messages:                 req.Messages,
+		Tools:                    req.Tools,
+		ToolChoice:               req.ToolChoice,
+		ResponseFormat:           req.ResponseFormat,
+		ReasoningEffort:          req.ReasoningEffort,
+		ThinkingEnabled:          req.ThinkingEnabled,
+		ServiceTier:              resolveServiceTier(req.ServiceTier, req.FastMode),
+		Stop:                     req.Stop,
+		Temperature:              req.Temperature,
+		TopP:                     req.TopP,
+		PresencePenalty:          req.PresencePenalty,
+		FrequencyPenalty:         req.FrequencyPenalty,
+		Seed:                     req.Seed,
+		ParallelToolCalls:        req.ParallelToolCalls,
+		MaxTokens:                req.MaxTokens,
+		Metadata:                 target.metadata,
+		Capabilities:             target.capabilities,
+		SupportedThinkingEfforts: target.supportedThinkingEfforts,
 	}
 }
 
@@ -111,58 +274,31 @@ func (r *ProviderRouter) generateNativeToolChat(ctx context.Context, target upst
 		}
 		r.recordUsage(ctx, req.RequestID, req.TaskKey, model, target, startedAt, input, output, err)
 	}()
-	return r.nativeChat(ctx, target, nativeToolRequest(req, model))
-}
-
-func (r *ProviderRouter) generateNative(ctx context.Context, req domain.GenerateRequest) (result domain.GenerateResult, err error) {
-	target, err := r.resolveUpstream(ctx)
-	if err != nil {
-		return domain.GenerateResult{}, err
-	}
-	model := req.Model
-	if model == "" || strings.HasPrefix(model, "novel-") {
-		model = r.config.ActiveModel
-	}
-	if model == "" {
-		return domain.GenerateResult{}, platformerr.New(http.StatusBadRequest, "llm_model_required", "llm.invalid_request")
-	}
-	startedAt := time.Now()
-	defer func() {
-		r.recordUpstream(target, err)
-		input, output := 0, 0
-		if err == nil {
-			input, output = result.Usage.InputTokens, result.Usage.OutputTokens
-		}
-		r.recordUsage(ctx, req.RequestID, req.TaskKey, model, target, startedAt, input, output, err)
-	}()
-	response, err := r.nativeChat(ctx, target, nativeRequest(req, model))
-	if err != nil {
-		return domain.GenerateResult{}, err
-	}
-	usage := domain.GenerationUsage{}
-	if response.Usage != nil {
-		usage = domain.GenerationUsage{InputTokens: response.Usage.PromptTokens, OutputTokens: response.Usage.CompletionTokens, TotalTokens: response.Usage.TotalTokens}
-	}
-	return domain.GenerateResult{Content: response.Content, Model: response.Model, Usage: usage}, nil
+	return r.nativeChat(ctx, target, nativeToolRequest(target, req, model))
 }
 
 type nativeTextRequest struct {
-	Model             string
-	SystemPrompt      string
-	Messages          []domain.ChatMessage
-	Tools             []domain.Tool
-	ToolChoice        any
-	ResponseFormat    *domain.ResponseFormat
-	ReasoningEffort   string
-	ThinkingEnabled   *bool
-	Stop              []string
-	Temperature       float64
-	TopP              float64
-	PresencePenalty   float64
-	FrequencyPenalty  float64
-	Seed              *int
-	ParallelToolCalls *bool
-	MaxTokens         int
+	Model                    string
+	SystemPrompt             string
+	Messages                 []domain.ChatMessage
+	Tools                    []domain.Tool
+	ToolChoice               any
+	ResponseFormat           *domain.ResponseFormat
+	ReasoningEffort          string
+	ThinkingEnabled          *bool
+	ServiceTier              string
+	Stop                     []string
+	Temperature              float64
+	TopP                     float64
+	PresencePenalty          float64
+	FrequencyPenalty         float64
+	Seed                     *int
+	ParallelToolCalls        *bool
+	MaxTokens                int
+	Metadata                 map[string]any
+	Capabilities             []string
+	SupportedThinkingEfforts []string
+	OnTokenUsage             func(*domain.TokenUsage)
 }
 
 func (r *ProviderRouter) nativeChat(ctx context.Context, target upstreamTarget, req nativeTextRequest) (domain.TextGenerationResponse, error) {
@@ -196,14 +332,19 @@ func (r *ProviderRouter) nativeStream(ctx context.Context, target upstreamTarget
 }
 
 func (r *ProviderRouter) doJSON(ctx context.Context, target upstreamTarget, path string, body []byte, decorate func(*http.Request), out any) (string, error) {
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(target.baseURL, "/")+path, bytes.NewReader(body))
+	baseURL := strings.TrimRight(strings.TrimSpace(target.baseURL), "/")
+	if baseURL == "" {
+		return "", domain.ErrChannelUnavailable
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+path, bytes.NewReader(body))
 	if err != nil {
 		return "", err
 	}
 	request.Header.Set("Content-Type", "application/json")
-	if normalizeProtocol(target.protocol) == protocolAnthropic {
+	proto := normalizeProtocol(target.protocol)
+	if proto == protocolAnthropic {
 		request.Header.Set("x-api-key", target.apiKey)
-	} else if normalizeProtocol(target.protocol) != protocolGemini {
+	} else if proto != protocolGemini && proto != protocolGeminiInteractions {
 		request.Header.Set("Authorization", "Bearer "+target.apiKey)
 	}
 	if decorate != nil {
@@ -224,15 +365,20 @@ func (r *ProviderRouter) doJSON(ctx context.Context, target upstreamTarget, path
 }
 
 func (r *ProviderRouter) nativeSSE(ctx context.Context, target upstreamTarget, path string, body []byte, decorate func(*http.Request), consume func(string, []byte) error) error {
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(target.baseURL, "/")+path, bytes.NewReader(body))
+	baseURL := strings.TrimRight(strings.TrimSpace(target.baseURL), "/")
+	if baseURL == "" {
+		return domain.ErrChannelUnavailable
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+path, bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Accept", "text/event-stream")
-	if normalizeProtocol(target.protocol) == protocolAnthropic {
+	proto := normalizeProtocol(target.protocol)
+	if proto == protocolAnthropic {
 		request.Header.Set("x-api-key", target.apiKey)
-	} else if normalizeProtocol(target.protocol) != protocolGemini {
+	} else if proto != protocolGemini && proto != protocolGeminiInteractions {
 		request.Header.Set("Authorization", "Bearer "+target.apiKey)
 	}
 	if decorate != nil {
@@ -287,16 +433,10 @@ func (r *ProviderRouter) nativeSSE(ctx context.Context, target upstreamTarget, p
 	return flush()
 }
 
-func maxInt(value, fallback int) int {
-	if value > 0 {
-		return value
-	}
-	return fallback
-}
-
 func (r *ProviderRouter) generateNativeChatStream(ctx context.Context, target upstreamTarget, req domain.TextGenerationRequest, model string) (err error) {
 	startedAt := time.Now()
 	var finalUsage domain.GenerationUsage
+	var detailedUsage *domain.TokenUsage
 	collectedToolCalls := make([]domain.ToolCall, 0)
 
 	defer func() {
@@ -304,7 +444,14 @@ func (r *ProviderRouter) generateNativeChatStream(ctx context.Context, target up
 		r.recordUsage(ctx, req.RequestID, req.TaskKey, model, target, startedAt, finalUsage.InputTokens, finalUsage.OutputTokens, err)
 	}()
 
-	err = r.nativeStream(ctx, target, nativeToolRequest(req, model), func(event domain.StreamEvent) error {
+	nReq := nativeToolRequest(target, req, model)
+	nReq.OnTokenUsage = func(u *domain.TokenUsage) {
+		if u != nil {
+			detailedUsage = u
+		}
+	}
+
+	err = r.nativeStream(ctx, target, nReq, func(event domain.StreamEvent) error {
 		switch event.Type {
 		case domain.StreamEventThink:
 			if req.OnReasoningChunk != nil {
@@ -327,16 +474,20 @@ func (r *ProviderRouter) generateNativeChatStream(ctx context.Context, target up
 			if event.Usage != nil {
 				finalUsage = *event.Usage
 				if req.OnUsage != nil {
-					req.OnUsage(&domain.TokenUsage{
-						PromptTokens:          event.Usage.InputTokens,
-						CompletionTokens:      event.Usage.OutputTokens,
-						TotalTokens:           event.Usage.TotalTokens,
-						InputTokens:           event.Usage.InputTokens,
-						OutputTokens:          event.Usage.OutputTokens,
-						CachedTokens:          event.Usage.CachedTokens,
-						PromptCacheHitTokens:  event.Usage.CachedTokens,
-						PromptCacheMissTokens: event.Usage.InputTokens - event.Usage.CachedTokens,
-					})
+					if detailedUsage != nil {
+						req.OnUsage(detailedUsage)
+					} else {
+						req.OnUsage(&domain.TokenUsage{
+							PromptTokens:          event.Usage.InputTokens,
+							CompletionTokens:      event.Usage.OutputTokens,
+							TotalTokens:           event.Usage.TotalTokens,
+							InputTokens:           event.Usage.InputTokens,
+							OutputTokens:          event.Usage.OutputTokens,
+							CachedTokens:          event.Usage.CachedTokens,
+							PromptCacheHitTokens:  event.Usage.CachedTokens,
+							PromptCacheMissTokens: event.Usage.InputTokens - event.Usage.CachedTokens,
+						})
+					}
 				}
 			}
 		}

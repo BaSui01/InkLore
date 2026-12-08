@@ -3,6 +3,7 @@ package infrastructure
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -34,22 +35,40 @@ type responsesReasoning struct {
 	Summary string `json:"summary,omitempty"`
 }
 
+type responsesTextConfig struct {
+	Format any `json:"format,omitempty"`
+}
+
 type responsesRequest struct {
-	Model             string              `json:"model"`
-	Instructions      string              `json:"instructions,omitempty"`
-	Input             []responsesInput    `json:"input"`
-	Tools             []responsesTool     `json:"tools,omitempty"`
-	ToolChoice        any                 `json:"tool_choice,omitempty"`
-	ParallelToolCalls bool                `json:"parallel_tool_calls"`
-	Reasoning         *responsesReasoning `json:"reasoning,omitempty"`
-	Temperature       float64             `json:"temperature,omitempty"`
-	TopP              float64             `json:"top_p,omitempty"`
-	PresencePenalty   float64             `json:"presence_penalty,omitempty"`
-	FrequencyPenalty  float64             `json:"frequency_penalty,omitempty"`
-	Seed              *int                `json:"seed,omitempty"`
-	Stop              []string            `json:"stop,omitempty"`
-	MaxOutputTokens   int                 `json:"max_output_tokens,omitempty"`
-	Stream            bool                `json:"stream,omitempty"`
+	Model             string               `json:"model"`
+	Instructions      string               `json:"instructions,omitempty"`
+	Input             []responsesInput     `json:"input"`
+	Tools             []responsesTool      `json:"tools,omitempty"`
+	ToolChoice        any                  `json:"tool_choice,omitempty"`
+	ParallelToolCalls bool                 `json:"parallel_tool_calls"`
+	Reasoning         *responsesReasoning  `json:"reasoning,omitempty"`
+	Text              *responsesTextConfig `json:"text,omitempty"`
+	ServiceTier       string               `json:"service_tier,omitempty"`
+	Temperature       float64              `json:"temperature,omitempty"`
+	TopP              float64              `json:"top_p,omitempty"`
+	PresencePenalty   float64              `json:"presence_penalty,omitempty"`
+	FrequencyPenalty  float64              `json:"frequency_penalty,omitempty"`
+	Seed              *int                 `json:"seed,omitempty"`
+	Stop              []string             `json:"stop,omitempty"`
+	MaxOutputTokens   int                  `json:"max_output_tokens"`
+	Stream            bool                 `json:"stream,omitempty"`
+}
+
+type responsesUsagePayload struct {
+	InputTokens        int `json:"input_tokens"`
+	OutputTokens       int `json:"output_tokens"`
+	TotalTokens        int `json:"total_tokens"`
+	InputTokensDetails struct {
+		CachedTokens int `json:"cached_tokens"`
+	} `json:"input_tokens_details,omitempty"`
+	OutputTokensDetails struct {
+		ReasoningTokens int `json:"reasoning_tokens"`
+	} `json:"output_tokens_details,omitempty"`
 }
 
 type responsesResponse struct {
@@ -60,77 +79,208 @@ type responsesResponse struct {
 		Name      string `json:"name"`
 		CallID    string `json:"call_id"`
 		Arguments string `json:"arguments"`
-		Content   []struct {
+		Summary   []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		} `json:"summary,omitempty"`
+		Content []struct {
 			Type string `json:"type"`
 			Text string `json:"text"`
 		} `json:"content"`
 	} `json:"output"`
-	Usage struct {
-		InputTokens       int `json:"input_tokens"`
-		OutputTokens      int `json:"output_tokens"`
-		TotalTokens       int `json:"total_tokens"`
-		InputTokenDetails struct {
-			CachedTokens int `json:"cached_tokens"`
-		} `json:"input_token_details,omitempty"`
-		OutputTokenDetails struct {
-			ReasoningTokens int `json:"reasoning_tokens"`
-		} `json:"output_token_details,omitempty"`
-	} `json:"usage"`
+	Usage responsesUsagePayload `json:"usage"`
 	Error *struct {
 		Message string `json:"message"`
 		Type    string `json:"type"`
 	} `json:"error,omitempty"`
 }
 
-func toResponsesInput(req nativeTextRequest) []responsesInput {
+func extractResponsesTokenUsage(u responsesUsagePayload) *domain.TokenUsage {
+	cached := u.InputTokensDetails.CachedTokens
+	miss := 0
+	if u.InputTokens >= cached {
+		miss = u.InputTokens - cached
+	}
+	total := u.TotalTokens
+	if total == 0 {
+		total = u.InputTokens + u.OutputTokens
+	}
+	return &domain.TokenUsage{
+		PromptTokens:          u.InputTokens,
+		CompletionTokens:      u.OutputTokens,
+		TotalTokens:           total,
+		ReasoningTokens:       u.OutputTokensDetails.ReasoningTokens,
+		CachedTokens:          cached,
+		PromptCacheHitTokens:  cached,
+		PromptCacheMissTokens: miss,
+		InputTokens:           u.InputTokens,
+		OutputTokens:          u.OutputTokens,
+	}
+}
+
+func toResponsesInput(req nativeTextRequest) ([]responsesInput, error) {
 	result := make([]responsesInput, 0, len(req.Messages))
 	for _, message := range req.Messages {
 		if message.Role == domain.ChatMessageRoleTool {
-			result = append(result, responsesInput{Type: "function_call_output", CallID: message.ToolCallID, Output: message.Content})
+			result = append(result, responsesInput{
+				Type:   "function_call_output",
+				CallID: message.ToolCallID,
+				Output: message.Content,
+			})
 			continue
 		}
-		result = append(result, responsesInput{Role: message.Role, Content: []map[string]string{{"type": "input_text", "text": message.Content}}})
+
+		blocks := effectiveContentBlocks(message)
+		if len(blocks) > 0 || len(message.ToolCalls) == 0 {
+			contentItems := make([]map[string]any, 0, len(blocks))
+			for _, block := range blocks {
+				switch block.Type {
+				case domain.ContentBlockText:
+					contentItems = append(contentItems, map[string]any{
+						"type": "input_text",
+						"text": block.Text,
+					})
+				case domain.ContentBlockImageBase64, domain.ContentBlockImageURL:
+					_, _, imgURL, err := resolveContentBlockImage(block)
+					if err != nil {
+						return nil, err
+					}
+					detail, err := normalizeImageDetail(block.Detail)
+					if err != nil {
+						return nil, err
+					}
+					item := map[string]any{
+						"type":      "input_image",
+						"image_url": imgURL,
+					}
+					if detail != "" {
+						item["detail"] = detail
+					}
+					contentItems = append(contentItems, item)
+				default:
+					return nil, fmt.Errorf("%w: unsupported content block type %q", domain.ErrInvalid, block.Type)
+				}
+			}
+			if len(contentItems) == 0 {
+				contentItems = append(contentItems, map[string]any{
+					"type": "input_text",
+					"text": message.Content,
+				})
+			}
+			result = append(result, responsesInput{
+				Role:    message.Role,
+				Content: contentItems,
+			})
+		}
+
 		for _, call := range message.ToolCalls {
-			result = append(result, responsesInput{Type: "function_call", CallID: call.ID, Name: call.Function.Name, Arguments: call.Function.Arguments})
+			result = append(result, responsesInput{
+				Type:      "function_call",
+				CallID:    call.ID,
+				Name:      call.Function.Name,
+				Arguments: call.Function.Arguments,
+			})
 		}
 	}
-	return result
+	return result, nil
 }
 
-func (r *ProviderRouter) responsesChat(ctx context.Context, target upstreamTarget, req nativeTextRequest) (domain.TextGenerationResponse, error) {
-	maxTokens := req.MaxTokens
-	if maxTokens < 1 {
-		maxTokens = 8192
+func buildResponsesTextConfig(rf *domain.ResponseFormat) (*responsesTextConfig, error) {
+	if rf == nil {
+		return nil, nil
 	}
+	switch strings.ToLower(strings.TrimSpace(rf.Type)) {
+	case domain.ResponseFormatText:
+		return &responsesTextConfig{
+			Format: map[string]any{"type": "text"},
+		}, nil
+	case domain.ResponseFormatJSONObject:
+		return &responsesTextConfig{
+			Format: map[string]any{"type": "json_object"},
+		}, nil
+	case domain.ResponseFormatJSONSchema:
+		if rf.JSONSchema == nil || rf.JSONSchema.Schema == nil || strings.TrimSpace(rf.JSONSchema.Name) == "" {
+			return nil, fmt.Errorf("%w: json_schema response_format requires name and schema", domain.ErrStructured)
+		}
+		return &responsesTextConfig{
+			Format: map[string]any{
+				"type":   "json_schema",
+				"name":   strings.TrimSpace(rf.JSONSchema.Name),
+				"strict": true,
+				"schema": rf.JSONSchema.Schema,
+			},
+		}, nil
+	default:
+		return nil, fmt.Errorf("%w: unsupported response_format type %q", domain.ErrStructured, rf.Type)
+	}
+}
+
+func buildResponsesRequest(req nativeTextRequest, stream bool) (responsesRequest, error) {
+	if req.MaxTokens < 16 {
+		return responsesRequest{}, fmt.Errorf("%w: OpenAI Responses API requires max_output_tokens >= 16 (got %d)", domain.ErrInvalid, req.MaxTokens)
+	}
+	effort, err := validateTargetReasoningEffort(req.SupportedThinkingEfforts, req.ReasoningEffort)
+	if err != nil {
+		return responsesRequest{}, err
+	}
+	inputs, err := toResponsesInput(req)
+	if err != nil {
+		return responsesRequest{}, err
+	}
+	textCfg, err := buildResponsesTextConfig(req.ResponseFormat)
+	if err != nil {
+		return responsesRequest{}, err
+	}
+
 	tools := make([]responsesTool, 0, len(req.Tools))
 	for _, tool := range req.Tools {
-		tools = append(tools, responsesTool{Type: "function", Name: tool.Function.Name, Description: tool.Function.Description, Parameters: tool.Function.Parameters})
+		tools = append(tools, responsesTool{
+			Type:        "function",
+			Name:        tool.Function.Name,
+			Description: tool.Function.Description,
+			Parameters:  tool.Function.Parameters,
+		})
 	}
+
 	var reasoning *responsesReasoning
-	if effort := normalizeOpenAIReasoningEffort(req.Model, req.ReasoningEffort); effort != "" {
+	if effort != "" && (req.ThinkingEnabled == nil || *req.ThinkingEnabled) {
 		reasoning = &responsesReasoning{Effort: effort, Summary: "auto"}
+	} else if req.ThinkingEnabled != nil && *req.ThinkingEnabled {
+		reasoning = &responsesReasoning{Summary: "auto"}
 	}
 
 	parallelTools := true
 	if req.ParallelToolCalls != nil {
 		parallelTools = *req.ParallelToolCalls
 	}
-	body, err := json.Marshal(responsesRequest{
+
+	return responsesRequest{
 		Model:             req.Model,
 		Instructions:      req.SystemPrompt,
-		Input:             toResponsesInput(req),
+		Input:             inputs,
 		Tools:             tools,
 		ToolChoice:        req.ToolChoice,
 		ParallelToolCalls: parallelTools,
 		Reasoning:         reasoning,
+		Text:              textCfg,
+		ServiceTier:       strings.TrimSpace(req.ServiceTier),
 		Temperature:       req.Temperature,
 		TopP:              req.TopP,
 		PresencePenalty:   req.PresencePenalty,
 		FrequencyPenalty:  req.FrequencyPenalty,
 		Seed:              req.Seed,
 		Stop:              req.Stop,
-		MaxOutputTokens:   maxTokens,
-	})
+		MaxOutputTokens:   req.MaxTokens,
+		Stream:            stream,
+	}, nil
+}
+
+func (r *ProviderRouter) responsesChat(ctx context.Context, target upstreamTarget, req nativeTextRequest) (domain.TextGenerationResponse, error) {
+	payload, err := buildResponsesRequest(req, false)
+	if err != nil {
+		return domain.TextGenerationResponse{}, err
+	}
+	body, err := json.Marshal(payload)
 	if err != nil {
 		return domain.TextGenerationResponse{}, err
 	}
@@ -142,35 +292,31 @@ func (r *ProviderRouter) responsesChat(ctx context.Context, target upstreamTarge
 		return domain.TextGenerationResponse{}, platformerr.New(http.StatusInternalServerError, "upstream_error", decoded.Error.Message)
 	}
 
-	cached := decoded.Usage.InputTokenDetails.CachedTokens
-	reasoningTokens := decoded.Usage.OutputTokenDetails.ReasoningTokens
-
 	result := domain.TextGenerationResponse{
 		Model: decoded.Model,
-		Usage: &domain.TokenUsage{
-			PromptTokens:          decoded.Usage.InputTokens,
-			CompletionTokens:      decoded.Usage.OutputTokens,
-			TotalTokens:           decoded.Usage.TotalTokens,
-			ReasoningTokens:       reasoningTokens,
-			CachedTokens:          cached,
-			PromptCacheHitTokens:  cached,
-			PromptCacheMissTokens: decoded.Usage.InputTokens - cached,
-			InputTokens:           decoded.Usage.InputTokens,
-			OutputTokens:          decoded.Usage.OutputTokens,
-		},
+		Usage: extractResponsesTokenUsage(decoded.Usage),
 	}
 	if result.Model == "" {
 		result.Model = req.Model
 	}
 	for _, item := range decoded.Output {
-		if item.Type == "message" {
+		switch item.Type {
+		case "message":
 			for _, part := range item.Content {
 				if part.Type == "output_text" {
 					result.Content += part.Text
 				}
 			}
-		}
-		if item.Type == "function_call" {
+		case "reasoning":
+			for _, s := range item.Summary {
+				result.Thinking += s.Text
+			}
+			for _, part := range item.Content {
+				if part.Text != "" {
+					result.Thinking += part.Text
+				}
+			}
+		case "function_call":
 			result.ToolCalls = append(result.ToolCalls, domain.ToolCall{
 				ID:   item.CallID,
 				Type: "function",
@@ -185,36 +331,11 @@ func (r *ProviderRouter) responsesChat(ctx context.Context, target upstreamTarge
 }
 
 func (r *ProviderRouter) responsesStream(ctx context.Context, target upstreamTarget, req nativeTextRequest, onEvent domain.StreamEventHandler) error {
-	tools := make([]responsesTool, 0, len(req.Tools))
-	for _, tool := range req.Tools {
-		tools = append(tools, responsesTool{Type: "function", Name: tool.Function.Name, Description: tool.Function.Description, Parameters: tool.Function.Parameters})
+	payload, err := buildResponsesRequest(req, true)
+	if err != nil {
+		return err
 	}
-	var reasoning *responsesReasoning
-	if effort := normalizeOpenAIReasoningEffort(req.Model, req.ReasoningEffort); effort != "" {
-		reasoning = &responsesReasoning{Effort: effort, Summary: "auto"}
-	}
-
-	parallelTools := true
-	if req.ParallelToolCalls != nil {
-		parallelTools = *req.ParallelToolCalls
-	}
-	body, err := json.Marshal(responsesRequest{
-		Model:             req.Model,
-		Instructions:      req.SystemPrompt,
-		Input:             toResponsesInput(req),
-		Tools:             tools,
-		ToolChoice:        req.ToolChoice,
-		ParallelToolCalls: parallelTools,
-		Reasoning:         reasoning,
-		Temperature:       req.Temperature,
-		TopP:              req.TopP,
-		PresencePenalty:   req.PresencePenalty,
-		FrequencyPenalty:  req.FrequencyPenalty,
-		Seed:              req.Seed,
-		Stop:              req.Stop,
-		MaxOutputTokens:   maxInt(req.MaxTokens, 8192),
-		Stream:            true,
-	})
+	body, err := json.Marshal(payload)
 	if err != nil {
 		return err
 	}
@@ -237,7 +358,7 @@ func (r *ProviderRouter) responsesStream(ctx context.Context, target upstreamTar
 			return platformerr.New(http.StatusInternalServerError, "upstream_stream_error", msg)
 		}
 
-		var payload struct {
+		var ssePayload struct {
 			Delta  string `json:"delta"`
 			ItemID string `json:"item_id"`
 			CallID string `json:"call_id"`
@@ -251,27 +372,27 @@ func (r *ProviderRouter) responsesStream(ctx context.Context, target upstreamTar
 			} `json:"item"`
 			Response responsesResponse `json:"response"`
 		}
-		if json.Unmarshal(data, &payload) != nil {
+		if json.Unmarshal(data, &ssePayload) != nil {
 			return nil
 		}
 
 		switch event {
-		case "response.reasoning.delta":
-			if payload.Delta != "" {
-				if err := onEvent(domain.StreamEvent{Type: domain.StreamEventThink, Delta: payload.Delta}); err != nil {
+		case "response.reasoning.delta", "response.reasoning_summary_text.delta":
+			if ssePayload.Delta != "" {
+				if err := onEvent(domain.StreamEvent{Type: domain.StreamEventThink, Delta: ssePayload.Delta}); err != nil {
 					return err
 				}
 			}
 		case "response.output_text.delta":
-			if payload.Delta != "" {
-				if err := onEvent(domain.StreamEvent{Type: domain.StreamEventMessage, Delta: payload.Delta}); err != nil {
+			if ssePayload.Delta != "" {
+				if err := onEvent(domain.StreamEvent{Type: domain.StreamEventMessage, Delta: ssePayload.Delta}); err != nil {
 					return err
 				}
 			}
 		case "response.function_call_arguments.delta":
-			key := payload.CallID
+			key := ssePayload.CallID
 			if key == "" {
-				key = payload.ItemID
+				key = ssePayload.ItemID
 			}
 			if key != "" {
 				b, exists := toolCallArgs[key]
@@ -279,24 +400,24 @@ func (r *ProviderRouter) responsesStream(ctx context.Context, target upstreamTar
 					b = &strings.Builder{}
 					toolCallArgs[key] = b
 				}
-				b.WriteString(payload.Delta)
+				b.WriteString(ssePayload.Delta)
 			}
 		case "response.output_item.done":
-			callID := payload.Item.CallID
+			callID := ssePayload.Item.CallID
 			if callID == "" {
-				callID = payload.CallID
+				callID = ssePayload.CallID
 			}
-			name := payload.Item.Name
+			name := ssePayload.Item.Name
 			if name == "" {
-				name = payload.Name
+				name = ssePayload.Name
 			}
-			if callID != "" && (payload.Item.Type == "" || payload.Item.Type == "function_call") {
-				args := payload.Item.Arguments
+			if callID != "" && (ssePayload.Item.Type == "" || ssePayload.Item.Type == "function_call") {
+				args := ssePayload.Item.Arguments
 				if args == "" {
 					if b, exists := toolCallArgs[callID]; exists {
 						args = b.String()
-					} else if payload.Item.ID != "" {
-						if b, exists := toolCallArgs[payload.Item.ID]; exists {
+					} else if ssePayload.Item.ID != "" {
+						if b, exists := toolCallArgs[ssePayload.Item.ID]; exists {
 							args = b.String()
 						}
 					}
@@ -309,17 +430,22 @@ func (r *ProviderRouter) responsesStream(ctx context.Context, target upstreamTar
 				})
 			}
 		case "response.completed":
+			fullUsage := extractResponsesTokenUsage(ssePayload.Response.Usage)
+			if req.OnTokenUsage != nil {
+				req.OnTokenUsage(fullUsage)
+			}
 			usage = domain.GenerationUsage{
-				InputTokens:  payload.Response.Usage.InputTokens,
-				OutputTokens: payload.Response.Usage.OutputTokens,
-				TotalTokens:  payload.Response.Usage.TotalTokens,
+				InputTokens:  fullUsage.InputTokens,
+				OutputTokens: fullUsage.OutputTokens,
+				TotalTokens:  fullUsage.TotalTokens,
+				CachedTokens: fullUsage.CachedTokens,
 			}
 			doneSent = true
 			return onEvent(domain.StreamEvent{Type: domain.StreamEventDone, Usage: &usage})
 		}
 
-		if payload.Delta != "" && event == "" {
-			return onEvent(domain.StreamEvent{Type: domain.StreamEventMessage, Delta: payload.Delta})
+		if ssePayload.Delta != "" && event == "" {
+			return onEvent(domain.StreamEvent{Type: domain.StreamEventMessage, Delta: ssePayload.Delta})
 		}
 		return nil
 	})

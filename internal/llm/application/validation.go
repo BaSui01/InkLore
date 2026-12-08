@@ -143,9 +143,9 @@ func checkOutputSchema(value any, root map[string]any, active map[string]bool, d
 
 // 结构化生成（INK-065）。
 //
-// 这是「让模型稳定吐出一个结构」的单一入口：先试上游原生 json_schema 约束，
-// 上游不支持时自动回退到 prompt 约束 + 解析器 + 有限重试，并把**实际用了哪条路径**
-// 写在结果里。调用方（大纲、事实抽取、评分）不再需要自己拼 JSON 提示词与容错逻辑。
+// 这是「让模型稳定吐出一个结构」的单一入口：默认严格使用上游原生 json_schema 约束
+// （仅当调用方显式请求 StructuredModePrompt 时才走 prompt 约束），禁止 auto 回退；
+// json_schema 失败时直接向上返回错误。
 //
 // 失败语义：所有尝试都解析不出合法 JSON 时返回错误，**不返回半成品**——
 // 调用方拿到的一定是解析并形状校验通过的结果，或者是明确失败。
@@ -167,7 +167,7 @@ type StructuredRequest struct {
 	RequestID   string
 	// MaxRetries 是解析失败后的重试次数（不含首次）；0 表示用默认值，负数表示不重试。
 	MaxRetries int
-	// Mode 见 domain.StructuredMode*；空值按 auto 处理。
+	// Mode 见 domain.StructuredMode*；空值按 json_schema 处理，禁止 auto 回退。
 	Mode string
 }
 
@@ -240,14 +240,6 @@ func (s *GatewayService) GenerateStructured(ctx context.Context, request Structu
 
 		response, callErr := s.GenerateChat(ctx, chatRequest)
 		if callErr != nil {
-			lastErr = callErr
-			// 上游不支持 response_format 时**整体请求会失败**：auto 模式下改用 prompt 约束
-			// 重来一次，并记录原因。这是"能力探测"而不是猜——失败是上游给的答案。
-			if useSchema && mode == domain.StructuredModeAuto {
-				useSchema = false
-				result.FallbackReason = callErr.Error()
-				continue
-			}
 			return StructuredResult{}, callErr
 		}
 

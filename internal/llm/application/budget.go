@@ -2,12 +2,15 @@ package application
 
 import (
 	d "InkLore/internal/llm/domain"
+	pe "InkLore/internal/platform/errors"
 	"InkLore/internal/platform/identity"
 	"InkLore/internal/platform/scope"
 	"InkLore/internal/platform/timeutil"
 	"InkLore/internal/platform/uow"
 	"context"
 	"errors"
+	"math"
+	"regexp"
 	"strings"
 	"time"
 
@@ -73,10 +76,45 @@ func (s *Budget) Get(ctx context.Context, p identity.Principal) (d.Budget, error
 	v, err := s.opts.Repository.Get(ctx, p.TenantID, s.opts.Now())
 	return v, public(err)
 }
+
+const (
+	reserveInputTokensUpperCap  int64 = 10_000_000
+	reserveOutputTokensUpperCap int64 = 1_000_000
+	reserveImageCountUpperCap   int64 = 128
+)
+
+var billingGroupCodeRegex = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+
+func budgetPublic(err error) error {
+	if err == nil {
+		return nil
+	}
+	for _, pair := range []struct {
+		err    error
+		status int
+	}{
+		{d.ErrChannelUnavailable, 503},
+		{d.ErrVisionNotSupported, 422},
+		{d.ErrOutputTokensExceeded, 422},
+		{d.ErrInputTokensExceeded, 422},
+		{d.ErrUsageMissing, 502},
+		{d.ErrWalletInsufficient, 429},
+		{d.ErrBillingGroupInvalid, 422},
+	} {
+		if errors.Is(err, pair.err) {
+			return pe.Contract(pair.status, pair.err.Error(), nil)
+		}
+	}
+	return public(err)
+}
+
 func (s *Budget) Configure(ctx context.Context, p identity.Principal, in d.BudgetUpdate) (d.Budget, error) {
 	var out d.Budget
 	if in.ExpectedRevision < 1 || in.ExpectedRevision >= d.MaxRevision || in.DailyLimitMicros < 0 || in.DailyLimitMicros > d.MaxMicros {
-		return out, public(d.ErrInvalid)
+		return out, budgetPublic(d.ErrInvalid)
+	}
+	if in.USDToCNYRate != nil && (math.IsNaN(*in.USDToCNYRate) || math.IsInf(*in.USDToCNYRate, 0) || *in.USDToCNYRate <= 0 || *in.USDToCNYRate > 1000) {
+		return out, budgetPublic(d.ErrInvalid)
 	}
 	err := s.opts.UoW.Within(ctx, func(tx context.Context) error {
 		var err error
@@ -90,7 +128,7 @@ func (s *Budget) Configure(ctx context.Context, p identity.Principal, in d.Budge
 		}
 		return s.opts.OnEvent(tx, d.BudgetEvent{TenantID: p.TenantID, ResourceID: out.ID, Action: "llm.budget_configured", Revision: out.Revision})
 	})
-	return out, public(err)
+	return out, budgetPublic(err)
 }
 func (s *Budget) Provision(ctx context.Context, tenant string) error {
 	if !uow.InTransaction(ctx) {
@@ -103,7 +141,7 @@ func (s *Budget) Provision(ctx context.Context, tenant string) error {
 }
 func (s *Budget) Reserve(ctx context.Context, in d.ReserveInput) (d.Reservation, error) {
 	var out d.Reservation
-	if !scope.ValidID(in.TenantID) || !scope.ValidID(in.InvocationID) || !scope.ValidID(in.PolicyVersionID) || !scope.ValidID(in.ModelID) || in.Attempt < 1 || in.Attempt > 4 || in.InputTokens < 0 || in.InputTokens > 60000 || in.MaxOutputTokens < 0 || in.MaxOutputTokens > 16384 || (in.MaxCostMicros != nil && (*in.MaxCostMicros < 0 || *in.MaxCostMicros > d.MaxMicros)) {
+	if !scope.ValidID(in.TenantID) || !scope.ValidID(in.InvocationID) || (in.PolicyVersionID != "" && !scope.ValidID(in.PolicyVersionID)) || !scope.ValidID(in.ModelID) || (in.ActorUserID != nil && !scope.ValidID(*in.ActorUserID)) || in.Attempt < 1 || in.Attempt > 4 || in.InputTokens < 0 || in.InputTokens > reserveInputTokensUpperCap || in.MaxOutputTokens < 0 || in.MaxOutputTokens > reserveOutputTokensUpperCap || in.EstimatedImageCount < 0 || in.EstimatedImageCount > reserveImageCountUpperCap || (in.MaxCostMicros != nil && (*in.MaxCostMicros < 0 || *in.MaxCostMicros > d.MaxMicros)) {
 		return out, d.ErrInvalid
 	}
 	err := s.opts.UoW.Within(ctx, func(tx context.Context) error {
@@ -198,4 +236,204 @@ func (s *Budget) SettleWithMetadata(ctx context.Context, in d.SettlementInput) (
 		return s.opts.OnEvent(tx, d.BudgetEvent{TenantID: in.TenantID, ResourceID: in.ReservationID, UsageID: v.ID, Action: "llm.budget_settled", Revision: v.ReservationRevision})
 	})
 	return out, err
+}
+
+func validCursorAnchor(beforeTime, beforeID string) bool {
+	if beforeID == "" && beforeTime == "" {
+		return true
+	}
+	if !scope.ValidID(beforeID) || beforeTime == "" {
+		return false
+	}
+	t, err := time.Parse(time.RFC3339Nano, beforeTime)
+	return err == nil && !t.IsZero()
+}
+
+func validateBillingGroupFields(code, name string, groupRatio, preConsumeMultiplier float64) error {
+	if len(code) < 1 || len(code) > 64 || !billingGroupCodeRegex.MatchString(code) {
+		return d.ErrBillingGroupInvalid
+	}
+	trimmedName := strings.TrimSpace(name)
+	if len(trimmedName) < 1 || len(trimmedName) > 128 {
+		return d.ErrBillingGroupInvalid
+	}
+	if math.IsNaN(groupRatio) || math.IsInf(groupRatio, 0) || groupRatio < 0 || groupRatio > 1000 {
+		return d.ErrBillingGroupInvalid
+	}
+	if math.IsNaN(preConsumeMultiplier) || math.IsInf(preConsumeMultiplier, 0) || preConsumeMultiplier < 1 || preConsumeMultiplier > 100 {
+		return d.ErrBillingGroupInvalid
+	}
+	return nil
+}
+
+func (s *Budget) walletRepo() (d.WalletRepository, error) {
+	repo, ok := s.opts.Repository.(d.WalletRepository)
+	if !ok {
+		return nil, d.ErrPolicy
+	}
+	return repo, nil
+}
+
+func (s *Budget) ListBillingGroups(ctx context.Context, p identity.Principal, q d.BillingGroupListQuery) ([]d.BillingGroup, error) {
+	p, err := s.Authorize(ctx, p, false)
+	if err != nil {
+		return nil, err
+	}
+	if q.Limit < 1 || q.Limit > 101 || !validCursorAnchor(q.BeforeTime, q.BeforeID) {
+		return nil, budgetPublic(d.ErrInvalid)
+	}
+	repo, err := s.walletRepo()
+	if err != nil {
+		return nil, budgetPublic(err)
+	}
+	items, err := repo.ListBillingGroups(ctx, p.TenantID, q)
+	return items, budgetPublic(err)
+}
+
+func (s *Budget) CreateBillingGroup(ctx context.Context, p identity.Principal, in d.BillingGroupInput) (d.BillingGroup, error) {
+	var out d.BillingGroup
+	if err := validateBillingGroupFields(in.Code, in.Name, in.GroupRatio, in.PreConsumeMultiplier); err != nil {
+		return out, budgetPublic(err)
+	}
+	in.Name = strings.TrimSpace(in.Name)
+	err := s.opts.UoW.Within(ctx, func(tx context.Context) error {
+		var err error
+		p, err = s.Authorize(tx, p, true)
+		if err != nil {
+			return err
+		}
+		repo, err := s.walletRepo()
+		if err != nil {
+			return err
+		}
+		out, err = repo.CreateBillingGroup(tx, p.TenantID, in, s.opts.Now())
+		if err != nil {
+			return err
+		}
+		return s.opts.OnEvent(tx, d.BudgetEvent{TenantID: p.TenantID, ResourceID: out.ID, Action: "llm.billing_group_created", Revision: out.Revision})
+	})
+	return out, budgetPublic(err)
+}
+
+func (s *Budget) UpdateBillingGroup(ctx context.Context, p identity.Principal, id string, in d.BillingGroupUpdate) (d.BillingGroup, error) {
+	var out d.BillingGroup
+	if !scope.ValidID(id) || in.ExpectedRevision < 1 || in.ExpectedRevision >= d.MaxRevision {
+		return out, budgetPublic(d.ErrInvalid)
+	}
+	if err := validateBillingGroupFields(in.Code, in.Name, in.GroupRatio, in.PreConsumeMultiplier); err != nil {
+		return out, budgetPublic(err)
+	}
+	in.Name = strings.TrimSpace(in.Name)
+	err := s.opts.UoW.Within(ctx, func(tx context.Context) error {
+		var err error
+		p, err = s.Authorize(tx, p, true)
+		if err != nil {
+			return err
+		}
+		repo, err := s.walletRepo()
+		if err != nil {
+			return err
+		}
+		out, err = repo.UpdateBillingGroup(tx, p.TenantID, id, in, s.opts.Now())
+		if err != nil {
+			return err
+		}
+		return s.opts.OnEvent(tx, d.BudgetEvent{TenantID: p.TenantID, ResourceID: out.ID, Action: "llm.billing_group_updated", Revision: out.Revision})
+	})
+	return out, budgetPublic(err)
+}
+
+func (s *Budget) ListWallets(ctx context.Context, p identity.Principal, q d.WalletListQuery) ([]d.UserWallet, error) {
+	p, err := s.Authorize(ctx, p, false)
+	if err != nil {
+		return nil, err
+	}
+	if q.Limit < 1 || q.Limit > 101 || (q.UserID != "" && !scope.ValidID(q.UserID)) || !validCursorAnchor(q.BeforeTime, q.BeforeID) {
+		return nil, budgetPublic(d.ErrInvalid)
+	}
+	repo, err := s.walletRepo()
+	if err != nil {
+		return nil, budgetPublic(err)
+	}
+	items, err := repo.ListWallets(ctx, p.TenantID, q)
+	return items, budgetPublic(err)
+}
+
+func (s *Budget) ListWalletTransactions(ctx context.Context, p identity.Principal, q d.WalletTransactionListQuery) ([]d.WalletTransaction, error) {
+	p, err := s.Authorize(ctx, p, false)
+	if err != nil {
+		return nil, err
+	}
+	if q.Limit < 1 || q.Limit > 101 || !scope.ValidID(q.UserID) || !validCursorAnchor(q.BeforeTime, q.BeforeID) {
+		return nil, budgetPublic(d.ErrInvalid)
+	}
+	repo, err := s.walletRepo()
+	if err != nil {
+		return nil, budgetPublic(err)
+	}
+	items, err := repo.ListWalletTransactions(ctx, p.TenantID, q)
+	return items, budgetPublic(err)
+}
+
+func (s *Budget) AdjustWallet(ctx context.Context, p identity.Principal, userID string, in d.WalletAdjustInput) (d.UserWallet, error) {
+	var out d.UserWallet
+	if !scope.ValidID(userID) || in.DeltaNanoUSD < -d.MaxMicros || in.DeltaNanoUSD > d.MaxMicros || len(in.Note) > 500 {
+		return out, budgetPublic(d.ErrInvalid)
+	}
+	switch in.TxKind {
+	case "":
+		in.TxKind = "admin_adjust"
+	case "recharge":
+		if in.DeltaNanoUSD <= 0 {
+			return out, budgetPublic(d.ErrInvalid)
+		}
+	case "admin_adjust":
+	default:
+		return out, budgetPublic(d.ErrInvalid)
+	}
+	if in.GroupCode != nil {
+		if len(*in.GroupCode) < 1 || len(*in.GroupCode) > 64 || !billingGroupCodeRegex.MatchString(*in.GroupCode) {
+			return out, budgetPublic(d.ErrBillingGroupInvalid)
+		}
+	}
+	if in.Status != nil && *in.Status != "active" && *in.Status != "frozen" {
+		return out, budgetPublic(d.ErrInvalid)
+	}
+	if in.ExpectedRevision != nil && (*in.ExpectedRevision < 1 || *in.ExpectedRevision >= d.MaxRevision) {
+		return out, budgetPublic(d.ErrInvalid)
+	}
+	err := s.opts.UoW.Within(ctx, func(tx context.Context) error {
+		var err error
+		p, err = s.Authorize(tx, p, true)
+		if err != nil {
+			return err
+		}
+		repo, err := s.walletRepo()
+		if err != nil {
+			return err
+		}
+		out, err = repo.AdjustWallet(tx, p.TenantID, userID, in, s.opts.Now())
+		if err != nil {
+			return err
+		}
+		return s.opts.OnEvent(tx, d.BudgetEvent{TenantID: p.TenantID, ResourceID: out.UserID, Action: "llm.wallet_adjusted", Revision: out.Revision})
+	})
+	return out, budgetPublic(err)
+}
+
+func (s *Budget) GetCreatorWalletSummary(ctx context.Context, p identity.Principal) (d.CreatorWalletSummary, error) {
+	var out d.CreatorWalletSummary
+	p, err := s.opts.Identity.Authorize(ctx, p, "creator", "creator")
+	if err != nil {
+		return out, err
+	}
+	if !scope.ValidID(p.TenantID) || !scope.ValidID(p.UserID) {
+		return out, budgetPublic(d.ErrInvalid)
+	}
+	repo, err := s.walletRepo()
+	if err != nil {
+		return out, budgetPublic(err)
+	}
+	out, err = repo.GetCreatorWalletSummary(ctx, p.TenantID, p.UserID)
+	return out, budgetPublic(err)
 }
