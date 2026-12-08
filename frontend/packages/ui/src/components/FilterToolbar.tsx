@@ -5,10 +5,12 @@
  */
 
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Check, ChevronDown, Loader2, RotateCcw, Search, X } from "lucide-react";
 import { useTranslation } from "@inklore/i18n";
 import { cn } from "../utils/cn";
 import { useImeComposition } from "../utils/ime";
+import { usePopoverPresence } from "../hooks/usePopoverPresence";
 
 export interface FilterOption {
   label: string;
@@ -69,15 +71,52 @@ interface FilterPopoverProps {
   filter: FilterItem;
 }
 
+function getIsDesktopViewport(): boolean {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    return true;
+  }
+  return window.matchMedia("(min-width: 640px)").matches;
+}
+
 function FilterPopover({ filter }: FilterPopoverProps) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const [optionQuery, setOptionQuery] = useState("");
+  const [isDesktop, setIsDesktop] = useState<boolean>(getIsDesktopViewport);
+  const [placement, setPlacement] = useState<{ align: "left" | "right"; openUpward: boolean }>({
+    align: "left",
+    openUpward: false,
+  });
+  const popover = usePopoverPresence(open);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
   const optionSearchRef = useRef<HTMLInputElement | null>(null);
+  const mobileSheetRef = useRef<HTMLDivElement | null>(null);
   const ime = useImeComposition();
 
-  const showOptionSearch = Boolean(filter.searchable) || filter.options.length > 8;
+  const showOptionSearch = Boolean(filter.searchable) || filter.options.length > 12;
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mq = window.matchMedia("(min-width: 640px)");
+    setIsDesktop(mq.matches);
+    const onChange = (event: MediaQueryListEvent) => setIsDesktop(event.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!open || !isDesktop || !triggerRef.current || typeof window === "undefined") return;
+    const rect = triggerRef.current.getBoundingClientRect();
+    const spaceRight = window.innerWidth - rect.left;
+    const spaceLeft = rect.right;
+    const spaceBelow = window.innerHeight - rect.bottom;
+    const spaceAbove = rect.top;
+    setPlacement({
+      align: spaceRight < 220 && spaceLeft > spaceRight ? "right" : "left",
+      openUpward: spaceBelow < 220 && spaceAbove > spaceBelow,
+    });
+  }, [open, isDesktop]);
 
   const selectedSet = useMemo(() => {
     if (filter.multiple) {
@@ -122,13 +161,17 @@ function FilterPopover({ filter }: FilterPopoverProps) {
   useEffect(() => {
     if (!open) return;
     const handlePointerDown = (e: PointerEvent) => {
-      if (!containerRef.current?.contains(e.target as Node)) {
+      if (
+        !containerRef.current?.contains(e.target as Node) &&
+        !mobileSheetRef.current?.contains(e.target as Node)
+      ) {
         setOpen(false);
       }
     };
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setOpen(false);
+        triggerRef.current?.focus();
       }
     };
     document.addEventListener("pointerdown", handlePointerDown);
@@ -139,16 +182,16 @@ function FilterPopover({ filter }: FilterPopoverProps) {
     };
   }, [open]);
 
-  // Focus option search box on open and reset query on close
+  // Focus option search box on open (when shown) and reset query after exit finishes
   useEffect(() => {
     if (open) {
       if (showOptionSearch) {
-        requestAnimationFrame(() => optionSearchRef.current?.focus());
+        requestAnimationFrame(() => optionSearchRef.current?.focus({ preventScroll: true }));
       }
-    } else {
+    } else if (!popover.rendered) {
       setOptionQuery("");
     }
-  }, [open, showOptionSearch]);
+  }, [open, popover.rendered, showOptionSearch]);
 
   const handleOptionSelect = (optValue: string) => {
     if (filter.multiple) {
@@ -169,19 +212,108 @@ function FilterPopover({ filter }: FilterPopoverProps) {
     }
   };
 
+  const desktopOriginClass = placement.openUpward
+    ? placement.align === "right"
+      ? "right-0 bottom-full mb-1.5 inklore-popover-bottom-right"
+      : "left-0 bottom-full mb-1.5 inklore-popover-bottom-left"
+    : placement.align === "right"
+      ? "right-0 top-full mt-1.5 inklore-popover-top-right"
+      : "left-0 top-full mt-1.5 inklore-popover-top-left";
+
+  const optionSearchSection = showOptionSearch && (
+    <div className="px-3 sm:px-2.5 py-2 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)]/45 flex items-center gap-2 shrink-0">
+      <Search className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0 pointer-events-none" />
+      <input
+        ref={optionSearchRef}
+        type="text"
+        value={optionQuery}
+        onChange={(e) => setOptionQuery(e.target.value)}
+        onCompositionStart={ime.handleCompositionStart}
+        onCompositionEnd={ime.handleCompositionEnd}
+        onKeyDown={(e) => {
+          if (e.key === "Escape" && !ime.shouldBlockKeyAction(e)) {
+            e.stopPropagation();
+            setOpen(false);
+            triggerRef.current?.focus();
+          }
+        }}
+        placeholder={t("ui.filterOptionsSearch")}
+        className="w-full min-w-0 h-6 bg-transparent text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+      />
+      {optionQuery && (
+        <button
+          type="button"
+          onClick={() => setOptionQuery("")}
+          aria-label={t("ui.close")}
+          className="p-0.5 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer shrink-0"
+        >
+          <X className="w-3 h-3" />
+        </button>
+      )}
+    </div>
+  );
+
+  const optionsListSection = (
+    <div className="p-1 overflow-y-auto flex-1 space-y-0.5">
+      {filteredOptions.length === 0 ? (
+        <div className="px-3 py-5 text-center text-xs text-[var(--text-muted)]">
+          {t("ui.noOptions")}
+        </div>
+      ) : (
+        filteredOptions.map((opt) => {
+          const selected =
+            filter.multiple && opt.value === "all"
+              ? selectedSet.size === 0
+              : selectedSet.has(opt.value);
+
+          return (
+            <button
+              key={opt.value}
+              type="button"
+              role="option"
+              aria-selected={selected}
+              onClick={() => handleOptionSelect(opt.value)}
+              className={cn(
+                "w-full min-h-[44px] sm:min-h-[32px] px-3 sm:px-2.5 py-2 sm:py-1.5 rounded-lg text-sm sm:text-xs flex items-center justify-between gap-3 text-left transition-[background-color,color,transform] duration-120 active:scale-[0.99] cursor-pointer focus-visible:outline-none focus-visible:bg-[var(--bg-subtle)]",
+                selected
+                  ? "bg-[var(--action-primary)]/10 text-[var(--action-primary)] font-semibold"
+                  : "text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
+              )}
+            >
+              <span className="truncate">{opt.label}</span>
+              <span className="flex items-center gap-1.5 shrink-0">
+                {opt.count !== undefined && (
+                  <span className="text-[11px] font-mono tabular-nums text-[var(--text-muted)]">
+                    {opt.count}
+                  </span>
+                )}
+                {selected && (
+                  <Check className="w-3.5 h-3.5 text-[var(--action-primary)] shrink-0" />
+                )}
+              </span>
+            </button>
+          );
+        })
+      )}
+    </div>
+  );
+
   return (
     <div ref={containerRef} className="relative">
       <button
+        ref={triggerRef}
         type="button"
         onClick={() => setOpen((prev) => !prev)}
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-label={filter.ariaLabel || filter.label}
         className={cn(
-          "h-9 px-3 rounded-lg border text-sm inline-flex items-center gap-2 transition-colors cursor-pointer select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]",
+          "h-9 px-3 rounded-lg border text-sm inline-flex items-center gap-2 transition-[background-color,border-color,color,transform,box-shadow] duration-150 ease-[var(--ease-fluid)] active:scale-[0.97] cursor-pointer select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]",
           isActive
             ? "bg-[var(--action-primary)]/10 border-[var(--action-primary)]/35 text-[var(--action-primary)] font-medium"
-            : "bg-[var(--bg-paper)] border-[var(--border-decorative)] text-[var(--text-primary)] hover:border-[var(--border-control)] hover:bg-[var(--bg-subtle)]"
+            : open
+              ? "bg-[var(--bg-subtle)]/75 border-[var(--action-primary)]/45 text-[var(--text-primary)]"
+              : "bg-[var(--bg-paper)] border-[var(--border-decorative)] text-[var(--text-primary)] hover:border-[var(--border-control)] hover:bg-[var(--bg-subtle)]"
         )}
       >
         {filter.label && (
@@ -192,137 +324,85 @@ function FilterPopover({ filter }: FilterPopoverProps) {
         <span className="truncate max-w-[140px]">{displayValue}</span>
         <ChevronDown
           className={cn(
-            "w-3.5 h-3.5 shrink-0 transition-transform duration-150",
+            "w-3.5 h-3.5 shrink-0 transition-transform duration-200 ease-[var(--ease-fluid)]",
             open && "rotate-180",
-            isActive ? "text-[var(--action-primary)]" : "text-[var(--text-muted)]"
+            isActive
+              ? "text-[var(--action-primary)]"
+              : open
+                ? "text-[var(--text-primary)]"
+                : "text-[var(--text-muted)]"
           )}
         />
       </button>
 
-      {open && (
-        <>
-          {/* Mobile backdrop (<640px) */}
-          <div
-            className="sm:hidden fixed inset-0 z-40 bg-[var(--overlay-backdrop)] backdrop-blur-xs"
-            onClick={() => setOpen(false)}
-          />
-
-          {/* Desktop floating popover (>=640px) / Mobile Bottom Sheet (<640px) */}
+      {popover.rendered &&
+        (isDesktop ? (
           <div
             role="listbox"
+            data-state={popover.state}
             aria-multiselectable={filter.multiple || undefined}
             aria-label={filter.ariaLabel || filter.label}
+            aria-hidden={popover.state === "closed" || undefined}
             className={cn(
-              "z-50 bg-[var(--bg-surface)] border border-[var(--border-decorative)] text-[var(--text-primary)] flex flex-col overflow-hidden",
-              // Mobile bottom sheet
-              "fixed inset-x-0 bottom-0 rounded-t-2xl max-h-[75vh] shadow-2xl inklore-sheet-enter",
-              // Desktop popover
-              "sm:absolute sm:inset-auto sm:left-0 sm:top-full sm:mt-1.5 sm:min-w-[216px] sm:max-w-[300px] sm:max-h-[320px] sm:rounded-xl sm:shadow-[0_16px_40px_-10px_rgba(20,25,21,0.22)] sm:animate-none"
+              "inklore-glass-popover inklore-popover absolute z-50 min-w-[max(100%,168px)] w-max max-w-[260px] max-h-[300px] rounded-xl bg-[var(--bg-surface)] border border-[var(--border-decorative)] shadow-[0_10px_28px_-6px_rgba(20,25,21,0.12),0_2px_6px_-1px_rgba(20,25,21,0.05)] text-[var(--text-primary)] flex flex-col overflow-hidden",
+              desktopOriginClass
             )}
           >
-            {/* Mobile Sheet Header */}
-            <div className="sm:hidden flex items-center justify-between px-4 py-3 border-b border-[var(--border-subtle)] shrink-0">
-              <span className="text-sm font-semibold text-[var(--text-primary)]">
-                {filter.label || filter.ariaLabel || t("ui.activeFilters")}
-              </span>
-              <button
-                type="button"
-                onClick={() => setOpen(false)}
-                aria-label={t("ui.close")}
-                className="w-11 h-11 min-w-[44px] min-h-[44px] -mr-2 inline-flex items-center justify-center rounded-xl text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {/* Option Search Box */}
-            {showOptionSearch && (
-              <div className="p-2 border-b border-[var(--border-subtle)] shrink-0">
-                <div className="relative">
-                  <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    ref={optionSearchRef}
-                    type="text"
-                    value={optionQuery}
-                    onChange={(e) => setOptionQuery(e.target.value)}
-                    onCompositionStart={ime.handleCompositionStart}
-                    onCompositionEnd={ime.handleCompositionEnd}
-                    onKeyDown={(e) => {
-                      if (e.key === "Escape" && !ime.shouldBlockKeyAction(e)) {
-                        e.stopPropagation();
-                        setOpen(false);
-                      }
-                    }}
-                    placeholder={t("ui.filterOptionsSearch")}
-                    className="w-full h-9 sm:h-8 pl-8 pr-7 rounded-lg bg-[var(--bg-paper)] border border-[var(--border-decorative)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--focus-ring)]/25 focus:border-[var(--action-primary)]"
-                  />
-                  {optionQuery && (
-                    <button
-                      type="button"
-                      onClick={() => setOptionQuery("")}
-                      aria-label={t("ui.close")}
-                      className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {/* Options List */}
-            <div className="p-1.5 overflow-y-auto flex-1 space-y-0.5">
-              {filteredOptions.length === 0 ? (
-                <div className="px-3 py-6 text-center text-xs text-[var(--text-muted)]">
-                  {t("ui.noOptions")}
-                </div>
-              ) : (
-                filteredOptions.map((opt) => {
-                  const selected =
-                    filter.multiple && opt.value === "all"
-                      ? selectedSet.size === 0
-                      : selectedSet.has(opt.value);
-
-                  return (
-                    <button
-                      key={opt.value}
-                      type="button"
-                      role="option"
-                      aria-selected={selected}
-                      onClick={() => handleOptionSelect(opt.value)}
-                      className={cn(
-                        "w-full min-h-[44px] sm:min-h-[34px] px-3 sm:px-2.5 py-2 sm:py-1.5 rounded-lg text-sm sm:text-xs flex items-center justify-between gap-2 text-left transition-colors cursor-pointer",
-                        selected
-                          ? "bg-[var(--action-primary)]/10 text-[var(--action-primary)] font-semibold"
-                          : "text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
-                      )}
-                    >
-                      <span className="flex items-center gap-2 min-w-0">
-                        <span
-                          className={cn(
-                            "w-4 h-4 rounded-sm flex items-center justify-center shrink-0",
-                            selected
-                              ? "text-[var(--action-primary)]"
-                              : "text-transparent"
-                          )}
-                        >
-                          <Check className="w-3.5 h-3.5" />
-                        </span>
-                        <span className="truncate">{opt.label}</span>
-                      </span>
-                      {opt.count !== undefined && (
-                        <span className="text-[11px] font-mono tabular-nums text-[var(--text-muted)] shrink-0">
-                          {opt.count}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })
-              )}
-            </div>
+            {optionSearchSection}
+            {optionsListSection}
           </div>
-        </>
-      )}
+        ) : (
+          (() => {
+            const mobileOverlay = (
+              <>
+                {/* Mobile backdrop (<640px) */}
+                <div
+                  className={cn(
+                    "fixed inset-0 z-50 bg-[var(--overlay-backdrop)] backdrop-blur-xs",
+                    popover.state === "closed"
+                      ? "inklore-backdrop-exit pointer-events-none"
+                      : "inklore-backdrop-enter"
+                  )}
+                  onClick={() => setOpen(false)}
+                />
+
+                {/* Mobile Bottom Sheet (<640px) */}
+                <div
+                  ref={mobileSheetRef}
+                  role="listbox"
+                  aria-multiselectable={filter.multiple || undefined}
+                  aria-label={filter.ariaLabel || filter.label}
+                  aria-hidden={popover.state === "closed" || undefined}
+                  className={cn(
+                    "fixed inset-x-0 bottom-0 z-50 rounded-t-2xl max-h-[75vh] bg-[var(--bg-surface)] border-t border-[var(--border-decorative)] shadow-2xl text-[var(--text-primary)] flex flex-col overflow-hidden",
+                    popover.state === "closed"
+                      ? "inklore-sheet-exit pointer-events-none"
+                      : "inklore-sheet-enter"
+                  )}
+                >
+                  <div className="flex items-center justify-between px-4 py-3 border-b border-[var(--border-subtle)] shrink-0">
+                    <span className="text-sm font-semibold text-[var(--text-primary)]">
+                      {filter.label || filter.ariaLabel || t("ui.activeFilters")}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setOpen(false)}
+                      aria-label={t("ui.close")}
+                      className="w-11 h-11 min-w-[44px] min-h-[44px] -mr-2 inline-flex items-center justify-center rounded-xl text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                  {optionSearchSection}
+                  {optionsListSection}
+                </div>
+              </>
+            );
+            return typeof document !== "undefined"
+              ? createPortal(mobileOverlay, document.body)
+              : mobileOverlay;
+          })()
+        ))}
     </div>
   );
 }

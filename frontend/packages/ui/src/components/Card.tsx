@@ -8,7 +8,7 @@ export interface CardProps extends React.HTMLAttributes<HTMLDivElement> {
 
 export function Card({ className, hoverable, wrapperClassName, children, ...props }: CardProps) {
   const surfaceClasses =
-    "inklore-card-surface rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-[0_1px_2px_rgba(24,32,26,0.04)]";
+    "inklore-card-surface inklore-glass-card rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-[0_1px_2px_rgba(24,32,26,0.04)]";
 
   if (!hoverable) {
     return (

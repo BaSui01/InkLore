@@ -59,10 +59,11 @@ export function ThemeProvider({
 }: ThemeProviderProps) {
   const resolvedDefaultSurface: ThemeSurface =
     defaultSurface ?? (audience === "admin" ? "glass" : "solid");
+  const keySuffix = audience === "admin" ? "_v2" : "";
 
   const [mode, setModeState] = useState<ThemeMode>(() => {
     if (typeof localStorage !== "undefined") {
-      const saved = localStorage.getItem(`inklore_${audience}_theme`);
+      const saved = localStorage.getItem(`inklore_${audience}_theme${keySuffix}`);
       if (saved === "light" || saved === "dark") {
         return saved;
       }
@@ -72,7 +73,7 @@ export function ThemeProvider({
 
   const [accent, setAccentState] = useState<ThemeAccent>(() => {
     if (typeof localStorage !== "undefined") {
-      const saved = localStorage.getItem(`inklore_${audience}_accent`);
+      const saved = localStorage.getItem(`inklore_${audience}_accent${keySuffix}`);
       if (isValidAccent(saved)) {
         return saved;
       }
@@ -82,7 +83,7 @@ export function ThemeProvider({
 
   const [surface, setSurfaceState] = useState<ThemeSurface>(() => {
     if (typeof localStorage !== "undefined") {
-      const saved = localStorage.getItem(`inklore_${audience}_surface`);
+      const saved = localStorage.getItem(`inklore_${audience}_surface${keySuffix}`);
       if (saved === "glass" || saved === "solid") {
         return saved;
       }
@@ -94,7 +95,7 @@ export function ThemeProvider({
     setModeState(newMode);
     if (typeof localStorage !== "undefined") {
       try {
-        localStorage.setItem(`inklore_${audience}_theme`, newMode);
+        localStorage.setItem(`inklore_${audience}_theme${keySuffix}`, newMode);
       } catch {}
     }
   };
@@ -103,7 +104,7 @@ export function ThemeProvider({
     setAccentState(newAccent);
     if (typeof localStorage !== "undefined") {
       try {
-        localStorage.setItem(`inklore_${audience}_accent`, newAccent);
+        localStorage.setItem(`inklore_${audience}_accent${keySuffix}`, newAccent);
       } catch {}
     }
   };
@@ -112,7 +113,7 @@ export function ThemeProvider({
     setSurfaceState(newSurface);
     if (typeof localStorage !== "undefined") {
       try {
-        localStorage.setItem(`inklore_${audience}_surface`, newSurface);
+        localStorage.setItem(`inklore_${audience}_surface${keySuffix}`, newSurface);
       } catch {}
     }
   };
@@ -161,28 +162,74 @@ export function ThemeProvider({
     // Liquid Glass & Ambient Mesh 变量
     root.style.setProperty("--ambient-a", accentPalette.ambientA);
     root.style.setProperty("--ambient-b", accentPalette.ambientB);
-    if (mode === "dark") {
-      root.style.setProperty("--glass-bg", "rgba(26, 31, 27, 0.72)");
-      root.style.setProperty("--glass-surface", "rgba(30, 35, 31, 0.68)");
-      root.style.setProperty("--glass-card-bg", "rgba(34, 40, 36, 0.64)");
-      root.style.setProperty("--glass-border", "rgba(255, 255, 255, 0.11)");
-      root.style.setProperty("--glass-highlight", "rgba(255, 255, 255, 0.14)");
-      root.style.setProperty(
-        "--glass-shadow",
-        "0 12px 32px -12px rgba(0, 0, 0, 0.45), 0 2px 8px rgba(0, 0, 0, 0.28)"
-      );
+    if (audience === "admin") {
+      if (mode === "dark") {
+        root.style.setProperty("--glass-bg", "rgba(17, 22, 37, 0.82)");
+        root.style.setProperty("--glass-header-bg", "rgba(9, 12, 20, 0.68)");
+        root.style.setProperty("--glass-surface", "rgba(255, 255, 255, 0.03)");
+        root.style.setProperty("--glass-card-bg", "rgba(255, 255, 255, 0.03)");
+        root.style.setProperty("--glass-card-hover", "rgba(255, 255, 255, 0.05)");
+        root.style.setProperty("--glass-border", "rgba(255, 255, 255, 0.08)");
+        root.style.setProperty("--glass-border-hover", "rgba(255, 255, 255, 0.16)");
+        root.style.setProperty("--glass-highlight", "rgba(255, 255, 255, 0.06)");
+        root.style.setProperty(
+          "--glass-shadow",
+          "0 12px 32px -12px rgba(0, 0, 0, 0.55), 0 1px 2px rgba(0, 0, 0, 0.35)"
+        );
+        root.style.setProperty("--input-bg", "rgba(0, 0, 0, 0.24)");
+        root.style.setProperty(
+          "--accent-glow",
+          `0 0 20px -5px color-mix(in srgb, ${tokens.actionPrimary} 45%, transparent)`
+        );
+        root.style.setProperty("--table-row-hover", "rgba(255, 255, 255, 0.04)");
+      } else {
+        root.style.setProperty("--glass-bg", "rgba(255, 255, 255, 0.86)");
+        root.style.setProperty("--glass-header-bg", "rgba(245, 247, 251, 0.76)");
+        root.style.setProperty("--glass-surface", "rgba(255, 255, 255, 0.74)");
+        root.style.setProperty("--glass-card-bg", "rgba(255, 255, 255, 0.80)");
+        root.style.setProperty("--glass-card-hover", "rgba(255, 255, 255, 0.94)");
+        root.style.setProperty("--glass-border", "rgba(15, 23, 42, 0.08)");
+        root.style.setProperty("--glass-border-hover", "rgba(15, 23, 42, 0.16)");
+        root.style.setProperty("--glass-highlight", "rgba(255, 255, 255, 0.90)");
+        root.style.setProperty(
+          "--glass-shadow",
+          "0 10px 30px -12px rgba(15, 23, 42, 0.08), 0 1px 3px rgba(15, 23, 42, 0.04)"
+        );
+        root.style.setProperty("--input-bg", "rgba(248, 250, 252, 0.92)");
+        root.style.setProperty(
+          "--accent-glow",
+          `0 0 18px -5px color-mix(in srgb, ${tokens.actionPrimary} 35%, transparent)`
+        );
+        root.style.setProperty("--table-row-hover", "rgba(15, 23, 42, 0.03)");
+      }
     } else {
-      root.style.setProperty("--glass-bg", "rgba(255, 255, 255, 0.76)");
-      root.style.setProperty("--glass-surface", "rgba(255, 255, 255, 0.72)");
-      root.style.setProperty("--glass-card-bg", "rgba(255, 255, 255, 0.78)");
-      root.style.setProperty("--glass-border", "rgba(30, 36, 32, 0.08)");
-      root.style.setProperty("--glass-highlight", "rgba(255, 255, 255, 0.85)");
-      root.style.setProperty(
-        "--glass-shadow",
-        "0 10px 30px -12px rgba(24, 32, 26, 0.10), 0 1px 3px rgba(24, 32, 26, 0.04)"
-      );
+      if (mode === "dark") {
+        root.style.setProperty("--glass-bg", "rgba(26, 31, 27, 0.72)");
+        root.style.setProperty("--glass-surface", "rgba(30, 35, 31, 0.68)");
+        root.style.setProperty("--glass-card-bg", "rgba(34, 40, 36, 0.64)");
+        root.style.setProperty("--glass-border", "rgba(255, 255, 255, 0.11)");
+        root.style.setProperty("--glass-highlight", "rgba(255, 255, 255, 0.14)");
+        root.style.setProperty(
+          "--glass-shadow",
+          "0 12px 32px -12px rgba(0, 0, 0, 0.45), 0 2px 8px rgba(0, 0, 0, 0.28)"
+        );
+      } else {
+        root.style.setProperty("--glass-bg", "rgba(255, 255, 255, 0.76)");
+        root.style.setProperty("--glass-surface", "rgba(255, 255, 255, 0.72)");
+        root.style.setProperty("--glass-card-bg", "rgba(255, 255, 255, 0.78)");
+        root.style.setProperty("--glass-border", "rgba(30, 36, 32, 0.08)");
+        root.style.setProperty("--glass-highlight", "rgba(255, 255, 255, 0.85)");
+        root.style.setProperty(
+          "--glass-shadow",
+          "0 10px 30px -12px rgba(24, 32, 26, 0.10), 0 1px 3px rgba(24, 32, 26, 0.04)"
+        );
+      }
+      root.style.setProperty("--input-bg", tokens.bgPaper);
+      root.style.setProperty("--accent-glow", "none");
+      root.style.setProperty("--table-row-hover", tokens.bgSubtle);
     }
 
+    root.dataset.audience = audience;
     root.dataset.surface = surface;
     root.dataset.accent = accent;
 
@@ -193,7 +240,7 @@ export function ThemeProvider({
       root.classList.remove("dark");
       root.classList.remove("dark-mode");
     }
-  }, [mode, accent, surface, tokens, accentPalette]);
+  }, [audience, mode, accent, surface, tokens, accentPalette]);
 
   const contextValue = useMemo(
     () => ({ mode, setMode, accent, setAccent, surface, setSurface, audience, tokens }),

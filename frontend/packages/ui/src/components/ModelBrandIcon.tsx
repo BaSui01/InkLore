@@ -266,7 +266,7 @@ const NEUTRAL_TILE_CLASS =
   "bg-[var(--bg-canvas)] border-[var(--border-decorative)] shadow-[0_1px_2px_rgba(24,32,26,0.04)]";
 
 const TYPESAFE_TILE_CLASS =
-  "bg-[#0F766E]/10 text-[#0F766E] border-[#0F766E]/25 dark:bg-[#14B8A6]/15 dark:text-[#5EEAD4]";
+  "bg-[var(--bg-canvas)] text-[#1E1E1E] border-[var(--border-decorative)] shadow-[0_1px_2px_rgba(24,32,26,0.04)] dark:text-white";
 
 const GENERIC_TILE_CLASS =
   "bg-[var(--action-primary)]/10 text-[var(--action-primary)] border-[var(--action-primary)]/20";
@@ -308,21 +308,14 @@ function BrandGraphic({
         viewBox="0 0 24 24"
         fill="none"
         aria-hidden="true"
-        className={cn("shrink-0 text-[#0F766E] dark:text-[#5EEAD4]", className)}
+        className={cn("shrink-0 select-none text-[#1E1E1E] dark:text-white", className)}
       >
-        <path
-          d="M12 2.75L20 7.25v9.5L12 21.25 4 16.75v-9.5L12 2.75Z"
-          stroke="currentColor"
-          strokeWidth="1.9"
-          strokeLinejoin="round"
-        />
-        <path
-          d="M8.5 11.2L11 13.8L15.8 8.8"
-          stroke="currentColor"
-          strokeWidth="2.1"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
+        <g transform="translate(3.7565 0)">
+          <path
+            d="M 12.756 2.928 L 12.756 7.067 L 16.486 9.487 L 16.487 18.652 L 8.244 24 L 3.732 21.073 L 3.732 16.82 L 0 14.399 L 0 5.35 L 0.355 5.118 L 8.244 0 Z M 5.94 20.65 L 8.242 22.144 L 14.275 18.227 L 11.975 16.735 Z M 9.022 10.332 L 9.022 14.4 L 5.29 16.822 L 5.29 19.216 L 11.197 15.383 L 11.197 8.921 Z M 12.756 15.384 L 14.928 16.794 L 14.928 10.332 L 12.756 8.922 Z M 2.21 13.976 L 4.511 15.47 L 6.812 13.976 L 4.512 12.485 Z M 1.559 6.193 L 1.559 12.544 L 3.731 11.134 L 3.731 7.066 L 7.464 4.643 L 7.464 2.36 L 1.56 6.193 Z M 5.291 11.132 L 7.463 12.542 L 7.463 10.332 L 5.292 8.921 L 5.292 11.132 Z M 5.94 7.487 L 8.244 8.981 L 10.544 7.488 L 8.244 5.994 Z M 9.024 4.643 L 11.196 6.054 L 11.196 3.774 L 9.024 2.359 Z"
+            fill="currentColor"
+          />
+        </g>
       </svg>
     );
   }

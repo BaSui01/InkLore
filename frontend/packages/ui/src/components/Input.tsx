@@ -53,7 +53,7 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(
         <input
           ref={ref}
           className={cn(
-            "w-full h-9 rounded-lg border border-[var(--border-decorative)] bg-[var(--bg-paper)] px-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] hover:border-[var(--border-control)] focus:outline-none focus:ring-2 focus:ring-[var(--focus-ring)]/25 focus:border-[var(--action-primary)] disabled:opacity-50 transition-colors",
+            "w-full h-9 rounded-lg border border-[var(--border-decorative)] bg-[var(--input-bg,var(--bg-paper))] px-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] hover:border-[var(--border-control)] focus:outline-none focus:ring-2 focus:ring-[var(--focus-ring)]/25 focus:border-[var(--action-primary)] disabled:opacity-50 transition-colors",
             prefixIcon && "pl-9",
             error && "border-[var(--status-danger)] focus:ring-[var(--status-danger)]/25 focus:border-[var(--status-danger)]",
             className
@@ -115,7 +115,7 @@ export const Textarea = React.forwardRef<HTMLTextAreaElement, TextareaProps>(
         <textarea
           ref={ref}
           className={cn(
-            "w-full rounded-lg border border-[var(--border-decorative)] bg-[var(--bg-paper)] p-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] hover:border-[var(--border-control)] focus:outline-none focus:ring-2 focus:ring-[var(--focus-ring)] focus:border-transparent disabled:opacity-50 transition-colors resize-y",
+            "w-full rounded-lg border border-[var(--border-decorative)] bg-[var(--input-bg,var(--bg-paper))] p-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] hover:border-[var(--border-control)] focus:outline-none focus:ring-2 focus:ring-[var(--focus-ring)] focus:border-transparent disabled:opacity-50 transition-colors resize-y",
             error && "border-[var(--status-danger)] focus:ring-[var(--status-danger)]",
             className
           )}

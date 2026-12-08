@@ -6,10 +6,12 @@
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Check, ChevronDown, ChevronLeft, ChevronRight, X } from "lucide-react";
 import { useTranslation } from "@inklore/i18n";
 import { cn } from "../utils/cn";
 import { useImeComposition } from "../utils/ime";
+import { usePopoverPresence } from "../hooks/usePopoverPresence";
 
 export interface UnifiedPaginationProps {
   /** Total item count. When provided, uses Total mode; when omitted, uses Cursor mode. */
@@ -78,6 +80,7 @@ export function UnifiedPagination({
   const [jumpInput, setJumpInput] = useState("");
   const [jumpShaking, setJumpShaking] = useState(false);
   const [sizePopoverOpen, setSizePopoverOpen] = useState(false);
+  const sizePopover = usePopoverPresence(sizePopoverOpen);
   const [mobileModalOpen, setMobileModalOpen] = useState(false);
   const [mobileJumpInput, setMobileJumpInput] = useState("");
   const [mobileJumpShaking, setMobileJumpShaking] = useState(false);
@@ -279,7 +282,7 @@ export function UnifiedPagination({
       )}
     >
       {/* Desktop Layout (>=640px) */}
-      <div className="hidden sm:flex flex-wrap items-center justify-between gap-3 py-2.5 px-2 text-xs">
+      <div className="hidden sm:flex flex-wrap items-center justify-between gap-3 py-2.5 text-xs">
         {/* Summary & Page Size Popover */}
         <div className="flex flex-wrap items-center gap-2.5">
           {isTotalMode ? (
@@ -311,161 +314,168 @@ export function UnifiedPagination({
           )}
 
           {onPageSizeChange && (
-            <div
-              ref={pageSizeRef}
-              className="relative pl-2.5 border-l border-[var(--border-decorative)]"
-            >
-              <button
-                type="button"
-                disabled={isBusy}
-                onClick={() => setSizePopoverOpen((prev) => !prev)}
-                aria-haspopup="listbox"
-                aria-expanded={sizePopoverOpen}
-                className="h-8.5 px-2.5 rounded-lg border border-[var(--border-decorative)] bg-[var(--bg-paper)] text-xs font-medium text-[var(--text-primary)] hover:border-[var(--border-control)] hover:bg-[var(--bg-subtle)] disabled:opacity-50 disabled:pointer-events-none inline-flex items-center gap-1.5 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
-              >
-                <span>{t("ui.paginationPerPage", safePageSize)}</span>
-                <ChevronDown
+            <div className="pl-2.5 border-l border-[var(--border-decorative)]">
+              <div ref={pageSizeRef} className="relative">
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() => setSizePopoverOpen((prev) => !prev)}
+                  aria-haspopup="listbox"
+                  aria-expanded={sizePopoverOpen}
                   className={cn(
-                    "w-3.5 h-3.5 text-[var(--text-muted)] transition-transform duration-150",
-                    sizePopoverOpen && "rotate-180"
+                    "h-8 px-2.5 rounded-lg border bg-[var(--bg-paper)] text-xs font-medium text-[var(--text-primary)] disabled:opacity-50 disabled:pointer-events-none inline-flex items-center gap-1.5 transition-[background-color,border-color,color,transform,box-shadow] duration-150 ease-[var(--ease-fluid)] active:scale-[0.97] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]",
+                    sizePopoverOpen
+                      ? "border-[var(--action-primary)]/45 bg-[var(--bg-subtle)]/75"
+                      : "border-[var(--border-decorative)] hover:border-[var(--border-control)] hover:bg-[var(--bg-subtle)]"
                   )}
-                />
-              </button>
-
-              {sizePopoverOpen && (
-                <div
-                  role="listbox"
-                  className="absolute left-2.5 bottom-full mb-1.5 z-40 min-w-[128px] p-1 rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-surface)] shadow-[0_16px_40px_-10px_rgba(20,25,21,0.22)] space-y-0.5"
                 >
-                  {pageSizeOptions.map((opt) => {
-                    const selected = opt === safePageSize;
-                    return (
-                      <button
-                        key={opt}
-                        type="button"
-                        role="option"
-                        aria-selected={selected}
-                        onClick={() => {
-                          setSizePopoverOpen(false);
-                          if (opt !== safePageSize) {
-                            onPageSizeChange(opt);
-                          }
-                        }}
-                        className={cn(
-                          "w-full h-8 px-2.5 rounded-lg text-xs flex items-center justify-between gap-2 transition-colors cursor-pointer",
-                          selected
-                            ? "bg-[var(--action-primary)]/10 text-[var(--action-primary)] font-semibold"
-                            : "text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
-                        )}
-                      >
-                        <span>{t("ui.paginationPerPage", opt)}</span>
-                        {selected && <Check className="w-3.5 h-3.5 shrink-0" />}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
+                  <span>{t("ui.paginationPerPage", safePageSize)}</span>
+                  <ChevronDown
+                    className={cn(
+                      "w-3.5 h-3.5 text-[var(--text-muted)] transition-transform duration-200 ease-[var(--ease-fluid)]",
+                      sizePopoverOpen && "rotate-180 text-[var(--text-primary)]"
+                    )}
+                  />
+                </button>
+
+                {sizePopover.rendered && (
+                  <div
+                    role="listbox"
+                    data-state={sizePopover.state}
+                    className="inklore-glass-popover inklore-popover inklore-popover-bottom-left absolute left-0 bottom-full mb-1.5 z-40 min-w-[128px] p-1 rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-surface)] shadow-[0_16px_40px_-10px_rgba(20,25,21,0.22)] space-y-0.5"
+                  >
+                    {pageSizeOptions.map((opt) => {
+                      const selected = opt === safePageSize;
+                      return (
+                        <button
+                          key={opt}
+                          type="button"
+                          role="option"
+                          aria-selected={selected}
+                          onClick={() => {
+                            setSizePopoverOpen(false);
+                            if (opt !== safePageSize) {
+                              onPageSizeChange(opt);
+                            }
+                          }}
+                          className={cn(
+                            "w-full h-8 px-2.5 rounded-lg text-xs flex items-center justify-between gap-2 transition-colors cursor-pointer",
+                            selected
+                              ? "bg-[var(--action-primary)]/10 text-[var(--action-primary)] font-semibold"
+                              : "text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
+                          )}
+                        >
+                          <span>{t("ui.paginationPerPage", opt)}</span>
+                          {selected && <Check className="w-3.5 h-3.5 shrink-0" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
             </div>
           )}
         </div>
 
         {/* Page Navigation Controls */}
-        <div className="flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            onClick={handlePrev}
-            disabled={!canGoPrev}
-            aria-label={t("ui.paginationPrev")}
-            className="h-8.5 px-3 rounded-lg border border-[var(--border-decorative)] bg-[var(--bg-paper)] text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] hover:border-[var(--border-control)] disabled:opacity-40 disabled:pointer-events-none inline-flex items-center gap-1 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
-          >
-            <ChevronLeft className="w-3.5 h-3.5 shrink-0" />
-            <span>{t("ui.paginationPrev")}</span>
-          </button>
-
-          {isTotalMode ? (
-            <div className="flex items-center gap-1 mx-0.5">
-              {pageNumbers.map((p, idx) => {
-                if (p === "ellipsis") {
-                  return (
-                    <span
-                      key={`ellipsis-${idx}`}
-                      className="h-8.5 min-w-[26px] inline-flex items-center justify-center text-xs text-[var(--text-muted)]"
-                    >
-                      ...
-                    </span>
-                  );
-                }
-                const active = p === safePage;
-                return (
-                  <button
-                    key={p}
-                    type="button"
-                    disabled={isBusy}
-                    onClick={() => {
-                      if (p !== safePage) {
-                        triggerPageChange(p);
-                      }
-                    }}
-                    aria-current={active ? "page" : undefined}
-                    className={cn(
-                      "h-8.5 min-w-[34px] px-2 rounded-lg text-xs font-mono font-semibold inline-flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:pointer-events-none",
-                      active
-                        ? "bg-[var(--action-primary)] text-[var(--action-on-primary)] shadow-xs"
-                        : "border border-[var(--border-decorative)] bg-[var(--bg-paper)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] hover:border-[var(--border-control)]"
-                    )}
-                  >
-                    {p}
-                  </button>
-                );
-              })}
-            </div>
-          ) : (
-            <span className="h-8.5 min-w-[34px] px-2.5 rounded-lg bg-[var(--bg-subtle)] border border-[var(--border-decorative)] font-mono text-xs font-semibold text-[var(--text-primary)] inline-flex items-center justify-center">
-              {safePage}
-            </span>
-          )}
-
-          <button
-            type="button"
-            onClick={handleNext}
-            disabled={!canGoNext}
-            aria-label={t("ui.paginationNext")}
-            className="h-8.5 px-3 rounded-lg border border-[var(--border-decorative)] bg-[var(--bg-paper)] text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] hover:border-[var(--border-control)] disabled:opacity-40 disabled:pointer-events-none inline-flex items-center gap-1 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
-          >
-            <span>{t("ui.paginationNext")}</span>
-            <ChevronRight className="w-3.5 h-3.5 shrink-0" />
-          </button>
-
-          {isTotalMode && totalPages > 1 && onPageChange && (
-            <form
-              onSubmit={(e) => handleJumpSubmit(e, jumpInput, setJumpInput, "desktop")}
-              className="flex items-center gap-1.5 pl-2 ml-0.5 border-l border-[var(--border-decorative)] text-xs text-[var(--text-muted)]"
+        {(!isTotalMode || totalCount > 0) && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={handlePrev}
+              disabled={!canGoPrev}
+              aria-label={t("ui.paginationPrev")}
+              className="h-8 px-2.5 rounded-lg border border-[var(--border-decorative)] bg-[var(--bg-paper)] text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] hover:border-[var(--border-control)] disabled:opacity-40 disabled:pointer-events-none inline-flex items-center gap-1 transition-all active:scale-[0.97] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
             >
-              <span>{t("ui.paginationJumpTo")}</span>
-              <input
-                type="text"
-                inputMode="numeric"
-                value={jumpInput}
-                disabled={isBusy}
-                onChange={(e) => setJumpInput(e.target.value.replace(/[^0-9]/g, ""))}
-                onCompositionStart={ime.handleCompositionStart}
-                onCompositionEnd={ime.handleCompositionEnd}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && ime.shouldBlockKeyAction(e)) {
-                    e.preventDefault();
+              <ChevronLeft className="w-3.5 h-3.5 shrink-0" />
+              <span>{t("ui.paginationPrev")}</span>
+            </button>
+
+            {isTotalMode ? (
+              <div className="flex items-center gap-1 mx-0.5">
+                {pageNumbers.map((p, idx) => {
+                  if (p === "ellipsis") {
+                    return (
+                      <span
+                        key={`ellipsis-${idx}`}
+                        className="h-8 min-w-[26px] inline-flex items-center justify-center text-xs text-[var(--text-muted)]"
+                      >
+                        ...
+                      </span>
+                    );
                   }
-                }}
-                placeholder={String(safePage)}
-                aria-label={t("ui.paginationJumpTo")}
-                className={cn(
-                  "w-12 h-8.5 px-1.5 text-center font-mono text-xs rounded-lg bg-[var(--bg-paper)] border border-[var(--border-decorative)] text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--focus-ring)]/25 focus:border-[var(--action-primary)] transition-colors",
-                  jumpShaking && "inklore-shake border-[var(--status-danger)]"
-                )}
-              />
-              <span>{t("ui.paginationPageUnit")}</span>
-            </form>
-          )}
-        </div>
+                  const active = p === safePage;
+                  return (
+                    <button
+                      key={p}
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => {
+                        if (p !== safePage) {
+                          triggerPageChange(p);
+                        }
+                      }}
+                      aria-current={active ? "page" : undefined}
+                      className={cn(
+                        "h-8 min-w-[32px] px-2 rounded-lg text-xs font-mono font-semibold inline-flex items-center justify-center transition-all active:scale-[0.97] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:pointer-events-none",
+                        active
+                          ? "bg-[var(--action-primary)] text-[var(--action-on-primary)] shadow-xs"
+                          : "border border-[var(--border-decorative)] bg-[var(--bg-paper)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] hover:border-[var(--border-control)]"
+                      )}
+                    >
+                      {p}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <span className="h-8 min-w-[32px] px-2.5 rounded-lg bg-[var(--bg-subtle)] border border-[var(--border-decorative)] font-mono text-xs font-semibold text-[var(--text-primary)] inline-flex items-center justify-center">
+                {safePage}
+              </span>
+            )}
+
+            <button
+              type="button"
+              onClick={handleNext}
+              disabled={!canGoNext}
+              aria-label={t("ui.paginationNext")}
+              className="h-8 px-2.5 rounded-lg border border-[var(--border-decorative)] bg-[var(--bg-paper)] text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] hover:border-[var(--border-control)] disabled:opacity-40 disabled:pointer-events-none inline-flex items-center gap-1 transition-all active:scale-[0.97] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+            >
+              <span>{t("ui.paginationNext")}</span>
+              <ChevronRight className="w-3.5 h-3.5 shrink-0" />
+            </button>
+
+            {isTotalMode && totalPages > 1 && onPageChange && (
+              <form
+                onSubmit={(e) => handleJumpSubmit(e, jumpInput, setJumpInput, "desktop")}
+                className="flex items-center gap-1.5 pl-2 ml-0.5 border-l border-[var(--border-decorative)] text-xs text-[var(--text-muted)]"
+              >
+                <span>{t("ui.paginationJumpTo")}</span>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={jumpInput}
+                  disabled={isBusy}
+                  onChange={(e) => setJumpInput(e.target.value.replace(/[^0-9]/g, ""))}
+                  onCompositionStart={ime.handleCompositionStart}
+                  onCompositionEnd={ime.handleCompositionEnd}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && ime.shouldBlockKeyAction(e)) {
+                      e.preventDefault();
+                    }
+                  }}
+                  placeholder={String(safePage)}
+                  aria-label={t("ui.paginationJumpTo")}
+                  className={cn(
+                    "w-11 h-8 px-1.5 text-center font-mono text-xs rounded-lg bg-[var(--bg-paper)] border border-[var(--border-decorative)] text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--focus-ring)]/25 focus:border-[var(--action-primary)] transition-colors",
+                    jumpShaking && "inklore-shake border-[var(--status-danger)]"
+                  )}
+                />
+                <span>{t("ui.paginationPageUnit")}</span>
+              </form>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Mobile Layout (<640px) */}
@@ -530,104 +540,110 @@ export function UnifiedPagination({
       </div>
 
       {/* Mobile Quick Jump & PageSize Modal */}
-      {mobileModalOpen && (
-        <div
-          className="sm:hidden fixed inset-0 z-50 flex items-end justify-center"
-          role="dialog"
-          aria-modal="true"
-        >
-          <div
-            className="fixed inset-0 bg-[var(--overlay-backdrop)] backdrop-blur-xs"
-            onClick={() => setMobileModalOpen(false)}
-          />
-          <div className="inklore-sheet-enter relative z-10 w-full rounded-t-2xl bg-[var(--bg-surface)] border-t border-[var(--border-decorative)] p-4 pb-6 space-y-4 shadow-2xl text-[var(--text-primary)]">
-            <div className="flex items-center justify-between">
-              <span className="text-sm font-semibold">
-                {isTotalMode
-                  ? t("ui.paginationMobileSummary", safePage, totalPages)
-                  : t("ui.paginationPageSimple", safePage)}
-              </span>
-              <button
-                type="button"
+      {mobileModalOpen &&
+        (() => {
+          const mobileModal = (
+            <div
+              className="sm:hidden fixed inset-0 z-50 flex items-end justify-center"
+              role="dialog"
+              aria-modal="true"
+            >
+              <div
+                className="fixed inset-0 bg-[var(--overlay-backdrop)] backdrop-blur-xs"
                 onClick={() => setMobileModalOpen(false)}
-                aria-label={t("ui.close")}
-                className="w-11 h-11 min-w-[44px] min-h-[44px] -mr-2 inline-flex items-center justify-center rounded-xl text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+              />
+              <div className="inklore-sheet-enter relative z-10 w-full rounded-t-2xl bg-[var(--bg-surface)] border-t border-[var(--border-decorative)] p-4 pb-6 space-y-4 shadow-2xl text-[var(--text-primary)]">
+                <div className="flex items-center justify-between">
+                  <span className="text-sm font-semibold">
+                    {isTotalMode
+                      ? t("ui.paginationMobileSummary", safePage, totalPages)
+                      : t("ui.paginationPageSimple", safePage)}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setMobileModalOpen(false)}
+                    aria-label={t("ui.close")}
+                    className="w-11 h-11 min-w-[44px] min-h-[44px] -mr-2 inline-flex items-center justify-center rounded-xl text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
 
-            {isTotalMode && totalPages > 1 && onPageChange && (
-              <form
-                onSubmit={(e) =>
-                  handleJumpSubmit(e, mobileJumpInput, setMobileJumpInput, "mobile", true)
-                }
-                className="flex items-center gap-2"
-              >
-                <span className="text-xs text-[var(--text-secondary)] shrink-0">
-                  {t("ui.paginationJumpTo")}
-                </span>
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  value={mobileJumpInput}
-                  onChange={(e) => setMobileJumpInput(e.target.value.replace(/[^0-9]/g, ""))}
-                  onCompositionStart={ime.handleCompositionStart}
-                  onCompositionEnd={ime.handleCompositionEnd}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && ime.shouldBlockKeyAction(e)) {
-                      e.preventDefault();
+                {isTotalMode && totalPages > 1 && onPageChange && (
+                  <form
+                    onSubmit={(e) =>
+                      handleJumpSubmit(e, mobileJumpInput, setMobileJumpInput, "mobile", true)
                     }
-                  }}
-                  placeholder={String(safePage)}
-                  className={cn(
-                    "flex-1 h-11 px-3 text-center font-mono text-sm rounded-xl bg-[var(--bg-paper)] border border-[var(--border-decorative)] text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--focus-ring)]/25 focus:border-[var(--action-primary)]",
-                    mobileJumpShaking && "inklore-shake border-[var(--status-danger)]"
-                  )}
-                />
-                <span className="text-xs text-[var(--text-secondary)] shrink-0">
-                  {t("ui.paginationPageUnit")}
-                </span>
-                <button
-                  type="submit"
-                  className="h-11 px-4 rounded-xl bg-[var(--action-primary)] text-[var(--action-on-primary)] text-xs font-semibold cursor-pointer"
-                >
-                  {t("ui.confirm")}
-                </button>
-              </form>
-            )}
-
-            {onPageSizeChange && (
-              <div className="grid grid-cols-2 gap-2 pt-1">
-                {pageSizeOptions.map((opt) => {
-                  const selected = opt === safePageSize;
-                  return (
-                    <button
-                      key={opt}
-                      type="button"
-                      onClick={() => {
-                        setMobileModalOpen(false);
-                        if (opt !== safePageSize) {
-                          onPageSizeChange(opt);
+                    className="flex items-center gap-2"
+                  >
+                    <span className="text-xs text-[var(--text-secondary)] shrink-0">
+                      {t("ui.paginationJumpTo")}
+                    </span>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={mobileJumpInput}
+                      onChange={(e) => setMobileJumpInput(e.target.value.replace(/[^0-9]/g, ""))}
+                      onCompositionStart={ime.handleCompositionStart}
+                      onCompositionEnd={ime.handleCompositionEnd}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && ime.shouldBlockKeyAction(e)) {
+                          e.preventDefault();
                         }
                       }}
+                      placeholder={String(safePage)}
                       className={cn(
-                        "h-11 px-3 rounded-xl border text-xs font-medium flex items-center justify-between transition-colors cursor-pointer",
-                        selected
-                          ? "bg-[var(--action-primary)]/10 border-[var(--action-primary)]/35 text-[var(--action-primary)] font-semibold"
-                          : "bg-[var(--bg-paper)] border-[var(--border-decorative)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
+                        "flex-1 h-11 px-3 text-center font-mono text-sm rounded-xl bg-[var(--bg-paper)] border border-[var(--border-decorative)] text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--focus-ring)]/25 focus:border-[var(--action-primary)]",
+                        mobileJumpShaking && "inklore-shake border-[var(--status-danger)]"
                       )}
+                    />
+                    <span className="text-xs text-[var(--text-secondary)] shrink-0">
+                      {t("ui.paginationPageUnit")}
+                    </span>
+                    <button
+                      type="submit"
+                      className="h-11 px-4 rounded-xl bg-[var(--action-primary)] text-[var(--action-on-primary)] text-xs font-semibold cursor-pointer"
                     >
-                      <span>{t("ui.paginationPerPage", opt)}</span>
-                      {selected && <Check className="w-3.5 h-3.5 shrink-0" />}
+                      {t("ui.confirm")}
                     </button>
-                  );
-                })}
+                  </form>
+                )}
+
+                {onPageSizeChange && (
+                  <div className="grid grid-cols-2 gap-2 pt-1">
+                    {pageSizeOptions.map((opt) => {
+                      const selected = opt === safePageSize;
+                      return (
+                        <button
+                          key={opt}
+                          type="button"
+                          onClick={() => {
+                            setMobileModalOpen(false);
+                            if (opt !== safePageSize) {
+                              onPageSizeChange(opt);
+                            }
+                          }}
+                          className={cn(
+                            "h-11 px-3 rounded-xl border text-xs font-medium flex items-center justify-between transition-colors cursor-pointer",
+                            selected
+                              ? "bg-[var(--action-primary)]/10 border-[var(--action-primary)]/35 text-[var(--action-primary)] font-semibold"
+                              : "bg-[var(--bg-paper)] border-[var(--border-decorative)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
+                          )}
+                        >
+                          <span>{t("ui.paginationPerPage", opt)}</span>
+                          {selected && <Check className="w-3.5 h-3.5 shrink-0" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
-            )}
-          </div>
-        </div>
-      )}
+            </div>
+          );
+          return typeof document !== "undefined"
+            ? createPortal(mobileModal, document.body)
+            : mobileModal;
+        })()}
     </nav>
   );
 }

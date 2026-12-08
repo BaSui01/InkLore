@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { AlertTriangle, X } from "lucide-react";
 import { useTranslation } from "@inklore/i18n";
 import { cn } from "../utils/cn";
@@ -187,7 +188,7 @@ export function Modal({
     "4xl": "max-w-4xl",
   };
 
-  return (
+  const modalContent = (
     <div
       className={cn(
         "fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4",
@@ -292,4 +293,6 @@ export function Modal({
       </div>
     </div>
   );
+
+  return typeof document !== "undefined" ? createPortal(modalContent, document.body) : modalContent;
 }

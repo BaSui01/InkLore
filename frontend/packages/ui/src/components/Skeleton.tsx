@@ -81,7 +81,7 @@ export function SkeletonCard({
     <div
       aria-hidden="true"
       className={cn(
-        "rounded-2xl border border-[var(--border-decorative)] bg-[var(--bg-surface)] p-5 space-y-4",
+        "inklore-glass-card rounded-2xl border border-[var(--border-decorative)] bg-[var(--bg-surface)] p-5 space-y-4",
         className
       )}
     >
@@ -124,7 +124,7 @@ export function SkeletonTableRows({
         <tr
           key={rowIdx}
           aria-hidden="true"
-          className={cn("border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]", className)}
+          className={cn("border-b border-[var(--border-subtle)] bg-transparent", className)}
         >
           {Array.from({ length: columns }).map((__, colIdx) => {
             const widthClass = CELL_WIDTHS[(rowIdx + colIdx) % CELL_WIDTHS.length];

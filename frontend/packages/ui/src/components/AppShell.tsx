@@ -13,6 +13,7 @@ import React, {
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import {
   ArrowUpDown,
   Check,
@@ -968,8 +969,8 @@ export function AppShell({
           ref={sidebarRef}
           style={{ width: `${effectiveDesktopWidth}px` }}
           className={cn(
-            "inklore-glass-sidebar hidden md:flex relative flex-col shrink-0 bg-[var(--bg-surface)] border-r border-[var(--border-decorative)] select-none sticky top-0 h-screen",
-            isResizing ? "transition-none" : "transition-[width] duration-200 ease-out"
+            "inklore-glass-sidebar hidden md:flex flex-col shrink-0 bg-[var(--bg-surface)] border-r border-[var(--border-decorative)] select-none sticky top-0 h-screen",
+            isResizing ? "z-40 transition-none" : "z-20 transition-[width] duration-200 ease-out"
           )}
         >
           {renderSidebarBody(collapsed, false)}
@@ -1015,31 +1016,37 @@ export function AppShell({
         </aside>
 
         {/* Mobile Drawer (<768px) */}
-        {mobileNavOpen && (
-          <div className="fixed inset-0 z-50 flex md:hidden" role="dialog" aria-modal="true">
-            <div
-              style={{ opacity: drawerProgress }}
-              className="fixed inset-0 bg-[var(--overlay-backdrop)] backdrop-blur-xs transition-opacity"
-              onClick={() => setMobileNavOpen(false)}
-            />
-            <aside
-              ref={drawerRef}
-              onPointerDown={handleDrawerPointerDown}
-              onPointerMove={handleDrawerPointerMove}
-              onPointerUp={handleDrawerPointerEnd}
-              onPointerCancel={handleDrawerPointerEnd}
-              style={{
-                transform: `translateX(${drawerOffsetX}px)`,
-                transition: isDrawerSwiping
-                  ? "none"
-                  : "transform 220ms cubic-bezier(0.22, 1, 0.36, 1)",
-              }}
-              className="inklore-glass-sidebar relative z-10 w-72 max-w-[84vw] h-full bg-[var(--bg-surface)] border-r border-[var(--border-decorative)] flex flex-col shadow-2xl select-none touch-pan-y"
-            >
-              {renderSidebarBody(false, true)}
-            </aside>
-          </div>
-        )}
+        {mobileNavOpen &&
+          (() => {
+            const mobileDrawer = (
+              <div className="fixed inset-0 z-50 flex md:hidden" role="dialog" aria-modal="true">
+                <div
+                  style={{ opacity: drawerProgress }}
+                  className="fixed inset-0 bg-[var(--overlay-backdrop)] backdrop-blur-xs transition-opacity"
+                  onClick={() => setMobileNavOpen(false)}
+                />
+                <aside
+                  ref={drawerRef}
+                  onPointerDown={handleDrawerPointerDown}
+                  onPointerMove={handleDrawerPointerMove}
+                  onPointerUp={handleDrawerPointerEnd}
+                  onPointerCancel={handleDrawerPointerEnd}
+                  style={{
+                    transform: `translateX(${drawerOffsetX}px)`,
+                    transition: isDrawerSwiping
+                      ? "none"
+                      : "transform 220ms cubic-bezier(0.22, 1, 0.36, 1)",
+                  }}
+                  className="inklore-glass-sidebar relative z-10 w-72 max-w-[84vw] h-full bg-[var(--bg-surface)] border-r border-[var(--border-decorative)] flex flex-col shadow-2xl select-none touch-pan-y"
+                >
+                  {renderSidebarBody(false, true)}
+                </aside>
+              </div>
+            );
+            return typeof document !== "undefined"
+              ? createPortal(mobileDrawer, document.body)
+              : mobileDrawer;
+          })()}
 
         {/* Main Viewport Column */}
         <div className="flex-1 min-w-0 flex flex-col min-h-screen">

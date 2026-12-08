@@ -7,6 +7,7 @@ import React, {
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import { AlertCircle, AlertTriangle, CheckCircle2, Info, X } from "lucide-react";
 import { useTranslation } from "@inklore/i18n";
 import { cn } from "../utils/cn";
@@ -290,22 +291,26 @@ export function ToastProvider({
 
   const dismissLabel = t("ui.dismiss");
 
+  const toastViewport = (
+    <div
+      aria-live="polite"
+      className="fixed z-[90] top-3 left-1/2 -translate-x-1/2 sm:left-auto sm:right-4 sm:top-4 sm:translate-x-0 w-[calc(100vw-1.5rem)] max-w-sm flex flex-col gap-2 pointer-events-none"
+    >
+      {items.map((item) => (
+        <ToastCard
+          key={item.id}
+          item={item}
+          dismissLabel={dismissLabel}
+          onDismiss={dismiss}
+        />
+      ))}
+    </div>
+  );
+
   return (
     <ToastContext.Provider value={value}>
       {children}
-      <div
-        aria-live="polite"
-        className="fixed z-50 top-3 left-1/2 -translate-x-1/2 sm:left-auto sm:right-4 sm:top-4 sm:translate-x-0 w-[calc(100vw-1.5rem)] max-w-sm flex flex-col gap-2 pointer-events-none"
-      >
-        {items.map((item) => (
-          <ToastCard
-            key={item.id}
-            item={item}
-            dismissLabel={dismissLabel}
-            onDismiss={dismiss}
-          />
-        ))}
-      </div>
+      {typeof document !== "undefined" ? createPortal(toastViewport, document.body) : toastViewport}
     </ToastContext.Provider>
   );
 }

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { AlertTriangle, X } from "lucide-react";
 import { useTranslation } from "@inklore/i18n";
 import { cn } from "../utils/cn";
@@ -315,7 +316,7 @@ export function Drawer({
         }
       : undefined;
 
-  return (
+  const drawerContent = (
     <div
       className="fixed inset-0 z-50 flex items-end sm:items-stretch sm:justify-end"
       role="dialog"
@@ -340,7 +341,7 @@ export function Drawer({
         tabIndex={-1}
         style={sheetTransformStyle}
         className={cn(
-          "relative z-10 w-full flex flex-col bg-[var(--bg-surface)] text-[var(--text-primary)] border-[var(--border-decorative)] shadow-[0_24px_64px_-12px_rgba(20,25,21,0.28)] overflow-hidden focus:outline-none",
+          "inklore-glass-modal relative z-10 w-full flex flex-col bg-[var(--bg-surface)] text-[var(--text-primary)] border-[var(--border-decorative)] shadow-[0_24px_64px_-12px_rgba(20,25,21,0.28)] overflow-hidden focus:outline-none",
           // Mobile Bottom Sheet
           "max-h-[88dvh] rounded-t-2xl border-t border-x",
           // Desktop Right Slide-Over
@@ -453,4 +454,6 @@ export function Drawer({
       </div>
     </div>
   );
+
+  return typeof document !== "undefined" ? createPortal(drawerContent, document.body) : drawerContent;
 }

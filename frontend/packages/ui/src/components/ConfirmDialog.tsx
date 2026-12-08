@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useRef } from "react";
+import { createPortal } from "react-dom";
 import { AlertTriangle, AlertCircle, HelpCircle, X } from "lucide-react";
 import { useTranslation } from "@inklore/i18n";
 import { cn } from "../utils/cn";
@@ -103,9 +104,9 @@ export function ConfirmDialog({
 
   const currentStyles = getVariantStyles();
 
-  return (
+  const dialogContent = (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 select-none"
+      className="fixed inset-0 z-[60] flex items-center justify-center p-3 sm:p-4 select-none"
       role="dialog"
       aria-modal="true"
       aria-labelledby={titleId}
@@ -121,7 +122,7 @@ export function ConfirmDialog({
       {/* Centered Dialog Modal */}
       <div
         className={cn(
-          "inklore-modal-surface relative z-10 w-full max-w-md max-h-[90dvh] overflow-y-auto bg-[var(--bg-surface)] rounded-2xl border border-[var(--border-decorative)] shadow-[0_24px_64px_-12px_rgba(20,25,21,0.28)] p-5 sm:p-6 text-[var(--text-primary)]",
+          "inklore-glass-modal inklore-modal-surface relative z-10 w-full max-w-md max-h-[90dvh] overflow-y-auto bg-[var(--bg-surface)] rounded-2xl border border-[var(--border-decorative)] shadow-[0_24px_64px_-12px_rgba(20,25,21,0.28)] p-5 sm:p-6 text-[var(--text-primary)]",
           className
         )}
       >
@@ -191,4 +192,6 @@ export function ConfirmDialog({
       </div>
     </div>
   );
+
+  return typeof document !== "undefined" ? createPortal(dialogContent, document.body) : dialogContent;
 }

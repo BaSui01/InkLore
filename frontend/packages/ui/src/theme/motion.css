@@ -4,6 +4,8 @@
   --ease-fluid: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-snap: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-exit: cubic-bezier(0.4, 0, 1, 1);
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
   --dur-press: 120ms;
   --dur-snap: 180ms;
   --dur-surface: 260ms;
@@ -154,6 +156,49 @@
   animation: inkloreSheetUpOut var(--dur-exit) var(--ease-exit) both;
 }
 
+/* Anchored Popover & Dropdown (interruptible two-state CSS transition) */
+.inklore-popover {
+  --popover-offset-x: 0px;
+  --popover-offset-y: -6px;
+  --popover-scale: 0.96;
+  opacity: 0;
+  transform: translate3d(var(--popover-offset-x), var(--popover-offset-y), 0) scale(var(--popover-scale));
+  transition:
+    opacity 150ms var(--ease-exit),
+    transform 150ms var(--ease-exit);
+  will-change: opacity, transform;
+  pointer-events: none;
+}
+
+.inklore-popover[data-state="open"] {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+  transition:
+    opacity 180ms var(--ease-fluid),
+    transform 220ms var(--ease-snap);
+  pointer-events: auto;
+}
+
+.inklore-popover-top-right {
+  transform-origin: top right;
+  --popover-offset-y: -6px;
+}
+
+.inklore-popover-top-left {
+  transform-origin: top left;
+  --popover-offset-y: -6px;
+}
+
+.inklore-popover-bottom-left {
+  transform-origin: bottom left;
+  --popover-offset-y: 6px;
+}
+
+.inklore-popover-bottom-right {
+  transform-origin: bottom right;
+  --popover-offset-y: 6px;
+}
+
 .inklore-toast-enter {
   animation: inkloreToastIn 210ms var(--ease-snap) both;
 }
@@ -163,7 +208,7 @@
 }
 
 .inklore-stagger-item {
-  animation: inkloreStaggerIn 200ms var(--ease-fluid) both;
+  animation: inkloreStaggerIn 200ms var(--ease-fluid) backwards;
   animation-delay: calc(min(var(--stagger-index, 0), 6) * 24ms);
 }
 
@@ -210,7 +255,7 @@
 }
 
 .inklore-route-enter {
-  animation: inkloreRouteIn 180ms var(--ease-fluid) both;
+  animation: inkloreRouteIn 180ms var(--ease-fluid) backwards;
 }
 
 .inklore-pulse-gold {
@@ -251,7 +296,7 @@
   }
 
   .inklore-route-enter {
-    animation: inkloreBackdropIn 100ms ease-out both;
+    animation: inkloreBackdropIn 100ms ease-out backwards;
   }
 
   .inklore-pulse-gold,
@@ -262,9 +307,13 @@
   .inklore-modal-surface,
   .inklore-drawer-enter,
   .inklore-sheet-enter,
-  .inklore-toast-enter,
-  .inklore-stagger-item {
+  .inklore-toast-enter {
     animation: inkloreBackdropIn 120ms ease-out both;
+    animation-delay: 0ms;
+  }
+
+  .inklore-stagger-item {
+    animation: inkloreBackdropIn 120ms ease-out backwards;
     animation-delay: 0ms;
   }
 
@@ -272,6 +321,17 @@
   .inklore-sheet-exit,
   .inklore-backdrop-exit {
     animation: inkloreBackdropOut 100ms ease-in both;
+  }
+
+  .inklore-popover {
+    --popover-offset-x: 0px;
+    --popover-offset-y: 0px;
+    --popover-scale: 1;
+    transition: opacity 100ms ease-in;
+  }
+
+  .inklore-popover[data-state="open"] {
+    transition: opacity 120ms ease-out;
   }
 
   .inklore-shake {
@@ -357,4 +417,61 @@
   box-shadow:
     inset 0 1px 0 var(--glass-highlight, transparent),
     0 26px 64px -16px rgba(15, 22, 18, 0.34);
+}
+
+/* Admin Obsidian Glass Precision Overrides */
+[data-audience="admin"][data-surface="glass"] .inklore-glass-sidebar {
+  background-color: var(--glass-surface) !important;
+  backdrop-filter: blur(24px) saturate(160%);
+  -webkit-backdrop-filter: blur(24px) saturate(160%);
+  border-color: var(--glass-border);
+  box-shadow: inset -1px 0 0 var(--glass-highlight);
+}
+
+[data-audience="admin"][data-surface="glass"] .inklore-glass-header {
+  background-color: var(--glass-header-bg, var(--glass-bg)) !important;
+  backdrop-filter: blur(24px) saturate(160%);
+  -webkit-backdrop-filter: blur(24px) saturate(160%);
+  border-color: var(--glass-border);
+  box-shadow: inset 0 -1px 0 var(--glass-border);
+}
+
+[data-audience="admin"][data-surface="glass"] .inklore-glass-card {
+  background-color: var(--glass-card-bg) !important;
+  backdrop-filter: blur(24px) saturate(150%);
+  -webkit-backdrop-filter: blur(24px) saturate(150%);
+  border-color: var(--glass-border);
+  box-shadow:
+    inset 0 1px 0 0 var(--glass-highlight),
+    var(--glass-shadow);
+  transition:
+    background-color 200ms ease-out,
+    border-color 200ms ease-out,
+    box-shadow 200ms ease-out,
+    transform 200ms ease-out;
+}
+
+[data-audience="admin"][data-surface="glass"] .inklore-glass-card:hover {
+  border-color: var(--glass-border-hover);
+}
+
+[data-audience="admin"][data-surface="glass"] .inklore-glass-modal,
+[data-audience="admin"][data-surface="glass"] .inklore-glass-popover {
+  background-color: var(--glass-bg) !important;
+  backdrop-filter: blur(40px) saturate(175%);
+  -webkit-backdrop-filter: blur(40px) saturate(175%);
+  border-color: var(--glass-border);
+  box-shadow:
+    inset 0 1px 0 0 var(--glass-highlight),
+    0 28px 64px -16px rgba(0, 0, 0, 0.58);
+}
+
+[data-audience="admin"].dark .inklore-skeleton {
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.03) 25%,
+    rgba(255, 255, 255, 0.08) 50%,
+    rgba(255, 255, 255, 0.03) 75%
+  );
+  background-size: 200% 100%;
 }
