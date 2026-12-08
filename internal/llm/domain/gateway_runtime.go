@@ -107,6 +107,7 @@ type GatewayPlan struct {
 	Temperature              float64
 	Candidates               []Selection
 	KeyVersions              map[string]string
+	KeyProtocols             map[string]string
 }
 
 // HasCapability reports whether the planned model declares cap.

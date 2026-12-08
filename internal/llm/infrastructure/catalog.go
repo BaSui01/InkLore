@@ -58,11 +58,11 @@ func table(kind d.Kind) string {
 func projection(kind d.Kind) string {
 	switch kind {
 	case d.Models:
-		return "(to_jsonb(t)-'tenant_id'-'deleted_at') || jsonb_build_object('channel_count', (SELECT count(*) FROM llm_channel_models cm JOIN llm_channels c ON c.tenant_id=cm.tenant_id AND c.id=cm.channel_id WHERE cm.tenant_id=t.tenant_id AND cm.model_id=t.id AND cm.deleted_at IS NULL AND c.deleted_at IS NULL), 'latest_pricing', (SELECT (to_jsonb(pr)-'tenant_id') FROM llm_pricing_revisions pr WHERE pr.tenant_id=t.tenant_id AND pr.model_id=t.id ORDER BY pr.version DESC LIMIT 1))"
+		return "(to_jsonb(t)-'tenant_id'-'deleted_at') || jsonb_build_object('channel_count', (SELECT count(*) FROM llm_channel_models cm JOIN llm_channels c ON c.tenant_id=cm.tenant_id AND c.id=cm.channel_id WHERE cm.tenant_id=t.tenant_id AND cm.model_id=t.id AND cm.deleted_at IS NULL AND c.deleted_at IS NULL), 'latest_pricing', (SELECT (to_jsonb(pr)-'tenant_id') FROM llm_pricing_revisions pr WHERE pr.tenant_id=t.tenant_id AND pr.model_id=t.id ORDER BY (pr.channel_id IS NULL) DESC, (pr.protocol IS NULL) DESC, pr.version DESC LIMIT 1))"
 	case d.Channels:
-		return "(to_jsonb(t)-'tenant_id'-'deleted_at') || jsonb_build_object('model_ids', coalesce((SELECT jsonb_agg(m.model_id) FROM llm_channel_models m WHERE m.tenant_id=t.tenant_id AND m.channel_id=t.id AND m.deleted_at IS NULL), '[]'::jsonb), 'models', coalesce((SELECT jsonb_agg(jsonb_build_object('id', m.id, 'channel_id', m.channel_id, 'model_id', m.model_id, 'upstream_model', m.upstream_model, 'priority', m.priority, 'weight', m.weight, 'enabled', m.enabled)) FROM llm_channel_models m WHERE m.tenant_id=t.tenant_id AND m.channel_id=t.id AND m.deleted_at IS NULL), '[]'::jsonb))"
+		return "(to_jsonb(t)-'tenant_id'-'deleted_at') || jsonb_build_object('model_ids', coalesce((SELECT jsonb_agg(DISTINCT m.model_id) FROM llm_channel_models m WHERE m.tenant_id=t.tenant_id AND m.channel_id=t.id AND m.deleted_at IS NULL), '[]'::jsonb), 'models', coalesce((SELECT jsonb_agg(jsonb_build_object('id', m.id, 'channel_id', m.channel_id, 'model_id', m.model_id, 'protocol', COALESCE(NULLIF(m.protocol, ''), t.protocol), 'upstream_model', m.upstream_model, 'priority', m.priority, 'weight', m.weight, 'enabled', m.enabled)) FROM llm_channel_models m WHERE m.tenant_id=t.tenant_id AND m.channel_id=t.id AND m.deleted_at IS NULL), '[]'::jsonb))"
 	case d.Keys:
-		return "(to_jsonb(t)-'tenant_id'-'deleted_at'-'secret_kind'-'secret_locator'-'secret_version'-'encrypted_secret') || jsonb_build_object('secret_ref',jsonb_build_object('kind',t.secret_kind,'locator',CASE WHEN t.secret_kind='env' AND t.secret_locator ~ '^[A-Z_][A-Z0-9_]*$' THEN t.secret_locator ELSE '****' END,'version',t.secret_version))"
+		return "(to_jsonb(t)-'tenant_id'-'deleted_at'-'secret_kind'-'secret_locator'-'secret_version'-'encrypted_secret') || jsonb_build_object('protocol', COALESCE(NULLIF(t.protocol, ''), (SELECT c.protocol FROM llm_channels c WHERE c.tenant_id=t.tenant_id AND c.id=t.channel_id)), 'model_ids', coalesce((SELECT jsonb_agg(km.model_id ORDER BY km.created_at ASC, km.model_id ASC) FROM llm_key_models km WHERE km.tenant_id=t.tenant_id AND km.key_id=t.id), '[]'::jsonb), 'secret_ref', jsonb_build_object('kind',t.secret_kind,'locator',CASE WHEN t.secret_kind='env' AND t.secret_locator ~ '^[A-Z_][A-Z0-9_]*$' THEN t.secret_locator ELSE '****' END,'version',t.secret_version))"
 	case d.Policies:
 		return "(to_jsonb(t)-'tenant_id'-'deleted_at') || (to_jsonb(v)-'id'-'tenant_id'-'policy_id'-'created_at'-'updated_at')"
 	case d.Usages:
@@ -149,6 +149,10 @@ func (s *Store) List(ctx context.Context, tenant string, kind d.Kind, q d.ListQu
 		query += " AND t.model_id=?"
 		args = append(args, q.ParentID)
 	}
+	if kind == d.Prices && q.ChannelID != "" {
+		query += " AND t.channel_id=?"
+		args = append(args, q.ChannelID)
+	}
 	if kind == d.Usages {
 		if q.ChannelID != "" {
 			query += " AND t.channel_id=?"
@@ -197,7 +201,7 @@ func columns(kind d.Kind) []string {
 	case d.Channels:
 		return strings.Fields("provider_id protocol model_id title base_url upstream_model priority weight rpm concurrency enabled")
 	case d.Keys:
-		return strings.Fields("channel_id title secret_kind secret_locator secret_version encrypted_secret fingerprint weight rpm concurrency enabled health")
+		return strings.Fields("channel_id protocol title secret_kind secret_locator secret_version encrypted_secret fingerprint weight rpm concurrency enabled health")
 	}
 	return nil
 }
@@ -257,6 +261,10 @@ func (s *Store) Put(ctx context.Context, tenant string, kind d.Kind, id string, 
 		obj["protocol"] = strings.ToLower(strings.TrimSpace(proto))
 		raw, _ = json.Marshal(obj)
 	}
+	var (
+		hasKeyModelIDs bool
+		keyModelIDs    []string
+	)
 	if kind == d.Keys {
 		obj := map[string]any{}
 		if json.Unmarshal(raw, &obj) != nil {
@@ -275,6 +283,42 @@ func (s *Store) Put(ctx context.Context, tenant string, kind d.Kind, id string, 
 		obj["secret_kind"] = secretKind
 		obj["secret_locator"] = loc
 		obj["secret_version"] = version
+		if rawProto, _ := obj["protocol"].(string); strings.TrimSpace(rawProto) != "" {
+			normProto := strings.ToLower(strings.TrimSpace(rawProto))
+			if !d.IsValidChannelProtocol(normProto) {
+				return nil, d.ErrInvalid
+			}
+			obj["protocol"] = normProto
+		} else {
+			chID, _ := obj["channel_id"].(string)
+			var chProto string
+			_ = db.Raw("SELECT protocol FROM llm_channels WHERE tenant_id=? AND id=? AND deleted_at IS NULL", tenant, chID).Row().Scan(&chProto)
+			if chProto != "" {
+				obj["protocol"] = strings.ToLower(strings.TrimSpace(chProto))
+			}
+		}
+		if rawMids, exists := obj["model_ids"]; exists {
+			hasKeyModelIDs = true
+			if rawMids != nil {
+				arr, ok := rawMids.([]any)
+				if !ok {
+					return nil, d.ErrInvalid
+				}
+				seenMid := make(map[string]bool, len(arr))
+				for _, item := range arr {
+					mid, ok := item.(string)
+					if !ok || strings.TrimSpace(mid) == "" {
+						return nil, d.ErrInvalid
+					}
+					trimmed := strings.TrimSpace(mid)
+					if !seenMid[trimmed] {
+						seenMid[trimmed] = true
+						keyModelIDs = append(keyModelIDs, trimmed)
+					}
+				}
+			}
+		}
+		delete(obj, "model_ids")
 		delete(obj, "secret_ref")
 		delete(obj, "api_key")
 		if _, hasEnc := obj["encrypted_secret"]; !hasEnc {
@@ -311,11 +355,32 @@ func (s *Store) Put(ctx context.Context, tenant string, kind d.Kind, id string, 
 			return nil, dbError(err)
 		}
 	}
+	if kind == d.Keys && hasKeyModelIDs {
+		if err := syncKeyModels(db, tenant, id, keyModelIDs); err != nil {
+			return nil, dbError(err)
+		}
+	}
 	return s.Get(ctx, tenant, kind, id)
+}
+
+func syncKeyModels(db *gorm.DB, tenant, keyID string, modelIDs []string) error {
+	if err := db.Exec("DELETE FROM llm_key_models WHERE tenant_id = ? AND key_id = ?", tenant, keyID).Error; err != nil {
+		return err
+	}
+	for _, mid := range modelIDs {
+		if err := db.Exec(
+			"INSERT INTO llm_key_models (tenant_id, key_id, model_id) VALUES (?::uuid, ?::uuid, ?::uuid) ON CONFLICT DO NOTHING",
+			tenant, keyID, mid,
+		).Error; err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func syncChannelModels(db *gorm.DB, tenant, channelID string, raw json.RawMessage) error {
 	var input struct {
+		Protocol      string                       `json:"protocol"`
 		ModelID       string                       `json:"model_id"`
 		ModelIDs      []string                     `json:"model_ids"`
 		Models        []d.ChannelModelBindingInput `json:"models"`
@@ -327,9 +392,11 @@ func syncChannelModels(db *gorm.DB, tenant, channelID string, raw json.RawMessag
 	if err := json.Unmarshal(raw, &input); err != nil {
 		return err
 	}
+	defaultProto := strings.ToLower(strings.TrimSpace(input.Protocol))
 
 	type modelItem struct {
 		modelID       string
+		protocol      string
 		upstreamModel string
 		priority      int64
 		weight        int64
@@ -340,8 +407,13 @@ func syncChannelModels(db *gorm.DB, tenant, channelID string, raw json.RawMessag
 	seen := make(map[string]bool)
 
 	for _, m := range input.Models {
-		if m.ModelID != "" && !seen[m.ModelID] {
-			seen[m.ModelID] = true
+		bindProto := strings.ToLower(strings.TrimSpace(m.Protocol))
+		if bindProto == "" {
+			bindProto = defaultProto
+		}
+		dedupKey := m.ModelID + "|" + bindProto
+		if m.ModelID != "" && !seen[dedupKey] {
+			seen[dedupKey] = true
 			upModel := m.UpstreamModel
 			if upModel == "" {
 				upModel = input.UpstreamModel
@@ -360,6 +432,7 @@ func syncChannelModels(db *gorm.DB, tenant, channelID string, raw json.RawMessag
 			}
 			targetModels = append(targetModels, modelItem{
 				modelID:       m.ModelID,
+				protocol:      bindProto,
 				upstreamModel: upModel,
 				priority:      p,
 				weight:        w,
@@ -369,10 +442,12 @@ func syncChannelModels(db *gorm.DB, tenant, channelID string, raw json.RawMessag
 	}
 
 	for _, mid := range input.ModelIDs {
-		if mid != "" && !seen[mid] {
-			seen[mid] = true
+		dedupKey := mid + "|" + defaultProto
+		if mid != "" && !seen[dedupKey] {
+			seen[dedupKey] = true
 			targetModels = append(targetModels, modelItem{
 				modelID:       mid,
+				protocol:      defaultProto,
 				upstreamModel: input.UpstreamModel,
 				priority:      input.Priority,
 				weight:        input.Weight,
@@ -381,26 +456,35 @@ func syncChannelModels(db *gorm.DB, tenant, channelID string, raw json.RawMessag
 		}
 	}
 
-	if input.ModelID != "" && !seen[input.ModelID] {
-		seen[input.ModelID] = true
-		targetModels = append(targetModels, modelItem{
-			modelID:       input.ModelID,
-			upstreamModel: input.UpstreamModel,
-			priority:      input.Priority,
-			weight:        input.Weight,
-			enabled:       input.Enabled,
-		})
+	if input.ModelID != "" {
+		dedupKey := input.ModelID + "|" + defaultProto
+		if !seen[dedupKey] {
+			seen[dedupKey] = true
+			targetModels = append(targetModels, modelItem{
+				modelID:       input.ModelID,
+				protocol:      defaultProto,
+				upstreamModel: input.UpstreamModel,
+				priority:      input.Priority,
+				weight:        input.Weight,
+				enabled:       input.Enabled,
+			})
+		}
 	}
 
 	if len(targetModels) == 0 {
+		if input.Models != nil || input.ModelIDs != nil {
+			if err := db.Exec("DELETE FROM llm_channel_models WHERE tenant_id = ? AND channel_id = ?", tenant, channelID).Error; err != nil {
+				return err
+			}
+		}
 		return nil
 	}
 
-	mids := make([]string, 0, len(targetModels))
+	keepKeys := make([]string, 0, len(targetModels))
 	for _, tm := range targetModels {
-		mids = append(mids, tm.modelID)
+		keepKeys = append(keepKeys, tm.modelID+"|"+tm.protocol)
 	}
-	if err := db.Exec("DELETE FROM llm_channel_models WHERE tenant_id = ? AND channel_id = ? AND model_id NOT IN (?)", tenant, channelID, mids).Error; err != nil {
+	if err := db.Exec("DELETE FROM llm_channel_models WHERE tenant_id = ? AND channel_id = ? AND (model_id::text || '|' || COALESCE(protocol, '')) NOT IN (?)", tenant, channelID, keepKeys).Error; err != nil {
 		return err
 	}
 
@@ -409,17 +493,21 @@ func syncChannelModels(db *gorm.DB, tenant, channelID string, raw json.RawMessag
 		if w < 1 {
 			w = 100
 		}
+		var protoArg any
+		if tm.protocol != "" {
+			protoArg = tm.protocol
+		}
 		if err := db.Exec(`
-			INSERT INTO llm_channel_models (tenant_id, channel_id, model_id, upstream_model, priority, weight, enabled, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, clock_timestamp())
-			ON CONFLICT (tenant_id, channel_id, model_id)
+			INSERT INTO llm_channel_models (tenant_id, channel_id, model_id, protocol, upstream_model, priority, weight, enabled, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, clock_timestamp())
+			ON CONFLICT (tenant_id, channel_id, model_id, COALESCE(protocol, ''))
 			DO UPDATE SET upstream_model = EXCLUDED.upstream_model,
 			              priority = EXCLUDED.priority,
 			              weight = EXCLUDED.weight,
 			              enabled = EXCLUDED.enabled,
 			              deleted_at = NULL,
 			              updated_at = clock_timestamp()
-		`, tenant, channelID, tm.modelID, tm.upstreamModel, tm.priority, w, tm.enabled).Error; err != nil {
+		`, tenant, channelID, tm.modelID, protoArg, tm.upstreamModel, tm.priority, w, tm.enabled).Error; err != nil {
 			return err
 		}
 	}
@@ -625,6 +713,21 @@ func (s *Store) Price(ctx context.Context, tenant string, input d.PricingInput) 
 	if err != nil {
 		return out, err
 	}
+	var channelParam any
+	if input.ChannelID != nil {
+		if trimmed := strings.TrimSpace(*input.ChannelID); trimmed != "" {
+			channelParam = trimmed
+		}
+	}
+	var protocolParam any
+	if input.Protocol != nil {
+		if trimmed := strings.ToLower(strings.TrimSpace(*input.Protocol)); trimmed != "" {
+			if !d.IsValidChannelProtocol(trimmed) {
+				return out, d.ErrInvalid
+			}
+			protocolParam = trimmed
+		}
+	}
 	var current time.Time
 	if err = db.Raw("SELECT clock_timestamp()").Row().Scan(&current); err != nil {
 		return out, dbError(err)
@@ -634,7 +737,12 @@ func (s *Store) Price(ctx context.Context, tenant string, input d.PricingInput) 
 		return out, d.ErrPricingConflict
 	}
 	var version int64
-	err = db.Raw("SELECT coalesce(max(version),0)+1 FROM llm_pricing_revisions WHERE tenant_id=? AND model_id=?", tenant, input.ModelID).Row().Scan(&version)
+	err = db.Raw(`SELECT coalesce(max(version),0)+1
+		FROM llm_pricing_revisions
+		WHERE tenant_id=? AND model_id=?
+		  AND channel_id IS NOT DISTINCT FROM ?::uuid
+		  AND protocol IS NOT DISTINCT FROM ?::text`,
+		tenant, input.ModelID, channelParam, protocolParam).Row().Scan(&version)
 	if err != nil {
 		return out, dbError(err)
 	}
@@ -644,12 +752,12 @@ func (s *Store) Price(ctx context.Context, tenant string, input d.PricingInput) 
 	id := uuid.NewString()
 	err = db.Exec(
 		`INSERT INTO llm_pricing_revisions(
-			id, tenant_id, model_id, version, currency,
+			id, tenant_id, model_id, channel_id, protocol, version, currency,
 			expr_source, compiled_ast_hash,
 			input_micros_per_million, output_micros_per_million, cache_micros_per_million,
 			effective_at
-		) VALUES (?::uuid, ?::uuid, ?::uuid, ?, ?, ?, ?, ?, ?, ?, ?::timestamptz)`,
-		id, tenant, input.ModelID, version, currency,
+		) VALUES (?::uuid, ?::uuid, ?::uuid, ?::uuid, ?::text, ?, ?, ?, ?, ?, ?, ?, ?::timestamptz)`,
+		id, tenant, input.ModelID, channelParam, protocolParam, version, currency,
 		compiled.Source(), compiled.Hash(),
 		input.InputMicrosPerMillion, input.OutputMicrosPerMillion, input.CacheMicrosPerMillion,
 		effective.UTC().Format(time.RFC3339Nano),

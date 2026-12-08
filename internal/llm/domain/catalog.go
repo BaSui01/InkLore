@@ -135,6 +135,45 @@ func ValidateProviderModelType(providerProtocol, modelType string) bool {
 	}
 }
 
+// ProviderProtocolForChannel maps a channel protocol to its canonical provider protocol.
+func ProviderProtocolForChannel(channelProtocol string) string {
+	switch strings.ToLower(strings.TrimSpace(channelProtocol)) {
+	case ProtocolOpenAI, ProtocolResponses:
+		return ProtocolOpenAI
+	case ProtocolAnthropic:
+		return ProtocolAnthropic
+	case ProtocolGemini, ProtocolInteractions:
+		return ProtocolGemini
+	case ProtocolTypeSafe:
+		return ProtocolTypeSafe
+	default:
+		return ""
+	}
+}
+
+// ValidateChannelModelType enforces supported model_type values per channel protocol.
+func ValidateChannelModelType(channelProtocol, modelType string) bool {
+	cp := strings.ToLower(strings.TrimSpace(channelProtocol))
+	mt := strings.TrimSpace(modelType)
+	if !IsValidChannelProtocol(cp) || !IsValidModelType(mt) {
+		return false
+	}
+	switch cp {
+	case ProtocolOpenAI:
+		return true
+	case ProtocolResponses, ProtocolInteractions:
+		return mt == ModelTypeLLM || mt == ModelTypeImage
+	case ProtocolAnthropic:
+		return mt == ModelTypeLLM
+	case ProtocolGemini:
+		return mt == ModelTypeLLM || mt == ModelTypeImage || mt == ModelTypeDecision || mt == ModelTypeEmbedding
+	case ProtocolTypeSafe:
+		return mt == ModelTypeDecision
+	default:
+		return false
+	}
+}
+
 // ValidateProviderChannelProtocol validates allowed channel transport modes for a provider protocol.
 func ValidateProviderChannelProtocol(providerProtocol, channelProtocol string) bool {
 	pp := strings.ToLower(strings.TrimSpace(providerProtocol))
@@ -168,6 +207,125 @@ func IsValidServiceTier(v string) bool {
 		return true
 	default:
 		return false
+	}
+}
+
+type ProtocolMeta struct {
+	ID                     string   `json:"id"`
+	ProviderProtocol       string   `json:"provider_protocol"`
+	EndpointPath           string   `json:"endpoint_path"`
+	SupportsUpstreamModels bool     `json:"supports_upstream_models"`
+	IsDecisionEndpoint     bool     `json:"is_decision_endpoint"`
+	SupportsServiceTiers   bool     `json:"supports_service_tiers"`
+	SupportedModelTypes    []string `json:"supported_model_types"`
+}
+
+type ModelTypeMeta struct {
+	ID                   string   `json:"id"`
+	ZeroOutputTokens     bool     `json:"zero_output_tokens"`
+	SupportsVision       bool     `json:"supports_vision"`
+	SupportsThinking     bool     `json:"supports_thinking"`
+	SupportsServiceTiers bool     `json:"supports_service_tiers"`
+	Capabilities         []string `json:"capabilities"`
+}
+
+type CatalogMetadata struct {
+	ProviderProtocols []string        `json:"provider_protocols"`
+	ChannelProtocols  []ProtocolMeta  `json:"channel_protocols"`
+	ModelTypes        []ModelTypeMeta `json:"model_types"`
+	ThinkingEfforts   []string        `json:"thinking_efforts"`
+	ServiceTiers      []string        `json:"service_tiers"`
+}
+
+// SupportedCatalogMetadata returns the authoritative server-supported protocols,
+// model types, capabilities, and transport constraints derived from domain validation.
+func SupportedCatalogMetadata() CatalogMetadata {
+	allModelTypes := []string{ModelTypeLLM, ModelTypeImage, ModelTypeDecision, ModelTypeEmbedding, ModelTypeRerank}
+	supportedTypesFor := func(proto string) []string {
+		out := make([]string, 0, len(allModelTypes))
+		for _, mt := range allModelTypes {
+			if ValidateChannelModelType(proto, mt) {
+				out = append(out, mt)
+			}
+		}
+		return out
+	}
+
+	channelSpecs := []struct {
+		id           string
+		endpoint     string
+		upstream     bool
+		decision     bool
+		serviceTiers bool
+	}{
+		{ProtocolOpenAI, "/v1/chat/completions", true, false, false},
+		{ProtocolResponses, "/v1/responses", true, false, true},
+		{ProtocolAnthropic, "/v1/messages", true, false, false},
+		{ProtocolGemini, "/v1beta/models/{model}:generateContent", true, false, false},
+		{ProtocolInteractions, "/v1beta/interactions", true, false, false},
+		{ProtocolTypeSafe, "/v1/systemone", false, true, false},
+	}
+
+	channelProtocols := make([]ProtocolMeta, 0, len(channelSpecs))
+	for _, spec := range channelSpecs {
+		channelProtocols = append(channelProtocols, ProtocolMeta{
+			ID:                     spec.id,
+			ProviderProtocol:       ProviderProtocolForChannel(spec.id),
+			EndpointPath:           spec.endpoint,
+			SupportsUpstreamModels: spec.upstream,
+			IsDecisionEndpoint:     spec.decision,
+			SupportsServiceTiers:   spec.serviceTiers,
+			SupportedModelTypes:    supportedTypesFor(spec.id),
+		})
+	}
+
+	return CatalogMetadata{
+		ProviderProtocols: []string{ProtocolOpenAI, ProtocolAnthropic, ProtocolGemini, ProtocolTypeSafe},
+		ChannelProtocols:  channelProtocols,
+		ModelTypes: []ModelTypeMeta{
+			{
+				ID:                   ModelTypeLLM,
+				ZeroOutputTokens:     false,
+				SupportsVision:       true,
+				SupportsThinking:     true,
+				SupportsServiceTiers: false,
+				Capabilities:         []string{"text", "vision", "tools", "structured", "reasoning"},
+			},
+			{
+				ID:                   ModelTypeImage,
+				ZeroOutputTokens:     false,
+				SupportsVision:       true,
+				SupportsThinking:     false,
+				SupportsServiceTiers: false,
+				Capabilities:         []string{"image", "vision"},
+			},
+			{
+				ID:                   ModelTypeDecision,
+				ZeroOutputTokens:     true,
+				SupportsVision:       true,
+				SupportsThinking:     false,
+				SupportsServiceTiers: false,
+				Capabilities:         []string{"decision", "vision"},
+			},
+			{
+				ID:                   ModelTypeEmbedding,
+				ZeroOutputTokens:     true,
+				SupportsVision:       true,
+				SupportsThinking:     false,
+				SupportsServiceTiers: false,
+				Capabilities:         []string{"embedding", "vision"},
+			},
+			{
+				ID:                   ModelTypeRerank,
+				ZeroOutputTokens:     true,
+				SupportsVision:       false,
+				SupportsThinking:     false,
+				SupportsServiceTiers: false,
+				Capabilities:         []string{"rerank"},
+			},
+		},
+		ThinkingEfforts: []string{"off", "minimal", "low", "medium", "high", "xhigh", "max"},
+		ServiceTiers:    []string{"standard", "fast", "ultrafast"},
 	}
 }
 
@@ -304,6 +462,7 @@ func metadataBool(meta map[string]any, key string) (bool, bool) {
 
 type ChannelModelBindingInput struct {
 	ModelID       string `json:"model_id"`
+	Protocol      string `json:"protocol,omitempty"`
 	UpstreamModel string `json:"upstream_model,omitempty"`
 	Priority      *int64 `json:"priority,omitempty"`
 	Weight        *int64 `json:"weight,omitempty"`
@@ -363,6 +522,7 @@ type ChannelModelBinding struct {
 	ID            string `json:"id"`
 	ChannelID     string `json:"channel_id"`
 	ModelID       string `json:"model_id"`
+	Protocol      string `json:"protocol,omitempty"`
 	UpstreamModel string `json:"upstream_model"`
 	Priority      int64  `json:"priority"`
 	Weight        int64  `json:"weight"`
@@ -402,6 +562,8 @@ type SecretRef struct {
 
 type KeyInput struct {
 	ChannelID   string    `json:"channel_id"`
+	Protocol    string    `json:"protocol,omitempty"`
+	ModelIDs    []string  `json:"model_ids,omitempty"`
 	Title       string    `json:"title"`
 	SecretRef   SecretRef `json:"secret_ref"`
 	APIKey      string    `json:"api_key,omitempty"`
@@ -417,6 +579,8 @@ type Key struct {
 	CreatedAt   string    `json:"created_at"`
 	UpdatedAt   string    `json:"updated_at"`
 	ChannelID   string    `json:"channel_id"`
+	Protocol    string    `json:"protocol,omitempty"`
+	ModelIDs    []string  `json:"model_ids,omitempty"`
 	Title       string    `json:"title"`
 	SecretRef   SecretRef `json:"secret_ref"`
 	Weight      int64     `json:"weight"`
@@ -512,28 +676,32 @@ type Policy struct {
 }
 
 type PricingInput struct {
-	ModelID                string `json:"model_id"`
-	Currency               string `json:"currency"`
-	ExprSource             string `json:"expr_source"`
-	InputMicrosPerMillion  int64  `json:"input_micros_per_million,omitempty"`
-	OutputMicrosPerMillion int64  `json:"output_micros_per_million,omitempty"`
-	CacheMicrosPerMillion  int64  `json:"cache_micros_per_million,omitempty"`
-	EffectiveAt            string `json:"effective_at"`
+	ModelID                string  `json:"model_id"`
+	ChannelID              *string `json:"channel_id,omitempty"`
+	Protocol               *string `json:"protocol,omitempty"`
+	Currency               string  `json:"currency"`
+	ExprSource             string  `json:"expr_source"`
+	InputMicrosPerMillion  int64   `json:"input_micros_per_million,omitempty"`
+	OutputMicrosPerMillion int64   `json:"output_micros_per_million,omitempty"`
+	CacheMicrosPerMillion  int64   `json:"cache_micros_per_million,omitempty"`
+	EffectiveAt            string  `json:"effective_at"`
 }
 
 type Pricing struct {
-	ID                     string `json:"id"`
-	CreatedAt              string `json:"created_at"`
-	UpdatedAt              string `json:"updated_at"`
-	ModelID                string `json:"model_id"`
-	Currency               string `json:"currency"`
-	ExprSource             string `json:"expr_source"`
-	CompiledASTHash        string `json:"compiled_ast_hash"`
-	InputMicrosPerMillion  int64  `json:"input_micros_per_million,omitempty"`
-	OutputMicrosPerMillion int64  `json:"output_micros_per_million,omitempty"`
-	CacheMicrosPerMillion  int64  `json:"cache_micros_per_million,omitempty"`
-	EffectiveAt            string `json:"effective_at"`
-	Version                int64  `json:"version"`
+	ID                     string  `json:"id"`
+	CreatedAt              string  `json:"created_at"`
+	UpdatedAt              string  `json:"updated_at"`
+	ModelID                string  `json:"model_id"`
+	ChannelID              *string `json:"channel_id,omitempty"`
+	Protocol               *string `json:"protocol,omitempty"`
+	Currency               string  `json:"currency"`
+	ExprSource             string  `json:"expr_source"`
+	CompiledASTHash        string  `json:"compiled_ast_hash"`
+	InputMicrosPerMillion  int64   `json:"input_micros_per_million,omitempty"`
+	OutputMicrosPerMillion int64   `json:"output_micros_per_million,omitempty"`
+	CacheMicrosPerMillion  int64   `json:"cache_micros_per_million,omitempty"`
+	EffectiveAt            string  `json:"effective_at"`
+	Version                int64   `json:"version"`
 }
 
 type PricingPreviewRequest struct {
@@ -679,4 +847,52 @@ type TaskPolicyRepository interface {
 	GetByTaskKey(ctx context.Context, taskKey string) (*TaskPolicy, error)
 	Upsert(ctx context.Context, taskKey string, input TaskPolicyInput) (*TaskPolicy, error)
 	Delete(ctx context.Context, taskKey string) error
+}
+
+// RouteSimulateInput describes a dry-run routing policy simulation query.
+type RouteSimulateInput struct {
+	TaskKey              string   `json:"task_key,omitempty"`
+	ModelID              string   `json:"model_id,omitempty"`
+	PolicyVersionID      string   `json:"policy_version_id,omitempty"`
+	RequiredCapabilities []string `json:"required_capabilities,omitempty"`
+}
+
+// RouteCandidateView describes one candidate channel+key route evaluated during dry-run.
+type RouteCandidateView struct {
+	ModelID       string `json:"model_id"`
+	ModelName     string `json:"model_name"`
+	Role          string `json:"role"` // "primary", "fallback", or "direct"
+	ChannelID     string `json:"channel_id"`
+	ChannelName   string `json:"channel_name"`
+	Protocol      string `json:"protocol"`
+	UpstreamModel string `json:"upstream_model"`
+	Priority      int    `json:"priority"`
+	Weight        int    `json:"weight"`
+	KeyID         string `json:"key_id,omitempty"`
+	KeyHealth     string `json:"key_health,omitempty"`
+	KeyWeight     int    `json:"key_weight,omitempty"`
+	RPM           int    `json:"rpm,omitempty"`
+	Concurrency   int    `json:"concurrency,omitempty"`
+	BreakerOpen   bool   `json:"breaker_open"`
+	Eligible      bool   `json:"eligible"`
+	SkipReason    string `json:"skip_reason,omitempty"`
+}
+
+// RouteSimulateResult returns the simulated primary/fallback selection and candidate diagnostics.
+type RouteSimulateResult struct {
+	TaskKey              string               `json:"task_key,omitempty"`
+	PolicyID             string               `json:"policy_id,omitempty"`
+	PolicyVersionID      string               `json:"policy_version_id,omitempty"`
+	PolicyEnabled        *bool                `json:"policy_enabled,omitempty"`
+	PrimaryModelID       string               `json:"primary_model_id,omitempty"`
+	FallbackModelIDs     []string             `json:"fallback_model_ids,omitempty"`
+	RequiredCapabilities []string             `json:"required_capabilities,omitempty"`
+	SelectedRoute        *RouteCandidateView  `json:"selected_route,omitempty"`
+	Candidates           []RouteCandidateView `json:"candidates"`
+	Warnings             []string             `json:"warnings,omitempty"`
+}
+
+// RouteSimulator simulates route selection against live database policy/channel/key metadata.
+type RouteSimulator interface {
+	SimulateRoute(ctx context.Context, tenantID string, input RouteSimulateInput) (RouteSimulateResult, error)
 }

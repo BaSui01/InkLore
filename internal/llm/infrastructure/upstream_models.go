@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -19,6 +20,10 @@ type UpstreamModelService struct{}
 
 func (s *UpstreamModelService) FetchUpstreamModels(ctx context.Context, q d.UpstreamModelsQuery) ([]d.UpstreamModelItem, error) {
 	return FetchUpstreamModels(ctx, q)
+}
+
+func isDevFakeIPAllowed() bool {
+	return strings.EqualFold(strings.TrimSpace(os.Getenv("APP_ENV")), "development")
 }
 
 // FetchUpstreamModels 向上游供应商/端点请求获取可用模型标识列表，严格基于上游响应，无静态假数据或隐式回退。
@@ -46,6 +51,7 @@ func FetchUpstreamModels(ctx context.Context, q d.UpstreamModelsQuery) ([]d.Upst
 		Timeout:          10 * time.Second,
 		MaxResponseBytes: 1 << 20,
 		DisableProxy:     true,
+		AllowFakeIP:      isDevFakeIPAllowed(),
 	}
 	validated, err := httpguard.ValidateURL(reqCtx, baseURL, policy)
 	if err != nil {

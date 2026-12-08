@@ -45,7 +45,7 @@ func NewTenantChannelResolver(manager *uow.Manager) (TenantChannelResolver, erro
 		var row tenantChannelRow
 		result := db.Raw(`SELECT c.id::text AS channel_id, k.id::text AS key_id,
 				c.base_url, c.provider_id, cm.upstream_model, m.upstream_name AS model_name,
-				COALESCE(NULLIF(c.protocol, ''), pr.protocol) AS protocol,
+				COALESCE(NULLIF(cm.protocol, ''), NULLIF(c.protocol, ''), pr.protocol) AS protocol,
 				m.model_type,
 				COALESCE(array_to_json(m.capabilities), '[]'::json)::text AS capabilities_json,
 				COALESCE(m.metadata, '{}'::jsonb)::text AS metadata_json,
@@ -59,12 +59,19 @@ func NewTenantChannelResolver(manager *uow.Manager) (TenantChannelResolver, erro
 			JOIN llm_keys k ON k.tenant_id=c.tenant_id AND k.channel_id=c.id
 			WHERE cm.tenant_id=? AND cm.model_id=?
 			  AND (btrim(cm.upstream_model)<>'' OR btrim(m.upstream_name)<>'')
+			  AND COALESCE(NULLIF(k.protocol, ''), c.protocol) = COALESCE(NULLIF(cm.protocol, ''), c.protocol)
+			  AND (
+				EXISTS (SELECT 1 FROM llm_key_models km WHERE km.tenant_id=k.tenant_id AND km.key_id=k.id AND km.model_id=cm.model_id)
+				OR NOT EXISTS (SELECT 1 FROM llm_key_models km WHERE km.tenant_id=k.tenant_id AND km.key_id=k.id)
+			  )
 			  AND cm.enabled=TRUE AND cm.deleted_at IS NULL
 			  AND c.enabled=TRUE AND c.deleted_at IS NULL
 			  AND m.enabled=TRUE AND m.deleted_at IS NULL
 			  AND pr.enabled=TRUE AND pr.deleted_at IS NULL
-			  AND k.enabled=TRUE AND k.deleted_at IS NULL
-			ORDER BY cm.priority, cm.weight DESC, k.weight DESC, k.created_at DESC
+			  AND k.enabled=TRUE AND k.deleted_at IS NULL AND k.health<>'invalid'
+			ORDER BY cm.priority,
+			         EXISTS (SELECT 1 FROM llm_key_models km WHERE km.tenant_id=k.tenant_id AND km.key_id=k.id AND km.model_id=cm.model_id) DESC,
+			         cm.weight DESC, k.weight DESC, k.created_at DESC
 			LIMIT 1`, tenantID, modelID).Scan(&row)
 		if result.Error != nil {
 			return TenantChannelTarget{}, result.Error

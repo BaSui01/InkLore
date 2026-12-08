@@ -13,6 +13,8 @@ import (
 	d "InkLore/internal/llm/domain"
 	"InkLore/internal/platform/scope"
 	"InkLore/internal/platform/uow"
+
+	"gorm.io/gorm"
 )
 
 // GatewayRuntimeRepository supplies trusted catalog metadata and persists call
@@ -151,11 +153,10 @@ func (r *GatewayRuntimeRepository) PlanForInvocation(ctx context.Context, kind d
 	var candidates []struct {
 		d.Selection
 		SecretVersion string
-		Protocol      string
 	}
 	q := db.Raw(`SELECT c.id AS channel_id,k.id AS key_id,cm.priority AS channel_priority,cm.weight AS channel_weight,
 		k.weight AS key_weight,c.rpm AS channel_rpm,k.rpm AS key_rpm,c.concurrency AS channel_concurrency,k.concurrency AS key_concurrency,k.secret_version,
-		COALESCE(NULLIF(c.protocol,''), pr.protocol) AS protocol
+		COALESCE(NULLIF(cm.protocol,''), NULLIF(c.protocol,''), pr.protocol) AS protocol
 		FROM llm_channel_models cm
 		JOIN llm_channels c ON c.tenant_id=cm.tenant_id AND c.id=cm.channel_id
 		JOIN llm_models m ON m.tenant_id=cm.tenant_id AND m.id=cm.model_id
@@ -165,6 +166,27 @@ func (r *GatewayRuntimeRepository) PlanForInvocation(ctx context.Context, kind d
 		AND (btrim(cm.upstream_model)<>'' OR btrim(m.upstream_name)<>'')
 		AND c.enabled AND c.deleted_at IS NULL AND pr.enabled AND pr.deleted_at IS NULL
 		AND k.enabled AND k.deleted_at IS NULL AND k.health<>'invalid' AND k.fingerprint IS NOT NULL
+		AND COALESCE(NULLIF(k.protocol,''), c.protocol) = COALESCE(NULLIF(cm.protocol,''), c.protocol)
+		AND (
+			EXISTS (
+				SELECT 1 FROM llm_key_models km
+				WHERE km.tenant_id=k.tenant_id AND km.key_id=k.id AND km.model_id=cm.model_id
+			)
+			OR (
+				NOT EXISTS (
+					SELECT 1 FROM llm_key_models km
+					WHERE km.tenant_id=k.tenant_id AND km.key_id=k.id
+				)
+				AND NOT EXISTS (
+					SELECT 1 FROM llm_keys k2
+					JOIN llm_key_models km2 ON km2.tenant_id=k2.tenant_id AND km2.key_id=k2.id
+					WHERE k2.tenant_id=k.tenant_id AND k2.channel_id=k.channel_id
+					  AND COALESCE(NULLIF(k2.protocol,''), c.protocol) = COALESCE(NULLIF(k.protocol,''), c.protocol)
+					  AND km2.model_id=cm.model_id
+					  AND k2.enabled AND k2.deleted_at IS NULL AND k2.health<>'invalid' AND k2.fingerprint IS NOT NULL
+				)
+			)
+		)
 		ORDER BY cm.priority,cm.weight DESC,c.id,k.id LIMIT 1001`, tenantID, modelID).Scan(&candidates)
 	if q.Error != nil {
 		return plan, q.Error
@@ -174,7 +196,9 @@ func (r *GatewayRuntimeRepository) PlanForInvocation(ctx context.Context, kind d
 	}
 
 	dominantProtocol := strings.ToLower(strings.TrimSpace(row.ProviderProtocol))
+	dominantChannelID := ""
 	if len(candidates) > 0 {
+		dominantChannelID = candidates[0].ChannelID
 		if candidateProto := strings.ToLower(strings.TrimSpace(candidates[0].Protocol)); candidateProto != "" {
 			dominantProtocol = candidateProto
 		}
@@ -189,9 +213,30 @@ func (r *GatewayRuntimeRepository) PlanForInvocation(ctx context.Context, kind d
 	perImageFixedPricing := false
 	if kind == d.InvocationImage {
 		var exprSource string
-		pq := db.Raw(`SELECT expr_source FROM llm_pricing_revisions
-			WHERE tenant_id=? AND model_id=? AND effective_at<=clock_timestamp()
-			ORDER BY version DESC LIMIT 1`, tenantID, modelID).Scan(&exprSource)
+		var pq *gorm.DB
+		if dominantChannelID != "" {
+			pq = db.Raw(`SELECT expr_source FROM llm_pricing_revisions
+				WHERE tenant_id=? AND model_id=? AND effective_at<=clock_timestamp()
+				  AND ((channel_id=?::uuid AND protocol=?) OR (channel_id=?::uuid AND protocol IS NULL) OR (channel_id IS NULL AND protocol=?) OR (channel_id IS NULL AND protocol IS NULL))
+				ORDER BY CASE
+					WHEN channel_id=?::uuid AND protocol=? THEN 0
+					WHEN channel_id=?::uuid AND protocol IS NULL THEN 1
+					WHEN channel_id IS NULL AND protocol=? THEN 2
+					ELSE 3
+				END ASC, version DESC LIMIT 1`,
+				tenantID, modelID,
+				dominantChannelID, dominantProtocol,
+				dominantChannelID,
+				dominantProtocol,
+				dominantChannelID, dominantProtocol,
+				dominantChannelID,
+				dominantProtocol).Scan(&exprSource)
+		} else {
+			pq = db.Raw(`SELECT expr_source FROM llm_pricing_revisions
+				WHERE tenant_id=? AND model_id=? AND effective_at<=clock_timestamp()
+				  AND channel_id IS NULL AND (protocol=? OR protocol IS NULL)
+				ORDER BY (protocol=?) DESC, version DESC LIMIT 1`, tenantID, modelID, dominantProtocol, dominantProtocol).Scan(&exprSource)
+		}
 		if pq.Error != nil {
 			return plan, pq.Error
 		}
@@ -220,11 +265,14 @@ func (r *GatewayRuntimeRepository) PlanForInvocation(ctx context.Context, kind d
 		TimeoutSeconds:           row.TimeoutSeconds,
 		Temperature:              row.Temperature,
 		KeyVersions:              make(map[string]string, len(candidates)),
+		KeyProtocols:             make(map[string]string, len(candidates)),
 	}
 	plan.SupportsVision = plan.HasCapability(string(d.CapabilityVision))
 	for _, candidate := range candidates {
+		candidate.Selection.Protocol = strings.ToLower(strings.TrimSpace(candidate.Protocol))
 		plan.Candidates = append(plan.Candidates, candidate.Selection)
 		plan.KeyVersions[candidate.KeyID] = candidate.SecretVersion
+		plan.KeyProtocols[candidate.KeyID] = candidate.Selection.Protocol
 	}
 	return plan, nil
 }
@@ -418,7 +466,7 @@ func (r *GatewayRuntimeRepository) ResolveDispatch(ctx context.Context, req d.Te
 	var row tenantChannelRow
 	query := `SELECT c.id::text AS channel_id, k.id::text AS key_id,
 		c.base_url, c.provider_id, cm.upstream_model, m.upstream_name AS model_name,
-		COALESCE(NULLIF(c.protocol, ''), pr.protocol) AS protocol,
+		COALESCE(NULLIF(cm.protocol, ''), NULLIF(c.protocol, ''), pr.protocol) AS protocol,
 		m.model_type,
 		COALESCE(array_to_json(m.capabilities), '[]'::json)::text AS capabilities_json,
 		COALESCE(m.metadata, '{}'::jsonb)::text AS metadata_json,
@@ -426,11 +474,12 @@ func (r *GatewayRuntimeRepository) ResolveDispatch(ctx context.Context, req d.Te
 		COALESCE(array_to_json(m.supported_thinking_efforts), '[]'::json)::text AS thinking_efforts_json,
 		k.secret_kind, k.secret_locator, k.secret_version, k.encrypted_secret
 		FROM llm_reservations r
+		JOIN llm_channels c ON c.tenant_id=r.tenant_id AND c.id=r.channel_id
+		JOIN llm_keys k ON k.tenant_id=r.tenant_id AND k.id=r.key_id AND k.channel_id=c.id
 		JOIN llm_channel_models cm ON cm.tenant_id=r.tenant_id AND cm.channel_id=r.channel_id AND cm.model_id=r.model_id
-		JOIN llm_channels c ON c.tenant_id=cm.tenant_id AND c.id=cm.channel_id
+			AND COALESCE(NULLIF(cm.protocol, ''), c.protocol) = COALESCE(NULLIF(r.protocol, ''), COALESCE(NULLIF(k.protocol, ''), c.protocol))
 		JOIN llm_models m ON m.tenant_id=cm.tenant_id AND m.id=cm.model_id
 		JOIN llm_providers pr ON pr.tenant_id=c.tenant_id AND pr.id=c.provider_id
-		JOIN llm_keys k ON k.tenant_id=r.tenant_id AND k.id=r.key_id AND k.channel_id=c.id
 		WHERE r.tenant_id=? AND r.id=? AND r.invocation_id=? AND r.model_id=?`
 	args := []any{tenantID, dispatch.ReservationID, l.InvocationID, modelID}
 	if strings.TrimSpace(req.PolicyVersionID) != "" {
@@ -440,6 +489,9 @@ func (r *GatewayRuntimeRepository) ResolveDispatch(ctx context.Context, req d.Te
 		query += ` AND r.policy_version_id IS NULL`
 	}
 	query += ` AND r.status='dispatched' AND r.lease_until>clock_timestamp() AND r.channel_id=? AND r.key_id=? AND k.secret_version=?
+		AND COALESCE(NULLIF(k.protocol, ''), c.protocol) = COALESCE(NULLIF(cm.protocol, ''), c.protocol)
+		AND (NOT EXISTS (SELECT 1 FROM llm_key_models km WHERE km.tenant_id=k.tenant_id AND km.key_id=k.id)
+			OR EXISTS (SELECT 1 FROM llm_key_models km WHERE km.tenant_id=k.tenant_id AND km.key_id=k.id AND km.model_id=cm.model_id))
 		AND cm.enabled AND cm.deleted_at IS NULL AND c.enabled AND c.deleted_at IS NULL
 		AND m.enabled AND m.deleted_at IS NULL AND pr.enabled AND pr.deleted_at IS NULL
 		AND k.enabled AND k.deleted_at IS NULL AND k.health<>'invalid'`

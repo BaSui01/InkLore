@@ -598,3 +598,63 @@ func TestGatewayBillingTwoPhaseWalletPG(t *testing.T) {
 		t.Fatalf("insufficient wallet balance mutated: got %d, want 1", balanceAfter)
 	}
 }
+
+func TestGatewayMultiProtocolKeyIsolationAndPerChannelPricingPG(t *testing.T) {
+	f := newRuntimeFixture(t, 10_000_000, 5, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, `{"choices":[{"message":{"content":"route-priced"},"finish_reason":"stop"}],"usage":{"prompt_tokens":100,"completion_tokens":50,"total_tokens":150}}`)
+	})
+
+	// Channel A (fixture default channel) gets an anthropic key (mismatched protocol -> must NOT be chosen)
+	// and a dedicated model-scoped openai key (must be chosen over wildcard key) + channel override pricing (5x default).
+	dedicatedKeyID := uuid.NewString()
+	mismatchedProtoKeyID := uuid.NewString()
+	keyDedicatedEnv := "INKLORE_TEST_DED_" + strings.ToUpper(strings.ReplaceAll(dedicatedKeyID, "-", ""))
+	keyMismatchEnv := "INKLORE_TEST_MIS_" + strings.ToUpper(strings.ReplaceAll(mismatchedProtoKeyID, "-", ""))
+	t.Setenv(keyDedicatedEnv, "dedicated-openai-secret")
+	t.Setenv(keyMismatchEnv, "mismatched-anthropic-secret")
+
+	var providerID, baseURL string
+	if err := f.db.Raw(`SELECT provider_id, base_url FROM llm_channels WHERE tenant_id=? AND id=?`, f.tenant, f.channel).Row().Scan(&providerID, &baseURL); err != nil {
+		t.Fatal(err)
+	}
+	overrideExpr := `v1:tier("channel_a", p * 5.0 + c * 10.0)`
+	compiledOverride, err := billingexpr.Compile(overrideExpr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, stmt := range []struct {
+		sql  string
+		args []any
+	}{
+		{`UPDATE llm_budgets SET usd_to_cny_rate=1.000000 WHERE tenant_id=?`, []any{f.tenant}},
+		{`UPDATE llm_keys SET protocol='openai' WHERE tenant_id=? AND id=?`, []any{f.tenant, f.key}},
+		{`INSERT INTO llm_keys(id,tenant_id,channel_id,protocol,title,secret_kind,secret_locator,secret_version,fingerprint,weight,rpm,concurrency,enabled) VALUES(?,?,?,'anthropic','Anthropic Only','env',?,'v1',repeat('b',64),999,1000,5,true)`, []any{mismatchedProtoKeyID, f.tenant, f.channel, keyMismatchEnv}},
+		{`INSERT INTO llm_keys(id,tenant_id,channel_id,protocol,title,secret_kind,secret_locator,secret_version,fingerprint,weight,rpm,concurrency,enabled) VALUES(?,?,?,'openai','Model Scoped OpenAI','env',?,'v1',repeat('c',64),10,1000,5,true)`, []any{dedicatedKeyID, f.tenant, f.channel, keyDedicatedEnv}},
+		{`INSERT INTO llm_key_models(tenant_id,key_id,model_id) VALUES(?,?,?)`, []any{f.tenant, dedicatedKeyID, f.model}},
+		{`INSERT INTO llm_pricing_revisions(tenant_id,model_id,channel_id,protocol,version,input_micros_per_million,output_micros_per_million,cache_micros_per_million,expr_source,compiled_ast_hash,effective_at) VALUES(?,?,?,?,1,5000000,10000000,0,?,?,clock_timestamp()-interval '1 minute')`, []any{f.tenant, f.model, f.channel, "openai", compiledOverride.Source(), compiledOverride.Hash()}},
+	} {
+		if err := f.db.Exec(stmt.sql, stmt.args...).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = baseURL
+	bindings, _ := json.Marshal([]SecretBinding{
+		{ProviderID: providerID, Ref: d.SecretRef{Kind: "env", Locator: "INKLORE_TEST_GATEWAY_" + strings.ToUpper(strings.ReplaceAll(f.key, "-", "")), Version: "v1"}},
+		{ProviderID: providerID, Ref: d.SecretRef{Kind: "env", Locator: keyDedicatedEnv, Version: "v1"}},
+		{ProviderID: providerID, Ref: d.SecretRef{Kind: "env", Locator: keyMismatchEnv, Version: "v1"}},
+	})
+	t.Setenv("LLM_SECRET_BINDINGS", string(bindings))
+
+	resp, err := f.gateway.GenerateChat(context.Background(), f.request("channel-pricing-and-key-scope"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.Receipt == nil || resp.Receipt.KeyID == nil || *resp.Receipt.KeyID != dedicatedKeyID {
+		t.Fatalf("expected dedicated model-scoped key %s, got receipt=%+v", dedicatedKeyID, resp.Receipt)
+	}
+	// Channel A pricing: (100 * 5.0 + 50 * 10.0) / 1e6 USD = 1,000,000 nanoUSD = 1,000 micros at 1.0 rate.
+	if resp.Receipt.CostNanoUSD != 1_000_000 || resp.Receipt.CostMicros != 1_000 {
+		t.Fatalf("expected channel override billing (1000000 nanoUSD / 1000 micros), got %+v", resp.Receipt)
+	}
+}

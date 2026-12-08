@@ -46,19 +46,20 @@ func NewGatewayRuntime(o GatewayRuntimeOptions) (*GatewayRuntime, error) {
 func (s *GatewayService) SetRuntime(runtime *GatewayRuntime) { s.runtime = runtime }
 
 type activeInvocation struct {
-	kind          d.InvocationKind
-	tenantID      string
-	modelID       string
-	policyVersion string
-	plan          d.GatewayPlan
-	invocation    d.GatewayInvocation
-	pending       PendingAdmission
-	ctx           context.Context
-	cancel        context.CancelFunc
-	stopHeartbeat func() error
-	started       time.Time
-	inputTokens   int64
-	requestParams map[string]any
+	kind               d.InvocationKind
+	tenantID           string
+	modelID            string
+	policyVersion      string
+	plan               d.GatewayPlan
+	dispatchedProtocol string
+	invocation         d.GatewayInvocation
+	pending            PendingAdmission
+	ctx                context.Context
+	cancel             context.CancelFunc
+	stopHeartbeat      func() error
+	started            time.Time
+	inputTokens        int64
+	requestParams      map[string]any
 }
 
 func (s *GatewayRuntime) prepareInvocation(
@@ -163,18 +164,30 @@ func (s *GatewayRuntime) prepareInvocation(
 	}
 	deadline, _ := active.ctx.Deadline()
 	l := active.pending.Lease
-	_, err = s.opts.Budget.MarkDispatch(active.ctx, d.DispatchInput{
-		TenantID:      tenantID,
-		ReservationID: active.pending.Reservation.ID,
-		ChannelID:     l.ChannelID,
-		KeyID:         l.KeyID,
-		SecretVersion: l.KeyVersion,
-		Deadline:      deadline,
+	dispatched, err := s.opts.Budget.MarkDispatch(active.ctx, d.DispatchInput{
+		TenantID:            tenantID,
+		ReservationID:       active.pending.Reservation.ID,
+		ChannelID:           l.ChannelID,
+		KeyID:               l.KeyID,
+		SecretVersion:       l.KeyVersion,
+		Deadline:            deadline,
+		InputTokens:         estimatedInput,
+		MaxOutputTokens:     requestedOutput,
+		EstimatedImageCount: estimatedImageCount,
+		RequestParams:       requestParams,
 	})
 	if err != nil {
 		cleanupErr := s.admission.Abort(active.ctx, active.pending)
 		active.cancel()
 		return nil, errors.Join(err, cleanupErr)
+	}
+	active.pending.Reservation = dispatched
+	if dispatched.Protocol != "" {
+		active.dispatchedProtocol = dispatched.Protocol
+	} else if kp := plan.KeyProtocols[l.KeyID]; kp != "" {
+		active.dispatchedProtocol = kp
+	} else {
+		active.dispatchedProtocol = plan.Protocol
 	}
 	dispatch := d.GatewayDispatch{ReservationID: active.pending.Reservation.ID, Lease: l}
 	active.ctx = d.WithGatewayDispatch(active.ctx, dispatch)
@@ -696,10 +709,14 @@ func (s *GatewayRuntime) finishInvocation(
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 
+	effectiveProtocol := a.dispatchedProtocol
+	if effectiveProtocol == "" {
+		effectiveProtocol = a.plan.Protocol
+	}
 	status, reason := "succeeded", "missing_usage"
 	outcome := d.ProviderOutcome{Kind: d.OutcomeSuccess}
 	tokens := measuredTokens(usage)
-	rawUsage := measuredRawUsage(a.plan.Protocol, usage, imageCount)
+	rawUsage := measuredRawUsage(effectiveProtocol, usage, imageCount)
 	var estimatedTokens *d.Tokens
 	var errorCode *string
 
@@ -768,7 +785,7 @@ func (s *GatewayRuntime) finishInvocation(
 			Status:         status,
 			Tokens:         tokens,
 			RawUsage:       rawUsage,
-			Protocol:       a.plan.Protocol,
+			Protocol:       effectiveProtocol,
 			RequestParams:  a.requestParams,
 			EstimateReason: reason,
 			ErrorCode:      errorCode,

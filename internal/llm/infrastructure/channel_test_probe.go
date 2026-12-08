@@ -95,6 +95,8 @@ func (s *ChannelProbeService) TestChannel(ctx context.Context, tenantID string, 
 			}
 
 			type boundModelRow struct {
+				ModelID       string
+				Protocol      string
 				UpstreamModel string
 				ModelName     string
 				ModelType     string
@@ -102,19 +104,22 @@ func (s *ChannelProbeService) TestChannel(ctx context.Context, tenantID string, 
 			}
 			var bound boundModelRow
 			if testModel != "" {
-				q := db.Raw(`SELECT cm.upstream_model, m.upstream_name AS model_name, m.model_type,
+				q := db.Raw(`SELECT cm.model_id::text AS model_id,
+						COALESCE(NULLIF(cm.protocol, ''), c.protocol) AS protocol,
+						cm.upstream_model, m.upstream_name AS model_name, m.model_type,
 						COALESCE(m.metadata, '{}'::jsonb)::text AS metadata_json
 					FROM llm_channel_models cm
+					JOIN llm_channels c ON c.tenant_id=cm.tenant_id AND c.id=cm.channel_id
 					JOIN llm_models m ON m.tenant_id=cm.tenant_id AND m.id=cm.model_id
 					WHERE cm.tenant_id=? AND cm.channel_id=? AND cm.deleted_at IS NULL AND m.deleted_at IS NULL
 					  AND (btrim(cm.upstream_model)=? OR btrim(m.upstream_name)=? OR m.id::text=?)
-					ORDER BY cm.enabled DESC, cm.priority ASC LIMIT 1`,
-					tenantID, channelID, testModel, testModel, testModel).Scan(&bound)
+					ORDER BY (?='' OR COALESCE(NULLIF(cm.protocol, ''), c.protocol)=?) DESC, cm.enabled DESC, cm.priority ASC LIMIT 1`,
+					tenantID, channelID, testModel, testModel, testModel, protocol, protocol).Scan(&bound)
 				if q.Error != nil {
 					return d.ChannelTestResult{}, q.Error
 				}
 				if q.RowsAffected != 1 {
-					q2 := db.Raw(`SELECT '' AS upstream_model, m.upstream_name AS model_name, m.model_type,
+					q2 := db.Raw(`SELECT m.id::text AS model_id, '' AS protocol, '' AS upstream_model, m.upstream_name AS model_name, m.model_type,
 							COALESCE(m.metadata, '{}'::jsonb)::text AS metadata_json
 						FROM llm_models m
 						WHERE m.tenant_id=? AND m.provider_id=?
@@ -127,13 +132,16 @@ func (s *ChannelProbeService) TestChannel(ctx context.Context, tenantID string, 
 					}
 				}
 			} else {
-				q := db.Raw(`SELECT cm.upstream_model, m.upstream_name AS model_name, m.model_type,
+				q := db.Raw(`SELECT cm.model_id::text AS model_id,
+						COALESCE(NULLIF(cm.protocol, ''), c.protocol) AS protocol,
+						cm.upstream_model, m.upstream_name AS model_name, m.model_type,
 						COALESCE(m.metadata, '{}'::jsonb)::text AS metadata_json
 					FROM llm_channel_models cm
+					JOIN llm_channels c ON c.tenant_id=cm.tenant_id AND c.id=cm.channel_id
 					JOIN llm_models m ON m.tenant_id=cm.tenant_id AND m.id=cm.model_id
 					WHERE cm.tenant_id=? AND cm.channel_id=? AND cm.deleted_at IS NULL AND m.deleted_at IS NULL
-					ORDER BY cm.enabled DESC, cm.priority ASC LIMIT 1`,
-					tenantID, channelID).Scan(&bound)
+					ORDER BY (?='' OR COALESCE(NULLIF(cm.protocol, ''), c.protocol)=?) DESC, cm.enabled DESC, cm.priority ASC LIMIT 1`,
+					tenantID, channelID, protocol, protocol).Scan(&bound)
 				if q.Error != nil {
 					return d.ChannelTestResult{}, q.Error
 				}
@@ -144,7 +152,7 @@ func (s *ChannelProbeService) TestChannel(ctx context.Context, tenantID string, 
 					}
 				} else if strings.TrimSpace(chRow.UpstreamModel) != "" {
 					testModel = strings.TrimSpace(chRow.UpstreamModel)
-					q2 := db.Raw(`SELECT '' AS upstream_model, m.upstream_name AS model_name, m.model_type,
+					q2 := db.Raw(`SELECT m.id::text AS model_id, '' AS protocol, '' AS upstream_model, m.upstream_name AS model_name, m.model_type,
 							COALESCE(m.metadata, '{}'::jsonb)::text AS metadata_json
 						FROM llm_models m
 						WHERE m.tenant_id=? AND m.provider_id=? AND btrim(m.upstream_name)=? AND m.deleted_at IS NULL
@@ -154,6 +162,10 @@ func (s *ChannelProbeService) TestChannel(ctx context.Context, tenantID string, 
 						return d.ChannelTestResult{}, q2.Error
 					}
 				}
+			}
+
+			if protocol == "" && bound.Protocol != "" {
+				protocol = normalizeProtocol(bound.Protocol)
 			}
 
 			modelType = strings.TrimSpace(bound.ModelType)
@@ -172,10 +184,20 @@ func (s *ChannelProbeService) TestChannel(ctx context.Context, tenantID string, 
 					SecretVersion   string
 					EncryptedSecret string
 				}
-				kq := db.Raw(`SELECT secret_kind, secret_locator, secret_version, encrypted_secret
-					FROM llm_keys
-					WHERE tenant_id=? AND channel_id=? AND deleted_at IS NULL
-					ORDER BY enabled DESC, weight DESC, created_at DESC LIMIT 1`, tenantID, channelID).Scan(&keyRow)
+				targetModelID := strings.TrimSpace(bound.ModelID)
+				kq := db.Raw(`SELECT k.secret_kind, k.secret_locator, k.secret_version, k.encrypted_secret
+					FROM llm_keys k
+					JOIN llm_channels c ON c.tenant_id=k.tenant_id AND c.id=k.channel_id
+					WHERE k.tenant_id=? AND k.channel_id=? AND k.deleted_at IS NULL
+					  AND COALESCE(NULLIF(k.protocol, ''), c.protocol) = ?
+					  AND (
+						NOT EXISTS (SELECT 1 FROM llm_key_models km WHERE km.tenant_id=k.tenant_id AND km.key_id=k.id)
+						OR (? <> '' AND EXISTS (SELECT 1 FROM llm_key_models km WHERE km.tenant_id=k.tenant_id AND km.key_id=k.id AND km.model_id=?::uuid))
+					  )
+					ORDER BY
+					  (? <> '' AND EXISTS (SELECT 1 FROM llm_key_models km WHERE km.tenant_id=k.tenant_id AND km.key_id=k.id AND km.model_id=?::uuid)) DESC,
+					  k.enabled DESC, k.weight DESC, k.created_at DESC
+					LIMIT 1`, tenantID, channelID, protocol, targetModelID, targetModelID, targetModelID, targetModelID).Scan(&keyRow)
 				if kq.Error != nil {
 					return d.ChannelTestResult{}, kq.Error
 				}
@@ -197,6 +219,17 @@ func (s *ChannelProbeService) TestChannel(ctx context.Context, tenantID string, 
 							apiKey = string(dec)
 							clear(dec)
 						}
+					}
+				} else {
+					var totalKeys int64
+					if err := db.Raw("SELECT count(*) FROM llm_keys WHERE tenant_id=? AND channel_id=? AND deleted_at IS NULL AND enabled=true", tenantID, channelID).Row().Scan(&totalKeys); err == nil && totalKeys > 0 {
+						return d.ChannelTestResult{
+							OK:       false,
+							Endpoint: baseURL,
+							Model:    testModel,
+							Protocol: protocol,
+							Message:  fmt.Sprintf("no enabled API key matched protocol %q and model %q", protocol, testModel),
+						}, nil
 					}
 				}
 			}
@@ -276,6 +309,7 @@ func (s *ChannelProbeService) TestChannel(ctx context.Context, tenantID string, 
 			Timeout:          15 * time.Second,
 			MaxResponseBytes: 1 << 20,
 			DisableProxy:     true,
+			AllowFakeIP:      isDevFakeIPAllowed(),
 		}
 		if _, valErr := httpguard.ValidateURL(reqCtx, endpoint, policy); valErr != nil {
 			return d.ChannelTestResult{

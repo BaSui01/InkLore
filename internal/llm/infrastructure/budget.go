@@ -179,7 +179,7 @@ func (r *BudgetRepository) Configure(ctx context.Context, t string, in d.BudgetU
 
 type budgetReservation struct {
 	ID, TenantID, InvocationID, PolicyVersionID, ModelID, PricingRevisionID, BusinessDate, Status string
-	ChannelID, KeyID                                                                              *string
+	ChannelID, KeyID, Protocol                                                                    *string
 	ActorUserID, BillingGroupCode                                                                 *string
 	FrozenExprSource                                                                              string
 	FrozenGroupRatio                                                                              float64
@@ -193,6 +193,10 @@ type budgetReservation struct {
 }
 
 func (v budgetReservation) public() d.Reservation {
+	proto := ""
+	if v.Protocol != nil {
+		proto = strings.TrimSpace(*v.Protocol)
+	}
 	return d.Reservation{
 		Revision:           v.Revision,
 		ID:                 v.ID,
@@ -205,6 +209,7 @@ func (v budgetReservation) public() d.Reservation {
 		Status:             v.Status,
 		ChannelID:          v.ChannelID,
 		KeyID:              v.KeyID,
+		Protocol:           proto,
 		ActorUserID:        v.ActorUserID,
 		BillingGroupCode:   v.BillingGroupCode,
 		FrozenExprSource:   v.FrozenExprSource,
@@ -218,7 +223,89 @@ func (v budgetReservation) public() d.Reservation {
 	}
 }
 
-const budgetReservationSelect = "SELECT id,tenant_id,invocation_id,COALESCE(policy_version_id::text,'') AS policy_version_id,model_id,pricing_revision_id,business_date::text AS business_date,status,channel_id,key_id,actor_user_id,billing_group_code,COALESCE(frozen_expr_source,'') AS frozen_expr_source,COALESCE(frozen_group_ratio,1.0) AS frozen_group_ratio,COALESCE(frozen_usd_to_cny_rate,0) AS frozen_usd_to_cny_rate,reserved_nano_usd,settled_nano_usd,attempt,reserved_micros,revision,created_at,lease_until,dispatched_at FROM llm_reservations"
+const budgetReservationSelect = "SELECT id,tenant_id,invocation_id,COALESCE(policy_version_id::text,'') AS policy_version_id,model_id,pricing_revision_id,business_date::text AS business_date,status,channel_id,key_id,protocol,actor_user_id,billing_group_code,COALESCE(frozen_expr_source,'') AS frozen_expr_source,COALESCE(frozen_group_ratio,1.0) AS frozen_group_ratio,COALESCE(frozen_usd_to_cny_rate,0) AS frozen_usd_to_cny_rate,reserved_nano_usd,settled_nano_usd,attempt,reserved_micros,revision,created_at,lease_until,dispatched_at FROM llm_reservations"
+
+type pricingRevisionRow struct {
+	ID                     string
+	ExprSource             string
+	CompiledASTHash        string
+	InputMicrosPerMillion  int64
+	OutputMicrosPerMillion int64
+	CacheMicrosPerMillion  int64
+}
+
+func resolveEffectivePricing(db *gorm.DB, tenantID, modelID, channelID, protocol string, now time.Time) (pricingRevisionRow, error) {
+	var price pricingRevisionRow
+	proto := strings.ToLower(strings.TrimSpace(protocol))
+	chID := strings.TrimSpace(channelID)
+
+	if chID != "" {
+		q := db.Raw(`SELECT id,expr_source,compiled_ast_hash,input_micros_per_million,output_micros_per_million,cache_micros_per_million
+			FROM llm_pricing_revisions
+			WHERE tenant_id=? AND model_id=? AND effective_at<=?
+			  AND (
+				(channel_id=?::uuid AND protocol=?)
+				OR (channel_id=?::uuid AND protocol IS NULL)
+				OR (channel_id IS NULL AND protocol=?)
+				OR (channel_id IS NULL AND protocol IS NULL)
+			  )
+			ORDER BY CASE
+				WHEN channel_id=?::uuid AND protocol=? THEN 0
+				WHEN channel_id=?::uuid AND protocol IS NULL THEN 1
+				WHEN channel_id IS NULL AND protocol=? THEN 2
+				ELSE 3
+			END ASC, version DESC
+			LIMIT 1`,
+			tenantID, modelID, now,
+			chID, proto,
+			chID,
+			proto,
+			chID, proto,
+			chID,
+			proto,
+		).Scan(&price)
+		if q.Error != nil {
+			return price, q.Error
+		}
+		if q.RowsAffected != 1 {
+			return price, d.ErrPricing
+		}
+		return price, nil
+	}
+
+	q := db.Raw(`SELECT id,expr_source,compiled_ast_hash,input_micros_per_million,output_micros_per_million,cache_micros_per_million
+		FROM llm_pricing_revisions
+		WHERE tenant_id=? AND model_id=? AND effective_at<=?
+		  AND channel_id IS NULL AND (protocol=? OR protocol IS NULL)
+		ORDER BY (protocol=?) DESC, version DESC
+		LIMIT 1`,
+		tenantID, modelID, now, proto, proto).Scan(&price)
+	if q.Error != nil {
+		return price, q.Error
+	}
+	if q.RowsAffected == 1 {
+		return price, nil
+	}
+
+	// Fallback when a model only has channel-specific overrides and no global model default.
+	q = db.Raw(`SELECT r.id,r.expr_source,r.compiled_ast_hash,r.input_micros_per_million,r.output_micros_per_million,r.cache_micros_per_million
+		FROM llm_pricing_revisions r
+		JOIN llm_channel_models cm ON cm.tenant_id=r.tenant_id AND cm.channel_id=r.channel_id AND cm.model_id=r.model_id
+		JOIN llm_channels c ON c.tenant_id=cm.tenant_id AND c.id=cm.channel_id
+		WHERE r.tenant_id=? AND r.model_id=? AND r.effective_at<=?
+		  AND cm.enabled AND cm.deleted_at IS NULL AND c.enabled AND c.deleted_at IS NULL
+		  AND (r.protocol IS NULL OR r.protocol=COALESCE(NULLIF(cm.protocol,''), c.protocol))
+		ORDER BY cm.priority ASC, cm.weight DESC, (r.protocol IS NOT NULL) DESC, r.version DESC
+		LIMIT 1`,
+		tenantID, modelID, now).Scan(&price)
+	if q.Error != nil {
+		return price, q.Error
+	}
+	if q.RowsAffected != 1 {
+		return price, d.ErrPricing
+	}
+	return price, nil
+}
 
 func insertWalletTx(db *gorm.DB, tenantID, userID, txKind string, amountNanoUSD, balanceAfterNanoUSD int64, refID *string, note string, now time.Time) error {
 	return db.Exec(
@@ -352,28 +439,17 @@ func (r *BudgetRepository) Reserve(ctx context.Context, in d.ReserveInput, now t
 	if err != nil {
 		return d.Reservation{}, false, err
 	}
-	var price struct {
-		ID                     string
-		ExprSource             string
-		CompiledASTHash        string
-		InputMicrosPerMillion  int64
-		OutputMicrosPerMillion int64
-		CacheMicrosPerMillion  int64
+	protocol := strings.ToLower(strings.TrimSpace(in.Protocol))
+	if protocol == "" {
+		protocol = strings.ToLower(strings.TrimSpace(spec.ProviderProtocol))
 	}
-	q = db.Raw("SELECT id,expr_source,compiled_ast_hash,input_micros_per_million,output_micros_per_million,cache_micros_per_million FROM llm_pricing_revisions WHERE tenant_id=? AND model_id=? AND effective_at<=? ORDER BY version DESC LIMIT 1", in.TenantID, in.ModelID, now).Scan(&price)
-	if q.Error != nil {
-		return d.Reservation{}, false, q.Error
-	}
-	if q.RowsAffected != 1 {
-		return d.Reservation{}, false, d.ErrPricing
+	price, err := resolveEffectivePricing(db, in.TenantID, in.ModelID, in.ChannelID, protocol, now)
+	if err != nil {
+		return d.Reservation{}, false, err
 	}
 	compiled, err := billingexpr.Compile(price.ExprSource)
 	if err != nil {
 		return d.Reservation{}, false, d.ErrPricing
-	}
-	protocol := strings.TrimSpace(in.Protocol)
-	if protocol == "" {
-		protocol = spec.ProviderProtocol
 	}
 	mode, err := billingexpr.ProtocolModeForProtocol(protocol)
 	if err != nil {
@@ -446,29 +522,33 @@ func (r *BudgetRepository) Reserve(ctx context.Context, in d.ReserveInput, now t
 	if in.PolicyVersionID != "" {
 		policyVersionPtr = &in.PolicyVersionID
 	}
+	var protocolPtr *string
+	if protocol != "" {
+		protocolPtr = &protocol
+	}
 	var id string
 	if existing.ID != "" {
 		// Only an undispatched, released attempt can be reserved again. Its
 		// caller identity/request hash is unchanged; no usage was ever charged.
 		q = db.Raw(`UPDATE llm_reservations
-			SET business_date=?::date,pricing_revision_id=?,reserved_micros=?,
+			SET business_date=?::date,pricing_revision_id=?,protocol=?,reserved_micros=?,
 				actor_user_id=?,billing_group_code=?,frozen_expr_source=?,frozen_group_ratio=?,
 				frozen_usd_to_cny_rate=?,reserved_nano_usd=?,settled_nano_usd=NULL,
 				status='reserved',lease_until=?,finished_at=NULL,revision=revision+1,updated_at=?
 			WHERE tenant_id=? AND id=? AND status='released' RETURNING id`,
-			date, price.ID, hold.HoldMicros,
+			date, price.ID, protocolPtr, hold.HoldMicros,
 			in.ActorUserID, groupCode, price.ExprSource, groupRatio,
 			h.USDToCNYRate, hold.HoldNanoUSD,
 			now.Add(30*time.Second), now, in.TenantID, existing.ID).Scan(&id)
 	} else {
 		q = db.Raw(`INSERT INTO llm_reservations(
 				tenant_id,invocation_id,attempt,business_date,policy_version_id,model_id,
-				pricing_revision_id,reserved_micros,actor_user_id,billing_group_code,
+				pricing_revision_id,protocol,reserved_micros,actor_user_id,billing_group_code,
 				frozen_expr_source,frozen_group_ratio,frozen_usd_to_cny_rate,reserved_nano_usd,
 				status,lease_until,created_at,updated_at
-			) VALUES(?,?,?,?::date,?,?,?,?,?,?,?,?,?,?,'reserved',?,?,?) RETURNING id`,
+			) VALUES(?,?,?,?::date,?,?,?,?,?,?,?,?,?,?,?,'reserved',?,?,?) RETURNING id`,
 			in.TenantID, in.InvocationID, in.Attempt, date, policyVersionPtr, in.ModelID,
-			price.ID, hold.HoldMicros, in.ActorUserID, groupCode,
+			price.ID, protocolPtr, hold.HoldMicros, in.ActorUserID, groupCode,
 			price.ExprSource, groupRatio, h.USDToCNYRate, hold.HoldNanoUSD,
 			now.Add(30*time.Second), now, now).Scan(&id)
 	}
@@ -496,7 +576,7 @@ func (r *BudgetRepository) MarkDispatch(ctx context.Context, in d.DispatchInput,
 	if err != nil {
 		return d.Reservation{}, false, err
 	}
-	_, v, err := budgetLockedReservation(db, in.TenantID, in.ReservationID)
+	day, v, err := budgetLockedReservation(db, in.TenantID, in.ReservationID)
 	if err != nil {
 		return d.Reservation{}, false, err
 	}
@@ -509,9 +589,14 @@ func (r *BudgetRepository) MarkDispatch(ctx context.Context, in d.DispatchInput,
 	if v.Status != "reserved" || !v.LeaseUntil.After(now) || v.Revision >= d.MaxRevision {
 		return v.public(), false, d.ErrBudgetState
 	}
-	var timeout int
+	var dispatchInfo struct {
+		TimeoutSeconds int
+		Protocol       string
+	}
 	if v.PolicyVersionID != "" {
-		q := db.Raw(`SELECT pv.timeout_seconds FROM llm_channel_models cm
+		q := db.Raw(`SELECT pv.timeout_seconds,
+			COALESCE(NULLIF(cm.protocol, ''), NULLIF(c.protocol, ''), pr.protocol) AS protocol
+		FROM llm_channel_models cm
         JOIN llm_channels c ON c.tenant_id=cm.tenant_id AND c.id=cm.channel_id
         JOIN llm_keys k ON k.tenant_id=c.tenant_id AND k.channel_id=c.id
         JOIN llm_models m ON m.tenant_id=cm.tenant_id AND m.id=cm.model_id
@@ -520,12 +605,19 @@ func (r *BudgetRepository) MarkDispatch(ctx context.Context, in d.DispatchInput,
         JOIN llm_task_policies p ON p.tenant_id=pv.tenant_id AND p.id=pv.policy_id
         WHERE cm.tenant_id=? AND cm.channel_id=? AND k.id=? AND cm.model_id=?
         AND (pv.primary_model_id=m.id OR m.id=ANY(pv.fallback_model_ids))
-        AND (m.provider_id=c.provider_id OR btrim(cm.upstream_model)<>'')
+        AND (m.provider_id=c.provider_id OR btrim(cm.upstream_model)<>'' OR btrim(m.upstream_name)<>'')
         AND pv.required_capabilities <@ m.capabilities
+        AND COALESCE(NULLIF(k.protocol, ''), c.protocol) = COALESCE(NULLIF(cm.protocol, ''), c.protocol)
+        AND (
+            NOT EXISTS (SELECT 1 FROM llm_key_models km WHERE km.tenant_id=k.tenant_id AND km.key_id=k.id)
+            OR EXISTS (SELECT 1 FROM llm_key_models km WHERE km.tenant_id=k.tenant_id AND km.key_id=k.id AND km.model_id=cm.model_id)
+        )
         AND cm.enabled AND cm.deleted_at IS NULL AND c.enabled AND k.enabled AND m.enabled AND pr.enabled AND p.enabled
         AND c.deleted_at IS NULL AND k.deleted_at IS NULL AND m.deleted_at IS NULL AND pr.deleted_at IS NULL AND p.deleted_at IS NULL
         AND k.health<>'invalid' AND k.fingerprint IS NOT NULL AND (?='' OR k.secret_version=?)
-        FOR SHARE OF cm,c,k,m,pr,p`, v.PolicyVersionID, in.TenantID, in.ChannelID, in.KeyID, v.ModelID, in.SecretVersion, in.SecretVersion).Scan(&timeout)
+        ORDER BY EXISTS (SELECT 1 FROM llm_key_models km WHERE km.tenant_id=k.tenant_id AND km.key_id=k.id AND km.model_id=cm.model_id) DESC
+        LIMIT 1
+        FOR SHARE OF cm,c,k,m,pr,p`, v.PolicyVersionID, in.TenantID, in.ChannelID, in.KeyID, v.ModelID, in.SecretVersion, in.SecretVersion).Scan(&dispatchInfo)
 		if q.Error != nil {
 			return v.public(), false, q.Error
 		}
@@ -533,35 +625,164 @@ func (r *BudgetRepository) MarkDispatch(ctx context.Context, in d.DispatchInput,
 			return v.public(), false, d.ErrPolicy
 		}
 	} else {
-		var ok int
-		q := db.Raw(`SELECT 1 FROM llm_channel_models cm
+		q := db.Raw(`SELECT 180 AS timeout_seconds,
+			COALESCE(NULLIF(cm.protocol, ''), NULLIF(c.protocol, ''), pr.protocol) AS protocol
+		FROM llm_channel_models cm
         JOIN llm_channels c ON c.tenant_id=cm.tenant_id AND c.id=cm.channel_id
         JOIN llm_keys k ON k.tenant_id=c.tenant_id AND k.channel_id=c.id
         JOIN llm_models m ON m.tenant_id=cm.tenant_id AND m.id=cm.model_id
         JOIN llm_providers pr ON pr.tenant_id=c.tenant_id AND pr.id=c.provider_id
         WHERE cm.tenant_id=? AND cm.channel_id=? AND k.id=? AND cm.model_id=?
-        AND (m.provider_id=c.provider_id OR btrim(cm.upstream_model)<>'')
+        AND (m.provider_id=c.provider_id OR btrim(cm.upstream_model)<>'' OR btrim(m.upstream_name)<>'')
+        AND COALESCE(NULLIF(k.protocol, ''), c.protocol) = COALESCE(NULLIF(cm.protocol, ''), c.protocol)
+        AND (
+            NOT EXISTS (SELECT 1 FROM llm_key_models km WHERE km.tenant_id=k.tenant_id AND km.key_id=k.id)
+            OR EXISTS (SELECT 1 FROM llm_key_models km WHERE km.tenant_id=k.tenant_id AND km.key_id=k.id AND km.model_id=cm.model_id)
+        )
         AND cm.enabled AND cm.deleted_at IS NULL AND c.enabled AND k.enabled AND m.enabled AND pr.enabled
         AND c.deleted_at IS NULL AND k.deleted_at IS NULL AND m.deleted_at IS NULL AND pr.deleted_at IS NULL
         AND k.health<>'invalid' AND k.fingerprint IS NOT NULL AND (?='' OR k.secret_version=?)
-        FOR SHARE OF cm,c,k,m,pr`, in.TenantID, in.ChannelID, in.KeyID, v.ModelID, in.SecretVersion, in.SecretVersion).Scan(&ok)
+        ORDER BY EXISTS (SELECT 1 FROM llm_key_models km WHERE km.tenant_id=k.tenant_id AND km.key_id=k.id AND km.model_id=cm.model_id) DESC
+        LIMIT 1
+        FOR SHARE OF cm,c,k,m,pr`, in.TenantID, in.ChannelID, in.KeyID, v.ModelID, in.SecretVersion, in.SecretVersion).Scan(&dispatchInfo)
 		if q.Error != nil {
 			return v.public(), false, q.Error
 		}
 		if q.RowsAffected != 1 {
 			return v.public(), false, d.ErrPolicy
 		}
-		timeout = 180
 	}
+	timeout := dispatchInfo.TimeoutSeconds
 	if !in.Deadline.After(now) || in.Deadline.After(now.Add(time.Duration(timeout)*time.Second)) {
 		return v.public(), false, d.ErrInvalid
 	}
+	routeProtocol := strings.ToLower(strings.TrimSpace(dispatchInfo.Protocol))
+	routePrice, err := resolveEffectivePricing(db, in.TenantID, v.ModelID, in.ChannelID, routeProtocol, now)
+	if err != nil {
+		return v.public(), false, err
+	}
+
 	lease := in.Deadline.Add(30 * time.Second)
-	err = budgetOne(db.Exec("UPDATE llm_reservations SET status='dispatched',channel_id=?,key_id=?,dispatched_at=?,lease_until=?,revision=revision+1,updated_at=? WHERE tenant_id=? AND id=? AND revision=?", in.ChannelID, in.KeyID, now, lease, now, in.TenantID, v.ID, v.Revision))
+	var protoPtr *string
+	if routeProtocol != "" {
+		protoPtr = &routeProtocol
+	}
+
+	if routePrice.ID != v.PricingRevisionID {
+		compiled, err := billingexpr.Compile(routePrice.ExprSource)
+		if err != nil {
+			return v.public(), false, d.ErrPricing
+		}
+		mode, err := billingexpr.ProtocolModeForProtocol(routeProtocol)
+		if err != nil {
+			return v.public(), false, d.ErrInvalid
+		}
+		groupRatio := v.FrozenGroupRatio
+		if v.FrozenExprSource == "" && groupRatio == 0 {
+			groupRatio = 1.0
+		}
+		preConsumeMultiplier := 1.0
+		if v.BillingGroupCode != nil && strings.TrimSpace(*v.BillingGroupCode) != "" {
+			var mult float64
+			mq := db.Raw("SELECT pre_consume_multiplier FROM llm_billing_groups WHERE tenant_id=? AND code=?", in.TenantID, *v.BillingGroupCode).Scan(&mult)
+			if mq.Error != nil {
+				return v.public(), false, mq.Error
+			}
+			if mq.RowsAffected == 1 && mult >= 1.0 {
+				preConsumeMultiplier = mult
+			}
+		}
+		usdToCNYRate := v.FrozenUSDToCNYRate
+		if usdToCNYRate <= 0 {
+			if err = db.Raw("SELECT usd_to_cny_rate FROM llm_budgets WHERE tenant_id=?", in.TenantID).Scan(&usdToCNYRate).Error; err != nil {
+				return v.public(), false, err
+			}
+			if usdToCNYRate <= 0 {
+				return v.public(), false, d.ErrBudgetState
+			}
+		}
+		estimatedRaw := billingexpr.RawUsage{
+			InputTokens:  in.InputTokens,
+			OutputTokens: in.MaxOutputTokens,
+			ImageCount:   in.EstimatedImageCount,
+		}
+		evalCtx := billingexpr.EvalContext{
+			RequestParams: in.RequestParams,
+			Headers:       in.RequestHeaders,
+			Now:           now,
+		}
+		newHold, err := billingexpr.PreConsumeHold(compiled, estimatedRaw, mode, evalCtx, groupRatio, preConsumeMultiplier, usdToCNYRate)
+		if err != nil {
+			return v.public(), false, d.ErrPricing
+		}
+		deltaMicros := newHold.HoldMicros - v.ReservedMicros
+		deltaNanoUSD := newHold.HoldNanoUSD - v.ReservedNanoUSD
+
+		if deltaMicros != 0 {
+			if day.Revision >= d.MaxRevision || day.ReservedMicros+deltaMicros < 0 {
+				return v.public(), false, d.ErrBudgetState
+			}
+			if deltaMicros > 0 {
+				if day.OverBudget || day.SpentMicros > day.LimitSnapshotMicros || day.ReservedMicros > day.LimitSnapshotMicros-day.SpentMicros || deltaMicros > day.LimitSnapshotMicros-day.SpentMicros-day.ReservedMicros {
+					return v.public(), false, d.ErrBudget
+				}
+			}
+			if err = budgetOne(db.Exec("UPDATE llm_budget_days SET reserved_micros=reserved_micros+?,revision=revision+1,updated_at=? WHERE tenant_id=? AND business_date=?::date AND revision=?", deltaMicros, now, in.TenantID, v.BusinessDate, day.Revision)); err != nil {
+				return v.public(), false, err
+			}
+		}
+		if v.ActorUserID != nil && deltaNanoUSD != 0 {
+			var wallet struct {
+				BalanceNanoUSD int64
+				Status         string
+				Revision       int64
+			}
+			wq := db.Raw("SELECT balance_nano_usd,status,revision FROM llm_user_wallets WHERE tenant_id=? AND user_id=? FOR UPDATE", in.TenantID, *v.ActorUserID).Scan(&wallet)
+			if wq.Error != nil {
+				return v.public(), false, wq.Error
+			}
+			if wq.RowsAffected != 1 {
+				return v.public(), false, d.ErrWalletInsufficient
+			}
+			if deltaNanoUSD > 0 && (wallet.Status != "active" || wallet.BalanceNanoUSD < deltaNanoUSD) {
+				return v.public(), false, d.ErrWalletInsufficient
+			}
+			newBalance := wallet.BalanceNanoUSD - deltaNanoUSD
+			if newBalance < 0 {
+				return v.public(), false, d.ErrBudgetState
+			}
+			if err = budgetOne(db.Exec("UPDATE llm_user_wallets SET balance_nano_usd=?,revision=revision+1,updated_at=? WHERE tenant_id=? AND user_id=? AND revision=?", newBalance, now, in.TenantID, *v.ActorUserID, wallet.Revision)); err != nil {
+				return v.public(), false, err
+			}
+			txKind := "pre_consume_hold"
+			if deltaNanoUSD < 0 {
+				txKind = "release_hold"
+			}
+			if err = insertWalletTx(db, in.TenantID, *v.ActorUserID, txKind, -deltaNanoUSD, newBalance, &v.ID, "route_pricing_adjust", now); err != nil {
+				return v.public(), false, err
+			}
+		}
+
+		err = budgetOne(db.Exec(`UPDATE llm_reservations
+			SET status='dispatched',channel_id=?,key_id=?,protocol=?,pricing_revision_id=?,
+				frozen_expr_source=?,reserved_micros=?,reserved_nano_usd=?,
+				dispatched_at=?,lease_until=?,revision=revision+1,updated_at=?
+			WHERE tenant_id=? AND id=? AND revision=?`,
+			in.ChannelID, in.KeyID, protoPtr, routePrice.ID,
+			routePrice.ExprSource, newHold.HoldMicros, newHold.HoldNanoUSD,
+			now, lease, now, in.TenantID, v.ID, v.Revision))
+		v.PricingRevisionID = routePrice.ID
+		v.FrozenExprSource = routePrice.ExprSource
+		v.ReservedMicros = newHold.HoldMicros
+		v.ReservedNanoUSD = newHold.HoldNanoUSD
+	} else {
+		err = budgetOne(db.Exec("UPDATE llm_reservations SET status='dispatched',channel_id=?,key_id=?,protocol=?,dispatched_at=?,lease_until=?,revision=revision+1,updated_at=? WHERE tenant_id=? AND id=? AND revision=?", in.ChannelID, in.KeyID, protoPtr, now, lease, now, in.TenantID, v.ID, v.Revision))
+	}
 	v.Revision++
 	v.Status = "dispatched"
 	v.ChannelID = &in.ChannelID
 	v.KeyID = &in.KeyID
+	v.Protocol = protoPtr
 	v.LeaseUntil = lease
 	return v.public(), true, err
 }
@@ -812,9 +1033,13 @@ func (r *BudgetRepository) Settle(ctx context.Context, in d.SettlementInput, now
 			return nil, false, d.ErrBudgetState
 		}
 	}
-	protocol := strings.TrimSpace(in.Protocol)
-	if protocol == "" {
-		protocol = modelInfo.ProviderProtocol
+	protocol := ""
+	if v.Protocol != nil && strings.TrimSpace(*v.Protocol) != "" {
+		protocol = strings.ToLower(strings.TrimSpace(*v.Protocol))
+	} else if trimmedIn := strings.TrimSpace(in.Protocol); trimmedIn != "" {
+		protocol = strings.ToLower(trimmedIn)
+	} else {
+		protocol = strings.ToLower(strings.TrimSpace(modelInfo.ProviderProtocol))
 	}
 
 	var inputRaw *billingexpr.RawUsage
@@ -868,18 +1093,20 @@ func (r *BudgetRepository) Settle(ctx context.Context, in d.SettlementInput, now
 				costNanoUSD = settled.FinalNanoUSD
 				costMicros = settled.CostMicros
 				billingTrace = map[string]any{
-					"matched_tier":       settled.MatchedTier,
-					"raw_usage":          rawUsage,
-					"normalized_vars":    settled.NormalizedVars,
-					"request_multiplier": settled.RequestMultiplier,
-					"group_ratio":        groupRatio,
-					"usd_to_cny_rate":    usdToCNYRate,
-					"base_nano_usd":      settled.BaseNanoUSD,
-					"final_nano_usd":     settled.FinalNanoUSD,
-					"cost_micros":        settled.CostMicros,
-					"image_count":        rawUsage.ImageCount,
-					"compiled_ast_hash":  settled.CompiledASTHash,
-					"protocol":           protocol,
+					"matched_tier":        settled.MatchedTier,
+					"raw_usage":           rawUsage,
+					"normalized_vars":     settled.NormalizedVars,
+					"request_multiplier":  settled.RequestMultiplier,
+					"group_ratio":         groupRatio,
+					"usd_to_cny_rate":     usdToCNYRate,
+					"base_nano_usd":       settled.BaseNanoUSD,
+					"final_nano_usd":      settled.FinalNanoUSD,
+					"cost_micros":         settled.CostMicros,
+					"image_count":         rawUsage.ImageCount,
+					"compiled_ast_hash":   settled.CompiledASTHash,
+					"protocol":            protocol,
+					"channel_id":          v.ChannelID,
+					"pricing_revision_id": v.PricingRevisionID,
 				}
 			}
 		}

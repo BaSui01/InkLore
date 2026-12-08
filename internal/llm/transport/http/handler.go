@@ -324,9 +324,55 @@ func (h *Handler) Register(engine *gin.Engine) {
 	engine.GET("/v1/llm/wallets/:user_id/transactions", h.listWalletTransactions)
 	engine.POST("/v1/llm/wallets/:user_id/adjust", h.adjustWallet)
 	engine.GET("/v1/llm/creator/wallet", h.creatorWallet)
+	engine.GET("/v1/llm/protocols", h.listProtocols)
 	engine.POST("/v1/llm/upstream-models", h.fetchUpstreamModels)
 	engine.POST("/v1/llm/channels/test", h.testChannel)
+	engine.POST("/v1/llm/routes/simulate", h.simulateRoute)
+	engine.GET("/v1/llm/routes/breakers", h.routeBreakers)
 	engine.POST("/v1/llm/images/generations", h.generateImage)
+}
+
+func (h *Handler) listProtocols(c *gin.Context) {
+	if _, ok := h.authenticate(c, false); !ok {
+		return
+	}
+	query, err := parseQuery(c)
+	if err != nil || len(query) != 0 || !noBody(c) {
+		response.Fail(c, bad())
+		return
+	}
+	response.OK(c, 200, d.SupportedCatalogMetadata())
+}
+
+func (h *Handler) simulateRoute(c *gin.Context) {
+	p, ok := h.authenticate(c, false)
+	if !ok {
+		return
+	}
+	var input d.RouteSimulateInput
+	if err := httpguard.DecodeJSON(c, &input); err != nil {
+		response.Fail(c, bad())
+		return
+	}
+	res, err := h.Catalog.SimulateRoute(c.Request.Context(), p, input)
+	if err != nil {
+		response.Fail(c, err)
+		return
+	}
+	response.OK(c, 200, res)
+}
+
+func (h *Handler) routeBreakers(c *gin.Context) {
+	p, ok := h.authenticate(c, false)
+	if !ok {
+		return
+	}
+	items, err := h.Catalog.GetRouteBreakers(c.Request.Context(), p)
+	if err != nil {
+		response.Fail(c, err)
+		return
+	}
+	response.OK(c, 200, map[string]any{"items": items})
 }
 
 func (h *Handler) testChannel(c *gin.Context) {
@@ -857,6 +903,7 @@ func (h *Handler) list(c *gin.Context, kind d.Kind) {
 	allowed := map[string]bool{"cursor": true, "limit": true}
 	if kind == d.Prices || kind == d.Usages {
 		allowed["model_id"] = true
+		allowed["channel_id"] = true
 	}
 	if kind == d.Usages {
 		for _, key := range []string{"date_from", "date_to", "channel_id", "status"} {

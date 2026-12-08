@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -14,6 +16,21 @@ import (
 	platformerr "InkLore/internal/platform/errors"
 	"InkLore/internal/platform/logger"
 )
+
+const (
+	breakerFailureThreshold = 3
+	breakerCooldownDuration = 60 * time.Second
+)
+
+type keyBreakerState struct {
+	consecutiveErrors int
+	openUntil         time.Time
+}
+
+type channelBreakerState struct {
+	keys       map[string]*keyBreakerState
+	tripsTotal int
+}
 
 type ProviderRouter struct {
 	mu        sync.RWMutex
@@ -31,6 +48,8 @@ type ProviderRouter struct {
 	metricsRecorder        domain.MetricsRecorder
 	tenantResolver         TenantChannelResolver
 	tenantDispatchResolver func(context.Context, domain.TextGenerationRequest) (TenantChannelTarget, error)
+	breakerMu              sync.RWMutex
+	breakers               map[string]*channelBreakerState
 }
 
 func NewProviderRouter() *ProviderRouter {
@@ -110,11 +129,36 @@ func (r *ProviderRouter) GetProviderInfo(ctx context.Context) domain.ProviderInf
 	}
 }
 
-// BreakerSnapshot 返回渠道熔断快照；未启用多渠道池时返回 nil。
+// BreakerSnapshot 返回按渠道聚合的密钥级熔断快照。
 //
-// 供 /metrics 的拉取式采集使用（INK-056）：返回的是渠道名与计数，不含密钥内容。
+// 供 /metrics 与 /v1/llm/routes/breakers 采集使用：返回渠道名与计数，不含密钥明文。
 func (r *ProviderRouter) BreakerSnapshot() []domain.ChannelBreakerSnapshot {
-	return nil
+	if r == nil {
+		return nil
+	}
+	now := time.Now()
+	r.breakerMu.RLock()
+	defer r.breakerMu.RUnlock()
+	if len(r.breakers) == 0 {
+		return nil
+	}
+	out := make([]domain.ChannelBreakerSnapshot, 0, len(r.breakers))
+	for ch, st := range r.breakers {
+		openKeys := 0
+		for _, ks := range st.keys {
+			if now.Before(ks.openUntil) {
+				openKeys++
+			}
+		}
+		out = append(out, domain.ChannelBreakerSnapshot{
+			Channel:    ch,
+			Keys:       len(st.keys),
+			OpenKeys:   openKeys,
+			TripsTotal: uint64(st.tripsTotal),
+		})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Channel < out[j].Channel })
+	return out
 }
 
 func (r *ProviderRouter) Generate(ctx context.Context, req domain.GenerateRequest) (domain.GenerateResult, error) {
@@ -455,11 +499,66 @@ func (r *ProviderRouter) SetTenantDispatchResolver(resolver func(context.Context
 	}
 }
 
-// recordUpstream 回报调用结果；当前直连目标无需回报。
+// recordUpstream 回报上游调用结果并更新密钥级熔断状态。
 func (r *ProviderRouter) recordUpstream(target upstreamTarget, err error) {
-	_ = r
-	_ = target
-	_ = err
+	if r == nil {
+		return
+	}
+	channelID := strings.TrimSpace(target.channelUUID)
+	if channelID == "" {
+		channelID = strings.TrimSpace(target.channel)
+	}
+	if channelID == "" {
+		channelID = "direct"
+	}
+	keyID := strings.TrimSpace(target.keyUUID)
+	if keyID == "" {
+		keyID = "default"
+	}
+
+	now := time.Now()
+	r.breakerMu.Lock()
+	defer r.breakerMu.Unlock()
+	if r.breakers == nil {
+		r.breakers = make(map[string]*channelBreakerState)
+	}
+	chState, ok := r.breakers[channelID]
+	if !ok {
+		chState = &channelBreakerState{keys: make(map[string]*keyBreakerState)}
+		r.breakers[channelID] = chState
+	}
+	ks, ok := chState.keys[keyID]
+	if !ok {
+		ks = &keyBreakerState{}
+		chState.keys[keyID] = ks
+	}
+	if err == nil {
+		ks.consecutiveErrors = 0
+		ks.openUntil = time.Time{}
+		return
+	}
+	if !isBreakerFailure(err) {
+		return
+	}
+	ks.consecutiveErrors++
+	if ks.consecutiveErrors >= breakerFailureThreshold {
+		if !now.Before(ks.openUntil) {
+			chState.tripsTotal++
+		}
+		ks.openUntil = now.Add(breakerCooldownDuration)
+	}
+}
+
+func isBreakerFailure(err error) bool {
+	if err == nil || errors.Is(err, context.Canceled) {
+		return false
+	}
+	var statusErr interface{ ProviderHTTPStatus() int }
+	if errors.As(err, &statusErr) {
+		code := statusErr.ProviderHTTPStatus()
+		return code == http.StatusTooManyRequests || code >= 500
+	}
+	return errors.Is(err, context.DeadlineExceeded) || strings.Contains(err.Error(), "llm_call_failed")
 }
 
 // recordUsage 记录一次上游调用的用量（尽力而为）。

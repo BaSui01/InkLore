@@ -36,14 +36,16 @@ type Mutation struct {
 	Revision   int64
 }
 type CatalogOptions struct {
-	Repository    d.CatalogRepository
-	UoW           UnitOfWork
-	Identity      Authorizer
-	Secrets       d.SecretMetadataPort
-	ValidateInput func(d.Kind, []byte) error
-	OnMutation    func(context.Context, Mutation) error
-	Upstream      UpstreamModelFetcher
-	ChannelTester d.ChannelTester
+	Repository     d.CatalogRepository
+	UoW            UnitOfWork
+	Identity       Authorizer
+	Secrets        d.SecretMetadataPort
+	ValidateInput  func(d.Kind, []byte) error
+	OnMutation     func(context.Context, Mutation) error
+	Upstream       UpstreamModelFetcher
+	ChannelTester  d.ChannelTester
+	RouteSimulator d.RouteSimulator
+	BreakerSource  func() []d.ChannelBreakerSnapshot
 }
 type Catalog struct{ opts CatalogOptions }
 
@@ -272,8 +274,12 @@ func (s *Catalog) Write(ctx context.Context, p identity.Principal, kind d.Kind, 
 			if id != "" {
 				return d.ErrInvalid
 			}
+			normalized, marshalErr := json.Marshal(data)
+			if marshalErr != nil {
+				return d.ErrInvalid
+			}
 			var in d.PricingInput
-			if json.Unmarshal(raw, &in) != nil {
+			if json.Unmarshal(normalized, &in) != nil {
 				return d.ErrInvalid
 			}
 			price, err := s.opts.Repository.Price(tx, p.TenantID, in)
@@ -487,6 +493,10 @@ func (s *Catalog) validate(ctx context.Context, tenant string, kind d.Kind, old 
 			return d.ErrCapability
 		}
 		data["protocol"] = chProtocol
+		validatedProtocols := map[string]bool{chProtocol: true}
+		if err = s.opts.Secrets.ValidateEndpoint(chProtocol, str("base_url")); err != nil {
+			return err
+		}
 		if mid := str("model_id"); mid != "" {
 			if _, err := get(d.Models, mid); err != nil {
 				return err
@@ -503,17 +513,36 @@ func (s *Catalog) validate(ctx context.Context, tenant string, kind d.Kind, old 
 		}
 		if mlist, ok := data["models"].([]any); ok {
 			for _, item := range mlist {
-				if mmap, ok := item.(map[string]any); ok {
-					if mstr, ok := mmap["model_id"].(string); ok && mstr != "" {
-						if _, err := get(d.Models, mstr); err != nil {
-							return err
-						}
+				mmap, ok := item.(map[string]any)
+				if !ok {
+					return d.ErrInvalid
+				}
+				mstr, _ := mmap["model_id"].(string)
+				if strings.TrimSpace(mstr) == "" {
+					return d.ErrInvalid
+				}
+				modelObj, err := get(d.Models, mstr)
+				if err != nil {
+					return err
+				}
+				bindProto := chProtocol
+				if rawProto, hasProto := mmap["protocol"].(string); hasProto && strings.TrimSpace(rawProto) != "" {
+					bindProto = strings.ToLower(strings.TrimSpace(rawProto))
+				}
+				if !d.IsValidChannelProtocol(bindProto) {
+					return d.ErrInvalid
+				}
+				if !d.ValidateChannelModelType(bindProto, strFrom(modelObj, "model_type")) {
+					return d.ErrCapability
+				}
+				mmap["protocol"] = bindProto
+				if !validatedProtocols[bindProto] {
+					if err = s.opts.Secrets.ValidateEndpoint(bindProto, str("base_url")); err != nil {
+						return err
 					}
+					validatedProtocols[bindProto] = true
 				}
 			}
-		}
-		if err = s.opts.Secrets.ValidateEndpoint(chProtocol, str("base_url")); err != nil {
-			return err
 		}
 	case d.Keys:
 		channel, err := get(d.Channels, str("channel_id"))
@@ -521,6 +550,29 @@ func (s *Catalog) validate(ctx context.Context, tenant string, kind d.Kind, old 
 			return err
 		}
 		providerID := strFrom(channel, "provider_id")
+		keyProto := strings.ToLower(strings.TrimSpace(str("protocol")))
+		if keyProto == "" && len(old) > 0 {
+			keyProto = strings.ToLower(strings.TrimSpace(strFrom(previous, "protocol")))
+		}
+		if keyProto == "" {
+			keyProto = strings.ToLower(strings.TrimSpace(strFrom(channel, "protocol")))
+		}
+		if !d.IsValidChannelProtocol(keyProto) {
+			return d.ErrInvalid
+		}
+		data["protocol"] = keyProto
+		if rawModelIDs, hasModelIDs := data["model_ids"]; hasModelIDs && rawModelIDs != nil {
+			mids, ok := stringSliceField(rawModelIDs)
+			if !ok {
+				return d.ErrInvalid
+			}
+			for _, mid := range mids {
+				if _, err := get(d.Models, mid); err != nil {
+					return err
+				}
+			}
+			data["model_ids"] = mids
+		}
 		if rawKey := str("api_key"); rawKey != "" {
 			sealer, ok := s.opts.Secrets.(d.SecretSealer)
 			if !ok {
@@ -671,6 +723,23 @@ func (s *Catalog) validate(ctx context.Context, tenant string, kind d.Kind, old 
 	case d.Prices:
 		if _, err := get(d.Models, str("model_id")); err != nil {
 			return err
+		}
+		if chID := strings.TrimSpace(str("channel_id")); chID != "" {
+			if _, err := get(d.Channels, chID); err != nil {
+				return err
+			}
+			data["channel_id"] = chID
+		} else {
+			data["channel_id"] = nil
+		}
+		if rawProto := strings.TrimSpace(str("protocol")); rawProto != "" {
+			normProto := strings.ToLower(rawProto)
+			if !d.IsValidChannelProtocol(normProto) {
+				return d.ErrInvalid
+			}
+			data["protocol"] = normProto
+		} else {
+			data["protocol"] = nil
 		}
 		currency := strings.ToUpper(strings.TrimSpace(str("currency")))
 		if currency != "USD" && currency != "CNY" {
@@ -1192,4 +1261,35 @@ func referencedVarNames(refs billingexpr.ReferencedVars) []string {
 		}
 	}
 	return out
+}
+
+// SimulateRoute performs a read-only dry-run simulation of task policy and channel/key selection.
+func (c *Catalog) SimulateRoute(ctx context.Context, p identity.Principal, input d.RouteSimulateInput) (d.RouteSimulateResult, error) {
+	authorized, err := c.opts.Identity.Authorize(ctx, p, "admin", "operator", "auditor")
+	if err != nil {
+		return d.RouteSimulateResult{}, err
+	}
+	if c.opts.RouteSimulator == nil {
+		return d.RouteSimulateResult{}, public(d.ErrPolicy)
+	}
+	res, err := c.opts.RouteSimulator.SimulateRoute(ctx, authorized.TenantID, input)
+	if err != nil {
+		return d.RouteSimulateResult{}, public(err)
+	}
+	return res, nil
+}
+
+// GetRouteBreakers returns current per-channel circuit breaker snapshots without secrets.
+func (c *Catalog) GetRouteBreakers(ctx context.Context, p identity.Principal) ([]d.ChannelBreakerSnapshot, error) {
+	if _, err := c.opts.Identity.Authorize(ctx, p, "admin", "operator", "auditor"); err != nil {
+		return nil, err
+	}
+	if c.opts.BreakerSource == nil {
+		return []d.ChannelBreakerSnapshot{}, nil
+	}
+	snaps := c.opts.BreakerSource()
+	if snaps == nil {
+		return []d.ChannelBreakerSnapshot{}, nil
+	}
+	return snaps, nil
 }

@@ -64,6 +64,7 @@ func Cost(price PriceSnapshot, t Tokens) (int64, error) {
 
 type ReserveInput struct {
 	TenantID, InvocationID, PolicyVersionID, ModelID string
+	ChannelID                                        string
 	ActorUserID                                      *string
 	Attempt                                          int
 	InputTokens, MaxOutputTokens                     int64
@@ -77,6 +78,7 @@ type ReserveInput struct {
 type Reservation struct {
 	ID, TenantID, InvocationID, PolicyVersionID, ModelID, PricingRevisionID, BusinessDate, Status string
 	ChannelID, KeyID                                                                              *string
+	Protocol                                                                                      string
 	ActorUserID, BillingGroupCode                                                                 *string
 	FrozenExprSource                                                                              string
 	FrozenGroupRatio                                                                              float64
@@ -104,7 +106,7 @@ type Settlement struct {
 }
 
 type Selection struct {
-	ChannelID, KeyID                                       string
+	ChannelID, KeyID, Protocol                             string
 	ChannelPriority, ChannelWeight, KeyWeight              int
 	ChannelRPM, KeyRPM, ChannelConcurrency, KeyConcurrency int
 }
@@ -229,6 +231,11 @@ type DispatchInput struct {
 	TenantID, ReservationID, ChannelID, KeyID string
 	SecretVersion                             string
 	Deadline                                  time.Time
+	InputTokens                               int64
+	MaxOutputTokens                           int64
+	EstimatedImageCount                       int64
+	RequestParams                             map[string]any
+	RequestHeaders                            map[string]string
 }
 
 // SettlementInput carries only trusted dispatch metadata; never reconstruct a

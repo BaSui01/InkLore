@@ -181,8 +181,12 @@ func gatewayCandidates(in d.AdmissionRequest, token string) ([]string, []gateway
 		if candidates[i].ChannelID != candidates[j].ChannelID {
 			return candidates[i].ChannelID < candidates[j].ChannelID
 		}
+		if candidates[i].Protocol != candidates[j].Protocol {
+			return candidates[i].Protocol < candidates[j].Protocol
+		}
 		return candidates[i].KeyID < candidates[j].KeyID
 	})
+	channelKeys := map[string][3]int{}
 	ordered := []*gatewayChannel{}
 	for _, c := range candidates {
 		version := in.KeyVersions[c.KeyID]
@@ -190,11 +194,17 @@ func gatewayCandidates(in d.AdmissionRequest, token string) ([]string, []gateway
 			return nil, nil, d.ErrInvalid
 		}
 		seen[c.KeyID] = true
-		g := groups[c.ChannelID]
+		groupKey := c.ChannelID + "|" + c.Protocol
+		g := groups[groupKey]
 		if g == nil {
 			g = &gatewayChannel{ID: c.ChannelID, Priority: c.ChannelPriority, Weight: c.ChannelWeight, RPM: c.ChannelRPM, Concurrency: c.ChannelConcurrency, Keys: []gatewayKey{}}
-			g.State, g.RPMKey, g.LeaseKey = index(prefix+"channel:"+c.ChannelID+":state", prefix+"channel:"+c.ChannelID+":rpm", prefix+"channel:"+c.ChannelID+":leases")
-			groups[c.ChannelID] = g
+			if idx, ok := channelKeys[c.ChannelID]; ok {
+				g.State, g.RPMKey, g.LeaseKey = idx[0], idx[1], idx[2]
+			} else {
+				g.State, g.RPMKey, g.LeaseKey = index(prefix+"channel:"+c.ChannelID+":state", prefix+"channel:"+c.ChannelID+":rpm", prefix+"channel:"+c.ChannelID+":leases")
+				channelKeys[c.ChannelID] = [3]int{g.State, g.RPMKey, g.LeaseKey}
+			}
+			groups[groupKey] = g
 			ordered = append(ordered, g)
 		} else if g.Priority != c.ChannelPriority || g.Weight != c.ChannelWeight || g.RPM != c.ChannelRPM || g.Concurrency != c.ChannelConcurrency {
 			return nil, nil, d.ErrInvalid
