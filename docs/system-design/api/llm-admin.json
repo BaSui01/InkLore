@@ -1809,6 +1809,798 @@
      },
      "summary": "从上游获取模型列表"
     }
+   },
+   "/v1/llm/models/batch": {
+    "post": {
+     "operationId": "llm_batch_create_models",
+     "x-use-case": "FR-21 llm.batch_create_models",
+     "x-permission": {
+      "audience": "admin",
+      "roles": [
+       "operator"
+      ],
+      "scope": "tenant"
+     },
+     "x-errors": [
+      {
+       "code": "llm.invalid_configuration",
+       "http_status": 422,
+       "recovery": "fix_input"
+      },
+      {
+       "code": "llm.capability_mismatch",
+       "http_status": 422,
+       "recovery": "fix_input"
+      },
+      {
+       "code": "llm.secret_unavailable",
+       "http_status": 503,
+       "recovery": "contact_operator"
+      }
+     ],
+     "parameters": [
+      {
+       "$ref": "./common.json#/components/parameters/IdempotencyKey"
+      }
+     ],
+     "requestBody": {
+      "required": true,
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "./llm-schemas.json#/components/schemas/ModelBatchInput"
+        }
+       }
+      }
+     },
+     "responses": {
+      "201": {
+       "description": "成功，批量创建模型。",
+       "content": {
+        "application/json": {
+         "schema": {
+          "allOf": [
+           {
+            "$ref": "./common.json#/components/schemas/SuccessMeta"
+           },
+           {
+            "type": "object",
+            "properties": {
+             "data": {
+              "$ref": "./llm-schemas.json#/components/schemas/ModelBatchResult"
+             }
+            },
+            "required": [
+             "data"
+            ]
+           }
+          ]
+         }
+        }
+       }
+      },
+      "400": {
+       "$ref": "./common.json#/components/responses/BadRequest"
+      },
+      "401": {
+       "$ref": "./common.json#/components/responses/Unauthorized"
+      },
+      "403": {
+       "$ref": "./common.json#/components/responses/Forbidden"
+      },
+      "404": {
+       "$ref": "./common.json#/components/responses/NotFound"
+      },
+      "409": {
+       "$ref": "./common.json#/components/responses/Conflict"
+      },
+      "422": {
+       "$ref": "./common.json#/components/responses/ValidationFailed"
+      },
+      "429": {
+       "$ref": "./common.json#/components/responses/TooManyRequests"
+      },
+      "500": {
+       "$ref": "./common.json#/components/responses/InternalError"
+      },
+      "503": {
+       "$ref": "./common.json#/components/responses/Unavailable"
+      }
+     },
+     "summary": "批量注册模型"
+    }
+   },
+   "/v1/llm/pricing/preview": {
+    "post": {
+     "operationId": "llm_preview_pricing",
+     "x-use-case": "FR-22 llm.preview_pricing",
+     "x-permission": {
+      "audience": "admin",
+      "roles": [
+       "operator",
+       "auditor"
+      ],
+      "scope": "tenant"
+     },
+     "x-errors": [
+      {
+       "code": "llm.invalid_configuration",
+       "http_status": 422,
+       "recovery": "fix_input"
+      }
+     ],
+     "parameters": [
+      {
+       "$ref": "./common.json#/components/parameters/IdempotencyKey"
+      }
+     ],
+     "requestBody": {
+      "required": true,
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "./llm-schemas.json#/components/schemas/PricingPreviewRequest"
+        }
+       }
+      }
+     },
+     "responses": {
+      "200": {
+       "description": "成功，返回计费表达式试算结果。",
+       "content": {
+        "application/json": {
+         "schema": {
+          "allOf": [
+           {
+            "$ref": "./common.json#/components/schemas/SuccessMeta"
+           },
+           {
+            "type": "object",
+            "properties": {
+             "data": {
+              "$ref": "./llm-schemas.json#/components/schemas/PricingPreviewResponse"
+             }
+            },
+            "required": [
+             "data"
+            ]
+           }
+          ]
+         }
+        }
+       }
+      },
+      "400": {
+       "$ref": "./common.json#/components/responses/BadRequest"
+      },
+      "401": {
+       "$ref": "./common.json#/components/responses/Unauthorized"
+      },
+      "403": {
+       "$ref": "./common.json#/components/responses/Forbidden"
+      },
+      "422": {
+       "$ref": "./common.json#/components/responses/ValidationFailed"
+      },
+      "429": {
+       "$ref": "./common.json#/components/responses/TooManyRequests"
+      },
+      "500": {
+       "$ref": "./common.json#/components/responses/InternalError"
+      },
+      "503": {
+       "$ref": "./common.json#/components/responses/Unavailable"
+      }
+     },
+     "summary": "试算计费表达式"
+    }
+   },
+   "/v1/llm/billing-groups": {
+    "get": {
+     "operationId": "llm_list_billing_groups",
+     "x-use-case": "FR-22 llm.list_billing_groups",
+     "x-permission": {
+      "audience": "admin",
+      "roles": [
+       "operator",
+       "auditor"
+      ],
+      "scope": "tenant"
+     },
+     "x-errors": [],
+     "parameters": [
+      {
+       "$ref": "./common.json#/components/parameters/Limit"
+      },
+      {
+       "$ref": "./common.json#/components/parameters/Cursor"
+      }
+     ],
+     "responses": {
+      "200": {
+       "description": "成功，typed data。",
+       "content": {
+        "application/json": {
+         "schema": {
+          "allOf": [
+           {
+            "$ref": "./common.json#/components/schemas/SuccessMeta"
+           },
+           {
+            "type": "object",
+            "properties": {
+             "data": {
+              "$ref": "./llm-schemas.json#/components/schemas/BillingGroupPage"
+             }
+            },
+            "required": [
+             "data"
+            ]
+           }
+          ]
+         }
+        }
+       }
+      },
+      "400": {
+       "$ref": "./common.json#/components/responses/BadRequest"
+      },
+      "401": {
+       "$ref": "./common.json#/components/responses/Unauthorized"
+      },
+      "403": {
+       "$ref": "./common.json#/components/responses/Forbidden"
+      },
+      "422": {
+       "$ref": "./common.json#/components/responses/ValidationFailed"
+      },
+      "429": {
+       "$ref": "./common.json#/components/responses/TooManyRequests"
+      },
+      "500": {
+       "$ref": "./common.json#/components/responses/InternalError"
+      },
+      "503": {
+       "$ref": "./common.json#/components/responses/Unavailable"
+      }
+     },
+     "summary": "分页查询计费分组"
+    },
+    "post": {
+     "operationId": "llm_create_billing_group",
+     "x-use-case": "FR-22 llm.create_billing_group",
+     "x-permission": {
+      "audience": "admin",
+      "roles": [
+       "operator"
+      ],
+      "scope": "tenant"
+     },
+     "x-errors": [
+      {
+       "code": "llm.billing_group_invalid",
+       "http_status": 422,
+       "recovery": "fix_input"
+      },
+      {
+       "code": "llm.invalid_configuration",
+       "http_status": 422,
+       "recovery": "fix_input"
+      }
+     ],
+     "parameters": [
+      {
+       "$ref": "./common.json#/components/parameters/IdempotencyKey"
+      }
+     ],
+     "requestBody": {
+      "required": true,
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "./llm-schemas.json#/components/schemas/BillingGroupInput"
+        }
+       }
+      }
+     },
+     "responses": {
+      "201": {
+       "description": "成功，typed data。",
+       "content": {
+        "application/json": {
+         "schema": {
+          "allOf": [
+           {
+            "$ref": "./common.json#/components/schemas/SuccessMeta"
+           },
+           {
+            "type": "object",
+            "properties": {
+             "data": {
+              "$ref": "./llm-schemas.json#/components/schemas/BillingGroup"
+             }
+            },
+            "required": [
+             "data"
+            ]
+           }
+          ]
+         }
+        }
+       }
+      },
+      "400": {
+       "$ref": "./common.json#/components/responses/BadRequest"
+      },
+      "401": {
+       "$ref": "./common.json#/components/responses/Unauthorized"
+      },
+      "403": {
+       "$ref": "./common.json#/components/responses/Forbidden"
+      },
+      "409": {
+       "$ref": "./common.json#/components/responses/Conflict"
+      },
+      "422": {
+       "$ref": "./common.json#/components/responses/ValidationFailed"
+      },
+      "429": {
+       "$ref": "./common.json#/components/responses/TooManyRequests"
+      },
+      "500": {
+       "$ref": "./common.json#/components/responses/InternalError"
+      },
+      "503": {
+       "$ref": "./common.json#/components/responses/Unavailable"
+      }
+     },
+     "summary": "创建计费分组"
+    }
+   },
+   "/v1/llm/billing-groups/{group_id}": {
+    "parameters": [
+     {
+      "in": "path",
+      "name": "group_id",
+      "required": true,
+      "schema": {
+       "$ref": "./common.json#/components/schemas/UUID"
+      }
+     }
+    ],
+    "put": {
+     "operationId": "llm_update_billing_group",
+     "x-use-case": "FR-22 llm.update_billing_group",
+     "x-permission": {
+      "audience": "admin",
+      "roles": [
+       "operator"
+      ],
+      "scope": "tenant"
+     },
+     "x-errors": [
+      {
+       "code": "llm.version_conflict",
+       "http_status": 409,
+       "recovery": "refresh_then_merge"
+      },
+      {
+       "code": "llm.billing_group_invalid",
+       "http_status": 422,
+       "recovery": "fix_input"
+      }
+     ],
+     "parameters": [
+      {
+       "$ref": "./common.json#/components/parameters/IdempotencyKey"
+      }
+     ],
+     "requestBody": {
+      "required": true,
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "./llm-schemas.json#/components/schemas/BillingGroupUpdate"
+        }
+       }
+      }
+     },
+     "responses": {
+      "200": {
+       "description": "成功，typed data。",
+       "content": {
+        "application/json": {
+         "schema": {
+          "allOf": [
+           {
+            "$ref": "./common.json#/components/schemas/SuccessMeta"
+           },
+           {
+            "type": "object",
+            "properties": {
+             "data": {
+              "$ref": "./llm-schemas.json#/components/schemas/BillingGroup"
+             }
+            },
+            "required": [
+             "data"
+            ]
+           }
+          ]
+         }
+        }
+       }
+      },
+      "400": {
+       "$ref": "./common.json#/components/responses/BadRequest"
+      },
+      "401": {
+       "$ref": "./common.json#/components/responses/Unauthorized"
+      },
+      "403": {
+       "$ref": "./common.json#/components/responses/Forbidden"
+      },
+      "404": {
+       "$ref": "./common.json#/components/responses/NotFound"
+      },
+      "409": {
+       "$ref": "./common.json#/components/responses/Conflict"
+      },
+      "422": {
+       "$ref": "./common.json#/components/responses/ValidationFailed"
+      },
+      "429": {
+       "$ref": "./common.json#/components/responses/TooManyRequests"
+      },
+      "500": {
+       "$ref": "./common.json#/components/responses/InternalError"
+      },
+      "503": {
+       "$ref": "./common.json#/components/responses/Unavailable"
+      }
+     },
+     "summary": "更新计费分组"
+    }
+   },
+   "/v1/llm/wallets": {
+    "get": {
+     "operationId": "llm_list_wallets",
+     "x-use-case": "FR-22 llm.list_wallets",
+     "x-permission": {
+      "audience": "admin",
+      "roles": [
+       "operator",
+       "auditor"
+      ],
+      "scope": "tenant"
+     },
+     "x-errors": [],
+     "parameters": [
+      {
+       "$ref": "./common.json#/components/parameters/Limit"
+      },
+      {
+       "$ref": "./common.json#/components/parameters/Cursor"
+      },
+      {
+       "in": "query",
+       "name": "user_id",
+       "schema": {
+        "$ref": "./common.json#/components/schemas/UUID"
+       }
+      }
+     ],
+     "responses": {
+      "200": {
+       "description": "成功，typed data。",
+       "content": {
+        "application/json": {
+         "schema": {
+          "allOf": [
+           {
+            "$ref": "./common.json#/components/schemas/SuccessMeta"
+           },
+           {
+            "type": "object",
+            "properties": {
+             "data": {
+              "$ref": "./llm-schemas.json#/components/schemas/UserWalletPage"
+             }
+            },
+            "required": [
+             "data"
+            ]
+           }
+          ]
+         }
+        }
+       }
+      },
+      "400": {
+       "$ref": "./common.json#/components/responses/BadRequest"
+      },
+      "401": {
+       "$ref": "./common.json#/components/responses/Unauthorized"
+      },
+      "403": {
+       "$ref": "./common.json#/components/responses/Forbidden"
+      },
+      "422": {
+       "$ref": "./common.json#/components/responses/ValidationFailed"
+      },
+      "429": {
+       "$ref": "./common.json#/components/responses/TooManyRequests"
+      },
+      "500": {
+       "$ref": "./common.json#/components/responses/InternalError"
+      },
+      "503": {
+       "$ref": "./common.json#/components/responses/Unavailable"
+      }
+     },
+     "summary": "分页查询用户钱包"
+    }
+   },
+   "/v1/llm/wallets/{user_id}/transactions": {
+    "parameters": [
+     {
+      "in": "path",
+      "name": "user_id",
+      "required": true,
+      "schema": {
+       "$ref": "./common.json#/components/schemas/UUID"
+      }
+     }
+    ],
+    "get": {
+     "operationId": "llm_list_wallet_transactions",
+     "x-use-case": "FR-22 llm.list_wallet_transactions",
+     "x-permission": {
+      "audience": "admin",
+      "roles": [
+       "operator",
+       "auditor"
+      ],
+      "scope": "tenant"
+     },
+     "x-errors": [],
+     "parameters": [
+      {
+       "$ref": "./common.json#/components/parameters/Limit"
+      },
+      {
+       "$ref": "./common.json#/components/parameters/Cursor"
+      }
+     ],
+     "responses": {
+      "200": {
+       "description": "成功，typed data。",
+       "content": {
+        "application/json": {
+         "schema": {
+          "allOf": [
+           {
+            "$ref": "./common.json#/components/schemas/SuccessMeta"
+           },
+           {
+            "type": "object",
+            "properties": {
+             "data": {
+              "$ref": "./llm-schemas.json#/components/schemas/WalletTransactionPage"
+             }
+            },
+            "required": [
+             "data"
+            ]
+           }
+          ]
+         }
+        }
+       }
+      },
+      "400": {
+       "$ref": "./common.json#/components/responses/BadRequest"
+      },
+      "401": {
+       "$ref": "./common.json#/components/responses/Unauthorized"
+      },
+      "403": {
+       "$ref": "./common.json#/components/responses/Forbidden"
+      },
+      "404": {
+       "$ref": "./common.json#/components/responses/NotFound"
+      },
+      "422": {
+       "$ref": "./common.json#/components/responses/ValidationFailed"
+      },
+      "429": {
+       "$ref": "./common.json#/components/responses/TooManyRequests"
+      },
+      "500": {
+       "$ref": "./common.json#/components/responses/InternalError"
+      },
+      "503": {
+       "$ref": "./common.json#/components/responses/Unavailable"
+      }
+     },
+     "summary": "分页查询用户钱包流水"
+    }
+   },
+   "/v1/llm/wallets/{user_id}/adjust": {
+    "parameters": [
+     {
+      "in": "path",
+      "name": "user_id",
+      "required": true,
+      "schema": {
+       "$ref": "./common.json#/components/schemas/UUID"
+      }
+     }
+    ],
+    "post": {
+     "operationId": "llm_adjust_wallet",
+     "x-use-case": "FR-22 llm.adjust_wallet",
+     "x-permission": {
+      "audience": "admin",
+      "roles": [
+       "operator"
+      ],
+      "scope": "tenant"
+     },
+     "x-errors": [
+      {
+       "code": "llm.billing_group_invalid",
+       "http_status": 422,
+       "recovery": "fix_input"
+      },
+      {
+       "code": "llm.wallet_insufficient",
+       "http_status": 429,
+       "recovery": "contact_operator"
+      },
+      {
+       "code": "llm.version_conflict",
+       "http_status": 409,
+       "recovery": "refresh_then_merge"
+      }
+     ],
+     "parameters": [
+      {
+       "$ref": "./common.json#/components/parameters/IdempotencyKey"
+      }
+     ],
+     "requestBody": {
+      "required": true,
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "./llm-schemas.json#/components/schemas/WalletAdjustInput"
+        }
+       }
+      }
+     },
+     "responses": {
+      "200": {
+       "description": "成功，typed data。",
+       "content": {
+        "application/json": {
+         "schema": {
+          "allOf": [
+           {
+            "$ref": "./common.json#/components/schemas/SuccessMeta"
+           },
+           {
+            "type": "object",
+            "properties": {
+             "data": {
+              "$ref": "./llm-schemas.json#/components/schemas/UserWallet"
+             }
+            },
+            "required": [
+             "data"
+            ]
+           }
+          ]
+         }
+        }
+       }
+      },
+      "400": {
+       "$ref": "./common.json#/components/responses/BadRequest"
+      },
+      "401": {
+       "$ref": "./common.json#/components/responses/Unauthorized"
+      },
+      "403": {
+       "$ref": "./common.json#/components/responses/Forbidden"
+      },
+      "404": {
+       "$ref": "./common.json#/components/responses/NotFound"
+      },
+      "409": {
+       "$ref": "./common.json#/components/responses/Conflict"
+      },
+      "422": {
+       "$ref": "./common.json#/components/responses/ValidationFailed"
+      },
+      "429": {
+       "$ref": "./common.json#/components/responses/TooManyRequests"
+      },
+      "500": {
+       "$ref": "./common.json#/components/responses/InternalError"
+      },
+      "503": {
+       "$ref": "./common.json#/components/responses/Unavailable"
+      }
+     },
+     "summary": "调整用户钱包与计费分组"
+    }
+   },
+   "/v1/llm/creator/wallet": {
+    "get": {
+     "operationId": "llm_get_creator_wallet",
+     "x-use-case": "FR-22 llm.get_creator_wallet",
+     "x-permission": {
+      "audience": "creator",
+      "roles": [
+       "creator"
+      ],
+      "scope": "tenant"
+     },
+     "x-errors": [],
+     "responses": {
+      "200": {
+       "description": "成功，返回创作者钱包余额与最近计费回执。",
+       "content": {
+        "application/json": {
+         "schema": {
+          "allOf": [
+           {
+            "$ref": "./common.json#/components/schemas/SuccessMeta"
+           },
+           {
+            "type": "object",
+            "properties": {
+             "data": {
+              "$ref": "./llm-schemas.json#/components/schemas/CreatorWalletSummary"
+             }
+            },
+            "required": [
+             "data"
+            ]
+           }
+          ]
+         }
+        }
+       }
+      },
+      "400": {
+       "$ref": "./common.json#/components/responses/BadRequest"
+      },
+      "401": {
+       "$ref": "./common.json#/components/responses/Unauthorized"
+      },
+      "403": {
+       "$ref": "./common.json#/components/responses/Forbidden"
+      },
+      "404": {
+       "$ref": "./common.json#/components/responses/NotFound"
+      },
+      "422": {
+       "$ref": "./common.json#/components/responses/ValidationFailed"
+      },
+      "429": {
+       "$ref": "./common.json#/components/responses/TooManyRequests"
+      },
+      "500": {
+       "$ref": "./common.json#/components/responses/InternalError"
+      },
+      "503": {
+       "$ref": "./common.json#/components/responses/Unavailable"
+      }
+     },
+     "summary": "读取创作者钱包与近期回执"
+    }
    }
   },
  "components": {

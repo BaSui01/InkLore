@@ -1815,6 +1815,798 @@
         "summary": "从上游获取模型列表"
       }
     },
+    "/v1/llm/models/batch": {
+      "post": {
+        "operationId": "llm_batch_create_models",
+        "x-use-case": "FR-21 llm.batch_create_models",
+        "x-permission": {
+          "audience": "admin",
+          "roles": [
+            "operator"
+          ],
+          "scope": "tenant"
+        },
+        "x-errors": [
+          {
+            "code": "llm.invalid_configuration",
+            "http_status": 422,
+            "recovery": "fix_input"
+          },
+          {
+            "code": "llm.capability_mismatch",
+            "http_status": 422,
+            "recovery": "fix_input"
+          },
+          {
+            "code": "llm.secret_unavailable",
+            "http_status": 503,
+            "recovery": "contact_operator"
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelBatchInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "成功，批量创建模型。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessMeta"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/ModelBatchResult"
+                        }
+                      },
+                      "required": [
+                        "data"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "summary": "批量注册模型"
+      }
+    },
+    "/v1/llm/pricing/preview": {
+      "post": {
+        "operationId": "llm_preview_pricing",
+        "x-use-case": "FR-22 llm.preview_pricing",
+        "x-permission": {
+          "audience": "admin",
+          "roles": [
+            "operator",
+            "auditor"
+          ],
+          "scope": "tenant"
+        },
+        "x-errors": [
+          {
+            "code": "llm.invalid_configuration",
+            "http_status": 422,
+            "recovery": "fix_input"
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PricingPreviewRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功，返回计费表达式试算结果。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessMeta"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/PricingPreviewResponse"
+                        }
+                      },
+                      "required": [
+                        "data"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "summary": "试算计费表达式"
+      }
+    },
+    "/v1/llm/billing-groups": {
+      "get": {
+        "operationId": "llm_list_billing_groups",
+        "x-use-case": "FR-22 llm.list_billing_groups",
+        "x-permission": {
+          "audience": "admin",
+          "roles": [
+            "operator",
+            "auditor"
+          ],
+          "scope": "tenant"
+        },
+        "x-errors": [],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功，typed data。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessMeta"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/BillingGroupPage"
+                        }
+                      },
+                      "required": [
+                        "data"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "summary": "分页查询计费分组"
+      },
+      "post": {
+        "operationId": "llm_create_billing_group",
+        "x-use-case": "FR-22 llm.create_billing_group",
+        "x-permission": {
+          "audience": "admin",
+          "roles": [
+            "operator"
+          ],
+          "scope": "tenant"
+        },
+        "x-errors": [
+          {
+            "code": "llm.billing_group_invalid",
+            "http_status": 422,
+            "recovery": "fix_input"
+          },
+          {
+            "code": "llm.invalid_configuration",
+            "http_status": 422,
+            "recovery": "fix_input"
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BillingGroupInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "成功，typed data。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessMeta"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/BillingGroup"
+                        }
+                      },
+                      "required": [
+                        "data"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "summary": "创建计费分组"
+      }
+    },
+    "/v1/llm/billing-groups/{group_id}": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "group_id",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/UUID"
+          }
+        }
+      ],
+      "put": {
+        "operationId": "llm_update_billing_group",
+        "x-use-case": "FR-22 llm.update_billing_group",
+        "x-permission": {
+          "audience": "admin",
+          "roles": [
+            "operator"
+          ],
+          "scope": "tenant"
+        },
+        "x-errors": [
+          {
+            "code": "llm.version_conflict",
+            "http_status": 409,
+            "recovery": "refresh_then_merge"
+          },
+          {
+            "code": "llm.billing_group_invalid",
+            "http_status": 422,
+            "recovery": "fix_input"
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BillingGroupUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功，typed data。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessMeta"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/BillingGroup"
+                        }
+                      },
+                      "required": [
+                        "data"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "summary": "更新计费分组"
+      }
+    },
+    "/v1/llm/wallets": {
+      "get": {
+        "operationId": "llm_list_wallets",
+        "x-use-case": "FR-22 llm.list_wallets",
+        "x-permission": {
+          "audience": "admin",
+          "roles": [
+            "operator",
+            "auditor"
+          ],
+          "scope": "tenant"
+        },
+        "x-errors": [],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          },
+          {
+            "in": "query",
+            "name": "user_id",
+            "schema": {
+              "$ref": "#/components/schemas/UUID"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功，typed data。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessMeta"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/UserWalletPage"
+                        }
+                      },
+                      "required": [
+                        "data"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "summary": "分页查询用户钱包"
+      }
+    },
+    "/v1/llm/wallets/{user_id}/transactions": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "user_id",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/UUID"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "llm_list_wallet_transactions",
+        "x-use-case": "FR-22 llm.list_wallet_transactions",
+        "x-permission": {
+          "audience": "admin",
+          "roles": [
+            "operator",
+            "auditor"
+          ],
+          "scope": "tenant"
+        },
+        "x-errors": [],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功，typed data。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessMeta"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/WalletTransactionPage"
+                        }
+                      },
+                      "required": [
+                        "data"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "summary": "分页查询用户钱包流水"
+      }
+    },
+    "/v1/llm/wallets/{user_id}/adjust": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "user_id",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/UUID"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "llm_adjust_wallet",
+        "x-use-case": "FR-22 llm.adjust_wallet",
+        "x-permission": {
+          "audience": "admin",
+          "roles": [
+            "operator"
+          ],
+          "scope": "tenant"
+        },
+        "x-errors": [
+          {
+            "code": "llm.billing_group_invalid",
+            "http_status": 422,
+            "recovery": "fix_input"
+          },
+          {
+            "code": "llm.wallet_insufficient",
+            "http_status": 429,
+            "recovery": "contact_operator"
+          },
+          {
+            "code": "llm.version_conflict",
+            "http_status": 409,
+            "recovery": "refresh_then_merge"
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WalletAdjustInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功，typed data。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessMeta"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/UserWallet"
+                        }
+                      },
+                      "required": [
+                        "data"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "summary": "调整用户钱包与计费分组"
+      }
+    },
+    "/v1/llm/creator/wallet": {
+      "get": {
+        "operationId": "llm_get_creator_wallet",
+        "x-use-case": "FR-22 llm.get_creator_wallet",
+        "x-permission": {
+          "audience": "creator",
+          "roles": [
+            "creator"
+          ],
+          "scope": "tenant"
+        },
+        "x-errors": [],
+        "responses": {
+          "200": {
+            "description": "成功，返回创作者钱包余额与最近计费回执。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessMeta"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/CreatorWalletSummary"
+                        }
+                      },
+                      "required": [
+                        "data"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "summary": "读取创作者钱包与近期回执"
+      }
+    },
     "/v1/llm/task-policies": {
       "get": {
         "summary": "分页查询任务策略",
@@ -2343,6 +3135,11 @@
           {
             "code": "llm.pricing_effective_conflict",
             "http_status": 409,
+            "recovery": "fix_input"
+          },
+          {
+            "code": "llm.invalid_configuration",
+            "http_status": 422,
             "recovery": "fix_input"
           }
         ],
@@ -3026,11 +3823,52 @@
           "image",
           "embedding",
           "rerank",
-          "video",
-          "audio",
+          "decision",
           "tools",
           "structured",
           "reasoning"
+        ]
+      },
+      "ModelType": {
+        "type": "string",
+        "enum": [
+          "llm",
+          "image",
+          "decision",
+          "embedding",
+          "rerank"
+        ]
+      },
+      "ThinkingEffort": {
+        "type": "string",
+        "enum": [
+          "off",
+          "minimal",
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
+      },
+      "SupportedThinkingEfforts": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/ThinkingEffort"
+        },
+        "minItems": 1,
+        "maxItems": 7,
+        "uniqueItems": true
+      },
+      "DefaultThinkingEffort": {
+        "$ref": "#/components/schemas/ThinkingEffort"
+      },
+      "ServiceTier": {
+        "type": "string",
+        "enum": [
+          "standard",
+          "fast",
+          "ultrafast"
         ]
       },
       "ProviderInput": {
@@ -3051,10 +3889,9 @@
             "type": "string",
             "enum": [
               "openai",
-              "deepseek",
               "anthropic",
               "gemini",
-              "ollama"
+              "typesafe"
             ]
           },
           "enabled": {
@@ -3099,10 +3936,9 @@
             "type": "string",
             "enum": [
               "openai",
-              "deepseek",
               "anthropic",
               "gemini",
-              "ollama"
+              "typesafe"
             ]
           },
           "enabled": {
@@ -3127,6 +3963,11 @@
           "provider_id": {
             "$ref": "#/components/schemas/UUID"
           },
+          "vendor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
           "upstream_name": {
             "type": "string",
             "minLength": 1,
@@ -3137,6 +3978,27 @@
             "minLength": 1,
             "maxLength": 120
           },
+          "description": {
+            "type": "string",
+            "maxLength": 2000
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "maxItems": 32,
+            "uniqueItems": true
+          },
+          "metadata": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "model_type": {
+            "$ref": "#/components/schemas/ModelType"
+          },
           "capabilities": {
             "type": "array",
             "items": {
@@ -3146,23 +4008,40 @@
             "minItems": 1,
             "uniqueItems": true
           },
+          "supported_thinking_efforts": {
+            "$ref": "#/components/schemas/SupportedThinkingEfforts"
+          },
+          "default_thinking_effort": {
+            "$ref": "#/components/schemas/DefaultThinkingEffort"
+          },
+          "supported_service_tiers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ServiceTier"
+            },
+            "minItems": 1,
+            "maxItems": 8,
+            "uniqueItems": true
+          },
+          "default_service_tier": {
+            "$ref": "#/components/schemas/ServiceTier"
+          },
           "context_window": {
             "type": "integer",
             "minimum": 2,
-            "maximum": 2000000
+            "maximum": 10000000
           },
           "max_output_tokens": {
             "type": "integer",
-            "minimum": 1,
-            "maximum": 16384
+            "minimum": 0,
+            "maximum": 1000000
           },
           "embedding_dimensions": {
             "anyOf": [
               {
                 "type": "integer",
-                "enum": [
-                  1536
-                ]
+                "minimum": 64,
+                "maximum": 8192
               },
               {
                 "type": "null"
@@ -3175,8 +4054,10 @@
         },
         "required": [
           "provider_id",
+          "vendor",
           "upstream_name",
           "title",
+          "model_type",
           "capabilities",
           "context_window",
           "max_output_tokens",
@@ -3202,6 +4083,11 @@
           "provider_id": {
             "$ref": "#/components/schemas/UUID"
           },
+          "vendor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
           "upstream_name": {
             "type": "string",
             "minLength": 1,
@@ -3212,6 +4098,27 @@
             "minLength": 1,
             "maxLength": 120
           },
+          "description": {
+            "type": "string",
+            "maxLength": 2000
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "maxItems": 32,
+            "uniqueItems": true
+          },
+          "metadata": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "model_type": {
+            "$ref": "#/components/schemas/ModelType"
+          },
           "capabilities": {
             "type": "array",
             "items": {
@@ -3221,23 +4128,46 @@
             "minItems": 1,
             "uniqueItems": true
           },
+          "supported_thinking_efforts": {
+            "$ref": "#/components/schemas/SupportedThinkingEfforts"
+          },
+          "default_thinking_effort": {
+            "$ref": "#/components/schemas/DefaultThinkingEffort"
+          },
+          "supported_service_tiers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ServiceTier"
+            },
+            "minItems": 1,
+            "maxItems": 8,
+            "uniqueItems": true
+          },
+          "default_service_tier": {
+            "$ref": "#/components/schemas/ServiceTier"
+          },
           "context_window": {
             "type": "integer",
             "minimum": 2,
-            "maximum": 2000000
+            "maximum": 10000000
           },
           "max_output_tokens": {
             "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000
+          },
+          "max_input_tokens": {
+            "type": "integer",
             "minimum": 1,
-            "maximum": 16384
+            "maximum": 10000000,
+            "readOnly": true
           },
           "embedding_dimensions": {
             "anyOf": [
               {
                 "type": "integer",
-                "enum": [
-                  1536
-                ]
+                "minimum": 64,
+                "maximum": 8192
               },
               {
                 "type": "null"
@@ -3246,6 +4176,22 @@
           },
           "enabled": {
             "type": "boolean"
+          },
+          "channel_count": {
+            "type": "integer",
+            "minimum": 0,
+            "readOnly": true
+          },
+          "latest_pricing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Pricing"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "readOnly": true
           }
         },
         "required": [
@@ -3254,13 +4200,174 @@
           "created_at",
           "updated_at",
           "provider_id",
+          "vendor",
           "upstream_name",
           "title",
+          "model_type",
           "capabilities",
           "context_window",
           "max_output_tokens",
+          "max_input_tokens",
           "embedding_dimensions",
           "enabled"
+        ],
+        "additionalProperties": false
+      },
+      "ModelBatchItem": {
+        "type": "object",
+        "properties": {
+          "provider_id": {
+            "$ref": "#/components/schemas/UUID"
+          },
+          "vendor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "upstream_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 2000
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "maxItems": 32,
+            "uniqueItems": true
+          },
+          "metadata": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "model_type": {
+            "$ref": "#/components/schemas/ModelType"
+          },
+          "capabilities": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Capability"
+            },
+            "maxItems": 16,
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "supported_thinking_efforts": {
+            "$ref": "#/components/schemas/SupportedThinkingEfforts"
+          },
+          "default_thinking_effort": {
+            "$ref": "#/components/schemas/DefaultThinkingEffort"
+          },
+          "supported_service_tiers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ServiceTier"
+            },
+            "minItems": 1,
+            "maxItems": 8,
+            "uniqueItems": true
+          },
+          "default_service_tier": {
+            "$ref": "#/components/schemas/ServiceTier"
+          },
+          "context_window": {
+            "type": "integer",
+            "minimum": 2,
+            "maximum": 10000000
+          },
+          "max_output_tokens": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000
+          },
+          "embedding_dimensions": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 64,
+                "maximum": 8192
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "currency": {
+            "type": "string",
+            "enum": [
+              "USD",
+              "CNY"
+            ]
+          },
+          "expr_source": {
+            "type": "string",
+            "minLength": 4,
+            "maxLength": 4096,
+            "pattern": "^v1:"
+          }
+        },
+        "required": [
+          "provider_id",
+          "vendor",
+          "upstream_name",
+          "title",
+          "model_type",
+          "capabilities",
+          "context_window",
+          "max_output_tokens",
+          "enabled"
+        ],
+        "additionalProperties": false
+      },
+      "ModelBatchInput": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ModelBatchItem"
+            },
+            "minItems": 1,
+            "maxItems": 100
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "additionalProperties": false
+      },
+      "ModelBatchResult": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Model"
+            }
+          },
+          "created_count": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "items",
+          "created_count"
         ],
         "additionalProperties": false
       },
@@ -3269,6 +4376,17 @@
         "properties": {
           "provider_id": {
             "$ref": "#/components/schemas/UUID"
+          },
+          "protocol": {
+            "type": "string",
+            "enum": [
+              "openai",
+              "responses",
+              "anthropic",
+              "gemini",
+              "interactions",
+              "typesafe"
+            ]
           },
           "model_id": {
             "$ref": "#/components/schemas/UUID"
@@ -3320,7 +4438,7 @@
             "type": "string",
             "format": "uri",
             "maxLength": 2048,
-            "description": "部署allowlist内HTTPS；Ollama精确局域allowlist可HTTP。"
+            "description": "部署allowlist内HTTPS。"
           },
           "upstream_model": {
             "type": "string",
@@ -3352,6 +4470,7 @@
         },
         "required": [
           "provider_id",
+          "protocol",
           "title",
           "base_url",
           "priority",
@@ -3379,6 +4498,17 @@
           },
           "provider_id": {
             "$ref": "#/components/schemas/UUID"
+          },
+          "protocol": {
+            "type": "string",
+            "enum": [
+              "openai",
+              "responses",
+              "anthropic",
+              "gemini",
+              "interactions",
+              "typesafe"
+            ]
           },
           "model_id": {
             "$ref": "#/components/schemas/UUID"
@@ -3428,7 +4558,7 @@
             "type": "string",
             "format": "uri",
             "maxLength": 2048,
-            "description": "部署allowlist内HTTPS；Ollama精确局域allowlist可HTTP。"
+            "description": "部署allowlist内HTTPS。"
           },
           "upstream_model": {
             "type": "string",
@@ -3495,6 +4625,7 @@
           "created_at",
           "updated_at",
           "provider_id",
+          "protocol",
           "title",
           "base_url",
           "priority",
@@ -3583,6 +4714,12 @@
           "secret_ref": {
             "$ref": "#/components/schemas/KeySecretRef"
           },
+          "api_key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "writeOnly": true
+          },
           "weight": {
             "type": "integer",
             "minimum": 1,
@@ -3605,7 +4742,6 @@
         "required": [
           "channel_id",
           "title",
-          "secret_ref",
           "weight",
           "rpm",
           "concurrency",
@@ -3726,7 +4862,7 @@
           "max_output_tokens": {
             "type": "integer",
             "minimum": 1,
-            "maximum": 16384
+            "maximum": 1000000
           },
           "temperature": {
             "type": "number",
@@ -3832,7 +4968,7 @@
           "max_output_tokens": {
             "type": "integer",
             "minimum": 1,
-            "maximum": 16384
+            "maximum": 1000000
           },
           "temperature": {
             "type": "number",
@@ -3917,23 +5053,33 @@
           "currency": {
             "type": "string",
             "enum": [
+              "USD",
               "CNY"
             ]
+          },
+          "expr_source": {
+            "type": "string",
+            "minLength": 4,
+            "maxLength": 4096,
+            "pattern": "^v1:"
           },
           "input_micros_per_million": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 1000000000000
+            "maximum": 1000000000000,
+            "description": "兼容字段（可选）；新定价以 billingexpr v1 expr_source 为准。"
           },
           "output_micros_per_million": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 1000000000000
+            "maximum": 1000000000000,
+            "description": "兼容字段（可选）；新定价以 billingexpr v1 expr_source 为准。"
           },
           "cache_micros_per_million": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 1000000000000
+            "maximum": 1000000000000,
+            "description": "兼容字段（可选）；新定价以 billingexpr v1 expr_source 为准。"
           },
           "effective_at": {
             "$ref": "#/components/schemas/Timestamp"
@@ -3942,9 +5088,7 @@
         "required": [
           "model_id",
           "currency",
-          "input_micros_per_million",
-          "output_micros_per_million",
-          "cache_micros_per_million",
+          "expr_source",
           "effective_at"
         ],
         "additionalProperties": false
@@ -3967,23 +5111,37 @@
           "currency": {
             "type": "string",
             "enum": [
+              "USD",
               "CNY"
             ]
+          },
+          "expr_source": {
+            "type": "string",
+            "minLength": 4,
+            "maxLength": 4096,
+            "pattern": "^v1:"
+          },
+          "compiled_ast_hash": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
           },
           "input_micros_per_million": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 1000000000000
+            "maximum": 1000000000000,
+            "description": "兼容字段（可选）；新定价以 billingexpr v1 expr_source 为准。"
           },
           "output_micros_per_million": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 1000000000000
+            "maximum": 1000000000000,
+            "description": "兼容字段（可选）；新定价以 billingexpr v1 expr_source 为准。"
           },
           "cache_micros_per_million": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 1000000000000
+            "maximum": 1000000000000,
+            "description": "兼容字段（可选）；新定价以 billingexpr v1 expr_source 为准。"
           },
           "effective_at": {
             "$ref": "#/components/schemas/Timestamp"
@@ -4000,11 +5158,153 @@
           "updated_at",
           "model_id",
           "currency",
-          "input_micros_per_million",
-          "output_micros_per_million",
-          "cache_micros_per_million",
+          "expr_source",
+          "compiled_ast_hash",
           "effective_at",
           "version"
+        ],
+        "additionalProperties": false
+      },
+      "PricingPreviewRequest": {
+        "type": "object",
+        "properties": {
+          "expr_source": {
+            "type": "string",
+            "minLength": 4,
+            "maxLength": 4096,
+            "pattern": "^v1:"
+          },
+          "protocol": {
+            "type": "string",
+            "enum": [
+              "openai",
+              "responses",
+              "anthropic",
+              "gemini",
+              "interactions",
+              "typesafe"
+            ]
+          },
+          "input_tokens": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000000
+          },
+          "output_tokens": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000000
+          },
+          "cached_input_tokens": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000000
+          },
+          "cache_creation_5m_tokens": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000000
+          },
+          "cache_creation_1h_tokens": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000000
+          },
+          "image_input_tokens": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000000
+          },
+          "image_output_tokens": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000000
+          },
+          "image_count": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 128
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "group_ratio": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1000
+          },
+          "usd_to_cny_rate": {
+            "type": "number",
+            "minimum": 0.000001,
+            "maximum": 1000
+          }
+        },
+        "required": [
+          "expr_source"
+        ],
+        "additionalProperties": false
+      },
+      "PricingPreviewResponse": {
+        "type": "object",
+        "properties": {
+          "valid": {
+            "type": "boolean"
+          },
+          "compiled_ast_hash": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "referenced_vars": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "normalized_vars": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "number"
+            }
+          },
+          "matched_tier": {
+            "type": "string"
+          },
+          "request_multiplier": {
+            "type": "number"
+          },
+          "group_ratio": {
+            "type": "number"
+          },
+          "base_nano_usd": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "final_nano_usd": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "final_usd": {
+            "type": "number",
+            "minimum": 0
+          },
+          "cost_micros": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "valid",
+          "compiled_ast_hash",
+          "referenced_vars",
+          "normalized_vars",
+          "matched_tier",
+          "request_multiplier",
+          "group_ratio",
+          "base_nano_usd",
+          "final_nano_usd",
+          "final_usd",
+          "cost_micros"
         ],
         "additionalProperties": false
       },
@@ -4055,6 +5355,11 @@
             "enum": [
               "CNY"
             ]
+          },
+          "usd_to_cny_rate": {
+            "type": "number",
+            "minimum": 0.000001,
+            "maximum": 1000
           }
         },
         "required": [
@@ -4082,6 +5387,11 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 9000000000000000
+          },
+          "usd_to_cny_rate": {
+            "type": "number",
+            "minimum": 0.000001,
+            "maximum": 1000
           }
         },
         "required": [
@@ -4188,6 +5498,21 @@
             "minimum": 0,
             "maximum": 2147483647
           },
+          "cache_creation_5m_tokens": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "cache_creation_1h_tokens": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "cost_nano_usd": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9000000000000000
+          },
           "cost_micros": {
             "type": "integer",
             "minimum": 0,
@@ -4201,8 +5526,13 @@
           "currency": {
             "type": "string",
             "enum": [
+              "USD",
               "CNY"
             ]
+          },
+          "billing_trace": {
+            "type": "object",
+            "additionalProperties": true
           },
           "price_snapshot": {
             "$ref": "#/components/schemas/PriceSnapshot"
@@ -4328,10 +5658,9 @@
             "type": "string",
             "enum": [
               "openai",
-              "deepseek",
               "anthropic",
               "gemini",
-              "ollama"
+              "typesafe"
             ]
           },
           "enabled": {
@@ -4356,6 +5685,11 @@
           "provider_id": {
             "$ref": "#/components/schemas/UUID"
           },
+          "vendor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
           "upstream_name": {
             "type": "string",
             "minLength": 1,
@@ -4366,6 +5700,27 @@
             "minLength": 1,
             "maxLength": 120
           },
+          "description": {
+            "type": "string",
+            "maxLength": 2000
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "maxItems": 32,
+            "uniqueItems": true
+          },
+          "metadata": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "model_type": {
+            "$ref": "#/components/schemas/ModelType"
+          },
           "capabilities": {
             "type": "array",
             "items": {
@@ -4375,23 +5730,40 @@
             "minItems": 1,
             "uniqueItems": true
           },
+          "supported_thinking_efforts": {
+            "$ref": "#/components/schemas/SupportedThinkingEfforts"
+          },
+          "default_thinking_effort": {
+            "$ref": "#/components/schemas/DefaultThinkingEffort"
+          },
+          "supported_service_tiers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ServiceTier"
+            },
+            "minItems": 1,
+            "maxItems": 8,
+            "uniqueItems": true
+          },
+          "default_service_tier": {
+            "$ref": "#/components/schemas/ServiceTier"
+          },
           "context_window": {
             "type": "integer",
             "minimum": 2,
-            "maximum": 2000000
+            "maximum": 10000000
           },
           "max_output_tokens": {
             "type": "integer",
-            "minimum": 1,
-            "maximum": 16384
+            "minimum": 0,
+            "maximum": 1000000
           },
           "embedding_dimensions": {
             "anyOf": [
               {
                 "type": "integer",
-                "enum": [
-                  1536
-                ]
+                "minimum": 64,
+                "maximum": 8192
               },
               {
                 "type": "null"
@@ -4407,8 +5779,10 @@
         },
         "required": [
           "provider_id",
+          "vendor",
           "upstream_name",
           "title",
+          "model_type",
           "capabilities",
           "context_window",
           "max_output_tokens",
@@ -4423,8 +5797,57 @@
           "provider_id": {
             "$ref": "#/components/schemas/UUID"
           },
+          "protocol": {
+            "type": "string",
+            "enum": [
+              "openai",
+              "responses",
+              "anthropic",
+              "gemini",
+              "interactions",
+              "typesafe"
+            ]
+          },
           "model_id": {
             "$ref": "#/components/schemas/UUID"
+          },
+          "model_ids": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UUID"
+            }
+          },
+          "models": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "model_id": {
+                  "$ref": "#/components/schemas/UUID"
+                },
+                "upstream_model": {
+                  "type": "string",
+                  "maxLength": 120
+                },
+                "priority": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 100
+                },
+                "weight": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 1000
+                },
+                "enabled": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "model_id"
+              ],
+              "additionalProperties": false
+            }
           },
           "title": {
             "type": "string",
@@ -4435,11 +5858,10 @@
             "type": "string",
             "format": "uri",
             "maxLength": 2048,
-            "description": "部署allowlist内HTTPS；Ollama精确局域allowlist可HTTP。"
+            "description": "部署allowlist内HTTPS。"
           },
           "upstream_model": {
             "type": "string",
-            "minLength": 1,
             "maxLength": 120
           },
           "priority": {
@@ -4471,10 +5893,9 @@
         },
         "required": [
           "provider_id",
-          "model_id",
+          "protocol",
           "title",
           "base_url",
-          "upstream_model",
           "priority",
           "weight",
           "rpm",
@@ -4497,6 +5918,12 @@
           },
           "secret_ref": {
             "$ref": "#/components/schemas/KeySecretRef"
+          },
+          "api_key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "writeOnly": true
           },
           "weight": {
             "type": "integer",
@@ -4523,7 +5950,6 @@
         "required": [
           "channel_id",
           "title",
-          "secret_ref",
           "weight",
           "rpm",
           "concurrency",
@@ -4563,7 +5989,7 @@
           "max_output_tokens": {
             "type": "integer",
             "minimum": 1,
-            "maximum": 16384
+            "maximum": 1000000
           },
           "temperature": {
             "type": "number",
@@ -4916,6 +6342,490 @@
         },
         "required": [
           "items"
+        ],
+        "additionalProperties": false
+      },
+      "BillingGroupInput": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-z][a-z0-9_]*$"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "group_ratio": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1000
+          },
+          "pre_consume_multiplier": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "is_default": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "code",
+          "name",
+          "group_ratio",
+          "pre_consume_multiplier",
+          "is_default"
+        ],
+        "additionalProperties": false
+      },
+      "BillingGroupUpdate": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-z][a-z0-9_]*$"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "group_ratio": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1000
+          },
+          "pre_consume_multiplier": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "is_default": {
+            "type": "boolean"
+          },
+          "expected_revision": {
+            "$ref": "#/components/schemas/Revision"
+          }
+        },
+        "required": [
+          "code",
+          "name",
+          "group_ratio",
+          "pre_consume_multiplier",
+          "is_default",
+          "expected_revision"
+        ],
+        "additionalProperties": false
+      },
+      "BillingGroup": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/UUID"
+          },
+          "revision": {
+            "$ref": "#/components/schemas/Revision"
+          },
+          "created_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "updated_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "code": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-z][a-z0-9_]*$"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "group_ratio": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1000
+          },
+          "pre_consume_multiplier": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "is_default": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "revision",
+          "created_at",
+          "updated_at",
+          "code",
+          "name",
+          "group_ratio",
+          "pre_consume_multiplier",
+          "is_default"
+        ],
+        "additionalProperties": false
+      },
+      "BillingGroupPage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BillingGroup"
+            },
+            "maxItems": 100
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2048
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "has_more": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "additionalProperties": false
+      },
+      "UserWallet": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "$ref": "#/components/schemas/UUID"
+          },
+          "group_code": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "balance_nano_usd": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9000000000000000
+          },
+          "total_recharged_nano_usd": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9000000000000000
+          },
+          "total_consumed_nano_usd": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9000000000000000
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "frozen"
+            ]
+          },
+          "revision": {
+            "$ref": "#/components/schemas/Revision"
+          },
+          "updated_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          }
+        },
+        "required": [
+          "user_id",
+          "group_code",
+          "balance_nano_usd",
+          "total_recharged_nano_usd",
+          "total_consumed_nano_usd",
+          "status",
+          "revision",
+          "updated_at"
+        ],
+        "additionalProperties": false
+      },
+      "UserWalletPage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UserWallet"
+            },
+            "maxItems": 100
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2048
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "has_more": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "additionalProperties": false
+      },
+      "WalletTransaction": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/UUID"
+          },
+          "user_id": {
+            "$ref": "#/components/schemas/UUID"
+          },
+          "tx_kind": {
+            "type": "string",
+            "enum": [
+              "recharge",
+              "admin_adjust",
+              "pre_consume_hold",
+              "settle_refund",
+              "settle_extra_debit",
+              "release_hold"
+            ]
+          },
+          "amount_nano_usd": {
+            "type": "integer",
+            "minimum": -9000000000000000,
+            "maximum": 9000000000000000
+          },
+          "balance_after_nano_usd": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9000000000000000
+          },
+          "reference_id": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UUID"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "created_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          }
+        },
+        "required": [
+          "id",
+          "user_id",
+          "tx_kind",
+          "amount_nano_usd",
+          "balance_after_nano_usd",
+          "reference_id",
+          "note",
+          "created_at"
+        ],
+        "additionalProperties": false
+      },
+      "WalletTransactionPage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WalletTransaction"
+            },
+            "maxItems": 100
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2048
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "has_more": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "additionalProperties": false
+      },
+      "WalletAdjustInput": {
+        "type": "object",
+        "properties": {
+          "delta_nano_usd": {
+            "type": "integer",
+            "minimum": -9000000000000000,
+            "maximum": 9000000000000000
+          },
+          "tx_kind": {
+            "type": "string",
+            "enum": [
+              "recharge",
+              "admin_adjust"
+            ]
+          },
+          "group_code": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "frozen"
+            ]
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "expected_revision": {
+            "$ref": "#/components/schemas/Revision"
+          }
+        },
+        "required": [
+          "delta_nano_usd"
+        ],
+        "additionalProperties": false
+      },
+      "CreatorWalletReceipt": {
+        "type": "object",
+        "properties": {
+          "usage_id": {
+            "$ref": "#/components/schemas/UUID"
+          },
+          "model_id": {
+            "$ref": "#/components/schemas/UUID"
+          },
+          "matched_tier": {
+            "type": "string"
+          },
+          "input_tokens": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "output_tokens": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "cached_input_tokens": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "cost_nano_usd": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "cost_micros": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "currency": {
+            "type": "string",
+            "enum": [
+              "USD",
+              "CNY"
+            ]
+          },
+          "billing_trace": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "created_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          }
+        },
+        "required": [
+          "usage_id",
+          "model_id",
+          "matched_tier",
+          "input_tokens",
+          "output_tokens",
+          "cached_input_tokens",
+          "cost_nano_usd",
+          "cost_micros",
+          "currency",
+          "created_at"
+        ],
+        "additionalProperties": false
+      },
+      "CreatorWalletSummary": {
+        "type": "object",
+        "properties": {
+          "wallet": {
+            "$ref": "#/components/schemas/UserWallet"
+          },
+          "group_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "group_ratio": {
+            "type": "number",
+            "minimum": 0
+          },
+          "pre_consume_multiplier": {
+            "type": "number",
+            "minimum": 1
+          },
+          "usd_to_cny_rate": {
+            "type": "number",
+            "minimum": 0.000001
+          },
+          "recent_receipts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CreatorWalletReceipt"
+            },
+            "maxItems": 20
+          }
+        },
+        "required": [
+          "wallet",
+          "group_name",
+          "group_ratio",
+          "pre_consume_multiplier",
+          "usd_to_cny_rate",
+          "recent_receipts"
         ],
         "additionalProperties": false
       }

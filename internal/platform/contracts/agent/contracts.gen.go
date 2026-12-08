@@ -1820,8 +1820,10 @@ type Resource struct {
 		SourceHash  string `json:"source_hash"`
 		StartOffset int    `json:"start_offset"`
 	} `json:"selection,omitempty"`
-	SourceHash             *string  `json:"source_hash,omitempty"`
+
+	// SelectionScopeVerified True only when original Run scope was persisted, including explicit whole-chapter scope.
 	SelectionScopeVerified *bool    `json:"selection_scope_verified,omitempty"`
+	SourceHash             *string  `json:"source_hash,omitempty"`
 	SourceRevision         Revision `json:"source_revision"`
 }
 

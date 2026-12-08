@@ -183,6 +183,149 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/llm/models/batch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 批量注册模型 */
+        post: operations["llm_batch_create_models"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/llm/pricing/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 试算计费表达式 */
+        post: operations["llm_preview_pricing"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/llm/billing-groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 分页查询计费分组 */
+        get: operations["llm_list_billing_groups"];
+        put?: never;
+        /** 创建计费分组 */
+        post: operations["llm_create_billing_group"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/llm/billing-groups/{group_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                group_id: components["schemas"]["UUID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** 更新计费分组 */
+        put: operations["llm_update_billing_group"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/llm/wallets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 分页查询用户钱包 */
+        get: operations["llm_list_wallets"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/llm/wallets/{user_id}/transactions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: components["schemas"]["UUID"];
+            };
+            cookie?: never;
+        };
+        /** 分页查询用户钱包流水 */
+        get: operations["llm_list_wallet_transactions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/llm/wallets/{user_id}/adjust": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: components["schemas"]["UUID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 调整用户钱包与计费分组 */
+        post: operations["llm_adjust_wallet"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/llm/creator/wallet": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取创作者钱包与近期回执 */
+        get: operations["llm_get_creator_wallet"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/llm/task-policies": {
         parameters: {
             query?: never;
@@ -359,12 +502,20 @@ export interface components {
             has_more: boolean;
         };
         /** @enum {string} */
-        Capability: "text" | "vision" | "image" | "embedding" | "rerank" | "video" | "audio" | "tools" | "structured" | "reasoning";
+        Capability: "text" | "vision" | "image" | "embedding" | "rerank" | "decision" | "tools" | "structured" | "reasoning";
+        /** @enum {string} */
+        ModelType: "llm" | "image" | "decision" | "embedding" | "rerank";
+        /** @enum {string} */
+        ThinkingEffort: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+        SupportedThinkingEfforts: components["schemas"]["ThinkingEffort"][];
+        DefaultThinkingEffort: components["schemas"]["ThinkingEffort"];
+        /** @enum {string} */
+        ServiceTier: "standard" | "fast" | "ultrafast";
         ProviderInput: {
             code: string;
             title: string;
             /** @enum {string} */
-            protocol: "openai" | "deepseek" | "anthropic" | "gemini" | "ollama";
+            protocol: "openai" | "anthropic" | "gemini" | "typesafe";
             enabled: boolean;
         };
         Provider: {
@@ -375,17 +526,28 @@ export interface components {
             code: string;
             title: string;
             /** @enum {string} */
-            protocol: "openai" | "deepseek" | "anthropic" | "gemini" | "ollama";
+            protocol: "openai" | "anthropic" | "gemini" | "typesafe";
             enabled: boolean;
         };
         ModelInput: {
             provider_id: components["schemas"]["UUID"];
+            vendor: string;
             upstream_name: string;
             title: string;
+            description?: string;
+            tags?: string[];
+            metadata?: {
+                [key: string]: unknown;
+            };
+            model_type: components["schemas"]["ModelType"];
             capabilities: components["schemas"]["Capability"][];
+            supported_thinking_efforts?: components["schemas"]["SupportedThinkingEfforts"];
+            default_thinking_effort?: components["schemas"]["DefaultThinkingEffort"];
+            supported_service_tiers?: components["schemas"]["ServiceTier"][];
+            default_service_tier?: components["schemas"]["ServiceTier"];
             context_window: number;
             max_output_tokens: number;
-            embedding_dimensions?: 1536 | null;
+            embedding_dimensions?: number | null;
             enabled: boolean;
         };
         Model: {
@@ -394,16 +556,63 @@ export interface components {
             created_at: components["schemas"]["Timestamp"];
             updated_at: components["schemas"]["Timestamp"];
             provider_id: components["schemas"]["UUID"];
+            vendor: string;
             upstream_name: string;
             title: string;
+            description?: string;
+            tags?: string[];
+            metadata?: {
+                [key: string]: unknown;
+            };
+            model_type: components["schemas"]["ModelType"];
             capabilities: components["schemas"]["Capability"][];
+            supported_thinking_efforts?: components["schemas"]["SupportedThinkingEfforts"];
+            default_thinking_effort?: components["schemas"]["DefaultThinkingEffort"];
+            supported_service_tiers?: components["schemas"]["ServiceTier"][];
+            default_service_tier?: components["schemas"]["ServiceTier"];
             context_window: number;
             max_output_tokens: number;
-            embedding_dimensions: 1536 | null;
+            readonly max_input_tokens: number;
+            embedding_dimensions: number | null;
             enabled: boolean;
+            readonly channel_count?: number;
+            readonly latest_pricing?: components["schemas"]["Pricing"] | null;
+        };
+        ModelBatchItem: {
+            provider_id: components["schemas"]["UUID"];
+            vendor: string;
+            upstream_name: string;
+            title: string;
+            description?: string;
+            tags?: string[];
+            metadata?: {
+                [key: string]: unknown;
+            };
+            model_type: components["schemas"]["ModelType"];
+            capabilities: components["schemas"]["Capability"][];
+            supported_thinking_efforts?: components["schemas"]["SupportedThinkingEfforts"];
+            default_thinking_effort?: components["schemas"]["DefaultThinkingEffort"];
+            supported_service_tiers?: components["schemas"]["ServiceTier"][];
+            default_service_tier?: components["schemas"]["ServiceTier"];
+            context_window: number;
+            max_output_tokens: number;
+            embedding_dimensions?: number | null;
+            enabled: boolean;
+            /** @enum {string} */
+            currency?: "USD" | "CNY";
+            expr_source?: string;
+        };
+        ModelBatchInput: {
+            items: components["schemas"]["ModelBatchItem"][];
+        };
+        ModelBatchResult: {
+            items: components["schemas"]["Model"][];
+            created_count: number;
         };
         ChannelInput: {
             provider_id: components["schemas"]["UUID"];
+            /** @enum {string} */
+            protocol: "openai" | "responses" | "anthropic" | "gemini" | "interactions" | "typesafe";
             model_id?: components["schemas"]["UUID"];
             model_ids?: components["schemas"]["UUID"][];
             models?: {
@@ -416,7 +625,7 @@ export interface components {
             title: string;
             /**
              * Format: uri
-             * @description 部署allowlist内HTTPS；Ollama精确局域allowlist可HTTP。
+             * @description 部署allowlist内HTTPS。
              */
             base_url: string;
             upstream_model?: string;
@@ -432,6 +641,8 @@ export interface components {
             created_at: components["schemas"]["Timestamp"];
             updated_at: components["schemas"]["Timestamp"];
             provider_id: components["schemas"]["UUID"];
+            /** @enum {string} */
+            protocol: "openai" | "responses" | "anthropic" | "gemini" | "interactions" | "typesafe";
             model_id?: components["schemas"]["UUID"];
             model_ids?: components["schemas"]["UUID"][];
             models?: {
@@ -446,7 +657,7 @@ export interface components {
             title: string;
             /**
              * Format: uri
-             * @description 部署allowlist内HTTPS；Ollama精确局域allowlist可HTTP。
+             * @description 部署allowlist内HTTPS。
              */
             base_url: string;
             upstream_model?: string;
@@ -479,7 +690,8 @@ export interface components {
         KeyInput: {
             channel_id: components["schemas"]["UUID"];
             title: string;
-            secret_ref: components["schemas"]["KeySecretRef"];
+            secret_ref?: components["schemas"]["KeySecretRef"];
+            api_key?: string;
             weight: number;
             rpm: number;
             concurrency: number;
@@ -540,10 +752,14 @@ export interface components {
         PricingInput: {
             model_id: components["schemas"]["UUID"];
             /** @enum {string} */
-            currency: "CNY";
-            input_micros_per_million: number;
-            output_micros_per_million: number;
-            cache_micros_per_million: number;
+            currency: "USD" | "CNY";
+            expr_source: string;
+            /** @description 兼容字段（可选）；新定价以 billingexpr v1 expr_source 为准。 */
+            input_micros_per_million?: number;
+            /** @description 兼容字段（可选）；新定价以 billingexpr v1 expr_source 为准。 */
+            output_micros_per_million?: number;
+            /** @description 兼容字段（可选）；新定价以 billingexpr v1 expr_source 为准。 */
+            cache_micros_per_million?: number;
             effective_at: components["schemas"]["Timestamp"];
         };
         Pricing: {
@@ -552,12 +768,50 @@ export interface components {
             updated_at: components["schemas"]["Timestamp"];
             model_id: components["schemas"]["UUID"];
             /** @enum {string} */
-            currency: "CNY";
-            input_micros_per_million: number;
-            output_micros_per_million: number;
-            cache_micros_per_million: number;
+            currency: "USD" | "CNY";
+            expr_source: string;
+            compiled_ast_hash: string;
+            /** @description 兼容字段（可选）；新定价以 billingexpr v1 expr_source 为准。 */
+            input_micros_per_million?: number;
+            /** @description 兼容字段（可选）；新定价以 billingexpr v1 expr_source 为准。 */
+            output_micros_per_million?: number;
+            /** @description 兼容字段（可选）；新定价以 billingexpr v1 expr_source 为准。 */
+            cache_micros_per_million?: number;
             effective_at: components["schemas"]["Timestamp"];
             version: number;
+        };
+        PricingPreviewRequest: {
+            expr_source: string;
+            /** @enum {string} */
+            protocol?: "openai" | "responses" | "anthropic" | "gemini" | "interactions" | "typesafe";
+            input_tokens?: number;
+            output_tokens?: number;
+            cached_input_tokens?: number;
+            cache_creation_5m_tokens?: number;
+            cache_creation_1h_tokens?: number;
+            image_input_tokens?: number;
+            image_output_tokens?: number;
+            image_count?: number;
+            params?: {
+                [key: string]: unknown;
+            };
+            group_ratio?: number;
+            usd_to_cny_rate?: number;
+        };
+        PricingPreviewResponse: {
+            valid: boolean;
+            compiled_ast_hash: string;
+            referenced_vars: string[];
+            normalized_vars: {
+                [key: string]: number;
+            };
+            matched_tier: string;
+            request_multiplier: number;
+            group_ratio: number;
+            base_nano_usd: number;
+            final_nano_usd: number;
+            final_usd: number;
+            cost_micros: number;
         };
         Budget: {
             id: components["schemas"]["UUID"];
@@ -573,10 +827,12 @@ export interface components {
             over_budget: boolean;
             /** @enum {string} */
             currency: "CNY";
+            usd_to_cny_rate?: number;
         };
         BudgetUpdate: {
             expected_revision: components["schemas"]["Revision"];
             daily_limit_micros: number;
+            usd_to_cny_rate?: number;
         };
         PriceSnapshot: {
             input_micros_per_million: number;
@@ -601,10 +857,16 @@ export interface components {
             input_tokens: number;
             output_tokens: number;
             cached_input_tokens: number;
+            cache_creation_5m_tokens?: number;
+            cache_creation_1h_tokens?: number;
+            cost_nano_usd?: number;
             cost_micros: number;
             adjustment_micros: number;
             /** @enum {string} */
-            currency: "CNY";
+            currency: "USD" | "CNY";
+            billing_trace?: {
+                [key: string]: unknown;
+            };
             price_snapshot: components["schemas"]["PriceSnapshot"];
             estimated: boolean;
             estimate_reason: ("missing_usage" | "disconnected" | "crash" | "invalid_usage" | "tokenizer_unavailable") | null;
@@ -624,31 +886,52 @@ export interface components {
             code: string;
             title: string;
             /** @enum {string} */
-            protocol: "openai" | "deepseek" | "anthropic" | "gemini" | "ollama";
+            protocol: "openai" | "anthropic" | "gemini" | "typesafe";
             enabled: boolean;
             expected_revision: components["schemas"]["Revision"];
         };
         ModelUpdate: {
             provider_id: components["schemas"]["UUID"];
+            vendor: string;
             upstream_name: string;
             title: string;
+            description?: string;
+            tags?: string[];
+            metadata?: {
+                [key: string]: unknown;
+            };
+            model_type: components["schemas"]["ModelType"];
             capabilities: components["schemas"]["Capability"][];
+            supported_thinking_efforts?: components["schemas"]["SupportedThinkingEfforts"];
+            default_thinking_effort?: components["schemas"]["DefaultThinkingEffort"];
+            supported_service_tiers?: components["schemas"]["ServiceTier"][];
+            default_service_tier?: components["schemas"]["ServiceTier"];
             context_window: number;
             max_output_tokens: number;
-            embedding_dimensions?: 1536 | null;
+            embedding_dimensions?: number | null;
             enabled: boolean;
             expected_revision: components["schemas"]["Revision"];
         };
         ChannelUpdate: {
             provider_id: components["schemas"]["UUID"];
-            model_id: components["schemas"]["UUID"];
+            /** @enum {string} */
+            protocol: "openai" | "responses" | "anthropic" | "gemini" | "interactions" | "typesafe";
+            model_id?: components["schemas"]["UUID"];
+            model_ids?: components["schemas"]["UUID"][];
+            models?: {
+                model_id: components["schemas"]["UUID"];
+                upstream_model?: string;
+                priority?: number;
+                weight?: number;
+                enabled?: boolean;
+            }[];
             title: string;
             /**
              * Format: uri
-             * @description 部署allowlist内HTTPS；Ollama精确局域allowlist可HTTP。
+             * @description 部署allowlist内HTTPS。
              */
             base_url: string;
-            upstream_model: string;
+            upstream_model?: string;
             priority: number;
             weight: number;
             rpm: number;
@@ -659,7 +942,8 @@ export interface components {
         KeyUpdate: {
             channel_id: components["schemas"]["UUID"];
             title: string;
-            secret_ref: components["schemas"]["KeySecretRef"];
+            secret_ref?: components["schemas"]["KeySecretRef"];
+            api_key?: string;
             weight: number;
             rpm: number;
             concurrency: number;
@@ -729,6 +1013,103 @@ export interface components {
         };
         UpstreamModelListPage: {
             items: components["schemas"]["UpstreamModelItem"][];
+        };
+        BillingGroupInput: {
+            code: string;
+            name: string;
+            group_ratio: number;
+            pre_consume_multiplier: number;
+            is_default: boolean;
+        };
+        BillingGroupUpdate: {
+            code: string;
+            name: string;
+            group_ratio: number;
+            pre_consume_multiplier: number;
+            is_default: boolean;
+            expected_revision: components["schemas"]["Revision"];
+        };
+        BillingGroup: {
+            id: components["schemas"]["UUID"];
+            revision: components["schemas"]["Revision"];
+            created_at: components["schemas"]["Timestamp"];
+            updated_at: components["schemas"]["Timestamp"];
+            code: string;
+            name: string;
+            group_ratio: number;
+            pre_consume_multiplier: number;
+            is_default: boolean;
+        };
+        BillingGroupPage: {
+            items: components["schemas"]["BillingGroup"][];
+            next_cursor: string | null;
+            has_more: boolean;
+        };
+        UserWallet: {
+            user_id: components["schemas"]["UUID"];
+            group_code: string;
+            balance_nano_usd: number;
+            total_recharged_nano_usd: number;
+            total_consumed_nano_usd: number;
+            /** @enum {string} */
+            status: "active" | "frozen";
+            revision: components["schemas"]["Revision"];
+            updated_at: components["schemas"]["Timestamp"];
+        };
+        UserWalletPage: {
+            items: components["schemas"]["UserWallet"][];
+            next_cursor: string | null;
+            has_more: boolean;
+        };
+        WalletTransaction: {
+            id: components["schemas"]["UUID"];
+            user_id: components["schemas"]["UUID"];
+            /** @enum {string} */
+            tx_kind: "recharge" | "admin_adjust" | "pre_consume_hold" | "settle_refund" | "settle_extra_debit" | "release_hold";
+            amount_nano_usd: number;
+            balance_after_nano_usd: number;
+            reference_id: components["schemas"]["UUID"] | null;
+            note: string;
+            created_at: components["schemas"]["Timestamp"];
+        };
+        WalletTransactionPage: {
+            items: components["schemas"]["WalletTransaction"][];
+            next_cursor: string | null;
+            has_more: boolean;
+        };
+        WalletAdjustInput: {
+            delta_nano_usd: number;
+            /** @enum {string} */
+            tx_kind?: "recharge" | "admin_adjust";
+            group_code?: string;
+            /** @enum {string} */
+            status?: "active" | "frozen";
+            note?: string;
+            expected_revision?: components["schemas"]["Revision"];
+        };
+        CreatorWalletReceipt: {
+            usage_id: components["schemas"]["UUID"];
+            model_id: components["schemas"]["UUID"];
+            matched_tier: string;
+            input_tokens: number;
+            output_tokens: number;
+            cached_input_tokens: number;
+            cost_nano_usd: number;
+            cost_micros: number;
+            /** @enum {string} */
+            currency: "USD" | "CNY";
+            billing_trace?: {
+                [key: string]: unknown;
+            };
+            created_at: components["schemas"]["Timestamp"];
+        };
+        CreatorWalletSummary: {
+            wallet: components["schemas"]["UserWallet"];
+            group_name: string;
+            group_ratio: number;
+            pre_consume_multiplier: number;
+            usd_to_cny_rate: number;
+            recent_receipts: components["schemas"]["CreatorWalletReceipt"][];
         };
     };
     responses: {
@@ -1632,6 +2013,327 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             500: components["responses"]["InternalError"];
+        };
+    };
+    llm_batch_create_models: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 每个逻辑副作用命令一个UUID，24小时同键重放 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModelBatchInput"];
+            };
+        };
+        responses: {
+            /** @description 成功，批量创建模型。 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuccessMeta"] & {
+                        data: components["schemas"]["ModelBatchResult"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationFailed"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    llm_preview_pricing: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 每个逻辑副作用命令一个UUID，24小时同键重放 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PricingPreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description 成功，返回计费表达式试算结果。 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuccessMeta"] & {
+                        data: components["schemas"]["PricingPreviewResponse"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationFailed"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    llm_list_billing_groups: {
+        parameters: {
+            query?: {
+                limit?: components["parameters"]["Limit"];
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功，typed data。 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuccessMeta"] & {
+                        data: components["schemas"]["BillingGroupPage"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationFailed"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    llm_create_billing_group: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 每个逻辑副作用命令一个UUID，24小时同键重放 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BillingGroupInput"];
+            };
+        };
+        responses: {
+            /** @description 成功，typed data。 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuccessMeta"] & {
+                        data: components["schemas"]["BillingGroup"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationFailed"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    llm_update_billing_group: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 每个逻辑副作用命令一个UUID，24小时同键重放 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                group_id: components["schemas"]["UUID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BillingGroupUpdate"];
+            };
+        };
+        responses: {
+            /** @description 成功，typed data。 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuccessMeta"] & {
+                        data: components["schemas"]["BillingGroup"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationFailed"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    llm_list_wallets: {
+        parameters: {
+            query?: {
+                limit?: components["parameters"]["Limit"];
+                cursor?: components["parameters"]["Cursor"];
+                user_id?: components["schemas"]["UUID"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功，typed data。 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuccessMeta"] & {
+                        data: components["schemas"]["UserWalletPage"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationFailed"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    llm_list_wallet_transactions: {
+        parameters: {
+            query?: {
+                limit?: components["parameters"]["Limit"];
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: never;
+            path: {
+                user_id: components["schemas"]["UUID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功，typed data。 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuccessMeta"] & {
+                        data: components["schemas"]["WalletTransactionPage"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationFailed"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    llm_adjust_wallet: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 每个逻辑副作用命令一个UUID，24小时同键重放 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                user_id: components["schemas"]["UUID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WalletAdjustInput"];
+            };
+        };
+        responses: {
+            /** @description 成功，typed data。 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuccessMeta"] & {
+                        data: components["schemas"]["UserWallet"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationFailed"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    llm_get_creator_wallet: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功，返回创作者钱包余额与最近计费回执。 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuccessMeta"] & {
+                        data: components["schemas"]["CreatorWalletSummary"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationFailed"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["Unavailable"];
         };
     };
     llm_list_policies: {

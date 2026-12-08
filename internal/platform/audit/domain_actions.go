@@ -51,7 +51,7 @@ func domainAction(action string) bool {
 		"worldview.relation_updated",
 		"worldview.relation_deleted",
 		"worldview.relation_restored",
-		"worldview.fact_corrected", "llm.catalog_mutation", "llm.budget_configured", "llm.budget_reserved", "llm.budget_dispatched", "llm.budget_released", "llm.budget_settled",
+		"worldview.fact_corrected", "llm.catalog_mutation", "llm.budget_configured", "llm.budget_reserved", "llm.budget_dispatched", "llm.budget_released", "llm.budget_settled", "llm.billing_group_created", "llm.billing_group_updated", "llm.wallet_adjusted",
 		"worldview.facts_applied",
 		"worldview.facts_cleared",
 		"worldview.snapshot_cloned",

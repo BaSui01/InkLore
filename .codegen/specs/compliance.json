@@ -2425,6 +2425,21 @@
             "minimum": 0,
             "maximum": 2147483647
           },
+          "cache_creation_5m_tokens": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "cache_creation_1h_tokens": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "cost_nano_usd": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9000000000000000
+          },
           "cost_micros": {
             "type": "integer",
             "minimum": 0,
@@ -2438,8 +2453,13 @@
           "currency": {
             "type": "string",
             "enum": [
+              "USD",
               "CNY"
             ]
+          },
+          "billing_trace": {
+            "type": "object",
+            "additionalProperties": true
           },
           "price_snapshot": {
             "$ref": "#/components/schemas/PriceSnapshot"
@@ -2571,6 +2591,11 @@
             "enum": [
               "CNY"
             ]
+          },
+          "usd_to_cny_rate": {
+            "type": "number",
+            "minimum": 0.000001,
+            "maximum": 1000
           }
         },
         "required": [

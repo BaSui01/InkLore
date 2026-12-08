@@ -6492,7 +6492,7 @@
               "max_output_tokens": {
                 "type": "integer",
                 "minimum": 1,
-                "maximum": 16384
+                "maximum": 1000000
               },
               "timeout_seconds": {
                 "type": "integer",

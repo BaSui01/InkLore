@@ -383,10 +383,16 @@ export interface components {
             input_tokens: number;
             output_tokens: number;
             cached_input_tokens: number;
+            cache_creation_5m_tokens?: number;
+            cache_creation_1h_tokens?: number;
+            cost_nano_usd?: number;
             cost_micros: number;
             adjustment_micros: number;
             /** @enum {string} */
-            currency: "CNY";
+            currency: "USD" | "CNY";
+            billing_trace?: {
+                [key: string]: unknown;
+            };
             price_snapshot: components["schemas"]["PriceSnapshot"];
             estimated: boolean;
             estimate_reason: ("missing_usage" | "disconnected" | "crash" | "invalid_usage" | "tokenizer_unavailable") | null;
@@ -410,6 +416,7 @@ export interface components {
             over_budget: boolean;
             /** @enum {string} */
             currency: "CNY";
+            usd_to_cny_rate?: number;
         };
         Evidence: {
             asset_id: components["schemas"]["UUID"];

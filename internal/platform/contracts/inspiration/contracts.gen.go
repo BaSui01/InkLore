@@ -373,12 +373,15 @@ func (e SuccessMetaCode) Valid() bool {
 // Defines values for UsageCurrency.
 const (
 	UsageCurrencyCNY UsageCurrency = "CNY"
+	UsageCurrencyUSD UsageCurrency = "USD"
 )
 
 // Valid indicates whether the value is a known member of the UsageCurrency enum.
 func (e UsageCurrency) Valid() bool {
 	switch e {
 	case UsageCurrencyCNY:
+		return true
+	case UsageCurrencyUSD:
 		return true
 	default:
 		return false
@@ -871,6 +874,7 @@ type Budget struct {
 	Revision         Revision           `json:"revision"`
 	SpentMicros      int                `json:"spent_micros"`
 	UpdatedAt        Timestamp          `json:"updated_at"`
+	UsdToCnyRate     *float32           `json:"usd_to_cny_rate,omitempty"`
 }
 
 // BudgetCurrency defines model for Budget.Currency.
@@ -1128,31 +1132,35 @@ type UUID = openapi_types.UUID
 
 // Usage 不可变调用尝试用量及追加调账汇总。
 type Usage struct {
-	AdjustmentMicros  int                 `json:"adjustment_micros"`
-	Attempt           int                 `json:"attempt"`
-	BusinessDate      openapi_types.Date  `json:"business_date"`
-	CachedInputTokens int                 `json:"cached_input_tokens"`
-	ChannelId         UUID                `json:"channel_id"`
-	CostMicros        int                 `json:"cost_micros"`
-	CreatedAt         Timestamp           `json:"created_at"`
-	Currency          UsageCurrency       `json:"currency"`
-	DurationMs        int                 `json:"duration_ms"`
-	ErrorCode         string              `json:"error_code"`
-	EstimateReason    UsageEstimateReason `json:"estimate_reason"`
-	Estimated         bool                `json:"estimated"`
-	Id                UUID                `json:"id"`
-	InputTokens       int                 `json:"input_tokens"`
-	InvocationId      UUID                `json:"invocation_id"`
-	KeyId             UUID                `json:"key_id"`
-	ModelId           UUID                `json:"model_id"`
-	OutputTokens      int                 `json:"output_tokens"`
-	PolicyVersionId   UUID                `json:"policy_version_id"`
-	PriceSnapshot     PriceSnapshot       `json:"price_snapshot"`
-	PricingRevisionId UUID                `json:"pricing_revision_id"`
-	ReservationId     UUID                `json:"reservation_id"`
-	Status            UsageStatus         `json:"status"`
-	TraceId           string              `json:"trace_id"`
-	UpdatedAt         Timestamp           `json:"updated_at"`
+	AdjustmentMicros      int                     `json:"adjustment_micros"`
+	Attempt               int                     `json:"attempt"`
+	BillingTrace          *map[string]interface{} `json:"billing_trace,omitempty"`
+	BusinessDate          openapi_types.Date      `json:"business_date"`
+	CacheCreation1hTokens *int                    `json:"cache_creation_1h_tokens,omitempty"`
+	CacheCreation5mTokens *int                    `json:"cache_creation_5m_tokens,omitempty"`
+	CachedInputTokens     int                     `json:"cached_input_tokens"`
+	ChannelId             UUID                    `json:"channel_id"`
+	CostMicros            int                     `json:"cost_micros"`
+	CostNanoUsd           *int                    `json:"cost_nano_usd,omitempty"`
+	CreatedAt             Timestamp               `json:"created_at"`
+	Currency              UsageCurrency           `json:"currency"`
+	DurationMs            int                     `json:"duration_ms"`
+	ErrorCode             string                  `json:"error_code"`
+	EstimateReason        UsageEstimateReason     `json:"estimate_reason"`
+	Estimated             bool                    `json:"estimated"`
+	Id                    UUID                    `json:"id"`
+	InputTokens           int                     `json:"input_tokens"`
+	InvocationId          UUID                    `json:"invocation_id"`
+	KeyId                 UUID                    `json:"key_id"`
+	ModelId               UUID                    `json:"model_id"`
+	OutputTokens          int                     `json:"output_tokens"`
+	PolicyVersionId       UUID                    `json:"policy_version_id"`
+	PriceSnapshot         PriceSnapshot           `json:"price_snapshot"`
+	PricingRevisionId     UUID                    `json:"pricing_revision_id"`
+	ReservationId         UUID                    `json:"reservation_id"`
+	Status                UsageStatus             `json:"status"`
+	TraceId               string                  `json:"trace_id"`
+	UpdatedAt             Timestamp               `json:"updated_at"`
 }
 
 // UsageCurrency defines model for Usage.Currency.

@@ -3519,7 +3519,7 @@
             "enum": [
               "disabled",
               "smtp",
-            "resend"
+              "resend"
             ]
           },
           "enabled": {
@@ -3647,7 +3647,7 @@
             "enum": [
               "disabled",
               "smtp",
-            "resend"
+              "resend"
             ]
           },
           "enabled": {

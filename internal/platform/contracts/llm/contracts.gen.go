@@ -30,7 +30,7 @@ func (e BudgetCurrency) Valid() bool {
 
 // Defines values for Capability.
 const (
-	CapabilityAudio      Capability = "audio"
+	CapabilityDecision   Capability = "decision"
 	CapabilityEmbedding  Capability = "embedding"
 	CapabilityImage      Capability = "image"
 	CapabilityReasoning  Capability = "reasoning"
@@ -38,14 +38,13 @@ const (
 	CapabilityStructured Capability = "structured"
 	CapabilityText       Capability = "text"
 	CapabilityTools      Capability = "tools"
-	CapabilityVideo      Capability = "video"
 	CapabilityVision     Capability = "vision"
 )
 
 // Valid indicates whether the value is a known member of the Capability enum.
 func (e Capability) Valid() bool {
 	switch e {
-	case CapabilityAudio:
+	case CapabilityDecision:
 		return true
 	case CapabilityEmbedding:
 		return true
@@ -60,8 +59,6 @@ func (e Capability) Valid() bool {
 	case CapabilityText:
 		return true
 	case CapabilityTools:
-		return true
-	case CapabilityVideo:
 		return true
 	case CapabilityVision:
 		return true
@@ -85,6 +82,114 @@ func (e ChannelBreakerState) Valid() bool {
 	case HalfOpen:
 		return true
 	case Open:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ChannelProtocol.
+const (
+	ChannelProtocolAnthropic    ChannelProtocol = "anthropic"
+	ChannelProtocolGemini       ChannelProtocol = "gemini"
+	ChannelProtocolInteractions ChannelProtocol = "interactions"
+	ChannelProtocolOpenai       ChannelProtocol = "openai"
+	ChannelProtocolResponses    ChannelProtocol = "responses"
+	ChannelProtocolTypesafe     ChannelProtocol = "typesafe"
+)
+
+// Valid indicates whether the value is a known member of the ChannelProtocol enum.
+func (e ChannelProtocol) Valid() bool {
+	switch e {
+	case ChannelProtocolAnthropic:
+		return true
+	case ChannelProtocolGemini:
+		return true
+	case ChannelProtocolInteractions:
+		return true
+	case ChannelProtocolOpenai:
+		return true
+	case ChannelProtocolResponses:
+		return true
+	case ChannelProtocolTypesafe:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ChannelInputProtocol.
+const (
+	ChannelInputProtocolAnthropic    ChannelInputProtocol = "anthropic"
+	ChannelInputProtocolGemini       ChannelInputProtocol = "gemini"
+	ChannelInputProtocolInteractions ChannelInputProtocol = "interactions"
+	ChannelInputProtocolOpenai       ChannelInputProtocol = "openai"
+	ChannelInputProtocolResponses    ChannelInputProtocol = "responses"
+	ChannelInputProtocolTypesafe     ChannelInputProtocol = "typesafe"
+)
+
+// Valid indicates whether the value is a known member of the ChannelInputProtocol enum.
+func (e ChannelInputProtocol) Valid() bool {
+	switch e {
+	case ChannelInputProtocolAnthropic:
+		return true
+	case ChannelInputProtocolGemini:
+		return true
+	case ChannelInputProtocolInteractions:
+		return true
+	case ChannelInputProtocolOpenai:
+		return true
+	case ChannelInputProtocolResponses:
+		return true
+	case ChannelInputProtocolTypesafe:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ChannelUpdateProtocol.
+const (
+	ChannelUpdateProtocolAnthropic    ChannelUpdateProtocol = "anthropic"
+	ChannelUpdateProtocolGemini       ChannelUpdateProtocol = "gemini"
+	ChannelUpdateProtocolInteractions ChannelUpdateProtocol = "interactions"
+	ChannelUpdateProtocolOpenai       ChannelUpdateProtocol = "openai"
+	ChannelUpdateProtocolResponses    ChannelUpdateProtocol = "responses"
+	ChannelUpdateProtocolTypesafe     ChannelUpdateProtocol = "typesafe"
+)
+
+// Valid indicates whether the value is a known member of the ChannelUpdateProtocol enum.
+func (e ChannelUpdateProtocol) Valid() bool {
+	switch e {
+	case ChannelUpdateProtocolAnthropic:
+		return true
+	case ChannelUpdateProtocolGemini:
+		return true
+	case ChannelUpdateProtocolInteractions:
+		return true
+	case ChannelUpdateProtocolOpenai:
+		return true
+	case ChannelUpdateProtocolResponses:
+		return true
+	case ChannelUpdateProtocolTypesafe:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreatorWalletReceiptCurrency.
+const (
+	CreatorWalletReceiptCurrencyCNY CreatorWalletReceiptCurrency = "CNY"
+	CreatorWalletReceiptCurrencyUSD CreatorWalletReceiptCurrency = "USD"
+)
+
+// Valid indicates whether the value is a known member of the CreatorWalletReceiptCurrency enum.
+func (e CreatorWalletReceiptCurrency) Valid() bool {
+	switch e {
+	case CreatorWalletReceiptCurrencyCNY:
+		return true
+	case CreatorWalletReceiptCurrencyUSD:
 		return true
 	default:
 		return false
@@ -148,45 +253,45 @@ func (e KeySecretRefKind) Valid() bool {
 	}
 }
 
-// Defines values for ModelEmbeddingDimensions.
+// Defines values for ModelBatchItemCurrency.
 const (
-	ModelEmbeddingDimensionsN1536 ModelEmbeddingDimensions = 1536
+	ModelBatchItemCurrencyCNY ModelBatchItemCurrency = "CNY"
+	ModelBatchItemCurrencyUSD ModelBatchItemCurrency = "USD"
 )
 
-// Valid indicates whether the value is a known member of the ModelEmbeddingDimensions enum.
-func (e ModelEmbeddingDimensions) Valid() bool {
+// Valid indicates whether the value is a known member of the ModelBatchItemCurrency enum.
+func (e ModelBatchItemCurrency) Valid() bool {
 	switch e {
-	case ModelEmbeddingDimensionsN1536:
+	case ModelBatchItemCurrencyCNY:
+		return true
+	case ModelBatchItemCurrencyUSD:
 		return true
 	default:
 		return false
 	}
 }
 
-// Defines values for ModelInputEmbeddingDimensions.
+// Defines values for ModelType.
 const (
-	ModelInputEmbeddingDimensionsN1536 ModelInputEmbeddingDimensions = 1536
+	ModelTypeDecision  ModelType = "decision"
+	ModelTypeEmbedding ModelType = "embedding"
+	ModelTypeImage     ModelType = "image"
+	ModelTypeLlm       ModelType = "llm"
+	ModelTypeRerank    ModelType = "rerank"
 )
 
-// Valid indicates whether the value is a known member of the ModelInputEmbeddingDimensions enum.
-func (e ModelInputEmbeddingDimensions) Valid() bool {
+// Valid indicates whether the value is a known member of the ModelType enum.
+func (e ModelType) Valid() bool {
 	switch e {
-	case ModelInputEmbeddingDimensionsN1536:
+	case ModelTypeDecision:
 		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for ModelUpdateEmbeddingDimensions.
-const (
-	ModelUpdateEmbeddingDimensionsN1536 ModelUpdateEmbeddingDimensions = 1536
-)
-
-// Valid indicates whether the value is a known member of the ModelUpdateEmbeddingDimensions enum.
-func (e ModelUpdateEmbeddingDimensions) Valid() bool {
-	switch e {
-	case ModelUpdateEmbeddingDimensionsN1536:
+	case ModelTypeEmbedding:
+		return true
+	case ModelTypeImage:
+		return true
+	case ModelTypeLlm:
+		return true
+	case ModelTypeRerank:
 		return true
 	default:
 		return false
@@ -259,12 +364,15 @@ func (e PolicyUpdateOutputMode) Valid() bool {
 // Defines values for PricingCurrency.
 const (
 	PricingCurrencyCNY PricingCurrency = "CNY"
+	PricingCurrencyUSD PricingCurrency = "USD"
 )
 
 // Valid indicates whether the value is a known member of the PricingCurrency enum.
 func (e PricingCurrency) Valid() bool {
 	switch e {
 	case PricingCurrencyCNY:
+		return true
+	case PricingCurrencyUSD:
 		return true
 	default:
 		return false
@@ -274,12 +382,45 @@ func (e PricingCurrency) Valid() bool {
 // Defines values for PricingInputCurrency.
 const (
 	PricingInputCurrencyCNY PricingInputCurrency = "CNY"
+	PricingInputCurrencyUSD PricingInputCurrency = "USD"
 )
 
 // Valid indicates whether the value is a known member of the PricingInputCurrency enum.
 func (e PricingInputCurrency) Valid() bool {
 	switch e {
 	case PricingInputCurrencyCNY:
+		return true
+	case PricingInputCurrencyUSD:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PricingPreviewRequestProtocol.
+const (
+	PricingPreviewRequestProtocolAnthropic    PricingPreviewRequestProtocol = "anthropic"
+	PricingPreviewRequestProtocolGemini       PricingPreviewRequestProtocol = "gemini"
+	PricingPreviewRequestProtocolInteractions PricingPreviewRequestProtocol = "interactions"
+	PricingPreviewRequestProtocolOpenai       PricingPreviewRequestProtocol = "openai"
+	PricingPreviewRequestProtocolResponses    PricingPreviewRequestProtocol = "responses"
+	PricingPreviewRequestProtocolTypesafe     PricingPreviewRequestProtocol = "typesafe"
+)
+
+// Valid indicates whether the value is a known member of the PricingPreviewRequestProtocol enum.
+func (e PricingPreviewRequestProtocol) Valid() bool {
+	switch e {
+	case PricingPreviewRequestProtocolAnthropic:
+		return true
+	case PricingPreviewRequestProtocolGemini:
+		return true
+	case PricingPreviewRequestProtocolInteractions:
+		return true
+	case PricingPreviewRequestProtocolOpenai:
+		return true
+	case PricingPreviewRequestProtocolResponses:
+		return true
+	case PricingPreviewRequestProtocolTypesafe:
 		return true
 	default:
 		return false
@@ -289,10 +430,9 @@ func (e PricingInputCurrency) Valid() bool {
 // Defines values for ProviderProtocol.
 const (
 	ProviderProtocolAnthropic ProviderProtocol = "anthropic"
-	ProviderProtocolDeepseek  ProviderProtocol = "deepseek"
 	ProviderProtocolGemini    ProviderProtocol = "gemini"
-	ProviderProtocolOllama    ProviderProtocol = "ollama"
 	ProviderProtocolOpenai    ProviderProtocol = "openai"
+	ProviderProtocolTypesafe  ProviderProtocol = "typesafe"
 )
 
 // Valid indicates whether the value is a known member of the ProviderProtocol enum.
@@ -300,13 +440,11 @@ func (e ProviderProtocol) Valid() bool {
 	switch e {
 	case ProviderProtocolAnthropic:
 		return true
-	case ProviderProtocolDeepseek:
-		return true
 	case ProviderProtocolGemini:
 		return true
-	case ProviderProtocolOllama:
-		return true
 	case ProviderProtocolOpenai:
+		return true
+	case ProviderProtocolTypesafe:
 		return true
 	default:
 		return false
@@ -316,10 +454,9 @@ func (e ProviderProtocol) Valid() bool {
 // Defines values for ProviderInputProtocol.
 const (
 	ProviderInputProtocolAnthropic ProviderInputProtocol = "anthropic"
-	ProviderInputProtocolDeepseek  ProviderInputProtocol = "deepseek"
 	ProviderInputProtocolGemini    ProviderInputProtocol = "gemini"
-	ProviderInputProtocolOllama    ProviderInputProtocol = "ollama"
 	ProviderInputProtocolOpenai    ProviderInputProtocol = "openai"
+	ProviderInputProtocolTypesafe  ProviderInputProtocol = "typesafe"
 )
 
 // Valid indicates whether the value is a known member of the ProviderInputProtocol enum.
@@ -327,13 +464,11 @@ func (e ProviderInputProtocol) Valid() bool {
 	switch e {
 	case ProviderInputProtocolAnthropic:
 		return true
-	case ProviderInputProtocolDeepseek:
-		return true
 	case ProviderInputProtocolGemini:
 		return true
-	case ProviderInputProtocolOllama:
-		return true
 	case ProviderInputProtocolOpenai:
+		return true
+	case ProviderInputProtocolTypesafe:
 		return true
 	default:
 		return false
@@ -343,10 +478,9 @@ func (e ProviderInputProtocol) Valid() bool {
 // Defines values for ProviderUpdateProtocol.
 const (
 	ProviderUpdateProtocolAnthropic ProviderUpdateProtocol = "anthropic"
-	ProviderUpdateProtocolDeepseek  ProviderUpdateProtocol = "deepseek"
 	ProviderUpdateProtocolGemini    ProviderUpdateProtocol = "gemini"
-	ProviderUpdateProtocolOllama    ProviderUpdateProtocol = "ollama"
 	ProviderUpdateProtocolOpenai    ProviderUpdateProtocol = "openai"
+	ProviderUpdateProtocolTypesafe  ProviderUpdateProtocol = "typesafe"
 )
 
 // Valid indicates whether the value is a known member of the ProviderUpdateProtocol enum.
@@ -354,13 +488,11 @@ func (e ProviderUpdateProtocol) Valid() bool {
 	switch e {
 	case ProviderUpdateProtocolAnthropic:
 		return true
-	case ProviderUpdateProtocolDeepseek:
-		return true
 	case ProviderUpdateProtocolGemini:
 		return true
-	case ProviderUpdateProtocolOllama:
-		return true
 	case ProviderUpdateProtocolOpenai:
+		return true
+	case ProviderUpdateProtocolTypesafe:
 		return true
 	default:
 		return false
@@ -388,6 +520,27 @@ func (e SecretRefKind) Valid() bool {
 	}
 }
 
+// Defines values for ServiceTier.
+const (
+	Fast      ServiceTier = "fast"
+	Standard  ServiceTier = "standard"
+	Ultrafast ServiceTier = "ultrafast"
+)
+
+// Valid indicates whether the value is a known member of the ServiceTier enum.
+func (e ServiceTier) Valid() bool {
+	switch e {
+	case Fast:
+		return true
+	case Standard:
+		return true
+	case Ultrafast:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SuccessMetaCode.
 const (
 	SuccessMetaCodeOk SuccessMetaCode = "ok"
@@ -403,15 +556,51 @@ func (e SuccessMetaCode) Valid() bool {
 	}
 }
 
+// Defines values for ThinkingEffort.
+const (
+	High    ThinkingEffort = "high"
+	Low     ThinkingEffort = "low"
+	Max     ThinkingEffort = "max"
+	Medium  ThinkingEffort = "medium"
+	Minimal ThinkingEffort = "minimal"
+	Off     ThinkingEffort = "off"
+	Xhigh   ThinkingEffort = "xhigh"
+)
+
+// Valid indicates whether the value is a known member of the ThinkingEffort enum.
+func (e ThinkingEffort) Valid() bool {
+	switch e {
+	case High:
+		return true
+	case Low:
+		return true
+	case Max:
+		return true
+	case Medium:
+		return true
+	case Minimal:
+		return true
+	case Off:
+		return true
+	case Xhigh:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for UsageCurrency.
 const (
 	UsageCurrencyCNY UsageCurrency = "CNY"
+	UsageCurrencyUSD UsageCurrency = "USD"
 )
 
 // Valid indicates whether the value is a known member of the UsageCurrency enum.
 func (e UsageCurrency) Valid() bool {
 	switch e {
 	case UsageCurrencyCNY:
+		return true
+	case UsageCurrencyUSD:
 		return true
 	default:
 		return false
@@ -463,6 +652,135 @@ func (e UsageStatus) Valid() bool {
 	case UsageStatusSucceeded:
 		return true
 	case UsageStatusUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for UserWalletStatus.
+const (
+	UserWalletStatusActive UserWalletStatus = "active"
+	UserWalletStatusFrozen UserWalletStatus = "frozen"
+)
+
+// Valid indicates whether the value is a known member of the UserWalletStatus enum.
+func (e UserWalletStatus) Valid() bool {
+	switch e {
+	case UserWalletStatusActive:
+		return true
+	case UserWalletStatusFrozen:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for WalletAdjustInputStatus.
+const (
+	WalletAdjustInputStatusActive WalletAdjustInputStatus = "active"
+	WalletAdjustInputStatusFrozen WalletAdjustInputStatus = "frozen"
+)
+
+// Valid indicates whether the value is a known member of the WalletAdjustInputStatus enum.
+func (e WalletAdjustInputStatus) Valid() bool {
+	switch e {
+	case WalletAdjustInputStatusActive:
+		return true
+	case WalletAdjustInputStatusFrozen:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for WalletAdjustInputTxKind.
+const (
+	WalletAdjustInputTxKindAdminAdjust WalletAdjustInputTxKind = "admin_adjust"
+	WalletAdjustInputTxKindRecharge    WalletAdjustInputTxKind = "recharge"
+)
+
+// Valid indicates whether the value is a known member of the WalletAdjustInputTxKind enum.
+func (e WalletAdjustInputTxKind) Valid() bool {
+	switch e {
+	case WalletAdjustInputTxKindAdminAdjust:
+		return true
+	case WalletAdjustInputTxKindRecharge:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for WalletTransactionTxKind.
+const (
+	WalletTransactionTxKindAdminAdjust      WalletTransactionTxKind = "admin_adjust"
+	WalletTransactionTxKindPreConsumeHold   WalletTransactionTxKind = "pre_consume_hold"
+	WalletTransactionTxKindRecharge         WalletTransactionTxKind = "recharge"
+	WalletTransactionTxKindReleaseHold      WalletTransactionTxKind = "release_hold"
+	WalletTransactionTxKindSettleExtraDebit WalletTransactionTxKind = "settle_extra_debit"
+	WalletTransactionTxKindSettleRefund     WalletTransactionTxKind = "settle_refund"
+)
+
+// Valid indicates whether the value is a known member of the WalletTransactionTxKind enum.
+func (e WalletTransactionTxKind) Valid() bool {
+	switch e {
+	case WalletTransactionTxKindAdminAdjust:
+		return true
+	case WalletTransactionTxKindPreConsumeHold:
+		return true
+	case WalletTransactionTxKindRecharge:
+		return true
+	case WalletTransactionTxKindReleaseHold:
+		return true
+	case WalletTransactionTxKindSettleExtraDebit:
+		return true
+	case WalletTransactionTxKindSettleRefund:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for LlmListBillingGroups200JSONResponseBodyCode.
+const (
+	LlmListBillingGroups200JSONResponseBodyCodeOk LlmListBillingGroups200JSONResponseBodyCode = "ok"
+)
+
+// Valid indicates whether the value is a known member of the LlmListBillingGroups200JSONResponseBodyCode enum.
+func (e LlmListBillingGroups200JSONResponseBodyCode) Valid() bool {
+	switch e {
+	case LlmListBillingGroups200JSONResponseBodyCodeOk:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for LlmCreateBillingGroup201JSONResponseBodyCode.
+const (
+	LlmCreateBillingGroup201JSONResponseBodyCodeOk LlmCreateBillingGroup201JSONResponseBodyCode = "ok"
+)
+
+// Valid indicates whether the value is a known member of the LlmCreateBillingGroup201JSONResponseBodyCode enum.
+func (e LlmCreateBillingGroup201JSONResponseBodyCode) Valid() bool {
+	switch e {
+	case LlmCreateBillingGroup201JSONResponseBodyCodeOk:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for LlmUpdateBillingGroup200JSONResponseBodyCode.
+const (
+	LlmUpdateBillingGroup200JSONResponseBodyCodeOk LlmUpdateBillingGroup200JSONResponseBodyCode = "ok"
+)
+
+// Valid indicates whether the value is a known member of the LlmUpdateBillingGroup200JSONResponseBodyCode enum.
+func (e LlmUpdateBillingGroup200JSONResponseBodyCode) Valid() bool {
+	switch e {
+	case LlmUpdateBillingGroup200JSONResponseBodyCodeOk:
 		return true
 	default:
 		return false
@@ -574,6 +892,21 @@ func (e LlmUpdateChannel200JSONResponseBodyCode) Valid() bool {
 	}
 }
 
+// Defines values for LlmGetCreatorWallet200JSONResponseBodyCode.
+const (
+	LlmGetCreatorWallet200JSONResponseBodyCodeOk LlmGetCreatorWallet200JSONResponseBodyCode = "ok"
+)
+
+// Valid indicates whether the value is a known member of the LlmGetCreatorWallet200JSONResponseBodyCode enum.
+func (e LlmGetCreatorWallet200JSONResponseBodyCode) Valid() bool {
+	switch e {
+	case LlmGetCreatorWallet200JSONResponseBodyCodeOk:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for LlmListKeys200JSONResponseBodyCode.
 const (
 	LlmListKeys200JSONResponseBodyCodeOk LlmListKeys200JSONResponseBodyCode = "ok"
@@ -679,6 +1012,21 @@ func (e LlmCreateModel201JSONResponseBodyCode) Valid() bool {
 	}
 }
 
+// Defines values for LlmBatchCreateModels201JSONResponseBodyCode.
+const (
+	LlmBatchCreateModels201JSONResponseBodyCodeOk LlmBatchCreateModels201JSONResponseBodyCode = "ok"
+)
+
+// Valid indicates whether the value is a known member of the LlmBatchCreateModels201JSONResponseBodyCode enum.
+func (e LlmBatchCreateModels201JSONResponseBodyCode) Valid() bool {
+	switch e {
+	case LlmBatchCreateModels201JSONResponseBodyCodeOk:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for LlmDeleteModel200JSONResponseBodyCode.
 const (
 	LlmDeleteModel200JSONResponseBodyCodeOk LlmDeleteModel200JSONResponseBodyCode = "ok"
@@ -748,6 +1096,21 @@ const (
 func (e LlmCreatePricing201JSONResponseBodyCode) Valid() bool {
 	switch e {
 	case LlmCreatePricing201JSONResponseBodyCodeOk:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for LlmPreviewPricing200JSONResponseBodyCode.
+const (
+	LlmPreviewPricing200JSONResponseBodyCodeOk LlmPreviewPricing200JSONResponseBodyCode = "ok"
+)
+
+// Valid indicates whether the value is a known member of the LlmPreviewPricing200JSONResponseBodyCode enum.
+func (e LlmPreviewPricing200JSONResponseBodyCode) Valid() bool {
+	switch e {
+	case LlmPreviewPricing200JSONResponseBodyCodeOk:
 		return true
 	default:
 		return false
@@ -988,6 +1351,90 @@ func (e LlmGetUsage200JSONResponseBodyCode) Valid() bool {
 	}
 }
 
+// Defines values for LlmListWallets200JSONResponseBodyCode.
+const (
+	LlmListWallets200JSONResponseBodyCodeOk LlmListWallets200JSONResponseBodyCode = "ok"
+)
+
+// Valid indicates whether the value is a known member of the LlmListWallets200JSONResponseBodyCode enum.
+func (e LlmListWallets200JSONResponseBodyCode) Valid() bool {
+	switch e {
+	case LlmListWallets200JSONResponseBodyCodeOk:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for LlmAdjustWallet200JSONResponseBodyCode.
+const (
+	LlmAdjustWallet200JSONResponseBodyCodeOk LlmAdjustWallet200JSONResponseBodyCode = "ok"
+)
+
+// Valid indicates whether the value is a known member of the LlmAdjustWallet200JSONResponseBodyCode enum.
+func (e LlmAdjustWallet200JSONResponseBodyCode) Valid() bool {
+	switch e {
+	case LlmAdjustWallet200JSONResponseBodyCodeOk:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for LlmListWalletTransactions200JSONResponseBodyCode.
+const (
+	LlmListWalletTransactions200JSONResponseBodyCodeOk LlmListWalletTransactions200JSONResponseBodyCode = "ok"
+)
+
+// Valid indicates whether the value is a known member of the LlmListWalletTransactions200JSONResponseBodyCode enum.
+func (e LlmListWalletTransactions200JSONResponseBodyCode) Valid() bool {
+	switch e {
+	case LlmListWalletTransactions200JSONResponseBodyCodeOk:
+		return true
+	default:
+		return false
+	}
+}
+
+// BillingGroup defines model for BillingGroup.
+type BillingGroup struct {
+	Code                 string    `json:"code"`
+	CreatedAt            Timestamp `json:"created_at"`
+	GroupRatio           float32   `json:"group_ratio"`
+	Id                   UUID      `json:"id"`
+	IsDefault            bool      `json:"is_default"`
+	Name                 string    `json:"name"`
+	PreConsumeMultiplier float32   `json:"pre_consume_multiplier"`
+	Revision             Revision  `json:"revision"`
+	UpdatedAt            Timestamp `json:"updated_at"`
+}
+
+// BillingGroupInput defines model for BillingGroupInput.
+type BillingGroupInput struct {
+	Code                 string  `json:"code"`
+	GroupRatio           float32 `json:"group_ratio"`
+	IsDefault            bool    `json:"is_default"`
+	Name                 string  `json:"name"`
+	PreConsumeMultiplier float32 `json:"pre_consume_multiplier"`
+}
+
+// BillingGroupPage defines model for BillingGroupPage.
+type BillingGroupPage struct {
+	HasMore    bool           `json:"has_more"`
+	Items      []BillingGroup `json:"items"`
+	NextCursor string         `json:"next_cursor"`
+}
+
+// BillingGroupUpdate defines model for BillingGroupUpdate.
+type BillingGroupUpdate struct {
+	Code                 string   `json:"code"`
+	ExpectedRevision     Revision `json:"expected_revision"`
+	GroupRatio           float32  `json:"group_ratio"`
+	IsDefault            bool     `json:"is_default"`
+	Name                 string   `json:"name"`
+	PreConsumeMultiplier float32  `json:"pre_consume_multiplier"`
+}
+
 // Budget defines model for Budget.
 type Budget struct {
 	BusinessDate     openapi_types.Date `json:"business_date"`
@@ -1001,6 +1448,7 @@ type Budget struct {
 	Revision         Revision           `json:"revision"`
 	SpentMicros      int                `json:"spent_micros"`
 	UpdatedAt        Timestamp          `json:"updated_at"`
+	UsdToCnyRate     *float32           `json:"usd_to_cny_rate,omitempty"`
 }
 
 // BudgetCurrency defines model for Budget.Currency.
@@ -1010,6 +1458,7 @@ type BudgetCurrency string
 type BudgetUpdate struct {
 	DailyLimitMicros int      `json:"daily_limit_micros"`
 	ExpectedRevision Revision `json:"expected_revision"`
+	UsdToCnyRate     *float32 `json:"usd_to_cny_rate,omitempty"`
 }
 
 // Capability defines model for Capability.
@@ -1017,7 +1466,7 @@ type Capability string
 
 // Channel defines model for Channel.
 type Channel struct {
-	// BaseUrl 部署allowlist内HTTPS；Ollama精确局域allowlist可HTTP。
+	// BaseUrl 部署allowlist内HTTPS。
 	BaseUrl            string              `json:"base_url"`
 	BreakerState       ChannelBreakerState `json:"breaker_state"`
 	CapacityAvailable  bool                `json:"capacity_available"`
@@ -1038,23 +1487,27 @@ type Channel struct {
 		UpstreamModel *string `json:"upstream_model,omitempty"`
 		Weight        *int    `json:"weight,omitempty"`
 	} `json:"models,omitempty"`
-	Priority      int       `json:"priority"`
-	ProviderId    UUID      `json:"provider_id"`
-	RemainingRpm  int       `json:"remaining_rpm"`
-	Revision      Revision  `json:"revision"`
-	Rpm           int       `json:"rpm"`
-	Title         string    `json:"title"`
-	UpdatedAt     Timestamp `json:"updated_at"`
-	UpstreamModel *string   `json:"upstream_model,omitempty"`
-	Weight        int       `json:"weight"`
+	Priority      int             `json:"priority"`
+	Protocol      ChannelProtocol `json:"protocol"`
+	ProviderId    UUID            `json:"provider_id"`
+	RemainingRpm  int             `json:"remaining_rpm"`
+	Revision      Revision        `json:"revision"`
+	Rpm           int             `json:"rpm"`
+	Title         string          `json:"title"`
+	UpdatedAt     Timestamp       `json:"updated_at"`
+	UpstreamModel *string         `json:"upstream_model,omitempty"`
+	Weight        int             `json:"weight"`
 }
 
 // ChannelBreakerState defines model for Channel.BreakerState.
 type ChannelBreakerState string
 
+// ChannelProtocol defines model for Channel.Protocol.
+type ChannelProtocol string
+
 // ChannelInput defines model for ChannelInput.
 type ChannelInput struct {
-	// BaseUrl 部署allowlist内HTTPS；Ollama精确局域allowlist可HTTP。
+	// BaseUrl 部署allowlist内HTTPS。
 	BaseUrl     string  `json:"base_url"`
 	Concurrency int     `json:"concurrency"`
 	Enabled     bool    `json:"enabled"`
@@ -1067,13 +1520,17 @@ type ChannelInput struct {
 		UpstreamModel *string `json:"upstream_model,omitempty"`
 		Weight        *int    `json:"weight,omitempty"`
 	} `json:"models,omitempty"`
-	Priority      int     `json:"priority"`
-	ProviderId    UUID    `json:"provider_id"`
-	Rpm           int     `json:"rpm"`
-	Title         string  `json:"title"`
-	UpstreamModel *string `json:"upstream_model,omitempty"`
-	Weight        int     `json:"weight"`
+	Priority      int                  `json:"priority"`
+	Protocol      ChannelInputProtocol `json:"protocol"`
+	ProviderId    UUID                 `json:"provider_id"`
+	Rpm           int                  `json:"rpm"`
+	Title         string               `json:"title"`
+	UpstreamModel *string              `json:"upstream_model,omitempty"`
+	Weight        int                  `json:"weight"`
 }
+
+// ChannelInputProtocol defines model for ChannelInput.Protocol.
+type ChannelInputProtocol string
 
 // ChannelPage defines model for ChannelPage.
 type ChannelPage struct {
@@ -1084,19 +1541,62 @@ type ChannelPage struct {
 
 // ChannelUpdate defines model for ChannelUpdate.
 type ChannelUpdate struct {
-	// BaseUrl 部署allowlist内HTTPS；Ollama精确局域allowlist可HTTP。
+	// BaseUrl 部署allowlist内HTTPS。
 	BaseUrl          string   `json:"base_url"`
 	Concurrency      int      `json:"concurrency"`
 	Enabled          bool     `json:"enabled"`
 	ExpectedRevision Revision `json:"expected_revision"`
-	ModelId          UUID     `json:"model_id"`
-	Priority         int      `json:"priority"`
-	ProviderId       UUID     `json:"provider_id"`
-	Rpm              int      `json:"rpm"`
-	Title            string   `json:"title"`
-	UpstreamModel    string   `json:"upstream_model"`
-	Weight           int      `json:"weight"`
+	ModelId          *UUID    `json:"model_id,omitempty"`
+	ModelIds         *[]UUID  `json:"model_ids,omitempty"`
+	Models           *[]struct {
+		Enabled       *bool   `json:"enabled,omitempty"`
+		ModelId       UUID    `json:"model_id"`
+		Priority      *int    `json:"priority,omitempty"`
+		UpstreamModel *string `json:"upstream_model,omitempty"`
+		Weight        *int    `json:"weight,omitempty"`
+	} `json:"models,omitempty"`
+	Priority      int                   `json:"priority"`
+	Protocol      ChannelUpdateProtocol `json:"protocol"`
+	ProviderId    UUID                  `json:"provider_id"`
+	Rpm           int                   `json:"rpm"`
+	Title         string                `json:"title"`
+	UpstreamModel *string               `json:"upstream_model,omitempty"`
+	Weight        int                   `json:"weight"`
 }
+
+// ChannelUpdateProtocol defines model for ChannelUpdate.Protocol.
+type ChannelUpdateProtocol string
+
+// CreatorWalletReceipt defines model for CreatorWalletReceipt.
+type CreatorWalletReceipt struct {
+	BillingTrace      *map[string]interface{}      `json:"billing_trace,omitempty"`
+	CachedInputTokens int                          `json:"cached_input_tokens"`
+	CostMicros        int                          `json:"cost_micros"`
+	CostNanoUsd       int                          `json:"cost_nano_usd"`
+	CreatedAt         Timestamp                    `json:"created_at"`
+	Currency          CreatorWalletReceiptCurrency `json:"currency"`
+	InputTokens       int                          `json:"input_tokens"`
+	MatchedTier       string                       `json:"matched_tier"`
+	ModelId           UUID                         `json:"model_id"`
+	OutputTokens      int                          `json:"output_tokens"`
+	UsageId           UUID                         `json:"usage_id"`
+}
+
+// CreatorWalletReceiptCurrency defines model for CreatorWalletReceipt.Currency.
+type CreatorWalletReceiptCurrency string
+
+// CreatorWalletSummary defines model for CreatorWalletSummary.
+type CreatorWalletSummary struct {
+	GroupName            string                 `json:"group_name"`
+	GroupRatio           float32                `json:"group_ratio"`
+	PreConsumeMultiplier float32                `json:"pre_consume_multiplier"`
+	RecentReceipts       []CreatorWalletReceipt `json:"recent_receipts"`
+	UsdToCnyRate         float32                `json:"usd_to_cny_rate"`
+	Wallet               UserWallet             `json:"wallet"`
+}
+
+// DefaultThinkingEffort defines model for DefaultThinkingEffort.
+type DefaultThinkingEffort = ThinkingEffort
 
 // Deleted defines model for Deleted.
 type Deleted struct {
@@ -1167,15 +1667,16 @@ type KeyHealth string
 
 // KeyInput defines model for KeyInput.
 type KeyInput struct {
-	ChannelId   UUID `json:"channel_id"`
-	Concurrency int  `json:"concurrency"`
-	Enabled     bool `json:"enabled"`
-	Rpm         int  `json:"rpm"`
+	ApiKey      *string `json:"api_key,omitempty"`
+	ChannelId   UUID    `json:"channel_id"`
+	Concurrency int     `json:"concurrency"`
+	Enabled     bool    `json:"enabled"`
+	Rpm         int     `json:"rpm"`
 
 	// SecretRef A deployment-managed credential reference. Plaintext keys and legacy encrypted locators cannot be written.
-	SecretRef KeySecretRef `json:"secret_ref"`
-	Title     string       `json:"title"`
-	Weight    int          `json:"weight"`
+	SecretRef *KeySecretRef `json:"secret_ref,omitempty"`
+	Title     string        `json:"title"`
+	Weight    int           `json:"weight"`
 }
 
 // KeyPage defines model for KeyPage.
@@ -1197,6 +1698,7 @@ type KeySecretRefKind string
 
 // KeyUpdate defines model for KeyUpdate.
 type KeyUpdate struct {
+	ApiKey           *string  `json:"api_key,omitempty"`
 	ChannelId        UUID     `json:"channel_id"`
 	Concurrency      int      `json:"concurrency"`
 	Enabled          bool     `json:"enabled"`
@@ -1204,44 +1706,96 @@ type KeyUpdate struct {
 	Rpm              int      `json:"rpm"`
 
 	// SecretRef A deployment-managed credential reference. Plaintext keys and legacy encrypted locators cannot be written.
-	SecretRef KeySecretRef `json:"secret_ref"`
-	Title     string       `json:"title"`
-	Weight    int          `json:"weight"`
+	SecretRef *KeySecretRef `json:"secret_ref,omitempty"`
+	Title     string        `json:"title"`
+	Weight    int           `json:"weight"`
 }
 
 // Model defines model for Model.
 type Model struct {
-	Capabilities        []Capability             `json:"capabilities"`
-	ContextWindow       int                      `json:"context_window"`
-	CreatedAt           Timestamp                `json:"created_at"`
-	EmbeddingDimensions ModelEmbeddingDimensions `json:"embedding_dimensions"`
-	Enabled             bool                     `json:"enabled"`
-	Id                  UUID                     `json:"id"`
-	MaxOutputTokens     int                      `json:"max_output_tokens"`
-	ProviderId          UUID                     `json:"provider_id"`
-	Revision            Revision                 `json:"revision"`
-	Title               string                   `json:"title"`
-	UpdatedAt           Timestamp                `json:"updated_at"`
-	UpstreamName        string                   `json:"upstream_name"`
+	Capabilities             []Capability              `json:"capabilities"`
+	ChannelCount             *int                      `json:"channel_count,omitempty"`
+	ContextWindow            int                       `json:"context_window"`
+	CreatedAt                Timestamp                 `json:"created_at"`
+	DefaultServiceTier       *ServiceTier              `json:"default_service_tier,omitempty"`
+	DefaultThinkingEffort    *DefaultThinkingEffort    `json:"default_thinking_effort,omitempty"`
+	Description              *string                   `json:"description,omitempty"`
+	EmbeddingDimensions      int                       `json:"embedding_dimensions"`
+	Enabled                  bool                      `json:"enabled"`
+	Id                       UUID                      `json:"id"`
+	LatestPricing            *Pricing                  `json:"latest_pricing,omitempty"`
+	MaxInputTokens           *int                      `json:"max_input_tokens,omitempty"`
+	MaxOutputTokens          int                       `json:"max_output_tokens"`
+	Metadata                 *map[string]interface{}   `json:"metadata,omitempty"`
+	ModelType                ModelType                 `json:"model_type"`
+	ProviderId               UUID                      `json:"provider_id"`
+	Revision                 Revision                  `json:"revision"`
+	SupportedServiceTiers    *[]ServiceTier            `json:"supported_service_tiers,omitempty"`
+	SupportedThinkingEfforts *SupportedThinkingEfforts `json:"supported_thinking_efforts,omitempty"`
+	Tags                     *[]string                 `json:"tags,omitempty"`
+	Title                    string                    `json:"title"`
+	UpdatedAt                Timestamp                 `json:"updated_at"`
+	UpstreamName             string                    `json:"upstream_name"`
+	Vendor                   string                    `json:"vendor"`
 }
 
-// ModelEmbeddingDimensions defines model for Model.EmbeddingDimensions.
-type ModelEmbeddingDimensions int
+// ModelBatchInput defines model for ModelBatchInput.
+type ModelBatchInput struct {
+	Items []ModelBatchItem `json:"items"`
+}
+
+// ModelBatchItem defines model for ModelBatchItem.
+type ModelBatchItem struct {
+	Capabilities             []Capability              `json:"capabilities"`
+	ContextWindow            int                       `json:"context_window"`
+	Currency                 *ModelBatchItemCurrency   `json:"currency,omitempty"`
+	DefaultServiceTier       *ServiceTier              `json:"default_service_tier,omitempty"`
+	DefaultThinkingEffort    *DefaultThinkingEffort    `json:"default_thinking_effort,omitempty"`
+	Description              *string                   `json:"description,omitempty"`
+	EmbeddingDimensions      *int                      `json:"embedding_dimensions,omitempty"`
+	Enabled                  bool                      `json:"enabled"`
+	ExprSource               *string                   `json:"expr_source,omitempty"`
+	MaxOutputTokens          int                       `json:"max_output_tokens"`
+	Metadata                 *map[string]interface{}   `json:"metadata,omitempty"`
+	ModelType                ModelType                 `json:"model_type"`
+	ProviderId               UUID                      `json:"provider_id"`
+	SupportedServiceTiers    *[]ServiceTier            `json:"supported_service_tiers,omitempty"`
+	SupportedThinkingEfforts *SupportedThinkingEfforts `json:"supported_thinking_efforts,omitempty"`
+	Tags                     *[]string                 `json:"tags,omitempty"`
+	Title                    string                    `json:"title"`
+	UpstreamName             string                    `json:"upstream_name"`
+	Vendor                   string                    `json:"vendor"`
+}
+
+// ModelBatchItemCurrency defines model for ModelBatchItem.Currency.
+type ModelBatchItemCurrency string
+
+// ModelBatchResult defines model for ModelBatchResult.
+type ModelBatchResult struct {
+	CreatedCount int     `json:"created_count"`
+	Items        []Model `json:"items"`
+}
 
 // ModelInput defines model for ModelInput.
 type ModelInput struct {
-	Capabilities        []Capability                   `json:"capabilities"`
-	ContextWindow       int                            `json:"context_window"`
-	EmbeddingDimensions *ModelInputEmbeddingDimensions `json:"embedding_dimensions,omitempty"`
-	Enabled             bool                           `json:"enabled"`
-	MaxOutputTokens     int                            `json:"max_output_tokens"`
-	ProviderId          UUID                           `json:"provider_id"`
-	Title               string                         `json:"title"`
-	UpstreamName        string                         `json:"upstream_name"`
+	Capabilities             []Capability              `json:"capabilities"`
+	ContextWindow            int                       `json:"context_window"`
+	DefaultServiceTier       *ServiceTier              `json:"default_service_tier,omitempty"`
+	DefaultThinkingEffort    *DefaultThinkingEffort    `json:"default_thinking_effort,omitempty"`
+	Description              *string                   `json:"description,omitempty"`
+	EmbeddingDimensions      *int                      `json:"embedding_dimensions,omitempty"`
+	Enabled                  bool                      `json:"enabled"`
+	MaxOutputTokens          int                       `json:"max_output_tokens"`
+	Metadata                 *map[string]interface{}   `json:"metadata,omitempty"`
+	ModelType                ModelType                 `json:"model_type"`
+	ProviderId               UUID                      `json:"provider_id"`
+	SupportedServiceTiers    *[]ServiceTier            `json:"supported_service_tiers,omitempty"`
+	SupportedThinkingEfforts *SupportedThinkingEfforts `json:"supported_thinking_efforts,omitempty"`
+	Tags                     *[]string                 `json:"tags,omitempty"`
+	Title                    string                    `json:"title"`
+	UpstreamName             string                    `json:"upstream_name"`
+	Vendor                   string                    `json:"vendor"`
 }
-
-// ModelInputEmbeddingDimensions defines model for ModelInput.EmbeddingDimensions.
-type ModelInputEmbeddingDimensions int
 
 // ModelPage defines model for ModelPage.
 type ModelPage struct {
@@ -1250,21 +1804,30 @@ type ModelPage struct {
 	NextCursor string  `json:"next_cursor"`
 }
 
+// ModelType defines model for ModelType.
+type ModelType string
+
 // ModelUpdate defines model for ModelUpdate.
 type ModelUpdate struct {
-	Capabilities        []Capability                    `json:"capabilities"`
-	ContextWindow       int                             `json:"context_window"`
-	EmbeddingDimensions *ModelUpdateEmbeddingDimensions `json:"embedding_dimensions,omitempty"`
-	Enabled             bool                            `json:"enabled"`
-	ExpectedRevision    Revision                        `json:"expected_revision"`
-	MaxOutputTokens     int                             `json:"max_output_tokens"`
-	ProviderId          UUID                            `json:"provider_id"`
-	Title               string                          `json:"title"`
-	UpstreamName        string                          `json:"upstream_name"`
+	Capabilities             []Capability              `json:"capabilities"`
+	ContextWindow            int                       `json:"context_window"`
+	DefaultServiceTier       *ServiceTier              `json:"default_service_tier,omitempty"`
+	DefaultThinkingEffort    *DefaultThinkingEffort    `json:"default_thinking_effort,omitempty"`
+	Description              *string                   `json:"description,omitempty"`
+	EmbeddingDimensions      *int                      `json:"embedding_dimensions,omitempty"`
+	Enabled                  bool                      `json:"enabled"`
+	ExpectedRevision         Revision                  `json:"expected_revision"`
+	MaxOutputTokens          int                       `json:"max_output_tokens"`
+	Metadata                 *map[string]interface{}   `json:"metadata,omitempty"`
+	ModelType                ModelType                 `json:"model_type"`
+	ProviderId               UUID                      `json:"provider_id"`
+	SupportedServiceTiers    *[]ServiceTier            `json:"supported_service_tiers,omitempty"`
+	SupportedThinkingEfforts *SupportedThinkingEfforts `json:"supported_thinking_efforts,omitempty"`
+	Tags                     *[]string                 `json:"tags,omitempty"`
+	Title                    string                    `json:"title"`
+	UpstreamName             string                    `json:"upstream_name"`
+	Vendor                   string                    `json:"vendor"`
 }
-
-// ModelUpdateEmbeddingDimensions defines model for ModelUpdate.EmbeddingDimensions.
-type ModelUpdateEmbeddingDimensions int
 
 // Policy defines model for Policy.
 type Policy struct {
@@ -1346,16 +1909,23 @@ type PriceSnapshot struct {
 
 // Pricing defines model for Pricing.
 type Pricing struct {
-	CacheMicrosPerMillion  int             `json:"cache_micros_per_million"`
-	CreatedAt              Timestamp       `json:"created_at"`
-	Currency               PricingCurrency `json:"currency"`
-	EffectiveAt            Timestamp       `json:"effective_at"`
-	Id                     UUID            `json:"id"`
-	InputMicrosPerMillion  int             `json:"input_micros_per_million"`
-	ModelId                UUID            `json:"model_id"`
-	OutputMicrosPerMillion int             `json:"output_micros_per_million"`
-	UpdatedAt              Timestamp       `json:"updated_at"`
-	Version                int             `json:"version"`
+	// CacheMicrosPerMillion 兼容字段（可选）；新定价以 billingexpr v1 expr_source 为准。
+	CacheMicrosPerMillion *int            `json:"cache_micros_per_million,omitempty"`
+	CompiledAstHash       string          `json:"compiled_ast_hash"`
+	CreatedAt             Timestamp       `json:"created_at"`
+	Currency              PricingCurrency `json:"currency"`
+	EffectiveAt           Timestamp       `json:"effective_at"`
+	ExprSource            string          `json:"expr_source"`
+	Id                    UUID            `json:"id"`
+
+	// InputMicrosPerMillion 兼容字段（可选）；新定价以 billingexpr v1 expr_source 为准。
+	InputMicrosPerMillion *int `json:"input_micros_per_million,omitempty"`
+	ModelId               UUID `json:"model_id"`
+
+	// OutputMicrosPerMillion 兼容字段（可选）；新定价以 billingexpr v1 expr_source 为准。
+	OutputMicrosPerMillion *int      `json:"output_micros_per_million,omitempty"`
+	UpdatedAt              Timestamp `json:"updated_at"`
+	Version                int       `json:"version"`
 }
 
 // PricingCurrency defines model for Pricing.Currency.
@@ -1363,12 +1933,18 @@ type PricingCurrency string
 
 // PricingInput defines model for PricingInput.
 type PricingInput struct {
-	CacheMicrosPerMillion  int                  `json:"cache_micros_per_million"`
-	Currency               PricingInputCurrency `json:"currency"`
-	EffectiveAt            Timestamp            `json:"effective_at"`
-	InputMicrosPerMillion  int                  `json:"input_micros_per_million"`
-	ModelId                UUID                 `json:"model_id"`
-	OutputMicrosPerMillion int                  `json:"output_micros_per_million"`
+	// CacheMicrosPerMillion 兼容字段（可选）；新定价以 billingexpr v1 expr_source 为准。
+	CacheMicrosPerMillion *int                 `json:"cache_micros_per_million,omitempty"`
+	Currency              PricingInputCurrency `json:"currency"`
+	EffectiveAt           Timestamp            `json:"effective_at"`
+	ExprSource            string               `json:"expr_source"`
+
+	// InputMicrosPerMillion 兼容字段（可选）；新定价以 billingexpr v1 expr_source 为准。
+	InputMicrosPerMillion *int `json:"input_micros_per_million,omitempty"`
+	ModelId               UUID `json:"model_id"`
+
+	// OutputMicrosPerMillion 兼容字段（可选）；新定价以 billingexpr v1 expr_source 为准。
+	OutputMicrosPerMillion *int `json:"output_micros_per_million,omitempty"`
 }
 
 // PricingInputCurrency defines model for PricingInput.Currency.
@@ -1379,6 +1955,41 @@ type PricingPage struct {
 	HasMore    bool      `json:"has_more"`
 	Items      []Pricing `json:"items"`
 	NextCursor string    `json:"next_cursor"`
+}
+
+// PricingPreviewRequest defines model for PricingPreviewRequest.
+type PricingPreviewRequest struct {
+	CacheCreation1hTokens *int                           `json:"cache_creation_1h_tokens,omitempty"`
+	CacheCreation5mTokens *int                           `json:"cache_creation_5m_tokens,omitempty"`
+	CachedInputTokens     *int                           `json:"cached_input_tokens,omitempty"`
+	ExprSource            string                         `json:"expr_source"`
+	GroupRatio            *float32                       `json:"group_ratio,omitempty"`
+	ImageCount            *int                           `json:"image_count,omitempty"`
+	ImageInputTokens      *int                           `json:"image_input_tokens,omitempty"`
+	ImageOutputTokens     *int                           `json:"image_output_tokens,omitempty"`
+	InputTokens           *int                           `json:"input_tokens,omitempty"`
+	OutputTokens          *int                           `json:"output_tokens,omitempty"`
+	Params                *map[string]interface{}        `json:"params,omitempty"`
+	Protocol              *PricingPreviewRequestProtocol `json:"protocol,omitempty"`
+	UsdToCnyRate          *float32                       `json:"usd_to_cny_rate,omitempty"`
+}
+
+// PricingPreviewRequestProtocol defines model for PricingPreviewRequest.Protocol.
+type PricingPreviewRequestProtocol string
+
+// PricingPreviewResponse defines model for PricingPreviewResponse.
+type PricingPreviewResponse struct {
+	BaseNanoUsd       int                `json:"base_nano_usd"`
+	CompiledAstHash   string             `json:"compiled_ast_hash"`
+	CostMicros        int                `json:"cost_micros"`
+	FinalNanoUsd      int                `json:"final_nano_usd"`
+	FinalUsd          float32            `json:"final_usd"`
+	GroupRatio        float32            `json:"group_ratio"`
+	MatchedTier       string             `json:"matched_tier"`
+	NormalizedVars    map[string]float32 `json:"normalized_vars"`
+	ReferencedVars    []string           `json:"referenced_vars"`
+	RequestMultiplier float32            `json:"request_multiplier"`
+	Valid             bool               `json:"valid"`
 }
 
 // Provider defines model for Provider.
@@ -1439,6 +2050,9 @@ type SecretRef struct {
 // SecretRefKind defines model for SecretRef.Kind.
 type SecretRefKind string
 
+// ServiceTier defines model for ServiceTier.
+type ServiceTier string
+
 // SuccessMeta defines model for SuccessMeta.
 type SuccessMeta struct {
 	Code      SuccessMetaCode `json:"code"`
@@ -1448,6 +2062,12 @@ type SuccessMeta struct {
 
 // SuccessMetaCode defines model for SuccessMeta.Code.
 type SuccessMetaCode string
+
+// SupportedThinkingEfforts defines model for SupportedThinkingEfforts.
+type SupportedThinkingEfforts = []ThinkingEffort
+
+// ThinkingEffort defines model for ThinkingEffort.
+type ThinkingEffort string
 
 // Timestamp defines model for Timestamp.
 type Timestamp = time.Time
@@ -1468,31 +2088,35 @@ type UpstreamModelListPage struct {
 
 // Usage 不可变调用尝试用量及追加调账汇总。
 type Usage struct {
-	AdjustmentMicros  int                 `json:"adjustment_micros"`
-	Attempt           int                 `json:"attempt"`
-	BusinessDate      openapi_types.Date  `json:"business_date"`
-	CachedInputTokens int                 `json:"cached_input_tokens"`
-	ChannelId         UUID                `json:"channel_id"`
-	CostMicros        int                 `json:"cost_micros"`
-	CreatedAt         Timestamp           `json:"created_at"`
-	Currency          UsageCurrency       `json:"currency"`
-	DurationMs        int                 `json:"duration_ms"`
-	ErrorCode         string              `json:"error_code"`
-	EstimateReason    UsageEstimateReason `json:"estimate_reason"`
-	Estimated         bool                `json:"estimated"`
-	Id                UUID                `json:"id"`
-	InputTokens       int                 `json:"input_tokens"`
-	InvocationId      UUID                `json:"invocation_id"`
-	KeyId             UUID                `json:"key_id"`
-	ModelId           UUID                `json:"model_id"`
-	OutputTokens      int                 `json:"output_tokens"`
-	PolicyVersionId   UUID                `json:"policy_version_id"`
-	PriceSnapshot     PriceSnapshot       `json:"price_snapshot"`
-	PricingRevisionId UUID                `json:"pricing_revision_id"`
-	ReservationId     UUID                `json:"reservation_id"`
-	Status            UsageStatus         `json:"status"`
-	TraceId           string              `json:"trace_id"`
-	UpdatedAt         Timestamp           `json:"updated_at"`
+	AdjustmentMicros      int                     `json:"adjustment_micros"`
+	Attempt               int                     `json:"attempt"`
+	BillingTrace          *map[string]interface{} `json:"billing_trace,omitempty"`
+	BusinessDate          openapi_types.Date      `json:"business_date"`
+	CacheCreation1hTokens *int                    `json:"cache_creation_1h_tokens,omitempty"`
+	CacheCreation5mTokens *int                    `json:"cache_creation_5m_tokens,omitempty"`
+	CachedInputTokens     int                     `json:"cached_input_tokens"`
+	ChannelId             UUID                    `json:"channel_id"`
+	CostMicros            int                     `json:"cost_micros"`
+	CostNanoUsd           *int                    `json:"cost_nano_usd,omitempty"`
+	CreatedAt             Timestamp               `json:"created_at"`
+	Currency              UsageCurrency           `json:"currency"`
+	DurationMs            int                     `json:"duration_ms"`
+	ErrorCode             string                  `json:"error_code"`
+	EstimateReason        UsageEstimateReason     `json:"estimate_reason"`
+	Estimated             bool                    `json:"estimated"`
+	Id                    UUID                    `json:"id"`
+	InputTokens           int                     `json:"input_tokens"`
+	InvocationId          UUID                    `json:"invocation_id"`
+	KeyId                 UUID                    `json:"key_id"`
+	ModelId               UUID                    `json:"model_id"`
+	OutputTokens          int                     `json:"output_tokens"`
+	PolicyVersionId       UUID                    `json:"policy_version_id"`
+	PriceSnapshot         PriceSnapshot           `json:"price_snapshot"`
+	PricingRevisionId     UUID                    `json:"pricing_revision_id"`
+	ReservationId         UUID                    `json:"reservation_id"`
+	Status                UsageStatus             `json:"status"`
+	TraceId               string                  `json:"trace_id"`
+	UpdatedAt             Timestamp               `json:"updated_at"`
 }
 
 // UsageCurrency defines model for Usage.Currency.
@@ -1509,6 +2133,66 @@ type UsagePage struct {
 	HasMore    bool    `json:"has_more"`
 	Items      []Usage `json:"items"`
 	NextCursor string  `json:"next_cursor"`
+}
+
+// UserWallet defines model for UserWallet.
+type UserWallet struct {
+	BalanceNanoUsd        int              `json:"balance_nano_usd"`
+	GroupCode             string           `json:"group_code"`
+	Revision              Revision         `json:"revision"`
+	Status                UserWalletStatus `json:"status"`
+	TotalConsumedNanoUsd  int              `json:"total_consumed_nano_usd"`
+	TotalRechargedNanoUsd int              `json:"total_recharged_nano_usd"`
+	UpdatedAt             Timestamp        `json:"updated_at"`
+	UserId                UUID             `json:"user_id"`
+}
+
+// UserWalletStatus defines model for UserWallet.Status.
+type UserWalletStatus string
+
+// UserWalletPage defines model for UserWalletPage.
+type UserWalletPage struct {
+	HasMore    bool         `json:"has_more"`
+	Items      []UserWallet `json:"items"`
+	NextCursor string       `json:"next_cursor"`
+}
+
+// WalletAdjustInput defines model for WalletAdjustInput.
+type WalletAdjustInput struct {
+	DeltaNanoUsd     int                      `json:"delta_nano_usd"`
+	ExpectedRevision *Revision                `json:"expected_revision,omitempty"`
+	GroupCode        *string                  `json:"group_code,omitempty"`
+	Note             *string                  `json:"note,omitempty"`
+	Status           *WalletAdjustInputStatus `json:"status,omitempty"`
+	TxKind           *WalletAdjustInputTxKind `json:"tx_kind,omitempty"`
+}
+
+// WalletAdjustInputStatus defines model for WalletAdjustInput.Status.
+type WalletAdjustInputStatus string
+
+// WalletAdjustInputTxKind defines model for WalletAdjustInput.TxKind.
+type WalletAdjustInputTxKind string
+
+// WalletTransaction defines model for WalletTransaction.
+type WalletTransaction struct {
+	AmountNanoUsd       int                     `json:"amount_nano_usd"`
+	BalanceAfterNanoUsd int                     `json:"balance_after_nano_usd"`
+	CreatedAt           Timestamp               `json:"created_at"`
+	Id                  UUID                    `json:"id"`
+	Note                string                  `json:"note"`
+	ReferenceId         UUID                    `json:"reference_id"`
+	TxKind              WalletTransactionTxKind `json:"tx_kind"`
+	UserId              UUID                    `json:"user_id"`
+}
+
+// WalletTransactionTxKind defines model for WalletTransaction.TxKind.
+type WalletTransactionTxKind string
+
+// WalletTransactionPage defines model for WalletTransactionPage.
+type WalletTransactionPage struct {
+	HasMore    bool                `json:"has_more"`
+	Items      []WalletTransaction `json:"items"`
+	NextCursor string              `json:"next_cursor"`
 }
 
 // Cursor defines model for Cursor.
@@ -1546,6 +2230,33 @@ type Unavailable = Error
 
 // ValidationFailed defines model for ValidationFailed.
 type ValidationFailed = Error
+
+// LlmListBillingGroupsParams defines parameters for LlmListBillingGroups.
+type LlmListBillingGroupsParams struct {
+	Limit  *Limit  `form:"limit,omitempty" json:"limit,omitempty"`
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+}
+
+// LlmListBillingGroups200JSONResponseBodyCode defines parameters for LlmListBillingGroups.
+type LlmListBillingGroups200JSONResponseBodyCode string
+
+// LlmCreateBillingGroupParams defines parameters for LlmCreateBillingGroup.
+type LlmCreateBillingGroupParams struct {
+	// IdempotencyKey 每个逻辑副作用命令一个UUID，24小时同键重放
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
+// LlmCreateBillingGroup201JSONResponseBodyCode defines parameters for LlmCreateBillingGroup.
+type LlmCreateBillingGroup201JSONResponseBodyCode string
+
+// LlmUpdateBillingGroupParams defines parameters for LlmUpdateBillingGroup.
+type LlmUpdateBillingGroupParams struct {
+	// IdempotencyKey 每个逻辑副作用命令一个UUID，24小时同键重放
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
+// LlmUpdateBillingGroup200JSONResponseBodyCode defines parameters for LlmUpdateBillingGroup.
+type LlmUpdateBillingGroup200JSONResponseBodyCode string
 
 // LlmGetBudget200JSONResponseBodyCode defines parameters for LlmGetBudget.
 type LlmGetBudget200JSONResponseBodyCode string
@@ -1599,6 +2310,9 @@ type LlmUpdateChannelParams struct {
 
 // LlmUpdateChannel200JSONResponseBodyCode defines parameters for LlmUpdateChannel.
 type LlmUpdateChannel200JSONResponseBodyCode string
+
+// LlmGetCreatorWallet200JSONResponseBodyCode defines parameters for LlmGetCreatorWallet.
+type LlmGetCreatorWallet200JSONResponseBodyCode string
 
 // LlmListKeysParams defines parameters for LlmListKeys.
 type LlmListKeysParams struct {
@@ -1659,6 +2373,15 @@ type LlmCreateModelParams struct {
 // LlmCreateModel201JSONResponseBodyCode defines parameters for LlmCreateModel.
 type LlmCreateModel201JSONResponseBodyCode string
 
+// LlmBatchCreateModelsParams defines parameters for LlmBatchCreateModels.
+type LlmBatchCreateModelsParams struct {
+	// IdempotencyKey 每个逻辑副作用命令一个UUID，24小时同键重放
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
+// LlmBatchCreateModels201JSONResponseBodyCode defines parameters for LlmBatchCreateModels.
+type LlmBatchCreateModels201JSONResponseBodyCode string
+
 // LlmDeleteModelParams defines parameters for LlmDeleteModel.
 type LlmDeleteModelParams struct {
 	ExpectedRevision Revision `form:"expected_revision" json:"expected_revision"`
@@ -1700,6 +2423,15 @@ type LlmCreatePricingParams struct {
 
 // LlmCreatePricing201JSONResponseBodyCode defines parameters for LlmCreatePricing.
 type LlmCreatePricing201JSONResponseBodyCode string
+
+// LlmPreviewPricingParams defines parameters for LlmPreviewPricing.
+type LlmPreviewPricingParams struct {
+	// IdempotencyKey 每个逻辑副作用命令一个UUID，24小时同键重放
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
+// LlmPreviewPricing200JSONResponseBodyCode defines parameters for LlmPreviewPricing.
+type LlmPreviewPricing200JSONResponseBodyCode string
 
 // LlmGetPricing200JSONResponseBodyCode defines parameters for LlmGetPricing.
 type LlmGetPricing200JSONResponseBodyCode string
@@ -1809,6 +2541,40 @@ type LlmListUsage200JSONResponseBodyCode string
 // LlmGetUsage200JSONResponseBodyCode defines parameters for LlmGetUsage.
 type LlmGetUsage200JSONResponseBodyCode string
 
+// LlmListWalletsParams defines parameters for LlmListWallets.
+type LlmListWalletsParams struct {
+	Limit  *Limit  `form:"limit,omitempty" json:"limit,omitempty"`
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+	UserId *UUID   `form:"user_id,omitempty" json:"user_id,omitempty"`
+}
+
+// LlmListWallets200JSONResponseBodyCode defines parameters for LlmListWallets.
+type LlmListWallets200JSONResponseBodyCode string
+
+// LlmAdjustWalletParams defines parameters for LlmAdjustWallet.
+type LlmAdjustWalletParams struct {
+	// IdempotencyKey 每个逻辑副作用命令一个UUID，24小时同键重放
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
+// LlmAdjustWallet200JSONResponseBodyCode defines parameters for LlmAdjustWallet.
+type LlmAdjustWallet200JSONResponseBodyCode string
+
+// LlmListWalletTransactionsParams defines parameters for LlmListWalletTransactions.
+type LlmListWalletTransactionsParams struct {
+	Limit  *Limit  `form:"limit,omitempty" json:"limit,omitempty"`
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+}
+
+// LlmListWalletTransactions200JSONResponseBodyCode defines parameters for LlmListWalletTransactions.
+type LlmListWalletTransactions200JSONResponseBodyCode string
+
+// LlmCreateBillingGroupJSONRequestBody defines body for LlmCreateBillingGroup for application/json ContentType.
+type LlmCreateBillingGroupJSONRequestBody = BillingGroupInput
+
+// LlmUpdateBillingGroupJSONRequestBody defines body for LlmUpdateBillingGroup for application/json ContentType.
+type LlmUpdateBillingGroupJSONRequestBody = BillingGroupUpdate
+
 // LlmConfigureBudgetJSONRequestBody defines body for LlmConfigureBudget for application/json ContentType.
 type LlmConfigureBudgetJSONRequestBody = BudgetUpdate
 
@@ -1827,11 +2593,17 @@ type LlmUpdateKeyJSONRequestBody = KeyUpdate
 // LlmCreateModelJSONRequestBody defines body for LlmCreateModel for application/json ContentType.
 type LlmCreateModelJSONRequestBody = ModelInput
 
+// LlmBatchCreateModelsJSONRequestBody defines body for LlmBatchCreateModels for application/json ContentType.
+type LlmBatchCreateModelsJSONRequestBody = ModelBatchInput
+
 // LlmUpdateModelJSONRequestBody defines body for LlmUpdateModel for application/json ContentType.
 type LlmUpdateModelJSONRequestBody = ModelUpdate
 
 // LlmCreatePricingJSONRequestBody defines body for LlmCreatePricing for application/json ContentType.
 type LlmCreatePricingJSONRequestBody = PricingInput
+
+// LlmPreviewPricingJSONRequestBody defines body for LlmPreviewPricing for application/json ContentType.
+type LlmPreviewPricingJSONRequestBody = PricingPreviewRequest
 
 // LlmCreateProviderJSONRequestBody defines body for LlmCreateProvider for application/json ContentType.
 type LlmCreateProviderJSONRequestBody = ProviderInput
@@ -1848,8 +2620,20 @@ type LlmPublishPolicyJSONRequestBody = PolicyUpdate
 // LlmFetchUpstreamModelsJSONRequestBody defines body for LlmFetchUpstreamModels for application/json ContentType.
 type LlmFetchUpstreamModelsJSONRequestBody = FetchUpstreamModelsInput
 
+// LlmAdjustWalletJSONRequestBody defines body for LlmAdjustWallet for application/json ContentType.
+type LlmAdjustWalletJSONRequestBody = WalletAdjustInput
+
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
+	// LlmListBillingGroups 分页查询计费分组
+	// (GET /v1/llm/billing-groups)
+	LlmListBillingGroups(c *gin.Context, params LlmListBillingGroupsParams)
+	// LlmCreateBillingGroup 创建计费分组
+	// (POST /v1/llm/billing-groups)
+	LlmCreateBillingGroup(c *gin.Context, params LlmCreateBillingGroupParams)
+	// LlmUpdateBillingGroup 更新计费分组
+	// (PUT /v1/llm/billing-groups/{group_id})
+	LlmUpdateBillingGroup(c *gin.Context, groupId UUID, params LlmUpdateBillingGroupParams)
 	// LlmGetBudget 读取租户日预算
 	// (GET /v1/llm/budget)
 	LlmGetBudget(c *gin.Context)
@@ -1871,6 +2655,9 @@ type ServerInterface interface {
 	// LlmUpdateChannel 更新渠道
 	// (PUT /v1/llm/channels/{channel_id})
 	LlmUpdateChannel(c *gin.Context, channelId UUID, params LlmUpdateChannelParams)
+	// LlmGetCreatorWallet 读取创作者钱包与近期回执
+	// (GET /v1/llm/creator/wallet)
+	LlmGetCreatorWallet(c *gin.Context)
 	// LlmListKeys 分页查询密钥引用
 	// (GET /v1/llm/keys)
 	LlmListKeys(c *gin.Context, params LlmListKeysParams)
@@ -1892,6 +2679,9 @@ type ServerInterface interface {
 	// LlmCreateModel 创建模型
 	// (POST /v1/llm/models)
 	LlmCreateModel(c *gin.Context, params LlmCreateModelParams)
+	// LlmBatchCreateModels 批量注册模型
+	// (POST /v1/llm/models/batch)
+	LlmBatchCreateModels(c *gin.Context, params LlmBatchCreateModelsParams)
 	// LlmDeleteModel 删除模型
 	// (DELETE /v1/llm/models/{model_id})
 	LlmDeleteModel(c *gin.Context, modelId UUID, params LlmDeleteModelParams)
@@ -1907,6 +2697,9 @@ type ServerInterface interface {
 	// LlmCreatePricing 创建定价修订
 	// (POST /v1/llm/pricing)
 	LlmCreatePricing(c *gin.Context, params LlmCreatePricingParams)
+	// LlmPreviewPricing 试算计费表达式
+	// (POST /v1/llm/pricing/preview)
+	LlmPreviewPricing(c *gin.Context, params LlmPreviewPricingParams)
 	// LlmGetPricing 读取定价修订
 	// (GET /v1/llm/pricing/{pricing_id})
 	LlmGetPricing(c *gin.Context, pricingId UUID)
@@ -1949,6 +2742,15 @@ type ServerInterface interface {
 	// LlmGetUsage 读取模型用量凭证
 	// (GET /v1/llm/usage/{usage_id})
 	LlmGetUsage(c *gin.Context, usageId UUID)
+	// LlmListWallets 分页查询用户钱包
+	// (GET /v1/llm/wallets)
+	LlmListWallets(c *gin.Context, params LlmListWalletsParams)
+	// LlmAdjustWallet 调整用户钱包与计费分组
+	// (POST /v1/llm/wallets/{user_id}/adjust)
+	LlmAdjustWallet(c *gin.Context, userId UUID, params LlmAdjustWalletParams)
+	// LlmListWalletTransactions 分页查询用户钱包流水
+	// (GET /v1/llm/wallets/{user_id}/transactions)
+	LlmListWalletTransactions(c *gin.Context, userId UUID, params LlmListWalletTransactionsParams)
 }
 
 // ServerInterfaceWrapper converts contexts to parameters.
@@ -1959,6 +2761,136 @@ type ServerInterfaceWrapper struct {
 }
 
 type MiddlewareFunc func(c *gin.Context)
+
+// LlmListBillingGroups operation middleware
+func (siw *ServerInterfaceWrapper) LlmListBillingGroups(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params LlmListBillingGroupsParams
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", c.Request.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter limit: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", c.Request.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter cursor: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.LlmListBillingGroups(c, params)
+}
+
+// LlmCreateBillingGroup operation middleware
+func (siw *ServerInterfaceWrapper) LlmCreateBillingGroup(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params LlmCreateBillingGroupParams
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: "uuid"})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter Idempotency-Key is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.LlmCreateBillingGroup(c, params)
+}
+
+// LlmUpdateBillingGroup operation middleware
+func (siw *ServerInterfaceWrapper) LlmUpdateBillingGroup(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "group_id" -------------
+	var groupId UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "group_id", c.Param("group_id"), &groupId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter group_id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params LlmUpdateBillingGroupParams
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: "uuid"})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter Idempotency-Key is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.LlmUpdateBillingGroup(c, groupId, params)
+}
 
 // LlmGetBudget operation middleware
 func (siw *ServerInterfaceWrapper) LlmGetBudget(c *gin.Context) {
@@ -2229,6 +3161,19 @@ func (siw *ServerInterfaceWrapper) LlmUpdateChannel(c *gin.Context) {
 	}
 
 	siw.Handler.LlmUpdateChannel(c, channelId, params)
+}
+
+// LlmGetCreatorWallet operation middleware
+func (siw *ServerInterfaceWrapper) LlmGetCreatorWallet(c *gin.Context) {
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.LlmGetCreatorWallet(c)
 }
 
 // LlmListKeys operation middleware
@@ -2524,6 +3469,49 @@ func (siw *ServerInterfaceWrapper) LlmCreateModel(c *gin.Context) {
 	siw.Handler.LlmCreateModel(c, params)
 }
 
+// LlmBatchCreateModels operation middleware
+func (siw *ServerInterfaceWrapper) LlmBatchCreateModels(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params LlmBatchCreateModelsParams
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: "uuid"})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter Idempotency-Key is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.LlmBatchCreateModels(c, params)
+}
+
 // LlmDeleteModel operation middleware
 func (siw *ServerInterfaceWrapper) LlmDeleteModel(c *gin.Context) {
 
@@ -2745,6 +3733,49 @@ func (siw *ServerInterfaceWrapper) LlmCreatePricing(c *gin.Context) {
 	}
 
 	siw.Handler.LlmCreatePricing(c, params)
+}
+
+// LlmPreviewPricing operation middleware
+func (siw *ServerInterfaceWrapper) LlmPreviewPricing(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params LlmPreviewPricingParams
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: "uuid"})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter Idempotency-Key is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.LlmPreviewPricing(c, params)
 }
 
 // LlmGetPricing operation middleware
@@ -3315,6 +4346,145 @@ func (siw *ServerInterfaceWrapper) LlmGetUsage(c *gin.Context) {
 	siw.Handler.LlmGetUsage(c, usageId)
 }
 
+// LlmListWallets operation middleware
+func (siw *ServerInterfaceWrapper) LlmListWallets(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params LlmListWalletsParams
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", c.Request.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter limit: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", c.Request.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter cursor: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "user_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "user_id", c.Request.URL.Query(), &params.UserId, runtime.BindQueryParameterOptions{Type: "string", Format: "uuid"})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter user_id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.LlmListWallets(c, params)
+}
+
+// LlmAdjustWallet operation middleware
+func (siw *ServerInterfaceWrapper) LlmAdjustWallet(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "user_id" -------------
+	var userId UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "user_id", c.Param("user_id"), &userId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter user_id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params LlmAdjustWalletParams
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: "uuid"})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter Idempotency-Key is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.LlmAdjustWallet(c, userId, params)
+}
+
+// LlmListWalletTransactions operation middleware
+func (siw *ServerInterfaceWrapper) LlmListWalletTransactions(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "user_id" -------------
+	var userId UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "user_id", c.Param("user_id"), &userId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter user_id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params LlmListWalletTransactionsParams
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", c.Request.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter limit: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", c.Request.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter cursor: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.LlmListWalletTransactions(c, userId, params)
+}
+
 // GinServerOptions provides options for the Gin server.
 type GinServerOptions struct {
 	BaseURL      string
@@ -3342,6 +4512,9 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 		ErrorHandler:       errorHandler,
 	}
 
+	router.GET(options.BaseURL+"/v1/llm/billing-groups", wrapper.LlmListBillingGroups)
+	router.POST(options.BaseURL+"/v1/llm/billing-groups", wrapper.LlmCreateBillingGroup)
+	router.PUT(options.BaseURL+"/v1/llm/billing-groups/:group_id", wrapper.LlmUpdateBillingGroup)
 	router.GET(options.BaseURL+"/v1/llm/budget", wrapper.LlmGetBudget)
 	router.PUT(options.BaseURL+"/v1/llm/budget", wrapper.LlmConfigureBudget)
 	router.GET(options.BaseURL+"/v1/llm/channels", wrapper.LlmListChannels)
@@ -3349,6 +4522,7 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	router.DELETE(options.BaseURL+"/v1/llm/channels/:channel_id", wrapper.LlmDeleteChannel)
 	router.GET(options.BaseURL+"/v1/llm/channels/:channel_id", wrapper.LlmGetChannel)
 	router.PUT(options.BaseURL+"/v1/llm/channels/:channel_id", wrapper.LlmUpdateChannel)
+	router.GET(options.BaseURL+"/v1/llm/creator/wallet", wrapper.LlmGetCreatorWallet)
 	router.GET(options.BaseURL+"/v1/llm/keys", wrapper.LlmListKeys)
 	router.POST(options.BaseURL+"/v1/llm/keys", wrapper.LlmCreateKey)
 	router.DELETE(options.BaseURL+"/v1/llm/keys/:key_id", wrapper.LlmDeleteKey)
@@ -3356,11 +4530,13 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	router.PUT(options.BaseURL+"/v1/llm/keys/:key_id", wrapper.LlmUpdateKey)
 	router.GET(options.BaseURL+"/v1/llm/models", wrapper.LlmListModels)
 	router.POST(options.BaseURL+"/v1/llm/models", wrapper.LlmCreateModel)
+	router.POST(options.BaseURL+"/v1/llm/models/batch", wrapper.LlmBatchCreateModels)
 	router.DELETE(options.BaseURL+"/v1/llm/models/:model_id", wrapper.LlmDeleteModel)
 	router.GET(options.BaseURL+"/v1/llm/models/:model_id", wrapper.LlmGetModel)
 	router.PUT(options.BaseURL+"/v1/llm/models/:model_id", wrapper.LlmUpdateModel)
 	router.GET(options.BaseURL+"/v1/llm/pricing", wrapper.LlmListPricing)
 	router.POST(options.BaseURL+"/v1/llm/pricing", wrapper.LlmCreatePricing)
+	router.POST(options.BaseURL+"/v1/llm/pricing/preview", wrapper.LlmPreviewPricing)
 	router.GET(options.BaseURL+"/v1/llm/pricing/:pricing_id", wrapper.LlmGetPricing)
 	router.GET(options.BaseURL+"/v1/llm/providers", wrapper.LlmListProviders)
 	router.POST(options.BaseURL+"/v1/llm/providers", wrapper.LlmCreateProvider)
@@ -3375,4 +4551,7 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	router.POST(options.BaseURL+"/v1/llm/upstream-models", wrapper.LlmFetchUpstreamModels)
 	router.GET(options.BaseURL+"/v1/llm/usage", wrapper.LlmListUsage)
 	router.GET(options.BaseURL+"/v1/llm/usage/:usage_id", wrapper.LlmGetUsage)
+	router.GET(options.BaseURL+"/v1/llm/wallets", wrapper.LlmListWallets)
+	router.POST(options.BaseURL+"/v1/llm/wallets/:user_id/adjust", wrapper.LlmAdjustWallet)
+	router.GET(options.BaseURL+"/v1/llm/wallets/:user_id/transactions", wrapper.LlmListWalletTransactions)
 }
