@@ -30,6 +30,7 @@ var resourcePaths = map[string]string{
 	"llm_task_policies":          "/v1/llm/task-policies",
 	"llm_usage":                  "/v1/llm/usage",
 	"llm_wallets":                "/v1/llm/wallets",
+	"log_settings":               "/v1/platform/logs/settings",
 	"mail_settings":              "/v1/platform/mail-settings",
 	"members":                    "/v1/platform/members",
 	"platform_files":             "/v1/platform/files",
@@ -49,6 +50,7 @@ var adminActionOperations = []string{
 	"llm_route_simulate",
 	"llm_routing_diagnose",
 	"logs_export",
+	"logs_purge",
 	"mail_test",
 	"mcp_server_discover",
 	"mcp_server_sync_tools",
@@ -710,6 +712,9 @@ func (s *Server) toolAdminAction(ctx context.Context, args map[string]any) (stri
 			maxChars = defaultMaxOutputChars
 		}
 		return boundText(raw, maxChars), tryStructuredJSON(raw), isErr
+	case "logs_purge":
+		raw, isErr := s.doAPI(ctx, http.MethodPost, "/v1/platform/logs/purge", nil, args["body"], false)
+		return raw, tryStructuredJSON(raw), isErr
 	case "platform_metrics":
 		raw, isErr := s.doAPI(ctx, http.MethodGet, "/v1/platform/metrics", mapQuery(mapArg(args, "query")), nil, false)
 		text, shaped := shapeResponse(raw, parseCompactOptions(args, true))
@@ -771,6 +776,7 @@ func snapshotEndpointsForSection(section string) []string {
 			"/v1/platform/metrics",
 			"/v1/platform/secret-references",
 			"/v1/platform/mail-settings",
+			"/v1/platform/logs/settings",
 			"/v1/platform/tenants",
 		}
 	case "llm":
@@ -796,6 +802,7 @@ func snapshotEndpointsForSection(section string) []string {
 			"/v1/platform/status",
 			"/v1/platform/secret-references",
 			"/v1/platform/mail-settings",
+			"/v1/platform/logs/settings",
 			"/v1/llm/providers",
 			"/v1/llm/models",
 			"/v1/llm/channels",

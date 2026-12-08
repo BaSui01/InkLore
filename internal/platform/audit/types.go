@@ -100,4 +100,6 @@ const (
 	ActionTenantSwitched      = "auth.tenant_switched"
 	ActionMailSettingsUpdated = "platform.mail_settings_updated"
 	ActionMailTestSent        = "platform.mail_test_sent"
+	ActionLogSettingsUpdated  = "platform.log_settings_updated"
+	ActionProjectLogsPurged   = "platform.project_logs_purged"
 )

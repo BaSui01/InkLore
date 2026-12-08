@@ -14,6 +14,9 @@ import (
 	"InkLore/internal/platform/audit"
 	"InkLore/internal/platform/cursor"
 	platformerr "InkLore/internal/platform/errors"
+	"InkLore/internal/platform/httpguard"
+	"InkLore/internal/platform/idempotency"
+	"InkLore/internal/platform/logger"
 	"InkLore/internal/platform/metrics"
 	"InkLore/internal/platform/response"
 	"InkLore/internal/platform/scope"
@@ -24,7 +27,6 @@ import (
 )
 
 const (
-	unifiedLogsRetentionDays = 90
 	unifiedLogsMaxLimit      = 100
 	unifiedLogsDefaultLimit  = 20
 	unifiedLogsExportMaxDays = 31
@@ -294,6 +296,314 @@ func (a *App) registerUnifiedLogRoutes(engine *gin.Engine) {
 			"prometheus_text": promText,
 		})
 	})
+
+	engine.GET("/v1/platform/logs/settings", func(c *gin.Context) {
+		principal, ok := a.authenticate(c, "admin")
+		if !ok {
+			return
+		}
+		var out struct {
+			LogLevel                  string     `json:"log_level"`
+			RetentionDays             int        `json:"retention_days"`
+			ProjectLogsEnabled        bool       `json:"project_logs_enabled"`
+			Revision                  int        `json:"revision"`
+			UpdatedAt                 *time.Time `json:"updated_at,omitempty"`
+			RuntimeLogLevel           string     `json:"runtime_log_level"`
+			RuntimeRetentionDays      int        `json:"runtime_retention_days"`
+			RuntimeProjectLogsEnabled bool       `json:"runtime_project_logs_enabled"`
+		}
+		out.LogLevel = logger.GetLevel()
+		out.RetentionDays = logger.GetRetentionDays()
+		out.ProjectLogsEnabled = logger.IsProjectLogsEnabled()
+		out.Revision = 1
+
+		err := a.platform.UoW.Within(c.Request.Context(), func(ctx context.Context) error {
+			current, err := a.platform.Identity.Authorize(ctx, principal, "operator", "auditor")
+			if err != nil {
+				return err
+			}
+			if current.Audience != "admin" {
+				return platformerr.Contract(403, "auth.forbidden", nil)
+			}
+			db, err := a.platform.UoW.Require(ctx)
+			if err != nil {
+				return err
+			}
+			var row struct {
+				LogLevel           string    `gorm:"column:log_level"`
+				RetentionDays      int       `gorm:"column:retention_days"`
+				ProjectLogsEnabled bool      `gorm:"column:project_logs_enabled"`
+				Revision           int       `gorm:"column:revision"`
+				UpdatedAt          time.Time `gorm:"column:updated_at"`
+			}
+			res := db.Raw("SELECT log_level, retention_days, project_logs_enabled, revision, updated_at FROM platform_log_settings WHERE id = 1").Scan(&row)
+			if res.Error != nil {
+				return res.Error
+			}
+			if res.RowsAffected > 0 {
+				out.LogLevel = row.LogLevel
+				out.RetentionDays = row.RetentionDays
+				out.ProjectLogsEnabled = row.ProjectLogsEnabled
+				out.Revision = row.Revision
+				ts := row.UpdatedAt.UTC()
+				out.UpdatedAt = &ts
+			}
+			return nil
+		})
+		if err != nil {
+			response.Fail(c, err)
+			return
+		}
+		out.RuntimeLogLevel = logger.GetLevel()
+		out.RuntimeRetentionDays = logger.GetRetentionDays()
+		out.RuntimeProjectLogsEnabled = logger.IsProjectLogsEnabled()
+		response.OK(c, http.StatusOK, out)
+	})
+
+	engine.PUT("/v1/platform/logs/settings", func(c *gin.Context) {
+		var wire struct {
+			LogLevel           string `json:"log_level"`
+			RetentionDays      int    `json:"retention_days"`
+			ProjectLogsEnabled *bool  `json:"project_logs_enabled"`
+			ExpectedRevision   int    `json:"expected_revision"`
+		}
+		if err := httpguard.DecodeJSON(c, &wire); err != nil {
+			response.Fail(c, err)
+			return
+		}
+		wire.LogLevel = strings.ToUpper(strings.TrimSpace(wire.LogLevel))
+		if (wire.LogLevel != "DEBUG" && wire.LogLevel != "INFO" && wire.LogLevel != "WARN" && wire.LogLevel != "ERROR") ||
+			wire.RetentionDays < 1 || wire.RetentionDays > 365 ||
+			wire.ProjectLogsEnabled == nil || wire.ExpectedRevision < 1 {
+			response.Fail(c, platformerr.Contract(400, "platform.validation_failed", nil))
+			return
+		}
+		principal, ok := a.authenticate(c, "admin")
+		if !ok {
+			return
+		}
+		if !a.sessionOrigin(c, "admin", false) {
+			return
+		}
+		if err := a.platform.Identity.ValidateCSRF(c.Request.Context(), principal, c.GetHeader("X-CSRF-Token")); err != nil {
+			response.Fail(c, err)
+			return
+		}
+		body, err := json.Marshal(wire)
+		if err != nil {
+			response.Fail(c, err)
+			return
+		}
+		requestID, traceID := response.IDs(c)
+		result, err := a.platform.Idempotency.Execute(
+			c.Request.Context(),
+			idempotency.Request{
+				TenantID:  principal.TenantID,
+				ActorID:   principal.UserID,
+				Method:    http.MethodPut,
+				Path:      "/v1/platform/logs/settings",
+				Key:       c.GetHeader("Idempotency-Key"),
+				Body:      body,
+				RequestID: requestID,
+				TraceID:   traceID,
+			},
+			func(ctx context.Context) error {
+				current, err := a.platform.Identity.Authorize(ctx, principal, "operator")
+				if err != nil {
+					return err
+				}
+				if current.Audience != "admin" {
+					return platformerr.Contract(403, "auth.forbidden", nil)
+				}
+				return nil
+			},
+			func(ctx context.Context) (idempotency.CommandOutcome, error) {
+				db, err := a.platform.UoW.Require(ctx)
+				if err != nil {
+					return idempotency.CommandOutcome{}, err
+				}
+				res := db.Exec(
+					`UPDATE platform_log_settings
+					 SET log_level = ?, retention_days = ?, project_logs_enabled = ?, revision = revision + 1, updated_by = ?, updated_at = clock_timestamp()
+					 WHERE id = 1 AND revision = ?`,
+					wire.LogLevel, wire.RetentionDays, *wire.ProjectLogsEnabled, principal.UserID, wire.ExpectedRevision,
+				)
+				if res.Error != nil {
+					return idempotency.CommandOutcome{}, res.Error
+				}
+				if res.RowsAffected == 0 {
+					return idempotency.CommandOutcome{}, platformerr.Contract(409, "platform.conflict", nil)
+				}
+				newRev := wire.ExpectedRevision + 1
+				revStr := strconv.Itoa(newRev)
+				daysStr := strconv.Itoa(wire.RetentionDays)
+				enabledStr := strconv.FormatBool(*wire.ProjectLogsEnabled)
+				levelVal := wire.LogLevel
+				if _, err := a.platform.Audit.Append(ctx, audit.Record{
+					TenantID:  principal.TenantID,
+					ActorID:   &principal.UserID,
+					Audience:  principal.Audience,
+					Action:    audit.ActionLogSettingsUpdated,
+					Outcome:   "succeeded",
+					RequestID: requestID,
+					TraceID:   traceID,
+					SafeChanges: []audit.SafeChange{
+						{Field: "log_level", After: &levelVal},
+						{Field: "retention_days", After: &daysStr},
+						{Field: "project_logs_enabled", After: &enabledStr},
+						{Field: "revision", After: &revStr},
+					},
+				}); err != nil {
+					return idempotency.CommandOutcome{}, err
+				}
+				payload := gin.H{
+					"log_level":                    wire.LogLevel,
+					"retention_days":               wire.RetentionDays,
+					"project_logs_enabled":         *wire.ProjectLogsEnabled,
+					"revision":                     newRev,
+					"runtime_log_level":            wire.LogLevel,
+					"runtime_retention_days":       wire.RetentionDays,
+					"runtime_project_logs_enabled": *wire.ProjectLogsEnabled,
+				}
+				raw, err := json.Marshal(payload)
+				return idempotency.CommandOutcome{Commit: true, Result: idempotency.Result{Status: http.StatusOK, Body: raw}}, err
+			},
+		)
+		if err != nil {
+			response.Fail(c, err)
+			return
+		}
+		if result.Status == http.StatusOK {
+			logger.ApplyRuntimeSettings(wire.LogLevel, wire.RetentionDays, *wire.ProjectLogsEnabled)
+		}
+		for key, value := range result.Headers() {
+			c.Header(key, value)
+		}
+		c.Data(result.Status, "application/json; charset=utf-8", result.Body)
+	})
+
+	engine.POST("/v1/platform/logs/purge", func(c *gin.Context) {
+		var wire struct {
+			Mode          string  `json:"mode"`
+			OlderThanDays *int    `json:"older_than_days"`
+			Before        *string `json:"before"`
+			Level         string  `json:"level"`
+			Domain        string  `json:"domain"`
+		}
+		if err := httpguard.DecodeJSON(c, &wire); err != nil {
+			response.Fail(c, err)
+			return
+		}
+		wire.Mode = strings.TrimSpace(wire.Mode)
+		wire.Level = strings.ToUpper(strings.TrimSpace(wire.Level))
+		wire.Domain = strings.TrimSpace(wire.Domain)
+		if wire.Level != "" && wire.Level != "DEBUG" && wire.Level != "INFO" && wire.Level != "WARN" && wire.Level != "ERROR" {
+			response.Fail(c, platformerr.Contract(400, "platform.validation_failed", nil))
+			return
+		}
+		if utf8.RuneCountInString(wire.Domain) > 80 {
+			response.Fail(c, platformerr.Contract(400, "platform.validation_failed", nil))
+			return
+		}
+
+		var beforeUTC *time.Time
+		switch wire.Mode {
+		case "older_than_days":
+			if wire.OlderThanDays == nil || *wire.OlderThanDays < 1 || *wire.OlderThanDays > 365 {
+				response.Fail(c, platformerr.Contract(400, "platform.validation_failed", nil))
+				return
+			}
+			cutoff := timeutil.Now().UTC().AddDate(0, 0, -*wire.OlderThanDays)
+			beforeUTC = &cutoff
+		case "before":
+			if wire.Before == nil || !strings.HasSuffix(*wire.Before, "Z") {
+				response.Fail(c, platformerr.Contract(400, "platform.validation_failed", nil))
+				return
+			}
+			ts, err := time.Parse(time.RFC3339Nano, *wire.Before)
+			if err != nil {
+				response.Fail(c, platformerr.Contract(400, "platform.validation_failed", nil))
+				return
+			}
+			utc := ts.UTC()
+			beforeUTC = &utc
+		case "all":
+		default:
+			response.Fail(c, platformerr.Contract(400, "platform.validation_failed", nil))
+			return
+		}
+
+		principal, ok := a.authenticate(c, "admin")
+		if !ok {
+			return
+		}
+		if !a.sessionOrigin(c, "admin", false) {
+			return
+		}
+		if err := a.platform.Identity.ValidateCSRF(c.Request.Context(), principal, c.GetHeader("X-CSRF-Token")); err != nil {
+			response.Fail(c, err)
+			return
+		}
+
+		requestID, traceID := response.IDs(c)
+		var deletedCount int64
+		err := a.platform.UoW.Within(c.Request.Context(), func(ctx context.Context) error {
+			current, err := a.platform.Identity.Authorize(ctx, principal, "operator")
+			if err != nil {
+				return err
+			}
+			if current.Audience != "admin" {
+				return platformerr.Contract(403, "auth.forbidden", nil)
+			}
+			db, err := a.platform.UoW.Require(ctx)
+			if err != nil {
+				return err
+			}
+			query := "DELETE FROM platform_project_logs WHERE tenant_id = ?"
+			args := []any{current.TenantID}
+			if beforeUTC != nil {
+				query += " AND created_at < ?"
+				args = append(args, *beforeUTC)
+			}
+			if wire.Level != "" {
+				query += " AND level = ?"
+				args = append(args, wire.Level)
+			}
+			if wire.Domain != "" {
+				query += " AND domain = ?"
+				args = append(args, wire.Domain)
+			}
+			res := db.Exec(query, args...)
+			if res.Error != nil {
+				return res.Error
+			}
+			deletedCount = res.RowsAffected
+			countStr := strconv.FormatInt(deletedCount, 10)
+			modeVal := wire.Mode
+			_, err = a.platform.Audit.Append(ctx, audit.Record{
+				TenantID:  current.TenantID,
+				ActorID:   &current.UserID,
+				Audience:  current.Audience,
+				Action:    audit.ActionProjectLogsPurged,
+				Outcome:   "succeeded",
+				RequestID: requestID,
+				TraceID:   traceID,
+				SafeChanges: []audit.SafeChange{
+					{Field: "mode", After: &modeVal},
+					{Field: "deleted_count", After: &countStr},
+				},
+			})
+			return err
+		})
+		if err != nil {
+			response.Fail(c, err)
+			return
+		}
+		response.OK(c, http.StatusOK, gin.H{
+			"deleted_count": deletedCount,
+			"source":        "project",
+		})
+	})
 }
 
 func parseUnifiedLogQuery(c *gin.Context, allowPagination bool) (unifiedLogQuery, map[string]string, error) {
@@ -421,7 +731,8 @@ func parseUnifiedLogQuery(c *gin.Context, allowPagination bool) (unifiedLogQuery
 
 func queryUnifiedLogs(db *gorm.DB, tenantID string, q unifiedLogQuery, exportMode bool) ([]PlatformLogEntry, bool, error) {
 	now := timeutil.Now()
-	retainedFrom := timeutil.InBeijing(now).AddDate(0, 0, -unifiedLogsRetentionDays).UTC()
+	retentionDays := logger.GetRetentionDays()
+	retainedFrom := timeutil.InBeijing(now).AddDate(0, 0, -retentionDays).UTC()
 	retainedTo := now.UTC()
 
 	var from, to time.Time
