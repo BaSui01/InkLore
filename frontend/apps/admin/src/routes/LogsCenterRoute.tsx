@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { Download, Eye, FileText, GitCommitHorizontal, RefreshCw, Search, ShieldCheck, Terminal, X } from "lucide-react";
+import { Download, Eye, FileText, GitCommitHorizontal, RefreshCw, Search, Settings2, ShieldCheck, Terminal, Trash2, X } from "lucide-react";
 import {
   Badge,
   Button,
@@ -19,9 +19,13 @@ import { EmptyState } from "../components/EmptyState";
 import {
   exportPlatformLogsNDJSON,
   fetchPlatformLogs,
+  fetchPlatformLogSettings,
   fetchPlatformMembers,
+  purgePlatformLogs,
+  updatePlatformLogSettings,
   type PlatformLogEntry,
   type PlatformLogQueryOptions,
+  type PlatformLogSettings,
 } from "../api/adminApi";
 
 // datetime-local is interpreted as Beijing wall clock (UTC+8).
@@ -101,11 +105,29 @@ export function LogsCenterRoute() {
   const [filterLevel, setFilterLevel] = useState("");
   const [filterDomain, setFilterDomain] = useState("");
   const [filterOutcome, setFilterOutcome] = useState("");
+  const [filterStatusMin, setFilterStatusMin] = useState("");
   const [filterSearch, setFilterSearch] = useState("");
-  const [filterTrace, setFilterTrace] = useState("");
   const [filterFrom, setFilterFrom] = useState("");
   const [filterTo, setFilterTo] = useState("");
   const [filterError, setFilterError] = useState("");
+
+  // Log settings & purge modal state
+  const [manageOpen, setManageOpen] = useState(false);
+  const [settingsLoading, setSettingsLoading] = useState(false);
+  const [settingsSaving, setSettingsSaving] = useState(false);
+  const [logSettings, setLogSettings] = useState<PlatformLogSettings | null>(null);
+  const [draftLogLevel, setDraftLogLevel] = useState<"DEBUG" | "INFO" | "WARN" | "ERROR">("INFO");
+  const [draftRetentionDays, setDraftRetentionDays] = useState(90);
+  const [draftProjectLogsEnabled, setDraftProjectLogsEnabled] = useState(true);
+  const [manageError, setManageError] = useState("");
+
+  const [purgeMode, setPurgeMode] = useState<"older_than_days" | "before" | "all">("older_than_days");
+  const [purgeDays, setPurgeDays] = useState(30);
+  const [purgeBefore, setPurgeBefore] = useState("");
+  const [purgeLevel, setPurgeLevel] = useState("");
+  const [purgeDomain, setPurgeDomain] = useState("");
+  const [purging, setPurging] = useState(false);
+  const [confirmPurge, setConfirmPurge] = useState(false);
 
   // Applied filters & pagination cursors
   const [appliedFilters, setAppliedFilters] = useState<PlatformLogQueryOptions>({});
@@ -229,20 +251,7 @@ export function LogsCenterRoute() {
       setFilterError(t("admin.audit.invalid_time_range"));
       return;
     }
-
-    const trimmedTrace = filterTrace.trim();
-    let traceId: string | undefined;
-    let requestId: string | undefined;
-    if (trimmedTrace) {
-      if (trace32Pattern.test(trimmedTrace)) {
-        traceId = trimmedTrace.toLowerCase();
-      } else if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(trimmedTrace)) {
-        requestId = trimmedTrace.toLowerCase();
-      } else {
-        setFilterError("Invalid trace_id (32 hex) or request_id (UUID)");
-        return;
-      }
-    }
+    const statusMin = filterStatusMin ? Number(filterStatusMin) : undefined;
 
     setFilterError("");
     requestSerial.current += 1;
@@ -251,17 +260,18 @@ export function LogsCenterRoute() {
     setNextCursor(null);
     setHasMore(false);
     setSelectedEntry(null);
-    setAppliedFilters({
+    setAppliedFilters((prev) => ({
       source: filterSource === "all" ? undefined : filterSource,
       level: filterLevel || undefined,
       domain: filterDomain || undefined,
       outcome: filterOutcome || undefined,
-      trace_id: traceId,
-      request_id: requestId,
+      status_min: statusMin,
+      trace_id: prev.trace_id,
+      request_id: prev.request_id,
       search: filterSearch.trim() || undefined,
       from: from || undefined,
       to: to || undefined,
-    });
+    }));
     setRefreshToken((prev) => prev + 1);
   };
 
@@ -270,8 +280,8 @@ export function LogsCenterRoute() {
     setFilterLevel("");
     setFilterDomain("");
     setFilterOutcome("");
+    setFilterStatusMin("");
     setFilterSearch("");
-    setFilterTrace("");
     setFilterFrom("");
     setFilterTo("");
     setFilterError("");
@@ -287,7 +297,6 @@ export function LogsCenterRoute() {
 
   const pinTraceFilter = (traceOrReq: string) => {
     if (!traceOrReq) return;
-    setFilterTrace(traceOrReq);
     setFilterError("");
     requestSerial.current += 1;
     setEntries([]);
@@ -301,6 +310,94 @@ export function LogsCenterRoute() {
       request_id: trace32Pattern.test(traceOrReq) ? undefined : traceOrReq.toLowerCase(),
     }));
     setRefreshToken((prev) => prev + 1);
+  };
+
+  const openManageModal = () => {
+    setManageOpen(true);
+    setManageError("");
+    setConfirmPurge(false);
+    setSettingsLoading(true);
+    void fetchPlatformLogSettings()
+      .then((res) => {
+        setLogSettings(res);
+        setDraftLogLevel(res.log_level);
+        setDraftRetentionDays(res.retention_days);
+        setDraftProjectLogsEnabled(res.project_logs_enabled);
+      })
+      .catch((err) => {
+        setManageError(err instanceof Error ? err.message : t("admin.project_logs.load_failed"));
+      })
+      .finally(() => {
+        setSettingsLoading(false);
+      });
+  };
+
+  const saveLogSettings = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!logSettings || settingsSaving) return;
+    if (draftRetentionDays < 1 || draftRetentionDays > 365 || !Number.isInteger(draftRetentionDays)) {
+      setManageError(t("admin.logs.retention_days_label"));
+      return;
+    }
+    setManageError("");
+    setSettingsSaving(true);
+    try {
+      const updated = await updatePlatformLogSettings({
+        log_level: draftLogLevel,
+        retention_days: draftRetentionDays,
+        project_logs_enabled: draftProjectLogsEnabled,
+        expected_revision: logSettings.revision,
+      });
+      setLogSettings(updated);
+      setDraftLogLevel(updated.log_level);
+      setDraftRetentionDays(updated.retention_days);
+      setDraftProjectLogsEnabled(updated.project_logs_enabled);
+      toast.success(t("admin.logs.settings_saved"));
+      resetToFirstPage();
+    } catch (err) {
+      setManageError(err instanceof Error ? err.message : "Failed to save settings");
+    } finally {
+      setSettingsSaving(false);
+    }
+  };
+
+  const executePurgeLogs = async () => {
+    if (purging) return;
+    let beforeUTC: string | undefined;
+    if (purgeMode === "before") {
+      if (!purgeBefore) {
+        setManageError(t("admin.audit.invalid_time_range"));
+        return;
+      }
+      const parsed = beijingInputToUTC(purgeBefore);
+      if (!parsed) {
+        setManageError(t("admin.audit.invalid_time_range"));
+        return;
+      }
+      beforeUTC = parsed;
+    }
+    if (purgeMode === "older_than_days" && (purgeDays < 1 || purgeDays > 365 || !Number.isInteger(purgeDays))) {
+      setManageError(t("admin.logs.purge_days_label"));
+      return;
+    }
+    setManageError("");
+    setPurging(true);
+    try {
+      const res = await purgePlatformLogs({
+        mode: purgeMode,
+        older_than_days: purgeMode === "older_than_days" ? purgeDays : undefined,
+        before: beforeUTC,
+        level: purgeLevel || undefined,
+        domain: purgeDomain || undefined,
+      });
+      setConfirmPurge(false);
+      toast.success(t("admin.logs.purge_success", String(res.deleted_count)));
+      resetToFirstPage();
+    } catch (err) {
+      setManageError(err instanceof Error ? err.message : "Failed to purge logs");
+    } finally {
+      setPurging(false);
+    }
   };
 
   const changePageSize = (value: number) => {
@@ -456,14 +553,16 @@ export function LogsCenterRoute() {
       />
       <AdminHeader
         title={t("admin.logs.title")}
-        badge={
-          <Badge size="sm" variant="secondary">
-            <ShieldCheck className="w-3.5 h-3.5 mr-1" />
-            {t("admin.logs.read_only")}
-          </Badge>
-        }
         actions={
           <>
+            <Button
+              size="sm"
+              variant="outline"
+              icon={<Settings2 className="w-3.5 h-3.5" />}
+              onClick={openManageModal}
+              title={t("admin.logs.manage_title")}
+              aria-label={t("admin.logs.manage_title")}
+            />
             <Button size="sm" variant="outline" icon={<Download className="w-3.5 h-3.5" />} onClick={openExport}>
               {t("admin.logs.export")}
             </Button>
@@ -483,25 +582,25 @@ export function LogsCenterRoute() {
         <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 space-y-4">
           <form
             onSubmit={applyFilters}
-            className="p-3.5 rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-surface)] shadow-[0_1px_2px_rgba(24,32,26,0.03)] space-y-3"
+            className="p-2.5 sm:p-3 rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-surface)] shadow-[0_1px_2px_rgba(24,32,26,0.03)] space-y-2"
           >
-            <div className="flex flex-wrap items-center gap-2.5">
-              <div className="w-48">
+            <div className="flex flex-wrap lg:flex-nowrap items-center gap-2">
+              <div className="w-44 shrink-0">
                 <select
                   value={filterSource}
                   onChange={(e) => setFilterSource(e.target.value as "all" | "project" | "audit")}
-                  className="w-full h-9 px-3 text-xs rounded-lg bg-[var(--bg-paper)] border border-[var(--border-decorative)] text-[var(--text-primary)] hover:border-[var(--border-control)] focus:outline-none focus:border-[var(--action-primary)] cursor-pointer"
+                  className="w-full h-8 px-2.5 text-xs rounded-lg bg-[var(--bg-paper)] border border-[var(--border-decorative)] text-[var(--text-primary)] hover:border-[var(--border-control)] focus:outline-none focus:border-[var(--action-primary)] cursor-pointer"
                 >
                   <option value="all">{t("admin.logs.source_all")}</option>
                   <option value="project">{t("admin.logs.source_project")}</option>
                   <option value="audit">{t("admin.logs.source_audit")}</option>
                 </select>
               </div>
-              <div className="w-32">
+              <div className="w-28 shrink-0">
                 <select
                   value={filterLevel}
                   onChange={(e) => setFilterLevel(e.target.value)}
-                  className="w-full h-9 px-3 text-xs rounded-lg bg-[var(--bg-paper)] border border-[var(--border-decorative)] text-[var(--text-primary)] hover:border-[var(--border-control)] focus:outline-none focus:border-[var(--action-primary)] cursor-pointer"
+                  className="w-full h-8 px-2.5 text-xs rounded-lg bg-[var(--bg-paper)] border border-[var(--border-decorative)] text-[var(--text-primary)] hover:border-[var(--border-control)] focus:outline-none focus:border-[var(--action-primary)] cursor-pointer"
                 >
                   <option value="">{t("admin.project_logs.all_levels")}</option>
                   {["DEBUG", "INFO", "WARN", "ERROR"].map((lvl) => (
@@ -511,11 +610,11 @@ export function LogsCenterRoute() {
                   ))}
                 </select>
               </div>
-              <div className="w-36">
+              <div className="w-28 shrink-0">
                 <select
                   value={filterDomain}
                   onChange={(e) => setFilterDomain(e.target.value)}
-                  className="w-full h-9 px-3 text-xs rounded-lg bg-[var(--bg-paper)] border border-[var(--border-decorative)] text-[var(--text-primary)] hover:border-[var(--border-control)] focus:outline-none focus:border-[var(--action-primary)] cursor-pointer"
+                  className="w-full h-8 px-2.5 text-xs rounded-lg bg-[var(--bg-paper)] border border-[var(--border-decorative)] text-[var(--text-primary)] hover:border-[var(--border-control)] focus:outline-none focus:border-[var(--action-primary)] cursor-pointer"
                 >
                   <option value="">{t("admin.logs.all_domains")}</option>
                   {DOMAIN_OPTIONS.map((dom) => (
@@ -525,12 +624,12 @@ export function LogsCenterRoute() {
                   ))}
                 </select>
               </div>
-              <div className="w-32">
+              <div className="w-28 shrink-0">
                 <select
                   value={filterOutcome}
                   onChange={(e) => setFilterOutcome(e.target.value)}
                   disabled={filterSource === "project"}
-                  className="w-full h-9 px-3 text-xs rounded-lg bg-[var(--bg-paper)] border border-[var(--border-decorative)] text-[var(--text-primary)] hover:border-[var(--border-control)] focus:outline-none focus:border-[var(--action-primary)] cursor-pointer disabled:opacity-50"
+                  className="w-full h-8 px-2.5 text-xs rounded-lg bg-[var(--bg-paper)] border border-[var(--border-decorative)] text-[var(--text-primary)] hover:border-[var(--border-control)] focus:outline-none focus:border-[var(--action-primary)] cursor-pointer disabled:opacity-50"
                 >
                   <option value="">{t("admin.logs.all_outcomes")}</option>
                   {["succeeded", "denied", "failed"].map((o) => (
@@ -540,44 +639,52 @@ export function LogsCenterRoute() {
                   ))}
                 </select>
               </div>
-              <div className="flex-1 min-w-[220px]">
+              <div className="flex-1 min-w-[160px]">
                 <Input
                   value={filterSearch}
                   maxLength={200}
                   onChange={(e) => setFilterSearch(e.target.value)}
                   placeholder={t("admin.logs.filter_search_placeholder")}
                   prefixIcon={<Search className="w-3.5 h-3.5" />}
+                  className="h-8 text-xs"
                 />
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2.5">
-              <div className="flex flex-wrap items-center gap-2.5">
-                <div className="w-56">
-                  <Input
-                    value={filterTrace}
-                    onChange={(e) => setFilterTrace(e.target.value)}
-                    placeholder={t("admin.logs.filter_trace_placeholder")}
-                  />
-                </div>
-                <div className="w-44">
+            <div className="flex flex-wrap lg:flex-nowrap items-center justify-between gap-2">
+              <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 min-w-0">
+                <div className="w-[168px] shrink-0">
                   <input
                     type="datetime-local"
                     value={filterFrom}
                     onChange={(e) => setFilterFrom(e.target.value)}
-                    className="w-full h-9 px-2.5 text-xs rounded-lg bg-[var(--bg-paper)] border border-[var(--border-decorative)] text-[var(--text-primary)] hover:border-[var(--border-control)] focus:outline-none focus:border-[var(--action-primary)] cursor-pointer"
+                    aria-label={t("admin.audit.filter_from")}
+                    className="w-full h-8 px-2 text-xs rounded-lg bg-[var(--bg-paper)] border border-[var(--border-decorative)] text-[var(--text-primary)] hover:border-[var(--border-control)] focus:outline-none focus:border-[var(--action-primary)] cursor-pointer"
                   />
                 </div>
-                <div className="w-44">
+                <div className="w-[168px] shrink-0">
                   <input
                     type="datetime-local"
                     value={filterTo}
                     onChange={(e) => setFilterTo(e.target.value)}
-                    className="w-full h-9 px-2.5 text-xs rounded-lg bg-[var(--bg-paper)] border border-[var(--border-decorative)] text-[var(--text-primary)] hover:border-[var(--border-control)] focus:outline-none focus:border-[var(--action-primary)] cursor-pointer"
+                    aria-label={t("admin.audit.filter_to")}
+                    className="w-full h-8 px-2 text-xs rounded-lg bg-[var(--bg-paper)] border border-[var(--border-decorative)] text-[var(--text-primary)] hover:border-[var(--border-control)] focus:outline-none focus:border-[var(--action-primary)] cursor-pointer"
                   />
                 </div>
+                <div className="w-32 shrink-0">
+                  <select
+                    value={filterStatusMin}
+                    onChange={(e) => setFilterStatusMin(e.target.value)}
+                    disabled={filterSource === "audit"}
+                    className="w-full h-8 px-2.5 text-xs rounded-lg bg-[var(--bg-paper)] border border-[var(--border-decorative)] text-[var(--text-primary)] hover:border-[var(--border-control)] focus:outline-none focus:border-[var(--action-primary)] cursor-pointer disabled:opacity-50"
+                  >
+                    <option value="">{t("admin.logs.status_all")}</option>
+                    <option value="400">{t("admin.logs.status_4xx")}</option>
+                    <option value="500">{t("admin.logs.status_5xx")}</option>
+                  </select>
+                </div>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 shrink-0">
                 {pinnedId && (
                   <Badge size="sm" variant="warning" className="gap-1.5">
                     <GitCommitHorizontal className="w-3 h-3" />
@@ -585,7 +692,6 @@ export function LogsCenterRoute() {
                     <button
                       type="button"
                       onClick={() => {
-                        setFilterTrace("");
                         setAppliedFilters((prev) => ({ ...prev, trace_id: undefined, request_id: undefined }));
                         resetToFirstPage();
                       }}
@@ -1066,6 +1172,210 @@ export function LogsCenterRoute() {
             </div>
           </div>
         )}
+      </Modal>
+
+      {/* Log Settings (Hot Config) & Purge Modal */}
+      <Modal
+        open={manageOpen}
+        onClose={() => !settingsSaving && !purging && setManageOpen(false)}
+        maxWidth="lg"
+        title={
+          <span className="flex items-center gap-2">
+            <Settings2 className="w-4 h-4 text-[var(--action-primary)]" />
+            <span>{t("admin.logs.manage_title")}</span>
+          </span>
+        }
+        subtitle={t("admin.logs.manage_subtitle")}
+      >
+        <div className="space-y-5 text-sm">
+          {manageError && (
+            <p role="alert" className="text-xs px-3 py-2 rounded-lg bg-[var(--status-danger)]/10 text-[var(--status-danger)]">
+              {manageError}
+            </p>
+          )}
+
+          {/* Hot Configuration */}
+          <form onSubmit={(e) => void saveLogSettings(e)} className="space-y-3 p-4 rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-paper)]">
+            <div className="flex items-center justify-between gap-2">
+              <h4 className="font-semibold text-sm text-[var(--text-primary)]">{t("admin.logs.settings_section")}</h4>
+              <span className="text-xs text-[var(--text-muted)]">{t("admin.logs.settings_hot_hint")}</span>
+            </div>
+
+            {settingsLoading ? (
+              <p className="text-xs text-[var(--text-muted)] py-2">{t("admin.project_logs.loading")}</p>
+            ) : (
+              <>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label className="space-y-1 text-xs text-[var(--text-secondary)]">
+                    <span>{t("admin.logs.log_level_label")}</span>
+                    <select
+                      value={draftLogLevel}
+                      onChange={(e) => setDraftLogLevel(e.target.value as "DEBUG" | "INFO" | "WARN" | "ERROR")}
+                      disabled={settingsSaving}
+                      className="w-full h-9 px-2.5 text-xs rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-decorative)] text-[var(--text-primary)]"
+                    >
+                      {(["DEBUG", "INFO", "WARN", "ERROR"] as const).map((lvl) => (
+                        <option key={lvl} value={lvl}>
+                          {lvl} ({levelLabel(lvl)})
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label className="space-y-1 text-xs text-[var(--text-secondary)]">
+                    <span>{t("admin.logs.retention_days_label")}</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={365}
+                      value={draftRetentionDays}
+                      onChange={(e) => setDraftRetentionDays(Number(e.target.value))}
+                      disabled={settingsSaving}
+                      className="w-full h-9 px-2.5 text-xs rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-decorative)] text-[var(--text-primary)]"
+                    />
+                  </label>
+                </div>
+
+                <label className="flex items-center gap-2 text-xs text-[var(--text-primary)] cursor-pointer pt-1">
+                  <input
+                    type="checkbox"
+                    checked={draftProjectLogsEnabled}
+                    onChange={(e) => setDraftProjectLogsEnabled(e.target.checked)}
+                    disabled={settingsSaving}
+                    className="rounded border-[var(--border-control)] accent-[var(--action-primary)]"
+                  />
+                  <span>{t("admin.logs.project_logs_enabled_label")}</span>
+                </label>
+
+                <div className="flex justify-end pt-1">
+                  <Button type="submit" size="sm" variant="primary" loading={settingsSaving} disabled={!logSettings}>
+                    {t("admin.logs.save_settings")}
+                  </Button>
+                </div>
+              </>
+            )}
+          </form>
+
+          {/* Purge Runtime Logs */}
+          <div className="space-y-3 p-4 rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-paper)]">
+            <div className="space-y-1">
+              <h4 className="font-semibold text-sm text-[var(--text-primary)]">{t("admin.logs.purge_section")}</h4>
+              <p className="text-xs text-[var(--text-muted)]">{t("admin.logs.purge_audit_note")}</p>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="space-y-1 text-xs text-[var(--text-secondary)]">
+                <span>{t("admin.logs.purge_mode_label")}</span>
+                <select
+                  value={purgeMode}
+                  onChange={(e) => {
+                    setPurgeMode(e.target.value as "older_than_days" | "before" | "all");
+                    setConfirmPurge(false);
+                  }}
+                  disabled={purging}
+                  className="w-full h-9 px-2.5 text-xs rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-decorative)] text-[var(--text-primary)]"
+                >
+                  <option value="older_than_days">{t("admin.logs.purge_mode_days")}</option>
+                  <option value="before">{t("admin.logs.purge_mode_before")}</option>
+                  <option value="all">{t("admin.logs.purge_mode_all")}</option>
+                </select>
+              </label>
+
+              {purgeMode === "older_than_days" && (
+                <label className="space-y-1 text-xs text-[var(--text-secondary)]">
+                  <span>{t("admin.logs.purge_days_label")}</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={365}
+                    value={purgeDays}
+                    onChange={(e) => setPurgeDays(Number(e.target.value))}
+                    disabled={purging}
+                    className="w-full h-9 px-2.5 text-xs rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-decorative)] text-[var(--text-primary)]"
+                  />
+                </label>
+              )}
+
+              {purgeMode === "before" && (
+                <label className="space-y-1 text-xs text-[var(--text-secondary)]">
+                  <span>{t("admin.logs.purge_before_label")}</span>
+                  <input
+                    type="datetime-local"
+                    value={purgeBefore}
+                    onChange={(e) => setPurgeBefore(e.target.value)}
+                    disabled={purging}
+                    className="w-full h-9 px-2.5 text-xs rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-decorative)] text-[var(--text-primary)]"
+                  />
+                </label>
+              )}
+
+              <label className="space-y-1 text-xs text-[var(--text-secondary)]">
+                <span>{t("admin.project_logs.all_levels")}</span>
+                <select
+                  value={purgeLevel}
+                  onChange={(e) => setPurgeLevel(e.target.value)}
+                  disabled={purging}
+                  className="w-full h-9 px-2.5 text-xs rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-decorative)] text-[var(--text-primary)]"
+                >
+                  <option value="">{t("admin.project_logs.all_levels")}</option>
+                  {["DEBUG", "INFO", "WARN", "ERROR"].map((lvl) => (
+                    <option key={lvl} value={lvl}>
+                      {levelLabel(lvl)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="space-y-1 text-xs text-[var(--text-secondary)]">
+                <span>{t("admin.logs.all_domains")}</span>
+                <select
+                  value={purgeDomain}
+                  onChange={(e) => setPurgeDomain(e.target.value)}
+                  disabled={purging}
+                  className="w-full h-9 px-2.5 text-xs rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-decorative)] text-[var(--text-primary)]"
+                >
+                  <option value="">{t("admin.logs.all_domains")}</option>
+                  {DOMAIN_OPTIONS.map((dom) => (
+                    <option key={dom} value={dom}>
+                      {dom}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              {confirmPurge ? (
+                <>
+                  <span className="text-xs text-[var(--status-danger)]">{t("admin.logs.purge_confirm")}</span>
+                  <Button type="button" size="sm" variant="ghost" disabled={purging} onClick={() => setConfirmPurge(false)}>
+                    {t("admin.audit.btn_close")}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="danger"
+                    loading={purging}
+                    icon={<Trash2 className="w-3.5 h-3.5" />}
+                    onClick={() => void executePurgeLogs()}
+                  >
+                    {t("admin.logs.purge_action")}
+                  </Button>
+                </>
+              ) : (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  icon={<Trash2 className="w-3.5 h-3.5 text-[var(--status-danger)]" />}
+                  onClick={() => setConfirmPurge(true)}
+                >
+                  {t("admin.logs.purge_action")}
+                </Button>
+              )}
+            </div>
+          </div>
+        </div>
       </Modal>
     </div>
   );

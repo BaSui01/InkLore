@@ -7,6 +7,7 @@ import { Check, Moon, Palette, Sparkles, Square, Sun } from "lucide-react";
 import {
   THEME_ACCENT_PRESETS,
   type ThemeAccent,
+  usePopoverPresence,
   useTheme,
 } from "@inklore/ui";
 import { useTranslation } from "@inklore/i18n";
@@ -25,10 +26,11 @@ export function ThemeAppearancePopover() {
   const { mode, setMode, accent, setAccent, surface, setSurface } = useTheme();
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const popover = usePopoverPresence(open);
 
   useEffect(() => {
     if (!open) return;
-    const handlePointerDown = (event: MouseEvent) => {
+    const handlePointerDown = (event: PointerEvent) => {
       if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
         setOpen(false);
       }
@@ -38,10 +40,10 @@ export function ThemeAppearancePopover() {
         setOpen(false);
       }
     };
-    window.addEventListener("mousedown", handlePointerDown);
+    window.addEventListener("pointerdown", handlePointerDown);
     window.addEventListener("keydown", handleKeyDown);
     return () => {
-      window.removeEventListener("mousedown", handlePointerDown);
+      window.removeEventListener("pointerdown", handlePointerDown);
       window.removeEventListener("keydown", handleKeyDown);
     };
   }, [open]);
@@ -57,7 +59,11 @@ export function ThemeAppearancePopover() {
         aria-haspopup="dialog"
         aria-label={t("admin.appearance.title")}
         title={t("admin.appearance.title")}
-        className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg bg-[var(--bg-paper)] border border-[var(--border-decorative)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-control)] transition-all active:scale-[0.97] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+        className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg bg-[var(--bg-paper)] border text-xs font-medium transition-[background-color,border-color,color,transform,box-shadow] duration-150 ease-[var(--ease-fluid)] active:scale-[0.97] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
+          open
+            ? "border-[var(--action-primary)]/45 bg-[var(--bg-subtle)]/75 text-[var(--text-primary)]"
+            : "border-[var(--border-decorative)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-control)]"
+        }`}
       >
         <Palette className="w-3.5 h-3.5 text-[var(--action-primary)]" />
         <span
@@ -67,11 +73,12 @@ export function ThemeAppearancePopover() {
         <span className="hidden lg:inline">{t("admin.appearance.button")}</span>
       </button>
 
-      {open && (
+      {popover.rendered && (
         <div
           role="dialog"
+          data-state={popover.state}
           aria-label={t("admin.appearance.title")}
-          className="inklore-glass-popover inklore-sheet-enter absolute right-0 mt-2 w-72 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-decorative)] shadow-[0_24px_56px_-12px_rgba(15,22,18,0.28)] p-4 space-y-3.5 z-50 text-xs"
+          className="inklore-glass-popover inklore-popover inklore-popover-top-right absolute right-0 mt-2 w-72 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-decorative)] shadow-[0_24px_56px_-12px_rgba(15,22,18,0.28)] p-4 space-y-3.5 z-50 text-xs"
         >
           <div className="flex items-center justify-between gap-2 pb-2 border-b border-[var(--border-subtle)]">
             <span className="font-semibold text-[var(--text-primary)]">

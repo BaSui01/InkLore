@@ -19,6 +19,7 @@ import {
   Power,
   SlidersHorizontal,
   Activity,
+  Server,
 } from "lucide-react";
 import {
   Card,
@@ -43,6 +44,7 @@ import { WorkflowCard } from "./AgentWorkflowCard";
 import { AgentTaskPolicies } from "./AgentTaskPolicies";
 import { AgentRunAudit } from "./AgentRunAudit";
 import { AgentToolAvailability } from "./AgentToolAvailability";
+import { AgentMcpServersPanel } from "./AgentMcpServersPanel";
 import {
   AgentDefinitionView,
   AgentWorkflowView,
@@ -58,7 +60,7 @@ import {
   deleteAgentWorkflow,
 } from "../api/adminApi";
 
-type ActiveTab = "definitions" | "workflows" | "tools" | "audit" | "policies";
+type ActiveTab = "definitions" | "workflows" | "tools" | "mcp" | "audit" | "policies";
 
 export function AgentGovernanceRoute() {
   const { t } = useTranslation();
@@ -80,6 +82,8 @@ export function AgentGovernanceRoute() {
   const [tools, setTools] = useState<AgentBuiltinToolView[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [mcpCreateSignal, setMcpCreateSignal] = useState(0);
+  const [mcpRefreshSignal, setMcpRefreshSignal] = useState(0);
 
   // Pagination state (reusable for each tab)
   const [defPage, setDefPage] = useState(1);
@@ -410,19 +414,37 @@ export function AgentGovernanceRoute() {
               size="sm"
               variant="outline"
               icon={<RefreshCw className={`w-3.5 h-3.5 ${loading || toolLoading ? "animate-spin" : ""}`} />}
-              onClick={loadData}
+              onClick={() => {
+                if (activeTab === "mcp") {
+                  setMcpRefreshSignal((n) => n + 1);
+                } else {
+                  void loadData();
+                }
+              }}
               title={t("common.refresh")}
             >
               {t("common.refresh")}
             </Button>
-            {(activeTab === "definitions" || activeTab === "workflows") && <Button
+            {(activeTab === "definitions" || activeTab === "workflows" || activeTab === "mcp") && <Button
               size="sm"
               variant="primary"
               icon={<Plus className="w-3.5 h-3.5" />}
-              disabled={!loadedOnce || loadError != null}
-              onClick={handleOpenCreateModal}
+              disabled={activeTab !== "mcp" && (!loadedOnce || loadError != null)}
+              onClick={() => {
+                if (activeTab === "mcp") {
+                  setMcpCreateSignal((n) => n + 1);
+                } else {
+                  handleOpenCreateModal();
+                }
+              }}
             >
-              {t(activeTab === "definitions" ? "admin.agents.new_definition" : "admin.agents.new_workflow")}
+              {t(
+                activeTab === "definitions"
+                  ? "admin.agents.new_definition"
+                  : activeTab === "workflows"
+                  ? "admin.agents.new_workflow"
+                  : "admin.mcp.new_server"
+              )}
             </Button>}
           </div>
         }
@@ -468,6 +490,11 @@ export function AgentGovernanceRoute() {
                 value: "tools",
                 icon: <Wrench className="w-3.5 h-3.5" />,
                 label: t("admin.agents.tab_tools"),
+              },
+              {
+                value: "mcp",
+                icon: <Server className="w-3.5 h-3.5" />,
+                label: t("admin.agents.tab_mcp"),
               },
               {
                 value: "policies",
@@ -747,6 +774,15 @@ export function AgentGovernanceRoute() {
       {/* The server handler registry is the only source for the read-only tool catalog. */}
       {activeTab === "tools" && (
         <AgentToolAvailability tools={tools} loadedOnce={toolLoadedOnce} loading={toolLoading} searchQuery={searchQuery} />
+      )}
+
+      {activeTab === "mcp" && (
+        <AgentMcpServersPanel
+          searchQuery={searchQuery}
+          createSignal={mcpCreateSignal}
+          refreshSignal={mcpRefreshSignal}
+          onError={(err) => setActionError(err)}
+        />
       )}
 
       {/* Detail Contract Inspector Modal */}

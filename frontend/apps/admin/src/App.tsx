@@ -12,29 +12,23 @@ import {
   Feather,
   Globe,
   Layers,
-  LogIn,
-  LogOut,
   Mail,
   Moon,
-  Search,
   ShieldCheck,
-  Sparkles,
   Sun,
   Users,
 } from "lucide-react";
 import {
   AppShell,
   type AppNavItem,
-  CommandPalette,
-  type CommandPaletteItem,
   ThemeProvider,
-  isImeComposing,
   useAppShell,
   useTheme,
 } from "@inklore/ui";
 import { I18nProvider, useTranslation, LoadingSpinner } from "@inklore/i18n";
 import { AdminSessionProvider, useAdminSession } from "./context/AdminSessionContext";
 import { AdminShellProvider, useAdminShell } from "./components/AdminShellContext";
+import { AdminUserMenu } from "./components/AdminUserMenu";
 import { ThemeAppearancePopover } from "./components/ThemeAppearancePopover";
 import { AdminLoginRoute } from "./routes/AdminLoginRoute";
 import { LlmDashboardRoute } from "./routes/LlmDashboardRoute";
@@ -58,19 +52,13 @@ import {
 
 function AdminSidebarFooter() {
   const { t, locale, setLocale } = useTranslation();
-  const { mode, setMode, surface, setSurface } = useTheme();
-  const { isAuthenticated, snapshot, logout, setLoginModalOpen } = useAdminSession();
+  const { mode, setMode } = useTheme();
   const { collapsed, mobileNavOpen } = useAppShell();
 
   const isCompact = collapsed && !mobileNavOpen;
   const toggleLanguage = () => setLocale(locale.startsWith("zh") ? "en-US" : "zh-CN");
   const toggleTheme = () => setMode(mode === "dark" ? "light" : "dark");
 
-  const displayName =
-    snapshot.principal?.display_name ||
-    snapshot.principal?.user_id ||
-    t("admin.sidebar.session_authenticated");
-  const avatarInitial = Array.from(displayName)[0]?.toUpperCase() || "A";
   const themeLabel = mode === "dark" ? t("auth.theme_light") : t("auth.theme_dark");
   const compactThemeText =
     mode === "dark"
@@ -106,108 +94,38 @@ function AdminSidebarFooter() {
         >
           {locale.startsWith("zh") ? "EN" : "中"}
         </button>
-        {isAuthenticated ? (
-          <button
-            type="button"
-            onClick={() => logout()}
-            className="p-2 rounded-lg text-[var(--text-muted)] hover:text-[var(--status-danger)] hover:bg-[var(--status-danger)]/10 transition-colors cursor-pointer w-full flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
-            title={t("admin.sidebar.logout_btn")}
-            aria-label={t("admin.sidebar.logout_btn")}
-          >
-            <LogOut className="w-3.5 h-3.5" />
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={() => setLoginModalOpen(true)}
-            className="p-2 rounded-lg text-[var(--action-primary)] hover:bg-[var(--bg-subtle)] transition-colors cursor-pointer w-full flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
-            title={t("admin.sidebar.login_btn")}
-            aria-label={t("admin.sidebar.login_btn")}
-          >
-            <LogIn className="w-3.5 h-3.5" />
-          </button>
-        )}
       </div>
     );
   }
 
   return (
-    <>
-      <div className="grid grid-cols-2 gap-1.5">
-        <button
-          type="button"
-          onClick={toggleTheme}
-          className="flex items-center justify-center gap-1.5 h-8 px-2 rounded-lg bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-decorative)] text-xs font-medium transition-colors cursor-pointer min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
-          title={themeLabel}
-          aria-label={themeLabel}
-        >
-          {mode === "dark" ? (
-            <Moon className="w-3.5 h-3.5 text-[var(--action-primary)] shrink-0" />
-          ) : (
-            <Sun className="w-3.5 h-3.5 text-[var(--status-warning)] shrink-0" />
-          )}
-          <span className="truncate">{compactThemeText}</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={toggleLanguage}
-          className="flex items-center justify-center gap-1.5 h-8 px-2 rounded-lg bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-decorative)] text-xs font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
-          title={t("admin.sidebar.lang_switch")}
-          aria-label={t("admin.sidebar.lang_switch")}
-        >
-          <Globe className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
-          <span className="font-mono">{locale.startsWith("zh") ? "EN" : "中"}</span>
-        </button>
-      </div>
-
-      <div className="px-2.5 py-2 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-decorative)] flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
-          <span className="w-6 h-6 rounded-full bg-[var(--action-primary)]/14 text-[var(--action-primary)] text-[11px] font-bold flex items-center justify-center shrink-0">
-            {avatarInitial}
-          </span>
-          <div className="min-w-0">
-            <div className="text-xs text-[var(--text-primary)] truncate font-medium leading-tight">
-              {isAuthenticated ? displayName : t("admin.sidebar.session_anonymous")}
-            </div>
-            <div className="flex items-center gap-1 text-[10px] text-[var(--text-muted)] leading-tight mt-0.5">
-              <span
-                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                  isAuthenticated ? "bg-[var(--status-success)]" : "bg-[var(--status-warning)]"
-                }`}
-              />
-              <span>
-                {isAuthenticated
-                  ? t("admin.sidebar.session_authenticated")
-                  : t("admin.sidebar.session_anonymous")}
-              </span>
-            </div>
-          </div>
-        </div>
-        {isAuthenticated ? (
-          <button
-            type="button"
-            onClick={() => logout()}
-            className="text-[var(--text-muted)] hover:text-[var(--status-danger)] transition-colors p-1.5 rounded-lg hover:bg-[var(--status-danger)]/10 cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
-            title={t("admin.sidebar.logout_btn")}
-            aria-label={t("admin.sidebar.logout_btn")}
-          >
-            <LogOut className="w-3.5 h-3.5" />
-          </button>
+    <div className="grid grid-cols-2 gap-1.5">
+      <button
+        type="button"
+        onClick={toggleTheme}
+        className="flex items-center justify-center gap-1.5 h-8 px-2 rounded-lg bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-decorative)] text-xs font-medium transition-colors cursor-pointer min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+        title={themeLabel}
+        aria-label={themeLabel}
+      >
+        {mode === "dark" ? (
+          <Moon className="w-3.5 h-3.5 text-[var(--action-primary)] shrink-0" />
         ) : (
-          <button
-            type="button"
-            onClick={() => setLoginModalOpen(true)}
-            className="text-[var(--action-primary)] hover:opacity-80 transition-colors flex items-center gap-1 text-xs font-semibold cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
-            title={t("admin.sidebar.login_btn")}
-            aria-label={t("admin.sidebar.login_btn")}
-          >
-            <LogIn className="w-3.5 h-3.5" />
-            <span>{t("admin.sidebar.login_btn")}</span>
-          </button>
+          <Sun className="w-3.5 h-3.5 text-[var(--status-warning)] shrink-0" />
         )}
-      </div>
-    </>
+        <span className="truncate">{compactThemeText}</span>
+      </button>
+
+      <button
+        type="button"
+        onClick={toggleLanguage}
+        className="flex items-center justify-center gap-1.5 h-8 px-2 rounded-lg bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-decorative)] text-xs font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+        title={t("admin.sidebar.lang_switch")}
+        aria-label={t("admin.sidebar.lang_switch")}
+      >
+        <Globe className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
+        <span className="font-mono">{locale.startsWith("zh") ? "EN" : "中"}</span>
+      </button>
+    </div>
   );
 }
 
@@ -218,25 +136,11 @@ function AdminAuthenticatedShell({
   currentView: AdminView;
   onNavigate: (view: AdminView) => void;
 }) {
-  const { t, locale, setLocale } = useTranslation();
-  const { mode, setMode, surface, setSurface } = useTheme();
+  const { t } = useTranslation();
   const { snapshot } = useAdminSession();
   const { setHeaderLeftEl, setHeaderActionsEl } = useAdminShell();
-  const [cmdOpen, setCmdOpen] = useState(false);
 
   const isSuperAdmin = Boolean(snapshot.principal?.global_roles?.includes("super_admin"));
-
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (isImeComposing(e)) return;
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        setCmdOpen((prev) => !prev);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
 
   const navItems = useMemo<AppNavItem[]>(() => {
     const base: AppNavItem[] = [
@@ -281,15 +185,7 @@ function AdminAuthenticatedShell({
         <div className="flex items-center gap-2 flex-wrap">
           <div ref={setHeaderActionsEl} className="flex items-center gap-2 flex-wrap" />
           <ThemeAppearancePopover />
-          <button
-            type="button"
-            onClick={() => setCmdOpen(true)}
-            className="hidden sm:inline-flex items-center gap-2 h-8 px-2.5 rounded-lg bg-[var(--bg-paper)] border border-[var(--border-decorative)] text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:border-[var(--border-control)] transition-colors cursor-pointer"
-            aria-label="Command Palette"
-          >
-            <Search className="w-3.5 h-3.5" />
-            <kbd className="inklore-kbd">Ctrl K</kbd>
-          </button>
+          <AdminUserMenu />
         </div>
       }
       sidebarFooter={<AdminSidebarFooter />}
@@ -307,42 +203,6 @@ function AdminAuthenticatedShell({
         {currentView === "logs" && <LogsCenterRoute />}
         {currentView === "mail-settings" && <MailSettingsRoute />}
       </div>
-      <CommandPalette
-        open={cmdOpen}
-        onClose={() => setCmdOpen(false)}
-        items={[
-          ...navItems.map(
-            (item): CommandPaletteItem => ({
-              id: `nav-${item.id}`,
-              group: "治理控制台",
-              label: item.label,
-              icon: item.icon,
-              onSelect: () => onNavigate(item.id as AdminView),
-            })
-          ),
-          {
-            id: "toggle-theme",
-            group: "外观与偏好",
-            label: mode === "dark" ? t("auth.theme_light") : t("auth.theme_dark"),
-            icon: mode === "dark" ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />,
-            onSelect: () => setMode(mode === "dark" ? "light" : "dark"),
-          },
-          {
-            id: "toggle-surface",
-            group: "外观与偏好",
-            label: t("admin.appearance.cmd_toggle_surface"),
-            icon: <Sparkles className="w-4 h-4" />,
-            onSelect: () => setSurface(surface === "glass" ? "solid" : "glass"),
-          },
-          {
-            id: "toggle-lang",
-            group: "外观与偏好",
-            label: locale.startsWith("zh") ? "Switch to English" : "切换为简体中文",
-            icon: <Globe className="w-4 h-4" />,
-            onSelect: () => setLocale(locale.startsWith("zh") ? "en-US" : "zh-CN"),
-          },
-        ]}
-      />
     </AppShell>
   );
 }
@@ -430,7 +290,7 @@ export function AdminApp() {
   return (
     <I18nProvider defaultLocale="zh-CN">
       <AdminSessionProvider>
-        <ThemeProvider audience="admin" defaultMode="light">
+        <ThemeProvider audience="admin" defaultMode="dark" defaultAccent="glacier" defaultSurface="glass">
           <AdminRouter />
         </ThemeProvider>
       </AdminSessionProvider>

@@ -268,6 +268,100 @@ export interface AgentBuiltinToolView {
   output_schema: unknown;
 }
 
+export interface AgentToolView {
+  id: string;
+  revision: number;
+  created_at: string;
+  updated_at: string;
+  tool_key: string;
+  title: string;
+  enabled: boolean;
+  execution_status: "not_bound" | "available";
+  input_schema: unknown;
+  output_schema: unknown;
+  side_effect: "read_only" | "transactional" | "external";
+  approval_required: boolean;
+  timeout_seconds: number;
+  mcp_server_id?: string | null;
+  remote_tool_name?: string | null;
+  current_version_id: string;
+  version: number;
+}
+
+export type MCPServerMethod = "tools/list" | "tools/call" | "resources/list" | "resources/read";
+export type MCPServerSecretKind = "env_ref" | "secret_store";
+
+export interface MCPServerView {
+  id: string;
+  revision: number;
+  created_at: string;
+  updated_at: string;
+  title: string;
+  endpoint: string;
+  env_ref: string;
+  secret_kind: MCPServerSecretKind;
+  has_secret: boolean;
+  secret_fingerprint?: string;
+  allowed_methods: MCPServerMethod[];
+  enabled: boolean;
+}
+
+export interface CreateMCPServerPayload {
+  title: string;
+  endpoint: string;
+  env_ref: string;
+  secret_kind?: MCPServerSecretKind;
+  secret?: string;
+  allowed_methods: MCPServerMethod[];
+  enabled: boolean;
+}
+
+export interface UpdateMCPServerPayload extends CreateMCPServerPayload {
+  expected_revision: number;
+}
+
+export interface RemoteMCPToolSpec {
+  name: string;
+  title?: string;
+  description?: string;
+  input_schema: unknown;
+  output_schema?: unknown;
+  annotations?: Record<string, unknown>;
+}
+
+export interface RemoteMCPResourceSpec {
+  uri: string;
+  name: string;
+  title?: string;
+  description?: string;
+  mime_type?: string;
+}
+
+export interface MCPDiscoveryResult {
+  protocol_version: string;
+  era: string;
+  capabilities?: Record<string, unknown>;
+  server_info?: Record<string, unknown>;
+  tools: RemoteMCPToolSpec[];
+  resources?: RemoteMCPResourceSpec[];
+}
+
+export interface MCPSyncToolsPayload {
+  tool_names?: string[];
+  tool_key_prefix?: string;
+  side_effect?: "read_only" | "transactional" | "external";
+  approval_required?: boolean;
+  timeout_seconds?: number;
+  enabled: boolean;
+}
+
+export interface MCPSyncToolsResult {
+  mcp_server_id: string;
+  protocol_version: string;
+  synced_count: number;
+  tools: AgentToolView[];
+}
+
 export interface AuditSafeChange {
   field: string;
   before?: string | null;
@@ -410,6 +504,16 @@ export async function deleteLlmChannel(channelId: string, expectedRevision: numb
 export interface UpstreamModelItem {
   id: string;
   name?: string;
+  description?: string;
+  owned_by?: string;
+  vendor?: string;
+  model_type?: LlmModelType | string;
+  capabilities?: string[];
+  supported_protocols?: string[];
+  context_window?: number;
+  max_output_tokens?: number;
+  tags?: string[];
+  suggested_expr_source?: string;
 }
 
 export interface FetchUpstreamModelsPayload {
@@ -803,6 +907,86 @@ export async function fetchAgentBuiltinTools(): Promise<AgentBuiltinToolView[]> 
   }
 }
 
+export async function fetchAgentTools(): Promise<AgentToolView[]> {
+  const items: AgentToolView[] = [];
+  let cursor: string | undefined;
+  for (;;) {
+    const res = await adminClient.request<undefined, PagedItems<AgentToolView>>({
+      operationId: "agent_list_tools",
+      method: "GET",
+      path: "/v1/agents/tools",
+      query: { limit: 100, ...(cursor ? { cursor } : {}) },
+    });
+    items.push(...res.data.items);
+    if (!res.data.has_more || !res.data.next_cursor) return items;
+    cursor = res.data.next_cursor;
+  }
+}
+
+export async function fetchMcpServers(): Promise<MCPServerView[]> {
+  const items: MCPServerView[] = [];
+  let cursor: string | undefined;
+  for (;;) {
+    const res = await adminClient.request<undefined, PagedItems<MCPServerView>>({
+      operationId: "agent_list_mcp_servers",
+      method: "GET",
+      path: "/v1/agents/mcp-servers",
+      query: { limit: 100, ...(cursor ? { cursor } : {}) },
+    });
+    items.push(...res.data.items);
+    if (!res.data.has_more || !res.data.next_cursor) return items;
+    cursor = res.data.next_cursor;
+  }
+}
+
+export async function createMcpServer(payload: CreateMCPServerPayload): Promise<MCPServerView> {
+  const res = await adminClient.request<CreateMCPServerPayload, MCPServerView>({
+    operationId: "agent_create_mcp_server",
+    method: "POST",
+    path: "/v1/agents/mcp-servers",
+    body: payload,
+  });
+  return res.data;
+}
+
+export async function updateMcpServer(id: string, payload: UpdateMCPServerPayload): Promise<MCPServerView> {
+  const res = await adminClient.request<UpdateMCPServerPayload, MCPServerView>({
+    operationId: "agent_update_mcp_server",
+    method: "PUT",
+    path: `/v1/agents/mcp-servers/${id}`,
+    body: payload,
+  });
+  return res.data;
+}
+
+export async function deleteMcpServer(id: string, expectedRevision: number): Promise<void> {
+  await adminClient.request<undefined, { id: string; deleted: boolean }>({
+    operationId: "agent_delete_mcp_server",
+    method: "DELETE",
+    path: `/v1/agents/mcp-servers/${id}`,
+    query: { expected_revision: expectedRevision },
+  });
+}
+
+export async function discoverMcpServer(id: string): Promise<MCPDiscoveryResult> {
+  const res = await adminClient.request<undefined, MCPDiscoveryResult>({
+    operationId: "agent_discover_mcp_server",
+    method: "POST",
+    path: `/v1/agents/mcp-servers/${id}/discover`,
+  });
+  return res.data;
+}
+
+export async function syncMcpServerTools(id: string, payload: MCPSyncToolsPayload): Promise<MCPSyncToolsResult> {
+  const res = await adminClient.request<MCPSyncToolsPayload, MCPSyncToolsResult>({
+    operationId: "agent_sync_mcp_server_tools",
+    method: "POST",
+    path: `/v1/agents/mcp-servers/${id}/sync-tools`,
+    body: payload,
+  });
+  return res.data;
+}
+
 export interface PlatformLogQueryOptions {
   limit?: number;
   cursor?: string;
@@ -843,6 +1027,70 @@ export async function fetchPlatformLogs(query: PlatformLogQueryOptions = {}): Pr
     method: "GET",
     path: "/v1/platform/logs",
     query: cleanQuery,
+  });
+  return res.data;
+}
+
+export interface PlatformLogSettings {
+  log_level: "DEBUG" | "INFO" | "WARN" | "ERROR";
+  retention_days: number;
+  project_logs_enabled: boolean;
+  revision: number;
+  updated_at?: string;
+  runtime_log_level: string;
+  runtime_retention_days: number;
+  runtime_project_logs_enabled: boolean;
+}
+
+export interface UpdatePlatformLogSettingsInput {
+  log_level: "DEBUG" | "INFO" | "WARN" | "ERROR";
+  retention_days: number;
+  project_logs_enabled: boolean;
+  expected_revision: number;
+}
+
+export interface PurgePlatformLogsInput {
+  mode: "older_than_days" | "before" | "all";
+  older_than_days?: number;
+  before?: string;
+  level?: string;
+  domain?: string;
+}
+
+export interface PurgePlatformLogsResult {
+  deleted_count: number;
+  source: "project";
+}
+
+export async function fetchPlatformLogSettings(): Promise<PlatformLogSettings> {
+  const res = await adminClient.request<undefined, PlatformLogSettings>({
+    operationId: "platformGetLogSettings",
+    method: "GET",
+    path: "/v1/platform/logs/settings",
+  });
+  return res.data;
+}
+
+export async function updatePlatformLogSettings(
+  input: UpdatePlatformLogSettingsInput,
+  idempotencyKey = crypto.randomUUID()
+): Promise<PlatformLogSettings> {
+  const res = await adminClient.request<UpdatePlatformLogSettingsInput, PlatformLogSettings>({
+    operationId: "platformUpdateLogSettings",
+    method: "PUT",
+    path: "/v1/platform/logs/settings",
+    body: input,
+    idempotencyKey,
+  });
+  return res.data;
+}
+
+export async function purgePlatformLogs(input: PurgePlatformLogsInput): Promise<PurgePlatformLogsResult> {
+  const res = await adminClient.request<PurgePlatformLogsInput, PurgePlatformLogsResult>({
+    operationId: "platformPurgeLogs",
+    method: "POST",
+    path: "/v1/platform/logs/purge",
+    body: input,
   });
   return res.data;
 }
@@ -1109,6 +1357,7 @@ export interface ProtocolMeta {
   id: ChannelProtocol;
   provider_protocol: ProviderProtocol;
   endpoint_path: string;
+  endpoints_by_model_type: Record<string, string>;
   supports_upstream_models: boolean;
   is_decision_endpoint: boolean;
   supports_service_tiers: boolean;

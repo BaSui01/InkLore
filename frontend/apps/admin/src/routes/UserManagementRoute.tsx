@@ -14,7 +14,6 @@ import {
   CheckCircle2,
   Layers,
   Edit2,
-  UserCheck,
   Shield,
   Trash2,
 } from "lucide-react";
@@ -138,12 +137,6 @@ export function UserManagementRoute() {
     setActionError(null);
     setActionSuccess(null);
   }, []);
-
-  // 统计数据
-  const totalCount = members.length;
-  const activeCount = members.filter((m) => m.status === "active").length;
-  const creatorCount = members.filter((m) => m.roles.includes("creator")).length;
-  const operatorCount = members.filter((m) => m.roles.includes("operator")).length;
 
   // 活跃系统管理员与总系统管理员列表（用于防御性编程：必须保留至少一个系统管理员）
   const activeOperators = useMemo(() => {
@@ -383,49 +376,6 @@ export function UserManagementRoute() {
       {(loading || hasLoaded) && activeTab === "users" && (
         <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
           <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 space-y-4">
-            {/* 统计概览条 */}
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-              <div className="flex items-center gap-3 p-3.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-decorative)] shadow-[0_1px_2px_rgba(24,32,26,0.03)]">
-                <div className="w-9 h-9 rounded-xl bg-[var(--action-primary)]/12 text-[var(--action-primary)] flex items-center justify-center shrink-0">
-                  <Users className="w-4 h-4" />
-                </div>
-                <div className="min-w-0">
-                  <span className="text-[11px] text-[var(--text-muted)] block truncate">{t("admin.users.stat_total")}</span>
-                  <span className="font-bold text-base text-[var(--text-primary)] font-mono tabular-nums">{totalCount}</span>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-3 p-3.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-decorative)] shadow-[0_1px_2px_rgba(24,32,26,0.03)]">
-                <div className="w-9 h-9 rounded-xl bg-[var(--status-success)]/12 text-[var(--status-success)] flex items-center justify-center shrink-0">
-                  <UserCheck className="w-4 h-4" />
-                </div>
-                <div className="min-w-0">
-                  <span className="text-[11px] text-[var(--text-muted)] block truncate">{t("admin.users.stat_active")}</span>
-                  <span className="font-bold text-base text-[var(--text-primary)] font-mono tabular-nums">{activeCount}</span>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-3 p-3.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-decorative)] shadow-[0_1px_2px_rgba(24,32,26,0.03)]">
-                <div className="w-9 h-9 rounded-xl bg-[var(--status-info)]/12 text-[var(--status-info)] flex items-center justify-center shrink-0">
-                  <Layers className="w-4 h-4" />
-                </div>
-                <div className="min-w-0">
-                  <span className="text-[11px] text-[var(--text-muted)] block truncate">{t("admin.users.stat_creators")}</span>
-                  <span className="font-bold text-base text-[var(--text-primary)] font-mono tabular-nums">{creatorCount}</span>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-3 p-3.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-decorative)] shadow-[0_1px_2px_rgba(24,32,26,0.03)]">
-                <div className="w-9 h-9 rounded-xl bg-[var(--status-warning)]/12 text-[var(--status-warning)] flex items-center justify-center shrink-0">
-                  <Shield className="w-4 h-4" />
-                </div>
-                <div className="min-w-0">
-                  <span className="text-[11px] text-[var(--text-muted)] block truncate">{t("admin.users.stat_operators")}</span>
-                  <span className="font-bold text-base text-[var(--text-primary)] font-mono tabular-nums">{operatorCount}</span>
-                </div>
-              </div>
-            </div>
-
             {/* 搜索与多维度筛选条 */}
             <div className="p-3 bg-[var(--bg-surface)] border border-[var(--border-decorative)] rounded-xl shadow-[0_1px_2px_rgba(24,32,26,0.03)] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
               <div className="flex-1 min-w-[200px] max-w-md">
