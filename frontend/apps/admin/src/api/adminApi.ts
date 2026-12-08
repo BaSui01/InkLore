@@ -105,6 +105,7 @@ export interface ChannelModelBinding {
   id: string;
   channel_id: string;
   model_id: string;
+  protocol?: ChannelProtocol;
   upstream_model: string;
   priority: number;
   weight: number;
@@ -113,6 +114,7 @@ export interface ChannelModelBinding {
 
 export interface ChannelModelBindingInput {
   model_id: string;
+  protocol?: ChannelProtocol;
   upstream_model?: string;
   priority?: number;
   weight?: number;
@@ -154,6 +156,8 @@ export interface LlmKey {
   id: string;
   revision: number;
   channel_id: string;
+  protocol?: ChannelProtocol;
+  model_ids?: string[];
   title: string;
   secret_ref: SecretRef;
   weight: number;
@@ -270,17 +274,27 @@ export interface AuditSafeChange {
   after?: string | null;
 }
 
-export interface AuditEvent {
+export type PlatformLogSource = "project" | "audit";
+
+export interface PlatformLogEntry {
   id: string;
-  actor_id?: string | null;
-  audience: string;
-  action: string;
-  resource_id?: string | null;
-  outcome: string;
+  source: PlatformLogSource;
+  created_at: string;
+  level: string;
   request_id: string;
   trace_id: string;
+  domain: string;
+  event: string;
+  operation: string;
+  error_code: string;
+  status: number | null;
+  duration_ms: number | null;
+  actor_id?: string | null;
+  audience?: string | null;
+  action?: string | null;
+  outcome?: string | null;
+  resource_id?: string | null;
   safe_changes: AuditSafeChange[];
-  created_at: string;
 }
 
 // --- 请求函数封装 ---
@@ -447,6 +461,8 @@ export async function testLlmChannel(payload: ChannelTestInput): Promise<Channel
 
 export interface CreateKeyPayload {
   channel_id: string;
+  protocol?: ChannelProtocol;
+  model_ids?: string[];
   title: string;
   secret_ref?: Omit<SecretRef, "kind"> & { kind: "secret_store" };
   api_key?: string;
@@ -587,6 +603,8 @@ export async function updateLlmModel(modelId: string, payload: UpdateModelPayloa
 
 export interface CreatePricingPayload {
   model_id: string;
+  channel_id?: string | null;
+  protocol?: ChannelProtocol | null;
   currency: "USD" | "CNY";
   expr_source: string;
   input_micros_per_million?: number;
@@ -785,74 +803,66 @@ export async function fetchAgentBuiltinTools(): Promise<AgentBuiltinToolView[]> 
   }
 }
 
-export interface ProjectLog {
-  id: string;
-  created_at: string;
-  level: string;
-  event: string;
-  domain: string;
-  operation: string;
-  error_code: string;
-  request_id: string;
-  trace_id: string;
-  status: number | null;
-  duration_ms: number | null;
-}
-
-export interface ProjectLogQueryOptions {
+export interface PlatformLogQueryOptions {
   limit?: number;
   cursor?: string;
+  source?: "all" | "project" | "audit";
   level?: string;
+  domain?: string;
+  operation?: string;
+  action?: string;
+  outcome?: string;
+  trace_id?: string;
+  request_id?: string;
+  status_min?: number;
   search?: string;
-}
-
-export async function fetchProjectLogs(query: ProjectLogQueryOptions): Promise<PagedItems<ProjectLog>> {
-  const res = await adminClient.request<undefined, PagedItems<ProjectLog>>({
-    operationId: "platformListProjectLogs",
-    method: "GET",
-    path: "/v1/platform/project-logs",
-    query: {
-      limit: query.limit ?? 20,
-      ...(query.cursor ? { cursor: query.cursor } : {}),
-      ...(query.level ? { level: query.level } : {}),
-      ...(query.search ? { search: query.search } : {}),
-    },
-  });
-  return res.data;
-}
-
-export interface AuditQueryOptions {
   from?: string;
   to?: string;
-  action?: string;
-  limit?: number;
-  cursor?: string;
 }
 
-export async function fetchAuditEvents(query?: AuditQueryOptions): Promise<PagedItems<AuditEvent>> {
-  const cleanQuery: Record<string, string | number> = {};
-  if (query?.from) cleanQuery.from = query.from;
-  if (query?.to) cleanQuery.to = query.to;
-  if (query?.action) cleanQuery.action = query.action;
-  if (query?.limit) cleanQuery.limit = query.limit;
-  if (query?.cursor) cleanQuery.cursor = query.cursor;
+export async function fetchPlatformLogs(query: PlatformLogQueryOptions = {}): Promise<PagedItems<PlatformLogEntry>> {
+  const cleanQuery: Record<string, string | number> = {
+    limit: query.limit ?? 20,
+  };
+  if (query.cursor) cleanQuery.cursor = query.cursor;
+  if (query.source && query.source !== "all") cleanQuery.source = query.source;
+  if (query.level) cleanQuery.level = query.level;
+  if (query.domain) cleanQuery.domain = query.domain;
+  if (query.operation) cleanQuery.operation = query.operation;
+  if (query.action) cleanQuery.action = query.action;
+  if (query.outcome) cleanQuery.outcome = query.outcome;
+  if (query.trace_id) cleanQuery.trace_id = query.trace_id;
+  if (query.request_id) cleanQuery.request_id = query.request_id;
+  if (query.status_min != null) cleanQuery.status_min = query.status_min;
+  if (query.search) cleanQuery.search = query.search;
+  if (query.from) cleanQuery.from = query.from;
+  if (query.to) cleanQuery.to = query.to;
 
-  const res = await adminClient.request<undefined, PagedItems<AuditEvent>>({
-    operationId: "admin.audit.listEvents",
+  const res = await adminClient.request<undefined, PagedItems<PlatformLogEntry>>({
+    operationId: "platformListLogs",
     method: "GET",
-    path: "/v1/platform/audit-events",
+    path: "/v1/platform/logs",
     query: cleanQuery,
   });
   return res.data;
 }
 
-export async function exportAuditEventsNDJSON(options?: { from?: string; to?: string; action?: string }): Promise<string> {
+export async function exportPlatformLogsNDJSON(options?: Omit<PlatformLogQueryOptions, "limit" | "cursor">): Promise<string> {
   const params = new URLSearchParams();
+  if (options?.source && options.source !== "all") params.set("source", options.source);
+  if (options?.level) params.set("level", options.level);
+  if (options?.domain) params.set("domain", options.domain);
+  if (options?.operation) params.set("operation", options.operation);
+  if (options?.action) params.set("action", options.action);
+  if (options?.outcome) params.set("outcome", options.outcome);
+  if (options?.trace_id) params.set("trace_id", options.trace_id);
+  if (options?.request_id) params.set("request_id", options.request_id);
+  if (options?.status_min != null) params.set("status_min", String(options.status_min));
+  if (options?.search) params.set("search", options.search);
   if (options?.from) params.set("from", options.from);
   if (options?.to) params.set("to", options.to);
-  if (options?.action) params.set("action", options.action);
 
-  const url = `/v1/platform/audit-events/export${params.toString() ? "?" + params.toString() : ""}`;
+  const url = `/v1/platform/logs/export${params.toString() ? "?" + params.toString() : ""}`;
   const token = adminSession.getAccessToken();
   const headers: Record<string, string> = {
     Accept: "application/x-ndjson, text/plain",
@@ -913,6 +923,8 @@ export interface LlmPricing {
   id: string;
   revision?: number;
   model_id: string;
+  channel_id?: string | null;
+  protocol?: ChannelProtocol | null;
   currency: "USD" | "CNY";
   expr_source: string;
   compiled_ast_hash: string;
@@ -1076,14 +1088,57 @@ export async function updateLlmBudget(payload: {
   return res.data;
 }
 
-export async function fetchLlmPricings(limit = 100): Promise<LlmPricing[]> {
+export async function fetchLlmPricings(
+  limit = 100,
+  modelId?: string,
+  channelId?: string
+): Promise<LlmPricing[]> {
+  const query: Record<string, string | number> = { limit };
+  if (modelId) query.model_id = modelId;
+  if (channelId) query.channel_id = channelId;
   const res = await adminClient.request<undefined, PagedItems<LlmPricing>>({
     operationId: "admin.llm.listPricings",
     method: "GET",
     path: "/v1/llm/pricing",
-    query: { limit },
+    query,
   });
   return res.data.items;
+}
+
+export interface ProtocolMeta {
+  id: ChannelProtocol;
+  provider_protocol: ProviderProtocol;
+  endpoint_path: string;
+  supports_upstream_models: boolean;
+  is_decision_endpoint: boolean;
+  supports_service_tiers: boolean;
+  supported_model_types: LlmModelType[];
+}
+
+export interface ModelTypeMeta {
+  id: LlmModelType;
+  zero_output_tokens: boolean;
+  supports_vision: boolean;
+  supports_thinking: boolean;
+  supports_service_tiers: boolean;
+  capabilities: string[];
+}
+
+export interface LlmCatalogMetadata {
+  provider_protocols: ProviderProtocol[];
+  channel_protocols: ProtocolMeta[];
+  model_types: ModelTypeMeta[];
+  thinking_efforts: string[];
+  service_tiers: string[];
+}
+
+export async function fetchLlmProtocols(): Promise<LlmCatalogMetadata> {
+  const res = await adminClient.request<undefined, LlmCatalogMetadata>({
+    operationId: "admin.llm.listProtocols",
+    method: "GET",
+    path: "/v1/llm/protocols",
+  });
+  return res.data;
 }
 
 export async function listBillingGroups(limit = 100, cursor?: string): Promise<PagedItems<BillingGroup>> {

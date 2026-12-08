@@ -8,15 +8,21 @@ import { useEffect, useMemo, useState } from "react";
 import { AlertCircle, CheckSquare, Layers, Sparkles, Square, X } from "lucide-react";
 import { isApiError } from "@inklore/contracts";
 import { safeErrorText } from "@inklore/transport";
-import { Button, Input } from "@inklore/ui";
+import { Button, Input, resolveModelBrand } from "@inklore/ui";
 import { useTranslation } from "@inklore/i18n";
 import {
   LlmModel,
   LlmProvider,
   ModelBatchItem,
+  ProviderProtocol,
   UpstreamModelItem,
   batchCreateLlmModels,
 } from "../api/adminApi";
+import { useLlmProtocols } from "../hooks/useLlmProtocols";
+import {
+  STANDARD_PROTOCOL_LABELS,
+  ensureProviderForProtocol,
+} from "../utils/protocolPresets";
 import {
   EMBEDDING_DIMENSION_PRESETS,
   IMAGE_API_MODES,
@@ -36,7 +42,7 @@ export interface BatchImportRow {
   selected: boolean;
   upstream_name: string;
   title: string;
-  provider_id: string;
+  protocol: ProviderProtocol;
   vendor: string;
   model_type: ModelType;
   context_window: string;
@@ -91,20 +97,30 @@ interface BatchModelImportTableProps {
   open: boolean;
   items: UpstreamModelItem[];
   providers: LlmProvider[];
+  defaultProtocol?: ProviderProtocol;
   defaultProviderId: string;
   onImported: (created: LlmModel[]) => void;
   onClose: () => void;
+}
+
+function deriveBatchVendor(protocol: ProviderProtocol, upstreamName: string): string {
+  const brand = resolveModelBrand({ name: upstreamName, protocol });
+  if (brand === "gemini") return "google";
+  if (brand !== "generic") return brand;
+  return protocol === "gemini" ? "google" : protocol;
 }
 
 export function BatchModelImportTable({
   open,
   items,
   providers,
+  defaultProtocol,
   defaultProviderId,
   onImported,
   onClose,
 }: BatchModelImportTableProps) {
   const { t } = useTranslation();
+  const { providerProtocols } = useLlmProtocols();
 
   const providerMap = useMemo(() => {
     const map = new Map<string, LlmProvider>();
@@ -112,7 +128,10 @@ export function BatchModelImportTable({
     return map;
   }, [providers]);
 
-  const defaultProvider = providerMap.get(defaultProviderId) || providers[0];
+  const initialProtocol: ProviderProtocol =
+    defaultProtocol ||
+    (providerMap.get(defaultProviderId)?.protocol as ProviderProtocol | undefined) ||
+    "openai";
 
   const [rows, setRows] = useState<BatchImportRow[]>([]);
   const [submitting, setSubmitting] = useState(false);
@@ -120,8 +139,8 @@ export function BatchModelImportTable({
   const [rowErrors, setRowErrors] = useState<Record<number, string[]>>({});
 
   // 批量应用控件状态
-  const [batchProviderId, setBatchProviderId] = useState(defaultProviderId);
-  const [batchVendor, setBatchVendor] = useState(defaultProvider?.code || "");
+  const [batchProtocol, setBatchProtocol] = useState<ProviderProtocol>(initialProtocol);
+  const [batchVendor, setBatchVendor] = useState("");
   const [batchModelType, setBatchModelType] = useState<ModelType>("llm");
   const [batchContextWindow, setBatchContextWindow] = useState("128000");
   const [batchMaxOutput, setBatchMaxOutput] = useState("16384");
@@ -132,9 +151,12 @@ export function BatchModelImportTable({
 
   useEffect(() => {
     if (!open) return;
-    const prov = providerMap.get(defaultProviderId) || providers[0];
-    setBatchProviderId(prov?.id || "");
-    setBatchVendor(prov?.code || "");
+    const proto: ProviderProtocol =
+      defaultProtocol ||
+      (providerMap.get(defaultProviderId)?.protocol as ProviderProtocol | undefined) ||
+      "openai";
+    setBatchProtocol(proto);
+    setBatchVendor("");
     setGlobalError(null);
     setRowErrors({});
     setRows(
@@ -142,8 +164,8 @@ export function BatchModelImportTable({
         selected: true,
         upstream_name: item.id,
         title: item.name || item.id,
-        provider_id: prov?.id || "",
-        vendor: prov?.code || "",
+        protocol: proto,
+        vendor: deriveBatchVendor(proto, item.id),
         model_type: "llm",
         context_window: "",
         max_output_tokens: "",
@@ -155,7 +177,7 @@ export function BatchModelImportTable({
         expr_source: "",
       }))
     );
-  }, [open, items, defaultProviderId, providers, providerMap]);
+  }, [open, items, defaultProtocol, defaultProviderId, providerMap]);
 
   if (!open || rows.length === 0) return null;
 
@@ -197,8 +219,8 @@ export function BatchModelImportTable({
         const visionAllowed = supportsVisionForModelType(batchModelType);
         return {
           ...row,
-          provider_id: batchProviderId || row.provider_id,
-          vendor: batchVendor.trim() || row.vendor,
+          protocol: batchProtocol,
+          vendor: batchVendor.trim() || row.vendor || deriveBatchVendor(batchProtocol, row.upstream_name),
           model_type: batchModelType,
           context_window: batchContextWindow.trim() || row.context_window,
           max_output_tokens: zeroLocked
@@ -229,26 +251,28 @@ export function BatchModelImportTable({
     }
 
     const clientRowErrors: Record<number, string[]> = {};
-    const payloadItems: ModelBatchItem[] = [];
-    const payloadRowIndices: number[] = [];
+    const validRows: Array<{
+      row: BatchImportRow;
+      idx: number;
+      vendor: string;
+      tokenCheck: ReturnType<typeof validateModelTokenTernary>;
+      embeddingDims: number | null;
+      expr: string;
+    }> = [];
 
     for (const { row, idx } of targetRows) {
       const errs: string[] = [];
-      const prov = providerMap.get(row.provider_id);
-      if (!prov) {
-        errs.push(t("admin.models.err_provider_required"));
-      } else if (!isProviderCompatibleWithModelType(prov.protocol, row.model_type)) {
+      if (!isProviderCompatibleWithModelType(row.protocol, row.model_type)) {
         errs.push(
           t(
             "admin.models.err_provider_type_incompatible",
-            prov.protocol,
+            row.protocol,
             row.model_type
           )
         );
       }
-      if (!row.vendor.trim()) {
-        errs.push(t("admin.models.err_vendor_required"));
-      }
+      const resolvedVendor =
+        row.vendor.trim() || deriveBatchVendor(row.protocol, row.upstream_name);
       if (!row.title.trim()) {
         errs.push(t("admin.models.err_title_required"));
       }
@@ -282,37 +306,14 @@ export function BatchModelImportTable({
         continue;
       }
 
-      const metadata: Record<string, unknown> = {};
-      if (row.model_type === "image") {
-        metadata.image_api_mode = row.image_api_mode;
-      } else if (row.model_type === "rerank") {
-        metadata.rerank_wire_format = row.rerank_wire_format;
-      }
-
-      const item: ModelBatchItem = {
-        provider_id: row.provider_id,
-        vendor: row.vendor.trim(),
-        upstream_name: row.upstream_name,
-        title: row.title.trim(),
-        model_type: row.model_type,
-        capabilities: composeModelCapabilities({
-          modelType: row.model_type,
-          vision: supportsVisionForModelType(row.model_type) && row.vision,
-        }),
-        supported_thinking_efforts: ["off"],
-        default_thinking_effort: "off",
-        supported_service_tiers: ["standard"],
-        default_service_tier: "standard",
-        context_window: tokenCheck.contextWindow,
-        max_output_tokens: tokenCheck.maxOutputTokens,
-        embedding_dimensions: embeddingDims,
-        metadata,
-        enabled: true,
-        ...(expr ? { currency: row.currency, expr_source: expr } : {}),
-      };
-
-      payloadItems.push(item);
-      payloadRowIndices.push(idx);
+      validRows.push({
+        row,
+        idx,
+        vendor: resolvedVendor,
+        tokenCheck,
+        embeddingDims,
+        expr,
+      });
     }
 
     if (Object.keys(clientRowErrors).length > 0) {
@@ -324,7 +325,55 @@ export function BatchModelImportTable({
     setSubmitting(true);
     setGlobalError(null);
     setRowErrors({});
+    const payloadItems: ModelBatchItem[] = [];
+    const payloadRowIndices: number[] = [];
     try {
+      const resolvedByProtocol = new Map<ProviderProtocol, LlmProvider>();
+      for (const entry of validRows) {
+        let resolvedProvider = resolvedByProtocol.get(entry.row.protocol);
+        if (!resolvedProvider) {
+          resolvedProvider = await ensureProviderForProtocol(
+            providers,
+            entry.row.protocol,
+            defaultProviderId
+          );
+          resolvedByProtocol.set(entry.row.protocol, resolvedProvider);
+        }
+
+        const metadata: Record<string, unknown> = {};
+        if (entry.row.model_type === "image") {
+          metadata.image_api_mode = entry.row.image_api_mode;
+        } else if (entry.row.model_type === "rerank") {
+          metadata.rerank_wire_format = entry.row.rerank_wire_format;
+        }
+
+        payloadItems.push({
+          provider_id: resolvedProvider.id,
+          vendor: entry.vendor,
+          upstream_name: entry.row.upstream_name,
+          title: entry.row.title.trim(),
+          model_type: entry.row.model_type,
+          capabilities: composeModelCapabilities({
+            modelType: entry.row.model_type,
+            vision:
+              supportsVisionForModelType(entry.row.model_type) && entry.row.vision,
+          }),
+          supported_thinking_efforts: ["off"],
+          default_thinking_effort: "off",
+          supported_service_tiers: ["standard"],
+          default_service_tier: "standard",
+          context_window: entry.tokenCheck.contextWindow,
+          max_output_tokens: entry.tokenCheck.maxOutputTokens,
+          embedding_dimensions: entry.embeddingDims,
+          metadata,
+          enabled: true,
+          ...(entry.expr
+            ? { currency: entry.row.currency, expr_source: entry.expr }
+            : {}),
+        });
+        payloadRowIndices.push(entry.idx);
+      }
+
       const res = await batchCreateLlmModels({ items: payloadItems });
       onImported(res.items || []);
     } catch (err: unknown) {
@@ -419,19 +468,14 @@ export function BatchModelImportTable({
 
         <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2 text-[11px]">
           <select
-            value={batchProviderId}
-            onChange={(e) => {
-              setBatchProviderId(e.target.value);
-              const p = providerMap.get(e.target.value);
-              if (p) setBatchVendor(p.code);
-            }}
-            aria-label={t("admin.models.modal_provider")}
+            value={batchProtocol}
+            onChange={(e) => setBatchProtocol(e.target.value as ProviderProtocol)}
+            aria-label={t("admin.providers.modal_protocol")}
             className="h-8 px-2 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-decorative)] text-[11px]"
           >
-            <option value="">{t("admin.models.modal_provider_ph")}</option>
-            {providers.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.title} ({p.protocol})
+            {providerProtocols.map((proto) => (
+              <option key={proto} value={proto}>
+                {STANDARD_PROTOCOL_LABELS[proto] || proto}
               </option>
             ))}
           </select>
@@ -548,7 +592,7 @@ export function BatchModelImportTable({
             <tr>
               <th className="p-2 w-8"></th>
               <th className="p-2">{t("admin.models.col_upstream")}</th>
-              <th className="p-2">{t("admin.models.modal_provider")} / vendor</th>
+              <th className="p-2">{t("admin.providers.modal_protocol")} / vendor</th>
               <th className="p-2">model_type</th>
               <th className="p-2">context / output / max_in</th>
               <th className="p-2">vision</th>
@@ -605,21 +649,19 @@ export function BatchModelImportTable({
                   </td>
                   <td className="p-2 min-w-[160px] space-y-1">
                     <select
-                      value={row.provider_id}
+                      value={row.protocol}
                       onChange={(e) => {
-                        const pid = e.target.value;
-                        const p = providerMap.get(pid);
+                        const proto = e.target.value as ProviderProtocol;
                         updateRow(idx, {
-                          provider_id: pid,
-                          ...(p && !row.vendor.trim() ? { vendor: p.code } : {}),
+                          protocol: proto,
+                          ...(row.vendor.trim() ? {} : { vendor: deriveBatchVendor(proto, row.upstream_name) }),
                         });
                       }}
                       className="w-full h-7 px-1.5 rounded bg-[var(--bg-canvas)] border border-[var(--border-decorative)] text-[11px]"
                     >
-                      <option value="">--</option>
-                      {providers.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.title} ({p.protocol})
+                      {providerProtocols.map((proto) => (
+                        <option key={proto} value={proto}>
+                          {STANDARD_PROTOCOL_LABELS[proto] || proto}
                         </option>
                       ))}
                     </select>

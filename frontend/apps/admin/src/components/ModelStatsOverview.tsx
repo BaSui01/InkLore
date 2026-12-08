@@ -39,7 +39,7 @@ function StatCard({
     warning: "bg-[var(--status-warning)]/12 text-[var(--status-warning)]",
   }[tone];
   return (
-    <div className="flex items-center gap-3 p-3.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-decorative)] shadow-[0_1px_2px_rgba(24,32,26,0.03)]">
+    <div className="inklore-glass-card flex items-center gap-3 p-3.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-decorative)] shadow-[0_1px_2px_rgba(24,32,26,0.03)]">
       <div className={`w-9 h-9 rounded-xl ${toneClass} flex items-center justify-center shrink-0`}>{icon}</div>
       <div className="min-w-0">
         <span className="text-[11px] text-[var(--text-muted)] block truncate">{label}</span>

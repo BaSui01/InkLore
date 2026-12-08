@@ -395,7 +395,7 @@ export function AgentGovernanceRoute() {
   };
 
   return (
-    <div className="flex-1 flex flex-col h-full min-h-0 w-full overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+    <div className="inklore-glass-canvas flex-1 flex flex-col h-full min-h-0 w-full overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
       <AdminNotice
         error={actionError ?? (activeTab === "tools" ? toolLoadError : loadError)}
         success={actionSuccess}

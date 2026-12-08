@@ -125,7 +125,7 @@ export function LlmDashboardRoute() {
   }, [models]);
 
   return (
-    <div className="flex-1 flex flex-col min-h-0 w-full bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+    <div className="inklore-glass-canvas flex-1 flex flex-col min-h-0 w-full bg-[var(--bg-canvas)] text-[var(--text-primary)]">
       <AdminNotice
         error={loadError}
         onRetry={() => void loadData()}

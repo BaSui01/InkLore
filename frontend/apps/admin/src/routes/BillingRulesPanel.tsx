@@ -37,7 +37,7 @@ import {
   previewLlmPricing,
   updateLlmBudget,
 } from "../api/adminApi";
-import { CHANNEL_PROTOCOLS } from "../utils/protocolPresets";
+import { useLlmProtocols } from "../hooks/useLlmProtocols";
 import { WalletsAndGroupsPanel } from "./WalletsAndGroupsPanel";
 
 interface BillingTemplate {
@@ -201,6 +201,7 @@ export function BillingRulesPanel({
 }: BillingRulesPanelProps) {
   const { t } = useTranslation();
   const toast = useToast();
+  const { channelProtocols } = useLlmProtocols();
 
   // 预算与汇率状态
   const [budgetLimitInput, setBudgetLimitInput] = useState(() =>
@@ -586,9 +587,9 @@ export function BillingRulesPanel({
               onChange={(e) => setPreviewProtocol(e.target.value as ChannelProtocol)}
               className="w-full h-8 px-2 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-decorative)] font-mono text-xs"
             >
-              {CHANNEL_PROTOCOLS.map((p) => (
-                <option key={p} value={p}>
-                  {p}
+              {channelProtocols.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.id}
                 </option>
               ))}
             </select>

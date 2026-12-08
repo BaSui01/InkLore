@@ -18,8 +18,8 @@ import {
   Moon,
   Search,
   ShieldCheck,
+  Sparkles,
   Sun,
-  Terminal,
   Users,
 } from "lucide-react";
 import {
@@ -35,13 +35,13 @@ import {
 import { I18nProvider, useTranslation, LoadingSpinner } from "@inklore/i18n";
 import { AdminSessionProvider, useAdminSession } from "./context/AdminSessionContext";
 import { AdminShellProvider, useAdminShell } from "./components/AdminShellContext";
+import { ThemeAppearancePopover } from "./components/ThemeAppearancePopover";
 import { AdminLoginRoute } from "./routes/AdminLoginRoute";
 import { LlmDashboardRoute } from "./routes/LlmDashboardRoute";
 import { ChannelsRoute } from "./routes/ChannelsRoute";
 import { ModelConfigRoute } from "./routes/ModelConfigRoute";
 import { AgentGovernanceRoute } from "./routes/AgentGovernanceRoute";
-import { AuditTrailRoute } from "./routes/AuditTrailRoute";
-import { ProjectLogsRoute } from "./routes/ProjectLogsRoute";
+import { LogsCenterRoute } from "./routes/LogsCenterRoute";
 import { MailSettingsRoute } from "./routes/MailSettingsRoute";
 import { UserManagementRoute } from "./routes/UserManagementRoute";
 import {
@@ -58,7 +58,7 @@ import {
 
 function AdminSidebarFooter() {
   const { t, locale, setLocale } = useTranslation();
-  const { mode, setMode } = useTheme();
+  const { mode, setMode, surface, setSurface } = useTheme();
   const { isAuthenticated, snapshot, logout, setLoginModalOpen } = useAdminSession();
   const { collapsed, mobileNavOpen } = useAppShell();
 
@@ -219,7 +219,7 @@ function AdminAuthenticatedShell({
   onNavigate: (view: AdminView) => void;
 }) {
   const { t, locale, setLocale } = useTranslation();
-  const { mode, setMode } = useTheme();
+  const { mode, setMode, surface, setSurface } = useTheme();
   const { snapshot } = useAdminSession();
   const { setHeaderLeftEl, setHeaderActionsEl } = useAdminShell();
   const [cmdOpen, setCmdOpen] = useState(false);
@@ -245,8 +245,7 @@ function AdminAuthenticatedShell({
       { id: "models", label: t("admin.sidebar.nav_models"), icon: <Cpu className="w-4 h-4" /> },
       { id: "users", label: t("admin.sidebar.nav_users"), icon: <Users className="w-4 h-4" /> },
       { id: "agents", label: t("admin.sidebar.nav_agents"), icon: <Bot className="w-4 h-4" /> },
-      { id: "audit", label: t("admin.sidebar.nav_audit"), icon: <ShieldCheck className="w-4 h-4" /> },
-      { id: "project-logs", label: t("admin.sidebar.nav_project_logs"), icon: <Terminal className="w-4 h-4" /> },
+      { id: "logs", label: t("admin.sidebar.nav_logs"), icon: <ShieldCheck className="w-4 h-4" /> },
     ];
     if (isSuperAdmin) {
       base.push({ id: "mail-settings", label: t("mail.title"), icon: <Mail className="w-4 h-4" /> });
@@ -281,6 +280,7 @@ function AdminAuthenticatedShell({
       headerActions={
         <div className="flex items-center gap-2 flex-wrap">
           <div ref={setHeaderActionsEl} className="flex items-center gap-2 flex-wrap" />
+          <ThemeAppearancePopover />
           <button
             type="button"
             onClick={() => setCmdOpen(true)}
@@ -297,15 +297,14 @@ function AdminAuthenticatedShell({
     >
       <div
         key={`${snapshot.principal?.tenant_id || "anonymous"}:${currentView}`}
-        className="inklore-route-enter flex-1 flex flex-col min-w-0 min-h-0 bg-[var(--bg-canvas)]"
+        className="inklore-route-enter inklore-glass-canvas flex-1 flex flex-col min-w-0 min-h-0 bg-[var(--bg-canvas)]"
       >
         {currentView === "dashboard" && <LlmDashboardRoute />}
         {currentView === "channels" && <ChannelsRoute />}
         {currentView === "models" && <ModelConfigRoute />}
         {currentView === "users" && <UserManagementRoute />}
         {currentView === "agents" && <AgentGovernanceRoute />}
-        {currentView === "audit" && <AuditTrailRoute />}
-        {currentView === "project-logs" && <ProjectLogsRoute />}
+        {currentView === "logs" && <LogsCenterRoute />}
         {currentView === "mail-settings" && <MailSettingsRoute />}
       </div>
       <CommandPalette
@@ -327,6 +326,13 @@ function AdminAuthenticatedShell({
             label: mode === "dark" ? t("auth.theme_light") : t("auth.theme_dark"),
             icon: mode === "dark" ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />,
             onSelect: () => setMode(mode === "dark" ? "light" : "dark"),
+          },
+          {
+            id: "toggle-surface",
+            group: "外观与偏好",
+            label: t("admin.appearance.cmd_toggle_surface"),
+            icon: <Sparkles className="w-4 h-4" />,
+            onSelect: () => setSurface(surface === "glass" ? "solid" : "glass"),
           },
           {
             id: "toggle-lang",

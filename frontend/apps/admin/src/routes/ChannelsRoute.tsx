@@ -14,9 +14,6 @@ import {
   KeyRound,
   LayoutGrid,
   List,
-  Activity,
-  Cpu,
-  Key,
   Zap,
 } from "lucide-react";
 import {
@@ -38,12 +35,12 @@ import { useAdminSession } from "../context/AdminSessionContext";
 import { StatusBadge } from "../components/StatusBadge";
 import { EmptyState } from "../components/EmptyState";
 import { ChannelModal } from "./ChannelModal";
-import { ChannelKeysModal } from "./ChannelKeysModal";
 import {
   getProtocolOption,
   normalizeProtocolId,
   resolveEndpointPreview,
 } from "../utils/protocolPresets";
+import { useLlmProtocols } from "../hooks/useLlmProtocols";
 import {
   LlmChannel,
   LlmKey,
@@ -61,6 +58,7 @@ export function ChannelsRoute() {
   const { t } = useTranslation();
   const toast = useToast();
   const { isAuthenticated } = useAdminSession();
+  const { channelProtocols, formatProtocolLabel } = useLlmProtocols();
 
   const [loading, setLoading] = useState(true);
   const [loadedOnce, setLoadedOnce] = useState(false);
@@ -103,7 +101,6 @@ export function ChannelsRoute() {
   // Delete Confirm Dialog State
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [channelToDelete, setChannelToDelete] = useState<LlmChannel | null>(null);
-  const [channelForKeys, setChannelForKeys] = useState<LlmChannel | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [probingId, setProbingId] = useState<string | null>(null);
@@ -196,20 +193,6 @@ export function ChannelsRoute() {
     return map;
   }, [keys]);
 
-  // 渠道统计概览
-  const channelStats = useMemo(() => {
-    const total = channels.length;
-    const enabled = channels.filter((c) => c.enabled).length;
-    const allBoundModelNames = new Set<string>();
-    channels.forEach((c) => {
-      if (c.models) c.models.forEach((m) => allBoundModelNames.add(m.model_id));
-      if (c.model_ids) c.model_ids.forEach((id) => allBoundModelNames.add(id));
-      if (c.model_id) allBoundModelNames.add(c.model_id);
-    });
-    const totalKeys = keys.length;
-    return { total, enabled, mappedModels: allBoundModelNames.size, totalKeys };
-  }, [channels, keys]);
-
   const handleOpenCreateModal = () => {
     setEditingChannel(null);
     setModalOpen(true);
@@ -227,8 +210,6 @@ export function ChannelsRoute() {
     setNoticeSuccess(null);
     setDeleteConfirmOpen(true);
   };
-
-  const handleManageKeys = (channel: LlmChannel) => setChannelForKeys(channel);
 
   const handleExecuteDelete = async () => {
     if (!channelToDelete) return;
@@ -265,8 +246,10 @@ export function ChannelsRoute() {
           (mdl ? mdl.title.toLowerCase().includes(q) : false);
         if (!matches) return false;
       }
-      if (selectedProviderFilter !== "all" && ch.provider_id !== selectedProviderFilter) {
-        return false;
+      if (selectedProviderFilter !== "all") {
+        const prov = providerMap.get(ch.provider_id);
+        const protoId = normalizeProtocolId(ch.protocol || prov?.protocol);
+        if (protoId !== selectedProviderFilter) return false;
       }
       if (selectedStatusFilter !== "all") {
         if (selectedStatusFilter === "enabled" && !ch.enabled) return false;
@@ -289,12 +272,12 @@ export function ChannelsRoute() {
   }, [filteredChannels, page, pageSize]);
 
   const providerFilterOptions = useMemo(() => {
-    const opts = [{ label: t("admin.components.filter_provider"), value: "all" }];
-    providers.forEach((p) => {
-      opts.push({ label: p.title || p.code, value: p.id });
+    const opts = [{ label: t("admin.channels.protocol_label"), value: "all" }];
+    channelProtocols.forEach((opt) => {
+      opts.push({ label: formatProtocolLabel(opt.id, t), value: opt.id });
     });
     return opts;
-  }, [providers, t]);
+  }, [channelProtocols, formatProtocolLabel, t]);
 
   const statusFilterOptions = useMemo(
     () => [
@@ -355,10 +338,10 @@ export function ChannelsRoute() {
     return (
       <div
         key={ch.id}
-        className="group rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-decorative)] hover:border-[var(--action-primary)]/45 shadow-[0_1px_2px_rgba(24,32,26,0.03)] hover:shadow-[0_8px_24px_-8px_rgba(24,32,26,0.1)] transition-all duration-150 flex flex-col justify-between overflow-hidden"
+        className="inklore-glass-card group rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-decorative)] hover:border-[var(--action-primary)]/45 shadow-[0_1px_2px_rgba(24,32,26,0.03)] hover:shadow-[0_8px_24px_-8px_rgba(24,32,26,0.1)] transition-all duration-150 flex flex-col justify-between overflow-hidden"
       >
         {/* 卡片头部 */}
-        <div className="px-4 py-3.5 border-b border-[var(--border-subtle)] bg-[var(--bg-paper)] flex items-start justify-between gap-3">
+        <div className="px-4 py-3.5 border-b border-[var(--border-subtle)] bg-[var(--bg-paper)]/65 flex items-start justify-between gap-3">
           <div className="flex items-start gap-3 min-w-0">
             <ModelBrandIcon
               name={ch.title}
@@ -494,26 +477,33 @@ export function ChannelsRoute() {
 
         {/* 卡片底部操作栏 */}
         <div className="px-4 py-2.5 bg-[var(--bg-paper)] border-t border-[var(--border-subtle)] flex items-center justify-between gap-2">
-          <Button
-            size="sm"
-            variant="outline"
-            icon={<KeyRound className="w-3.5 h-3.5 text-[var(--action-primary)]" />}
-            onClick={() => handleManageKeys(ch)}
-            className="text-xs"
+          <button
+            type="button"
+            onClick={() => handleOpenEditModal(ch)}
+            className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-lg text-[11px] font-medium transition-colors cursor-pointer ${
+              boundKeys.length > 0
+                ? "text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]"
+                : ch.enabled
+                ? "text-[var(--status-warning)] bg-[var(--status-warning)]/10 hover:bg-[var(--status-warning)]/18"
+                : "text-[var(--text-muted)] hover:bg-[var(--bg-subtle)]"
+            }`}
+            title={t("admin.channels.edit_btn")}
           >
-            <span>{t("admin.channels.keys_manage")}</span>
-            <span
-              className={`ml-1 px-1.5 py-0.2 rounded-full text-[10px] font-mono tabular-nums font-bold ${
+            <KeyRound
+              className={`w-3.5 h-3.5 ${
                 boundKeys.length > 0
-                  ? "bg-[var(--action-primary)]/12 text-[var(--action-primary)]"
+                  ? "text-[var(--action-primary)]"
                   : ch.enabled
-                  ? "bg-[var(--status-warning)]/14 text-[var(--status-warning)]"
-                  : "bg-[var(--bg-subtle)] text-[var(--text-muted)]"
+                  ? "text-[var(--status-warning)]"
+                  : "text-[var(--text-muted)]"
               }`}
-            >
-              {boundKeys.length > 0 ? boundKeys.length : t("admin.channels.no_keys_short")}
+            />
+            <span className="tabular-nums">
+              {boundKeys.length > 0
+                ? t("admin.channels.keys_bound_short", String(boundKeys.length))
+                : t("admin.channels.no_keys_short")}
             </span>
-          </Button>
+          </button>
           <div className="flex items-center gap-1.5">
             <Button
               size="icon"
@@ -549,7 +539,7 @@ export function ChannelsRoute() {
   };
 
   return (
-    <div className="flex-1 flex flex-col min-h-0 w-full bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+    <div className="inklore-glass-canvas flex-1 flex flex-col min-h-0 w-full bg-[var(--bg-canvas)] text-[var(--text-primary)]">
       <AdminNotice
         error={actionError ?? loadError}
         success={noticeSuccess}
@@ -605,91 +595,6 @@ export function ChannelsRoute() {
       {/* 渠道工作区 */}
       <div className="flex-1 min-h-0 flex flex-col">
         <div className="flex-1 p-4 sm:p-6 space-y-4">
-          {/* 渠道概览统计指标条 */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-            <div className="flex items-center justify-between gap-3 px-4 py-3.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-decorative)] shadow-[0_1px_2px_rgba(24,32,26,0.03)]">
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="w-9 h-9 rounded-xl bg-[var(--action-primary)]/12 text-[var(--action-primary)] flex items-center justify-center shrink-0">
-                  <Layers className="w-4 h-4" />
-                </div>
-                <div className="min-w-0">
-                  <span className="text-xs font-medium text-[var(--text-muted)] block truncate">
-                    {t("admin.sidebar.nav_channels")}
-                  </span>
-                  <span className="font-bold text-xl leading-tight tracking-tight text-[var(--text-primary)] font-mono tabular-nums">
-                    {channelStats.total}
-                  </span>
-                </div>
-              </div>
-            </div>
-            <div className="flex items-center justify-between gap-3 px-4 py-3.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-decorative)] shadow-[0_1px_2px_rgba(24,32,26,0.03)]">
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="w-9 h-9 rounded-xl bg-[var(--status-success)]/12 text-[var(--status-success)] flex items-center justify-center shrink-0">
-                  <Activity className="w-4 h-4" />
-                </div>
-                <div className="min-w-0">
-                  <span className="text-xs font-medium text-[var(--text-muted)] block truncate">
-                    {t("admin.components.status_enabled")}
-                  </span>
-                  <span className="font-bold text-xl leading-tight tracking-tight text-[var(--text-primary)] font-mono tabular-nums">
-                    {channelStats.enabled}
-                  </span>
-                </div>
-              </div>
-              {channelStats.total > 0 && (
-                <span className="hidden sm:inline-flex px-2 py-0.5 rounded-full text-[11px] font-mono tabular-nums font-medium bg-[var(--status-success)]/10 text-[var(--status-success)] shrink-0">
-                  {t(
-                    "admin.channels.kpi_active_ratio",
-                    String(Math.round((channelStats.enabled / channelStats.total) * 100))
-                  )}
-                </span>
-              )}
-            </div>
-            <div className="flex items-center justify-between gap-3 px-4 py-3.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-decorative)] shadow-[0_1px_2px_rgba(24,32,26,0.03)]">
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="w-9 h-9 rounded-xl bg-[var(--status-info)]/12 text-[var(--status-info)] flex items-center justify-center shrink-0">
-                  <Cpu className="w-4 h-4" />
-                </div>
-                <div className="min-w-0">
-                  <span className="text-xs font-medium text-[var(--text-muted)] block truncate">
-                    {t("admin.channels.col_model")}
-                  </span>
-                  <span className="font-bold text-xl leading-tight tracking-tight text-[var(--text-primary)] font-mono tabular-nums">
-                    {channelStats.mappedModels}
-                  </span>
-                </div>
-              </div>
-            </div>
-            <div className="flex items-center justify-between gap-3 px-4 py-3.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-decorative)] shadow-[0_1px_2px_rgba(24,32,26,0.03)]">
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="w-9 h-9 rounded-xl bg-[var(--status-warning)]/12 text-[var(--status-warning)] flex items-center justify-center shrink-0">
-                  <Key className="w-4 h-4" />
-                </div>
-                <div className="min-w-0">
-                  <span className="text-xs font-medium text-[var(--text-muted)] block truncate">
-                    {t("admin.channel_keys.title")}
-                  </span>
-                  <span className="font-bold text-xl leading-tight tracking-tight text-[var(--text-primary)] font-mono tabular-nums">
-                    {channelStats.totalKeys}
-                  </span>
-                </div>
-              </div>
-              {channelStats.enabled > 0 && (
-                <span
-                  className={`hidden sm:inline-flex px-2 py-0.5 rounded-full text-[11px] font-medium shrink-0 ${
-                    channelStats.totalKeys > 0
-                      ? "bg-[var(--status-success)]/10 text-[var(--status-success)]"
-                      : "bg-[var(--status-warning)]/12 text-[var(--status-warning)]"
-                  }`}
-                >
-                  {channelStats.totalKeys > 0
-                    ? t("admin.channels.kpi_keys_ready")
-                    : t("admin.channels.kpi_keys_pending")}
-                </span>
-              )}
-            </div>
-          </div>
-
           {/* 搜索与筛选控制栏 */}
           <FilterToolbar
             searchQuery={searchQuery}
@@ -719,7 +624,7 @@ export function ChannelsRoute() {
             ]}
             showReset={hasActiveFilters}
             onReset={handleResetFilters}
-            className="p-3 bg-[var(--bg-surface)] border border-[var(--border-decorative)] rounded-xl shadow-[0_1px_2px_rgba(24,32,26,0.03)]"
+            className="inklore-glass-card p-3 bg-[var(--bg-surface)] border border-[var(--border-decorative)] rounded-xl shadow-[0_1px_2px_rgba(24,32,26,0.03)]"
           />
 
           {!loadedOnce && loading ? (
@@ -758,7 +663,7 @@ export function ChannelsRoute() {
               </div>
 
               {/* Desktop 表格视图 (>=640px) */}
-              <div className="hidden sm:block rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-surface)] overflow-hidden shadow-[0_1px_2px_rgba(24,32,26,0.03)]">
+              <div className="inklore-glass-card hidden sm:block rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-surface)] overflow-hidden shadow-[0_1px_2px_rgba(24,32,26,0.03)]">
                 <div className="overflow-x-auto">
                   <table className="w-full min-w-[1080px] text-xs text-left">
                     <thead className="bg-[var(--bg-subtle)]/80 text-[var(--text-secondary)] border-b border-[var(--border-decorative)] font-mono tracking-wider sticky top-0 z-10">
@@ -811,6 +716,7 @@ export function ChannelsRoute() {
                             <td className="px-4 py-3.5">
                               <div className="flex items-center gap-2 flex-wrap">
                                 <ModelBrandIcon
+                                  name={ch.title}
                                   provider={protoOpt?.providerCode || prov?.code}
                                   protocol={protoId || undefined}
                                   size={16}
@@ -940,15 +846,6 @@ export function ChannelsRoute() {
                                 <Button
                                   size="icon"
                                   variant="ghost"
-                                  onClick={() => handleManageKeys(ch)}
-                                  title={t("admin.channels.keys_manage")}
-                                  aria-label={t("admin.channels.keys_manage")}
-                                >
-                                  <KeyRound className="w-3.5 h-3.5" />
-                                </Button>
-                                <Button
-                                  size="icon"
-                                  variant="ghost"
                                   onClick={() => handleOpenEditModal(ch)}
                                   title={t("admin.channels.edit_btn")}
                                   aria-label={t("admin.channels.edit_btn")}
@@ -1004,14 +901,6 @@ export function ChannelsRoute() {
         onSuccess={loadData}
       />
 
-      <ChannelKeysModal
-        open={channelForKeys !== null}
-        channel={channelForKeys}
-        keys={keys}
-        onClose={() => setChannelForKeys(null)}
-        onSaved={loadData}
-      />
-
       {/* 删除确认对话框 */}
       <ConfirmDialog
         open={deleteConfirmOpen}
@@ -1035,10 +924,10 @@ export function ChannelsRoute() {
                   variant="outline"
                   onClick={() => {
                     setDeleteConfirmOpen(false);
-                    setChannelForKeys(channelToDelete);
+                    handleOpenEditModal(channelToDelete);
                   }}
                 >
-                  {t("admin.channels.keys_manage")}
+                  {t("admin.channels.edit_btn")}
                 </Button>
               </div>
             )}

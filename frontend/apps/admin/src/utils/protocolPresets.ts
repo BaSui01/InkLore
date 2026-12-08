@@ -6,7 +6,19 @@
  * Zero environment variable reads, zero implicit fallback to "openai", zero silent provider creation.
  */
 
-import type { ChannelProtocol, ProviderProtocol } from "../api/adminApi";
+import {
+  createLlmProvider,
+  type ChannelProtocol,
+  type LlmProvider,
+  type ProviderProtocol,
+} from "../api/adminApi";
+
+export const STANDARD_PROTOCOL_LABELS: Record<ProviderProtocol, string> = {
+  openai: "OpenAI",
+  anthropic: "Anthropic",
+  gemini: "Gemini",
+  typesafe: "TypeSafe",
+};
 
 export const PROVIDER_PROTOCOLS: readonly ProviderProtocol[] = [
   "openai",
@@ -131,6 +143,59 @@ export function isChannelProtocolCompatibleWithProvider(
     default:
       return false;
   }
+}
+
+export function providerProtocolForChannel(channelProtocol: ChannelProtocol): ProviderProtocol {
+  switch (channelProtocol) {
+    case "responses":
+    case "openai":
+      return "openai";
+    case "anthropic":
+      return "anthropic";
+    case "interactions":
+    case "gemini":
+      return "gemini";
+    case "typesafe":
+      return "typesafe";
+  }
+}
+
+export function findProviderForProtocol(
+  providers: LlmProvider[],
+  protocol: ProviderProtocol,
+  preferredProviderId?: string
+): LlmProvider | undefined {
+  if (preferredProviderId) {
+    const preferred = providers.find(
+      (p) => p.id === preferredProviderId && p.protocol === protocol
+    );
+    if (preferred) return preferred;
+  }
+  return (
+    providers.find(
+      (p) =>
+        p.enabled &&
+        p.protocol === protocol &&
+        p.code.trim().toLowerCase() === protocol
+    ) ||
+    providers.find((p) => p.enabled && p.protocol === protocol) ||
+    providers.find((p) => p.protocol === protocol)
+  );
+}
+
+export async function ensureProviderForProtocol(
+  providers: LlmProvider[],
+  protocol: ProviderProtocol,
+  preferredProviderId?: string
+): Promise<LlmProvider> {
+  const existing = findProviderForProtocol(providers, protocol, preferredProviderId);
+  if (existing) return existing;
+  return createLlmProvider({
+    code: protocol,
+    title: STANDARD_PROTOCOL_LABELS[protocol],
+    protocol,
+    enabled: true,
+  });
 }
 
 export function resolveEndpointPreview(protocol: string, rawBaseUrl: string): string {

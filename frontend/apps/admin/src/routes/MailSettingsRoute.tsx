@@ -75,7 +75,7 @@ export function MailSettingsRoute() {
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+    <div className="inklore-glass-canvas flex h-full min-h-0 flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]">
       <AdminHeader
         title={t("mail.title")}
         subtitle={t("mail.subtitle")}

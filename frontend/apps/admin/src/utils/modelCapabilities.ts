@@ -3,7 +3,7 @@
  * Strictly reads explicit model_type, capabilities, and metadata with zero name-substring heuristics.
  */
 
-import type { LlmModelType, ProviderProtocol } from "../api/adminApi";
+import type { ChannelProtocol, LlmModelType, ProviderProtocol } from "../api/adminApi";
 
 export type ModelType = LlmModelType;
 export type ThinkingEffort = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
@@ -128,6 +128,21 @@ export function isProviderCompatibleWithModelType(
       return modelType === "decision";
     default:
       return false;
+  }
+}
+
+export function compatibleChannelProtocolsForModelType(modelType: ModelType): ChannelProtocol[] {
+  switch (modelType) {
+    case "llm":
+      return ["openai", "responses", "anthropic", "gemini", "interactions"];
+    case "image":
+      return ["openai", "responses", "gemini", "interactions"];
+    case "decision":
+      return ["openai", "gemini", "typesafe"];
+    case "embedding":
+      return ["openai", "gemini"];
+    case "rerank":
+      return ["openai"];
   }
 }
 

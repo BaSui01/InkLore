@@ -7,7 +7,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
-  Check,
   Coins,
   Cpu,
   Edit3,
@@ -26,7 +25,9 @@ import {
   Input,
   Modal,
   ModelBrandIcon,
+  SegmentedControl,
   UnifiedPagination,
+  resolveModelBrand,
 } from "@inklore/ui";
 import { safeErrorText } from "@inklore/transport";
 import { useTranslation } from "@inklore/i18n";
@@ -41,20 +42,23 @@ import {
 import { StatusBadge } from "../components/StatusBadge";
 import {
   LlmChannel,
+  LlmKey,
   LlmModel,
+  LlmPricing,
   LlmProvider,
   ProviderProtocol,
   createLlmModel,
   createLlmPricing,
-  createLlmProvider,
   deleteLlmModel,
   fetchLlmChannels,
+  fetchLlmKeys,
   fetchLlmModels,
+  fetchLlmPricings,
   fetchLlmProviders,
   updateLlmModel,
 } from "../api/adminApi";
 import { useAdminSession } from "../context/AdminSessionContext";
-import { navigateAdmin } from "../navigation";
+import { ModelChannelMappingsPanel } from "./ModelChannelMappingsPanel";
 import {
   EMBEDDING_DIMENSION_PRESETS,
   GeminiThinkingMode,
@@ -80,8 +84,9 @@ import {
 } from "../utils/modelCapabilities";
 import {
   PRESET_VENDORS,
-  PROVIDER_PROTOCOLS,
+  ensureProviderForProtocol,
 } from "../utils/protocolPresets";
+import { useLlmProtocols } from "../hooks/useLlmProtocols";
 
 function formatVendorDisplay(vendorCode: string): string {
   const lower = vendorCode.trim().toLowerCase();
@@ -90,6 +95,75 @@ function formatVendorDisplay(vendorCode: string): string {
   return vendorCode
     ? vendorCode.charAt(0).toUpperCase() + vendorCode.slice(1)
     : "-";
+}
+
+function deriveAutoProtocol(
+  upstreamName: string,
+  modelType: ModelType,
+  existingProtocol?: string | null
+): ProviderProtocol {
+  if (existingProtocol && isProviderCompatibleWithModelType(existingProtocol, modelType)) {
+    return existingProtocol.trim().toLowerCase() as ProviderProtocol;
+  }
+  const lower = upstreamName.trim().toLowerCase();
+  const brand = resolveModelBrand({ name: upstreamName });
+  if (
+    (brand === "gemini" || lower.includes("gemini")) &&
+    isProviderCompatibleWithModelType("gemini", modelType)
+  ) {
+    return "gemini";
+  }
+  if (
+    (brand === "anthropic" || lower.includes("claude")) &&
+    isProviderCompatibleWithModelType("anthropic", modelType)
+  ) {
+    return "anthropic";
+  }
+  if (
+    (brand === "typesafe" || lower === "jev") &&
+    isProviderCompatibleWithModelType("typesafe", modelType)
+  ) {
+    return "typesafe";
+  }
+  return "openai";
+}
+
+function deriveVendorCode(upstreamName: string, protocol: ProviderProtocol): string {
+  const brand = resolveModelBrand({
+    name: upstreamName,
+    protocol,
+  });
+  if (brand === "gemini") return "google";
+  if (brand !== "generic") return brand;
+  return protocol === "gemini" ? "google" : protocol;
+}
+
+function getVisionCapabilityKeys(modelType: ModelType | null): {
+  labelKey: string;
+  descKey: string;
+} {
+  switch (modelType) {
+    case "image":
+      return {
+        labelKey: "admin.models.cap_vision_image",
+        descKey: "admin.models.cap_vision_image_desc",
+      };
+    case "decision":
+      return {
+        labelKey: "admin.models.cap_vision_decision",
+        descKey: "admin.models.cap_vision_decision_desc",
+      };
+    case "embedding":
+      return {
+        labelKey: "admin.models.cap_vision_embedding",
+        descKey: "admin.models.cap_vision_embedding_desc",
+      };
+    default:
+      return {
+        labelKey: "admin.models.cap_vision_llm",
+        descKey: "admin.models.cap_vision_llm_desc",
+      };
+  }
 }
 
 function formatTokenShort(tokens: number): string {
@@ -122,6 +196,8 @@ export function ModelConfigRoute() {
   const [models, setModels] = useState<LlmModel[]>([]);
   const [providers, setProviders] = useState<LlmProvider[]>([]);
   const [channels, setChannels] = useState<LlmChannel[]>([]);
+  const [keys, setKeys] = useState<LlmKey[]>([]);
+  const [pricings, setPricings] = useState<LlmPricing[]>([]);
 
   // 搜索与筛选
   const [modelSearchQuery, setModelSearchQuery] = useState("");
@@ -133,12 +209,12 @@ export function ModelConfigRoute() {
 
   // 视图切换
   const [viewModel, setViewModel] = useState<"grid" | "table">(() => {
-    return (localStorage.getItem("inklore_admin_models_view") as "grid" | "table") || "table";
+    return (localStorage.getItem("inklore_admin_models_view_v2") as "grid" | "table") || "grid";
   });
 
   const handleToggleViewModel = (mode: "grid" | "table") => {
     setViewModel(mode);
-    localStorage.setItem("inklore_admin_models_view", mode);
+    localStorage.setItem("inklore_admin_models_view_v2", mode);
   };
 
   // 分页
@@ -147,9 +223,9 @@ export function ModelConfigRoute() {
 
   // 编辑/创建模型模态框状态
   const [modelModalOpen, setModelModalOpen] = useState(false);
+  const [modelModalTab, setModelModalTab] = useState<"basic" | "channels" | "pricing">("basic");
   const [editingModel, setEditingModel] = useState<LlmModel | null>(null);
-  const [formProviderId, setFormProviderId] = useState("");
-  const [formVendor, setFormVendor] = useState("");
+  const { metadata: protocolMetadata, isServiceTierSupported } = useLlmProtocols();
   const [formModelUpstreamName, setFormModelUpstreamName] = useState("");
   const [formModelTitle, setFormModelTitle] = useState("");
   const [titleManuallyChanged, setTitleManuallyChanged] = useState(false);
@@ -186,15 +262,6 @@ export function ModelConfigRoute() {
   const [formPricingExpr, setFormPricingExpr] = useState("");
   const [modelFormError, setModelFormError] = useState<string | null>(null);
 
-  // 快速创建 Provider 子模态框（显式创建，零静默后台创建）
-  const [providerModalOpen, setProviderModalOpen] = useState(false);
-  const [newProvCode, setNewProvCode] = useState("");
-  const [newProvTitle, setNewProvTitle] = useState("");
-  const [newProvProtocol, setNewProvProtocol] = useState<ProviderProtocol>("openai");
-  const [newProvEnabled, setNewProvEnabled] = useState(true);
-  const [creatingProvider, setCreatingProvider] = useState(false);
-  const [providerFormError, setProviderFormError] = useState<string | null>(null);
-
   // 删除模型确认
   const [deleteModelConfirmOpen, setDeleteModelConfirmOpen] = useState(false);
   const [modelToDelete, setModelToDelete] = useState<LlmModel | null>(null);
@@ -204,14 +271,18 @@ export function ModelConfigRoute() {
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [m, p, c] = await Promise.all([
+      const [m, p, c, k, pr] = await Promise.all([
         fetchLlmModels(),
         fetchLlmProviders(),
         fetchLlmChannels(),
+        fetchLlmKeys(),
+        fetchLlmPricings(100),
       ]);
       setModels(m);
       setProviders(p);
       setChannels(c);
+      setKeys(k);
+      setPricings(pr);
       setLoadError(null);
     } catch (err) {
       setNoticeSuccess(null);
@@ -227,16 +298,31 @@ export function ModelConfigRoute() {
     }
   }, [loadData, isAuthenticated]);
 
+  const channelMap = useMemo(() => {
+    const map = new Map<string, LlmChannel>();
+    channels.forEach((c) => map.set(c.id, c));
+    return map;
+  }, [channels]);
+
+  const editingModelChannelOverrides = useMemo(() => {
+    if (!editingModel) return [];
+    const latestByScope = new Map<string, LlmPricing>();
+    pricings.forEach((p) => {
+      if (p.model_id !== editingModel.id || !p.channel_id) return;
+      const scopeKey = `${p.channel_id}::${p.protocol || ""}`;
+      const existing = latestByScope.get(scopeKey);
+      if (!existing || p.version > existing.version) {
+        latestByScope.set(scopeKey, p);
+      }
+    });
+    return Array.from(latestByScope.values()).sort((a, b) => b.version - a.version);
+  }, [editingModel, pricings]);
+
   const providerMap = useMemo(() => {
     const map = new Map<string, LlmProvider>();
     providers.forEach((p) => map.set(p.id, p));
     return map;
   }, [providers]);
-
-  const selectedProvider = useMemo(
-    () => providerMap.get(formProviderId),
-    [providerMap, formProviderId]
-  );
 
   const modelChannelsMap = useMemo(() => {
     const map = new Map<string, LlmChannel[]>();
@@ -274,10 +360,8 @@ export function ModelConfigRoute() {
 
   const handleOpenCreateModelModal = () => {
     setEditingModel(null);
+    setModelModalTab("basic");
     setModelFormError(null);
-    const firstProv = providers[0];
-    setFormProviderId(firstProv?.id || "");
-    setFormVendor(firstProv?.code || "");
     setFormModelUpstreamName("");
     setFormModelTitle("");
     setTitleManuallyChanged(false);
@@ -306,12 +390,14 @@ export function ModelConfigRoute() {
     setModelModalOpen(true);
   };
 
-  const handleOpenEditModelModal = (m: LlmModel) => {
+  const handleOpenEditModelModal = (
+    m: LlmModel,
+    initialTab: "basic" | "channels" | "pricing" = "basic"
+  ) => {
     const mt = parseExplicitModelType(m.model_type) || "llm";
     setEditingModel(m);
+    setModelModalTab(initialTab);
     setModelFormError(null);
-    setFormProviderId(m.provider_id);
-    setFormVendor(m.vendor || "");
     setFormModelUpstreamName(m.upstream_name);
     setFormModelTitle(m.title);
     setTitleManuallyChanged(true);
@@ -387,57 +473,7 @@ export function ModelConfigRoute() {
     }
   };
 
-  const handleCreateProviderSubmit = async () => {
-    const code = newProvCode.trim();
-    const title = newProvTitle.trim();
-    if (!code || !title) {
-      setProviderFormError(t("admin.models.err_provider_fields"));
-      return;
-    }
-    setProviderFormError(null);
-    setCreatingProvider(true);
-    try {
-      const created = await createLlmProvider({
-        code,
-        title,
-        protocol: newProvProtocol,
-        enabled: newProvEnabled,
-      });
-      setProviders((prev) => [created, ...prev]);
-      setFormProviderId(created.id);
-      if (!formVendor.trim()) {
-        setFormVendor(created.code);
-      }
-      setProviderModalOpen(false);
-      setNewProvCode("");
-      setNewProvTitle("");
-    } catch (err: unknown) {
-      setProviderFormError(safeErrorText(err, t));
-    } finally {
-      setCreatingProvider(false);
-    }
-  };
-
   const handleSubmitModel = async () => {
-    if (!formProviderId) {
-      setModelFormError(t("admin.models.err_provider_required"));
-      return;
-    }
-    const prov = providerMap.get(formProviderId);
-    if (!prov) {
-      setModelFormError(t("admin.models.err_provider_required"));
-      return;
-    }
-    if (!isProviderCompatibleWithModelType(prov.protocol, formModelPrimaryType)) {
-      setModelFormError(
-        t("admin.models.err_provider_type_incompatible", prov.protocol, formModelPrimaryType)
-      );
-      return;
-    }
-    if (!formVendor.trim()) {
-      setModelFormError(t("admin.models.err_vendor_required"));
-      return;
-    }
     if (!formModelUpstreamName.trim()) {
       setModelFormError(t("admin.models.err_upstream_required"));
       return;
@@ -463,9 +499,11 @@ export function ModelConfigRoute() {
         return;
       }
     }
-    if (formServiceTiers.length === 0 || !formServiceTiers.includes(formDefaultTier)) {
-      setModelFormError(t("admin.models.err_service_tier_required"));
-      return;
+    if (supportsServiceTiersSection) {
+      if (formServiceTiers.length === 0 || !formServiceTiers.includes(formDefaultTier)) {
+        setModelFormError(t("admin.models.err_service_tier_required"));
+        return;
+      }
     }
 
     let embeddingDimensions: number | null = null;
@@ -498,7 +536,11 @@ export function ModelConfigRoute() {
       metadata.requires_l2_norm = formRequiresL2Norm;
     } else if (formModelPrimaryType === "rerank") {
       metadata.rerank_wire_format = formRerankWireFormat;
-    } else if (formModelPrimaryType === "llm" && prov.protocol === "gemini" && formGeminiThinkingMode) {
+    } else if (
+      formModelPrimaryType === "llm" &&
+      resolvedAutoProtocol === "gemini" &&
+      formGeminiThinkingMode
+    ) {
       metadata.gemini_thinking_mode = formGeminiThinkingMode;
     }
 
@@ -517,27 +559,7 @@ export function ModelConfigRoute() {
       .map((s) => s.trim())
       .filter(Boolean);
 
-    const payload = {
-      provider_id: formProviderId,
-      vendor: formVendor.trim(),
-      upstream_name: formModelUpstreamName.trim(),
-      title: formModelTitle.trim(),
-      description: formModelDescription.trim(),
-      tags,
-      metadata,
-      model_type: formModelPrimaryType,
-      capabilities,
-      supported_thinking_efforts:
-        formModelPrimaryType === "llm" ? formThinkingEfforts : ["off"],
-      default_thinking_effort:
-        formModelPrimaryType === "llm" ? formDefaultThinking : "off",
-      supported_service_tiers: formServiceTiers,
-      default_service_tier: formDefaultTier,
-      context_window: tokenCheck.contextWindow,
-      max_output_tokens: tokenCheck.maxOutputTokens,
-      embedding_dimensions: embeddingDimensions,
-      enabled: formModelEnabled,
-    };
+    const resolvedVendor = deriveVendorCode(formModelUpstreamName, resolvedAutoProtocol);
 
     setModelFormError(null);
     setActionError(null);
@@ -545,6 +567,37 @@ export function ModelConfigRoute() {
     setSubmitting(true);
 
     try {
+      const resolvedProvider = await ensureProviderForProtocol(
+        providers,
+        resolvedAutoProtocol,
+        editingModel?.provider_id
+      );
+      if (!providerMap.has(resolvedProvider.id)) {
+        setProviders((prev) => [resolvedProvider, ...prev]);
+      }
+
+      const payload = {
+        provider_id: resolvedProvider.id,
+        vendor: resolvedVendor,
+        upstream_name: formModelUpstreamName.trim(),
+        title: formModelTitle.trim(),
+        description: formModelDescription.trim(),
+        tags,
+        metadata,
+        model_type: formModelPrimaryType,
+        capabilities,
+        supported_thinking_efforts:
+          formModelPrimaryType === "llm" ? formThinkingEfforts : ["off"],
+        default_thinking_effort:
+          formModelPrimaryType === "llm" ? formDefaultThinking : "off",
+        supported_service_tiers: supportsServiceTiersSection ? formServiceTiers : ["standard"],
+        default_service_tier: supportsServiceTiersSection ? formDefaultTier : "standard",
+        context_window: tokenCheck.contextWindow,
+        max_output_tokens: tokenCheck.maxOutputTokens,
+        embedding_dimensions: embeddingDimensions,
+        enabled: formModelEnabled,
+      };
+
       let savedModel: LlmModel;
       if (editingModel) {
         savedModel = await updateLlmModel(editingModel.id, {
@@ -726,10 +779,54 @@ export function ModelConfigRoute() {
     setModelPage(1);
   };
 
-  const visionAllowed = supportsVisionForModelType(formModelPrimaryType);
+  const currentTypeOption = useMemo(
+    () => MODEL_TYPE_OPTIONS.find((tp) => tp.id === formModelPrimaryType) || MODEL_TYPE_OPTIONS[0],
+    [formModelPrimaryType]
+  );
+
+  const editingModelProtocol = editingModel
+    ? providerMap.get(editingModel.provider_id)?.protocol
+    : undefined;
+
+  const resolvedAutoProtocol = useMemo(
+    () => deriveAutoProtocol(formModelUpstreamName, formModelPrimaryType, editingModelProtocol),
+    [formModelUpstreamName, formModelPrimaryType, editingModelProtocol]
+  );
+
+  const resolvedVendorPreview = useMemo(
+    () => deriveVendorCode(formModelUpstreamName, resolvedAutoProtocol),
+    [formModelUpstreamName, resolvedAutoProtocol]
+  );
+
+  const supportsServiceTiersSection = useMemo(() => {
+    if (formModelPrimaryType !== "llm") return false;
+    if (resolvedVendorPreview === "openai") return true;
+    if (editingModel) {
+      const boundChannels = modelChannelsMap.get(editingModel.id) || [];
+      const hasResponsesRoute = boundChannels.some((ch) => {
+        const binding = ch.models?.find((bm) => bm.model_id === editingModel.id);
+        const effectiveProto = (binding?.protocol || ch.protocol || "").toLowerCase();
+        return protocolMetadata
+          ? isServiceTierSupported(effectiveProto)
+          : effectiveProto === "responses";
+      });
+      if (hasResponsesRoute) return true;
+      if (editingModel.supported_service_tiers?.some((tier) => tier !== "standard")) {
+        return true;
+      }
+    }
+    return false;
+  }, [
+    formModelPrimaryType,
+    resolvedVendorPreview,
+    editingModel,
+    modelChannelsMap,
+    protocolMetadata,
+    isServiceTierSupported,
+  ]);
 
   return (
-    <div className="flex-1 flex flex-col h-full min-h-0 w-full overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+    <div className="inklore-glass-canvas flex-1 flex flex-col h-full min-h-0 w-full overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
       <AdminNotice
         error={actionError ?? loadError}
         success={noticeSuccess}
@@ -741,34 +838,24 @@ export function ModelConfigRoute() {
         title={t("admin.models.title")}
         actions={
           <div className="flex items-center gap-2 flex-wrap">
-            <div className="flex items-center p-0.5 rounded-lg bg-[var(--bg-subtle)] border border-[var(--border-decorative)]">
-              <button
-                type="button"
-                onClick={() => handleToggleViewModel("table")}
-                className={`p-1.5 rounded-md transition-colors cursor-pointer ${
-                  viewModel === "table"
-                    ? "bg-[var(--bg-surface)] text-[var(--action-primary)] shadow-xs font-semibold"
-                    : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                }`}
-                title={t("admin.models.view_table")}
-                aria-label={t("admin.models.view_table")}
-              >
-                <List className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => handleToggleViewModel("grid")}
-                className={`p-1.5 rounded-md transition-colors cursor-pointer ${
-                  viewModel === "grid"
-                    ? "bg-[var(--bg-surface)] text-[var(--action-primary)] shadow-xs font-semibold"
-                    : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                }`}
-                title={t("admin.models.view_grid")}
-                aria-label={t("admin.models.view_grid")}
-              >
-                <LayoutGrid className="w-3.5 h-3.5" />
-              </button>
-            </div>
+            <SegmentedControl
+              size="sm"
+              value={viewModel}
+              onChange={handleToggleViewModel}
+              ariaLabel={t("admin.models.title")}
+              options={[
+                {
+                  value: "grid",
+                  label: <span className="sr-only">{t("admin.models.view_grid")}</span>,
+                  icon: <LayoutGrid className="w-3.5 h-3.5" />,
+                },
+                {
+                  value: "table",
+                  label: <span className="sr-only">{t("admin.models.view_table")}</span>,
+                  icon: <List className="w-3.5 h-3.5" />,
+                },
+              ]}
+            />
             <Button
               size="sm"
               variant="outline"
@@ -778,17 +865,6 @@ export function ModelConfigRoute() {
               aria-label={t("common.refresh")}
             >
               {t("common.refresh")}
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              icon={<Plus className="w-3.5 h-3.5" />}
-              onClick={() => {
-                setProviderFormError(null);
-                setProviderModalOpen(true);
-              }}
-            >
-              {t("admin.models.add_provider_btn")}
             </Button>
             <Button
               size="sm"
@@ -898,22 +974,24 @@ export function ModelConfigRoute() {
                 const typeOpt = MODEL_TYPE_OPTIONS.find((tp) => tp.id === modelType);
                 const pricing = m.latest_pricing;
                 const maxInput = m.max_input_tokens ?? m.context_window - m.max_output_tokens;
+                const isReady = chCount > 0 && Boolean(pricing) && m.enabled;
 
                 return (
                   <div
                     key={m.id}
-                    className="group rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-decorative)] hover:border-[var(--action-primary)]/50 shadow-[0_1px_2px_rgba(24,32,26,0.03)] hover:shadow-md transition-all duration-150 flex flex-col justify-between overflow-hidden"
+                    className="inklore-glass-card group rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-decorative)] hover:border-[var(--action-primary)]/45 shadow-[0_1px_2px_rgba(24,32,26,0.03)] hover:shadow-[0_8px_24px_-8px_rgba(24,32,26,0.1)] transition-all duration-150 flex flex-col justify-between overflow-hidden"
                   >
-                    <div className="p-4 border-b border-[var(--border-subtle)] bg-[var(--bg-paper)] flex items-start justify-between gap-3">
+                    <div className="px-4 py-3.5 border-b border-[var(--border-subtle)] bg-[var(--bg-paper)]/65 flex items-start justify-between gap-3">
                       <div className="flex items-start gap-3 min-w-0">
                         <ModelBrandIcon
                           name={m.upstream_name}
                           provider={vendorCode}
-                          size={18}
+                          protocol={prov?.protocol}
+                          size={20}
                           withTile
                         />
                         <div className="min-w-0">
-                          <h3 className="font-semibold text-sm text-[var(--text-primary)] truncate" title={m.title}>
+                          <h3 className="font-semibold text-sm text-[var(--text-primary)] truncate leading-snug" title={m.title}>
                             {m.title}
                           </h3>
                           <p className="text-[11px] font-mono text-[var(--text-muted)] truncate mt-0.5" title={m.upstream_name}>
@@ -929,7 +1007,7 @@ export function ModelConfigRoute() {
                       </div>
                     </div>
 
-                    <div className="p-4 space-y-3 flex-1 text-xs">
+                    <div className="p-4 space-y-3.5 flex-1 text-xs">
                       {m.description && (
                         <p className="text-[11px] text-[var(--text-secondary)] line-clamp-2">{m.description}</p>
                       )}
@@ -938,18 +1016,25 @@ export function ModelConfigRoute() {
                         <Badge variant="default" size="sm" className="font-medium">
                           {typeOpt ? t(typeOpt.labelKey) : m.model_type || "-"}
                         </Badge>
-                        {supportsVisionForModelType(modelType) && (
-                          <Badge
-                            variant={supportsVision ? "success" : "secondary"}
-                            size="sm"
-                            className="gap-1 font-semibold"
-                          >
-                            {supportsVision && <Eye className="w-3 h-3" />}
-                            <span>
-                              {supportsVision
-                                ? t("admin.models.vision_supported")
-                                : t("admin.models.vision_unsupported")}
-                            </span>
+                        {supportsVisionForModelType(modelType) && supportsVision && (
+                          <Badge variant="success" size="sm" className="gap-1 font-semibold">
+                            <Eye className="w-3 h-3" />
+                            <span>{t(getVisionCapabilityKeys(modelType).labelKey)}</span>
+                          </Badge>
+                        )}
+                        {modelType === "llm" && hasCapability(m.capabilities, "tools") && (
+                          <Badge variant="secondary" size="sm">
+                            {t("admin.models.cap_tools")}
+                          </Badge>
+                        )}
+                        {modelType === "llm" && hasCapability(m.capabilities, "structured") && (
+                          <Badge variant="secondary" size="sm">
+                            {t("admin.models.cap_structured")}
+                          </Badge>
+                        )}
+                        {modelType === "llm" && hasCapability(m.capabilities, "reasoning") && (
+                          <Badge variant="secondary" size="sm">
+                            {t("admin.models.cap_reasoning")}
                           </Badge>
                         )}
                         {(m.tags || []).slice(0, 3).map((tag) => (
@@ -962,51 +1047,68 @@ export function ModelConfigRoute() {
                         ))}
                       </div>
 
-                      <div className="grid grid-cols-3 gap-2 pt-2 border-t border-[var(--border-subtle)] tabular-nums">
-                        <div className="p-2 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)]">
-                          <span className="text-[10px] text-[var(--text-muted)] block">
+                      <div className="grid grid-cols-3 divide-x divide-[var(--border-subtle)] rounded-xl bg-[var(--bg-canvas)]/75 border border-[var(--border-subtle)] text-center tabular-nums">
+                        <div className="py-2 px-2">
+                          <span className="text-[10px] text-[var(--text-muted)] block truncate">
                             {t("admin.models.col_context_window")}
                           </span>
-                          <span className="font-mono font-semibold text-xs text-[var(--text-primary)]">
+                          <span className="font-mono font-semibold text-xs text-[var(--text-primary)] mt-0.5 block">
                             {formatTokenShort(m.context_window)}
                           </span>
                         </div>
-                        <div className="p-2 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)]">
-                          <span className="text-[10px] text-[var(--text-muted)] block">
+                        <div className="py-2 px-2">
+                          <span className="text-[10px] text-[var(--text-muted)] block truncate">
                             {t("admin.models.col_in_out")}
                           </span>
-                          <span className="font-mono font-semibold text-xs text-[var(--text-primary)]">
+                          <span className="font-mono font-semibold text-xs text-[var(--text-primary)] mt-0.5 block">
                             {formatTokenShort(maxInput)} / {formatTokenShort(m.max_output_tokens)}
                           </span>
                         </div>
-                        <div className="p-2 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)]">
-                          <span className="text-[10px] text-[var(--text-muted)] block">
+                        <div className="py-2 px-2 flex flex-col items-center justify-center">
+                          <span className="text-[10px] text-[var(--text-muted)] block truncate w-full">
                             {t("admin.models.col_pricing")}
                           </span>
                           {pricing ? (
                             <span
-                              className="font-mono font-semibold text-[11px] text-[var(--text-primary)] truncate block"
+                              className="font-mono font-semibold text-[11px] text-[var(--text-primary)] mt-0.5 truncate max-w-full block"
                               title={pricing.expr_source}
                             >
                               {pricing.currency} v{pricing.version}
                             </span>
                           ) : (
-                            <span className="text-[10px] font-medium text-[var(--status-warning)]">
-                              {t("admin.models.pricing_unset")}
-                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleOpenEditModelModal(m, "pricing")}
+                              className="mt-0.5 inline-flex items-center gap-1 text-[10px] font-medium text-[var(--status-warning)] hover:underline cursor-pointer"
+                            >
+                              <AlertTriangle className="w-3 h-3 shrink-0" />
+                              <span>{t("admin.models.pricing_unset")}</span>
+                            </button>
                           )}
                         </div>
                       </div>
 
-                      <div className="flex items-center justify-between gap-2 pt-1">
-                        <span className="text-[11px] text-[var(--text-muted)] font-medium">
-                          {t("admin.models.col_channels")}
-                        </span>
+                      <div className="flex items-center justify-between gap-2 pt-0.5">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          {isReady ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-[var(--status-success)]/12 text-[var(--status-success)]">
+                              {t("admin.models.readiness_ready")}
+                            </span>
+                          ) : (
+                            <span className="text-[11px] text-[var(--text-muted)] truncate">
+                              {!pricing
+                                ? t("admin.models.pricing_unset")
+                                : chCount === 0
+                                ? t("admin.models.no_channels")
+                                : t("admin.components.status_disabled")}
+                            </span>
+                          )}
+                        </div>
                         {chCount > 0 ? (
                           <button
                             type="button"
-                            onClick={() => navigateAdmin("channels")}
-                            className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-medium bg-[var(--action-primary)]/10 text-[var(--action-primary)] border border-[var(--action-primary)]/20 hover:bg-[var(--action-primary)]/20 transition-colors cursor-pointer"
+                            onClick={() => handleOpenEditModelModal(m, "channels")}
+                            className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-medium bg-[var(--action-primary)]/10 text-[var(--action-primary)] border border-[var(--action-primary)]/20 hover:bg-[var(--action-primary)]/20 transition-colors cursor-pointer shrink-0"
                             title={boundChannels.map((c) => c.title).join(", ")}
                           >
                             <span>{t("admin.models.channels_count", String(chCount))}</span>
@@ -1014,8 +1116,8 @@ export function ModelConfigRoute() {
                         ) : (
                           <button
                             type="button"
-                            onClick={() => navigateAdmin("channels")}
-                            className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-medium bg-[var(--status-warning)]/10 text-[var(--status-warning)] border border-[var(--status-warning)]/30 hover:bg-[var(--status-warning)]/20 transition-colors cursor-pointer"
+                            onClick={() => handleOpenEditModelModal(m, "channels")}
+                            className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-medium bg-[var(--status-warning)]/10 text-[var(--status-warning)] border border-[var(--status-warning)]/30 hover:bg-[var(--status-warning)]/20 transition-colors cursor-pointer shrink-0"
                           >
                             <span>{t("admin.models.no_channels")}</span>
                           </button>
@@ -1023,7 +1125,7 @@ export function ModelConfigRoute() {
                       </div>
                     </div>
 
-                    <div className="px-4 py-3 bg-[var(--bg-paper)] border-t border-[var(--border-subtle)] flex items-center justify-end gap-2">
+                    <div className="px-4 py-2.5 bg-[var(--bg-paper)] border-t border-[var(--border-subtle)] flex items-center justify-end gap-1.5">
                       <Button
                         size="sm"
                         variant="outline"
@@ -1033,11 +1135,13 @@ export function ModelConfigRoute() {
                         {t("common.edit")}
                       </Button>
                       <Button
-                        size="sm"
-                        variant="ghost"
+                        size="icon"
+                        variant="outline"
                         icon={<Trash2 className="w-3.5 h-3.5 text-[var(--status-danger)]" />}
                         onClick={() => handleDeleteModelClick(m)}
-                        className="hover:bg-[var(--status-danger)]/10 text-[var(--status-danger)]"
+                        title={t("common.delete")}
+                        aria-label={t("common.delete")}
+                        className="h-8 w-8 border-[var(--border-decorative)] hover:border-[var(--status-danger)]/40 hover:bg-[var(--status-danger)]/10 text-[var(--status-danger)]"
                       />
                     </div>
                   </div>
@@ -1086,6 +1190,7 @@ export function ModelConfigRoute() {
                               <ModelBrandIcon
                                 name={m.upstream_name}
                                 provider={vendorCode}
+                                protocol={prov?.protocol}
                                 size={18}
                                 className="mt-0.5 shrink-0"
                               />
@@ -1116,7 +1221,7 @@ export function ModelConfigRoute() {
                               {formatVendorDisplay(vendorCode)}
                             </div>
                             <div className="font-mono text-[10px] text-[var(--text-muted)]">
-                              {prov?.title || m.provider_id} ({prov?.protocol || "-"})
+                              {prov?.title || m.provider_id} · {prov?.protocol || "-"}
                             </div>
                           </td>
                           <td className="p-3.5 whitespace-nowrap">
@@ -1142,7 +1247,7 @@ export function ModelConfigRoute() {
                             ) : (
                               <button
                                 type="button"
-                                onClick={() => handleOpenEditModelModal(m)}
+                                onClick={() => handleOpenEditModelModal(m, "pricing")}
                                 className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-sans font-medium bg-[var(--status-warning)]/12 text-[var(--status-warning)] border border-[var(--status-warning)]/30 hover:bg-[var(--status-warning)]/20 cursor-pointer"
                               >
                                 <AlertTriangle className="w-3 h-3" />
@@ -1154,7 +1259,7 @@ export function ModelConfigRoute() {
                             {chCount > 0 ? (
                               <button
                                 type="button"
-                                onClick={() => navigateAdmin("channels")}
+                                onClick={() => handleOpenEditModelModal(m, "channels")}
                                 className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-medium bg-[var(--action-primary)]/10 text-[var(--action-primary)] border border-[var(--action-primary)]/20 hover:bg-[var(--action-primary)]/20 transition-colors cursor-pointer"
                                 title={boundChannels.map((c) => c.title).join(", ")}
                               >
@@ -1163,7 +1268,7 @@ export function ModelConfigRoute() {
                             ) : (
                               <button
                                 type="button"
-                                onClick={() => navigateAdmin("channels")}
+                                onClick={() => handleOpenEditModelModal(m, "channels")}
                                 className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-medium bg-[var(--status-warning)]/10 text-[var(--status-warning)] border border-[var(--status-warning)]/30 hover:bg-[var(--status-warning)]/20 transition-colors cursor-pointer"
                               >
                                 <span>{t("admin.models.no_channels")}</span>
@@ -1238,91 +1343,97 @@ export function ModelConfigRoute() {
         open={modelModalOpen}
         onClose={() => !submitting && setModelModalOpen(false)}
         title={editingModel ? t("admin.models.modal_edit_title") : t("admin.models.modal_create_title")}
-        maxWidth="2xl"
+        maxWidth="4xl"
       >
         <div className="space-y-4 text-xs text-[var(--text-primary)]">
-          {modelFormError && (
+          {/* 多 Tab 导航：基础与能力 / 渠道映射 / 定价规则 */}
+          <div className="flex items-center gap-1.5 border-b border-[var(--border-decorative)] pb-2.5">
+            {(
+              [
+                { id: "basic", label: t("admin.models.tab_basic") },
+                {
+                  id: "channels",
+                  label: t("admin.models.tab_channels"),
+                  count: editingModel ? modelChannelsMap.get(editingModel.id)?.length || 0 : undefined,
+                },
+                { id: "pricing", label: t("admin.models.tab_pricing") },
+              ] as Array<{ id: "basic" | "channels" | "pricing"; label: string; count?: number }>
+            ).map((tab) => {
+              const active = modelModalTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setModelModalTab(tab.id)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                    active
+                      ? "bg-[var(--action-primary)] text-[var(--action-on-primary)] shadow-xs"
+                      : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
+                  }`}
+                >
+                  <span>{tab.label}</span>
+                  {tab.count !== undefined && (
+                    <span
+                      className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono tabular-nums ${
+                        active
+                          ? "bg-white/20 text-white"
+                          : "bg-[var(--bg-subtle)] text-[var(--text-muted)]"
+                      }`}
+                    >
+                      {tab.count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          {modelFormError && modelModalTab !== "channels" && (
             <div className="p-3 rounded-xl bg-[var(--status-danger)]/10 border border-[var(--status-danger)]/30 text-[var(--status-danger)] font-medium">
               {modelFormError}
             </div>
           )}
 
-          {/* 显式 Provider 与 Vendor 与标识 */}
+          {modelModalTab === "basic" && (
+            <div className="space-y-4">
+
+          {/* 模型类型与模型标识 */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="space-y-1">
-              <div className="flex items-center justify-between gap-2">
-                <label className="font-semibold text-[var(--text-secondary)]">
-                  {t("admin.models.modal_provider")}
-                </label>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setProviderFormError(null);
-                    setProviderModalOpen(true);
-                  }}
-                  className="text-[11px] font-medium text-[var(--action-primary)] hover:underline cursor-pointer"
-                >
-                  + {t("admin.models.add_provider_btn")}
-                </button>
-              </div>
+              <label className="font-semibold text-[var(--text-secondary)] block">
+                {t("admin.models.section_type")}
+              </label>
               <select
-                value={formProviderId}
-                onChange={(e) => {
-                  const nextId = e.target.value;
-                  setFormProviderId(nextId);
-                  const p = providerMap.get(nextId);
-                  if (p && !formVendor.trim()) {
-                    setFormVendor(p.code);
-                  }
-                }}
+                value={formModelPrimaryType}
+                onChange={(e) => handleSelectModelType(e.target.value as ModelType)}
                 className="w-full h-9 px-3 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-decorative)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--action-primary)] transition-colors cursor-pointer text-xs"
               >
-                <option value="">{t("admin.models.modal_provider_ph")}</option>
-                {providers.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.title} ({p.code} · {p.protocol})
+                {MODEL_TYPE_OPTIONS.map((tp) => (
+                  <option key={tp.id} value={tp.id}>
+                    {t(tp.labelKey)}
                   </option>
                 ))}
               </select>
+              <p className="text-[11px] text-[var(--text-muted)]">
+                {t(currentTypeOption.descKey)}
+              </p>
             </div>
 
             <div className="space-y-1">
-              <label className="font-semibold text-[var(--text-secondary)]">
-                {t("admin.models.vendor_label")}
-              </label>
-              <div className="flex items-center gap-2">
-                <Input
-                  value={formVendor}
-                  onChange={(e) => setFormVendor(e.target.value)}
-                  placeholder="openai / anthropic / google / deepseek / typesafe"
-                  className="font-mono flex-1"
-                />
-                <select
-                  value={
-                    PRESET_VENDORS.some((v) => v.code === formVendor.trim().toLowerCase())
-                      ? formVendor.trim().toLowerCase()
-                      : ""
-                  }
-                  onChange={(e) => {
-                    if (e.target.value) setFormVendor(e.target.value);
-                  }}
-                  aria-label={t("admin.models.vendor_label")}
-                  className="h-9 px-2 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-decorative)] text-[var(--text-primary)] text-xs cursor-pointer"
-                >
-                  <option value="">--</option>
-                  {PRESET_VENDORS.map((v) => (
-                    <option key={v.code} value={v.code}>
-                      {v.name}
-                    </option>
-                  ))}
-                </select>
+              <div className="flex items-center justify-between gap-2">
+                <label className="font-semibold text-[var(--text-secondary)]">
+                  {t("admin.models.modal_upstream_name")}
+                </label>
+                <span className="inline-flex items-center gap-1 text-[11px] text-[var(--text-muted)]">
+                  <ModelBrandIcon
+                    name={formModelUpstreamName}
+                    provider={resolvedVendorPreview}
+                    protocol={resolvedAutoProtocol}
+                    size={13}
+                  />
+                  <span>{formatVendorDisplay(resolvedVendorPreview)}</span>
+                </span>
               </div>
-            </div>
-
-            <div className="space-y-1">
-              <label className="font-semibold text-[var(--text-secondary)]">
-                {t("admin.models.modal_upstream_name")}
-              </label>
               <Input
                 value={formModelUpstreamName}
                 onChange={(e) => {
@@ -1337,7 +1448,7 @@ export function ModelConfigRoute() {
               />
             </div>
 
-            <div className="space-y-1">
+            <div className="space-y-1 sm:col-span-2">
               <label className="font-semibold text-[var(--text-secondary)]">
                 {t("admin.models.modal_title_label")}
               </label>
@@ -1376,142 +1487,216 @@ export function ModelConfigRoute() {
             </div>
           </div>
 
-          {/* 显式模型类型 (5 类) */}
-          <div className="space-y-1.5">
-            <label className="font-semibold text-[var(--text-secondary)]">
-              {t("admin.models.section_type")}
-            </label>
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-              {MODEL_TYPE_OPTIONS.map((tp) => {
-                const isSelected = formModelPrimaryType === tp.id;
-                const incompatible =
-                  selectedProvider != null &&
-                  !isProviderCompatibleWithModelType(selectedProvider.protocol, tp.id);
-                return (
-                  <button
-                    key={tp.id}
-                    type="button"
-                    onClick={() => handleSelectModelType(tp.id)}
-                    className={`p-2 rounded-xl border text-left transition-all cursor-pointer ${
-                      isSelected
-                        ? incompatible
-                          ? "bg-[var(--status-danger)]/10 border-[var(--status-danger)] text-[var(--status-danger)] shadow-xs"
-                          : "bg-[var(--action-primary)]/10 border-[var(--action-primary)] text-[var(--action-primary)] shadow-xs"
-                        : "bg-[var(--bg-canvas)] border-[var(--border-decorative)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="font-semibold text-[11px] truncate">{t(tp.labelKey)}</span>
-                      {isSelected && <Check className="w-3.5 h-3.5 shrink-0" />}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-            {selectedProvider &&
-              !isProviderCompatibleWithModelType(selectedProvider.protocol, formModelPrimaryType) && (
-                <p className="text-[11px] text-[var(--status-danger)] font-medium">
-                  {t(
-                    "admin.models.err_provider_type_incompatible",
-                    selectedProvider.protocol,
-                    formModelPrimaryType
-                  )}
-                </p>
-              )}
-          </div>
-
-          {/* 显式独立 Vision 开关与 LLM 扩展能力 */}
-          <div className="space-y-2">
-            <label className="font-semibold text-[var(--text-secondary)]">
-              {t("admin.models.section_core_capabilities")}
-            </label>
-            <div
-              onClick={() => visionAllowed && setFormModelSupportsVision(!formModelSupportsVision)}
-              className={`p-3 rounded-xl border transition-all flex items-center justify-between ${
-                !visionAllowed
-                  ? "bg-[var(--bg-subtle)]/40 border-[var(--border-decorative)] opacity-60 cursor-not-allowed"
-                  : formModelSupportsVision
-                  ? "bg-[var(--status-success)]/10 border-[var(--status-success)]/40 shadow-xs cursor-pointer"
-                  : "bg-[var(--bg-canvas)] border-[var(--border-decorative)] hover:bg-[var(--bg-subtle)]/40 cursor-pointer"
-              }`}
-            >
-              <div className="flex items-center gap-2.5">
-                <div
-                  className={`w-6 h-6 rounded-lg flex items-center justify-center ${
-                    formModelSupportsVision && visionAllowed
-                      ? "bg-[var(--status-success)]/20 text-[var(--status-success)]"
-                      : "bg-[var(--bg-subtle)] text-[var(--text-muted)]"
+          {/* 按模型类型区分的模型能力 */}
+          {formModelPrimaryType === "llm" && (
+            <div className="space-y-2">
+              <label className="font-semibold text-[var(--text-secondary)] block">
+                {t("admin.models.section_core_capabilities")}
+              </label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <label
+                  className={`flex items-start justify-between gap-2.5 p-2.5 rounded-xl border transition-colors cursor-pointer ${
+                    formModelSupportsVision
+                      ? "bg-[var(--status-success)]/10 border-[var(--status-success)]/40"
+                      : "bg-[var(--bg-canvas)] border-[var(--border-decorative)] hover:bg-[var(--bg-subtle)]/40"
                   }`}
                 >
-                  <Eye className="w-3.5 h-3.5" />
-                </div>
-                <div>
-                  <span
-                    className={`font-semibold text-xs block ${
-                      formModelSupportsVision && visionAllowed
-                        ? "text-[var(--status-success)]"
-                        : "text-[var(--text-primary)]"
-                    }`}
-                  >
-                    {t("admin.models.vision_toggle_label")}
-                  </span>
-                  {!visionAllowed && (
-                    <span className="text-[11px] text-[var(--text-muted)]">
-                      {t("admin.models.vision_disabled_rerank")}
+                  <div className="min-w-0">
+                    <span className="font-semibold text-xs text-[var(--text-primary)] block">
+                      {t("admin.models.cap_vision_llm")}
                     </span>
-                  )}
-                </div>
-              </div>
-              <input
-                type="checkbox"
-                disabled={!visionAllowed}
-                checked={visionAllowed && formModelSupportsVision}
-                onChange={() => {}}
-                className="rounded accent-[var(--action-primary)] h-4 w-4 pointer-events-none"
-              />
-            </div>
+                    <span className="text-[11px] text-[var(--text-muted)] block mt-0.5">
+                      {t("admin.models.cap_vision_llm_desc")}
+                    </span>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={formModelSupportsVision}
+                    onChange={(e) => setFormModelSupportsVision(e.target.checked)}
+                    className="rounded accent-[var(--action-primary)] h-3.5 w-3.5 mt-0.5 shrink-0"
+                  />
+                </label>
 
-            {formModelPrimaryType === "llm" && (
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                <label className="flex items-center gap-2 p-2.5 rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-canvas)] cursor-pointer">
+                <label
+                  className={`flex items-start justify-between gap-2.5 p-2.5 rounded-xl border transition-colors cursor-pointer ${
+                    formCapTools
+                      ? "bg-[var(--action-primary)]/10 border-[var(--action-primary)]/40"
+                      : "bg-[var(--bg-canvas)] border-[var(--border-decorative)] hover:bg-[var(--bg-subtle)]/40"
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <span className="font-semibold text-xs text-[var(--text-primary)] block">
+                      {t("admin.models.cap_tools")}
+                    </span>
+                    <span className="text-[11px] text-[var(--text-muted)] block mt-0.5">
+                      {t("admin.models.cap_tools_desc")}
+                    </span>
+                  </div>
                   <input
                     type="checkbox"
                     checked={formCapTools}
                     onChange={(e) => setFormCapTools(e.target.checked)}
-                    className="rounded accent-[var(--action-primary)] h-3.5 w-3.5"
+                    className="rounded accent-[var(--action-primary)] h-3.5 w-3.5 mt-0.5 shrink-0"
                   />
-                  <span className="font-medium">{t("admin.models.cap_tools")}</span>
                 </label>
-                <label className="flex items-center gap-2 p-2.5 rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-canvas)] cursor-pointer">
+
+                <label
+                  className={`flex items-start justify-between gap-2.5 p-2.5 rounded-xl border transition-colors cursor-pointer ${
+                    formCapStructured
+                      ? "bg-[var(--action-primary)]/10 border-[var(--action-primary)]/40"
+                      : "bg-[var(--bg-canvas)] border-[var(--border-decorative)] hover:bg-[var(--bg-subtle)]/40"
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <span className="font-semibold text-xs text-[var(--text-primary)] block">
+                      {t("admin.models.cap_structured")}
+                    </span>
+                    <span className="text-[11px] text-[var(--text-muted)] block mt-0.5">
+                      {t("admin.models.cap_structured_desc")}
+                    </span>
+                  </div>
                   <input
                     type="checkbox"
                     checked={formCapStructured}
                     onChange={(e) => setFormCapStructured(e.target.checked)}
-                    className="rounded accent-[var(--action-primary)] h-3.5 w-3.5"
+                    className="rounded accent-[var(--action-primary)] h-3.5 w-3.5 mt-0.5 shrink-0"
                   />
-                  <span className="font-medium">{t("admin.models.cap_structured")}</span>
                 </label>
-                <label className="flex items-center gap-2 p-2.5 rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-canvas)] cursor-pointer">
+
+                <label
+                  className={`flex items-start justify-between gap-2.5 p-2.5 rounded-xl border transition-colors cursor-pointer ${
+                    formCapReasoning
+                      ? "bg-[var(--action-primary)]/10 border-[var(--action-primary)]/40"
+                      : "bg-[var(--bg-canvas)] border-[var(--border-decorative)] hover:bg-[var(--bg-subtle)]/40"
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <span className="font-semibold text-xs text-[var(--text-primary)] block">
+                      {t("admin.models.cap_reasoning")}
+                    </span>
+                    <span className="text-[11px] text-[var(--text-muted)] block mt-0.5">
+                      {t("admin.models.cap_reasoning_desc")}
+                    </span>
+                  </div>
                   <input
                     type="checkbox"
                     checked={formCapReasoning}
                     onChange={(e) => setFormCapReasoning(e.target.checked)}
-                    className="rounded accent-[var(--action-primary)] h-3.5 w-3.5"
+                    className="rounded accent-[var(--action-primary)] h-3.5 w-3.5 mt-0.5 shrink-0"
                   />
-                  <span className="font-medium">{t("admin.models.cap_reasoning")}</span>
                 </label>
               </div>
-            )}
-          </div>
+            </div>
+          )}
 
-          {/* 三元 Token 约束 */}
-          <ModelTokenFields
-            modelType={formModelPrimaryType}
-            formModelContextWindow={formModelContextWindow}
-            formModelMaxOutput={formModelMaxOutput}
-            setFormModelContextWindow={setFormModelContextWindow}
-            setFormModelMaxOutput={setFormModelMaxOutput}
-          />
+          {(formModelPrimaryType === "image" || formModelPrimaryType === "decision") && (
+            <div className="space-y-2">
+              <label className="font-semibold text-[var(--text-secondary)] block">
+                {t("admin.models.section_core_capabilities")}
+              </label>
+              <label
+                className={`flex items-center justify-between gap-3 p-3 rounded-xl border transition-colors cursor-pointer ${
+                  formModelSupportsVision
+                    ? "bg-[var(--status-success)]/10 border-[var(--status-success)]/40"
+                    : "bg-[var(--bg-canvas)] border-[var(--border-decorative)] hover:bg-[var(--bg-subtle)]/40"
+                }`}
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div
+                    className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 ${
+                      formModelSupportsVision
+                        ? "bg-[var(--status-success)]/20 text-[var(--status-success)]"
+                        : "bg-[var(--bg-subtle)] text-[var(--text-muted)]"
+                    }`}
+                  >
+                    <Eye className="w-3.5 h-3.5" />
+                  </div>
+                  <div className="min-w-0">
+                    <span className="font-semibold text-xs text-[var(--text-primary)] block">
+                      {t(getVisionCapabilityKeys(formModelPrimaryType).labelKey)}
+                    </span>
+                    <span className="text-[11px] text-[var(--text-muted)] block">
+                      {t(getVisionCapabilityKeys(formModelPrimaryType).descKey)}
+                    </span>
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={formModelSupportsVision}
+                  onChange={(e) => setFormModelSupportsVision(e.target.checked)}
+                  className="rounded accent-[var(--action-primary)] h-4 w-4 shrink-0"
+                />
+              </label>
+            </div>
+          )}
+
+          {formModelPrimaryType === "embedding" && (
+            <div className="space-y-2">
+              <label className="font-semibold text-[var(--text-secondary)] block">
+                {t("admin.models.section_core_capabilities")}
+              </label>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <label
+                  className={`flex items-start justify-between gap-2 p-2.5 rounded-xl border transition-colors cursor-pointer ${
+                    formModelSupportsVision
+                      ? "bg-[var(--status-success)]/10 border-[var(--status-success)]/40"
+                      : "bg-[var(--bg-canvas)] border-[var(--border-decorative)] hover:bg-[var(--bg-subtle)]/40"
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <span className="font-semibold text-xs text-[var(--text-primary)] block">
+                      {t("admin.models.cap_vision_embedding")}
+                    </span>
+                    <span className="text-[11px] text-[var(--text-muted)] block mt-0.5">
+                      {t("admin.models.cap_vision_embedding_desc")}
+                    </span>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={formModelSupportsVision}
+                    onChange={(e) => setFormModelSupportsVision(e.target.checked)}
+                    className="rounded accent-[var(--action-primary)] h-3.5 w-3.5 mt-0.5 shrink-0"
+                  />
+                </label>
+
+                <label
+                  className={`flex items-start justify-between gap-2 p-2.5 rounded-xl border transition-colors cursor-pointer ${
+                    formSupportsTaskType
+                      ? "bg-[var(--action-primary)]/10 border-[var(--action-primary)]/40"
+                      : "bg-[var(--bg-canvas)] border-[var(--border-decorative)] hover:bg-[var(--bg-subtle)]/40"
+                  }`}
+                >
+                  <span className="font-medium text-xs text-[var(--text-primary)]">
+                    {t("admin.models.supports_task_type_label")}
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={formSupportsTaskType}
+                    onChange={(e) => setFormSupportsTaskType(e.target.checked)}
+                    className="rounded accent-[var(--action-primary)] h-3.5 w-3.5 mt-0.5 shrink-0"
+                  />
+                </label>
+
+                <label
+                  className={`flex items-start justify-between gap-2 p-2.5 rounded-xl border transition-colors cursor-pointer ${
+                    formRequiresL2Norm
+                      ? "bg-[var(--action-primary)]/10 border-[var(--action-primary)]/40"
+                      : "bg-[var(--bg-canvas)] border-[var(--border-decorative)] hover:bg-[var(--bg-subtle)]/40"
+                  }`}
+                >
+                  <span className="font-medium text-xs text-[var(--text-primary)]">
+                    {t("admin.models.requires_l2_norm_label")}
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={formRequiresL2Norm}
+                    onChange={(e) => setFormRequiresL2Norm(e.target.checked)}
+                    className="rounded accent-[var(--action-primary)] h-3.5 w-3.5 mt-0.5 shrink-0"
+                  />
+                </label>
+              </div>
+            </div>
+          )}
 
           {/* 按 model_type 动态渲染专有配置面板 */}
           {formModelPrimaryType === "image" && (
@@ -1541,7 +1726,7 @@ export function ModelConfigRoute() {
               <p className="text-[11px] text-[var(--text-secondary)]">
                 {t("admin.models.decision_spec_hint")}
               </p>
-              {selectedProvider && selectedProvider.protocol === "anthropic" && (
+              {resolvedAutoProtocol === "anthropic" && (
                 <p className="text-[11px] font-medium text-[var(--status-danger)]">
                   {t("admin.models.decision_protocol_error")}
                 </p>
@@ -1550,51 +1735,29 @@ export function ModelConfigRoute() {
           )}
 
           {formModelPrimaryType === "embedding" && (
-            <div className="rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-canvas)] p-3.5 space-y-3">
-              <div className="space-y-1.5">
-                <label className="font-semibold text-[var(--text-secondary)] block">
-                  {t("admin.models.embedding_dims_label")}
-                </label>
-                <Input
-                  type="number"
-                  min={64}
-                  max={8192}
-                  value={formEmbeddingDims}
-                  onChange={(e) => setFormEmbeddingDims(e.target.value)}
-                  className="font-mono"
-                />
-                <div className="flex flex-wrap gap-1.5">
-                  {EMBEDDING_DIMENSION_PRESETS.map((dim) => (
-                    <button
-                      key={dim}
-                      type="button"
-                      onClick={() => setFormEmbeddingDims(String(dim))}
-                      className="text-[11px] font-mono px-2 py-0.5 rounded bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] border border-[var(--border-decorative)] cursor-pointer"
-                    >
-                      {dim}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <label className="flex items-center gap-2 p-2.5 rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-surface)] cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={formSupportsTaskType}
-                    onChange={(e) => setFormSupportsTaskType(e.target.checked)}
-                    className="rounded accent-[var(--action-primary)] h-3.5 w-3.5"
-                  />
-                  <span>{t("admin.models.supports_task_type_label")}</span>
-                </label>
-                <label className="flex items-center gap-2 p-2.5 rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-surface)] cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={formRequiresL2Norm}
-                    onChange={(e) => setFormRequiresL2Norm(e.target.checked)}
-                    className="rounded accent-[var(--action-primary)] h-3.5 w-3.5"
-                  />
-                  <span>{t("admin.models.requires_l2_norm_label")}</span>
-                </label>
+            <div className="rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-canvas)] p-3.5 space-y-2">
+              <label className="font-semibold text-[var(--text-secondary)] block">
+                {t("admin.models.embedding_dims_label")}
+              </label>
+              <Input
+                type="number"
+                min={64}
+                max={8192}
+                value={formEmbeddingDims}
+                onChange={(e) => setFormEmbeddingDims(e.target.value)}
+                className="font-mono"
+              />
+              <div className="flex flex-wrap gap-1.5">
+                {EMBEDDING_DIMENSION_PRESETS.map((dim) => (
+                  <button
+                    key={dim}
+                    type="button"
+                    onClick={() => setFormEmbeddingDims(String(dim))}
+                    className="text-[11px] font-mono px-2 py-0.5 rounded bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] border border-[var(--border-decorative)] cursor-pointer"
+                  >
+                    {dim}
+                  </button>
+                ))}
               </div>
             </div>
           )}
@@ -1618,34 +1781,43 @@ export function ModelConfigRoute() {
             </div>
           )}
 
-          {/* 显式思考档位与服务速度档位 */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-            <div className="space-y-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3">
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-semibold text-[var(--text-secondary)]">
-                  {t("admin.models.thinking_efforts_label")}
-                </span>
-                {formModelPrimaryType === "llm" ? (
-                  <select
-                    value={formDefaultThinking}
-                    onChange={(e) => setFormDefaultThinking(e.target.value as ThinkingEffort)}
-                    className="rounded bg-[var(--bg-surface)] border border-[var(--border-decorative)] px-1.5 py-0.5 text-[11px]"
-                  >
-                    {formThinkingEfforts.map((eff) => {
-                      const opt = THINKING_EFFORT_OPTIONS.find((x) => x.id === eff);
-                      return (
-                        <option key={eff} value={eff}>
-                          {t("admin.models.default_prefix")}: {opt ? t(opt.labelKey) : eff}
-                        </option>
-                      );
-                    })}
-                  </select>
-                ) : (
-                  <span className="font-mono text-[11px] text-[var(--text-muted)]">off</span>
-                )}
-              </div>
-              {formModelPrimaryType === "llm" ? (
-                <>
+          {/* Token 约束 */}
+          <ModelTokenFields
+            modelType={formModelPrimaryType}
+            formModelContextWindow={formModelContextWindow}
+            formModelMaxOutput={formModelMaxOutput}
+            setFormModelContextWindow={setFormModelContextWindow}
+            setFormModelMaxOutput={setFormModelMaxOutput}
+          />
+
+          {/* 思考强度（仅 LLM）与服务速度档位（仅 Responses 路由可用） */}
+          {(formModelPrimaryType === "llm" || supportsServiceTiersSection) && (
+            <div
+              className={`grid grid-cols-1 ${
+                formModelPrimaryType === "llm" && supportsServiceTiersSection ? "sm:grid-cols-2" : ""
+              } gap-3 pt-1`}
+            >
+              {formModelPrimaryType === "llm" && (
+                <div className="space-y-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-[var(--text-secondary)]">
+                      {t("admin.models.thinking_efforts_label")}
+                    </span>
+                    <select
+                      value={formDefaultThinking}
+                      onChange={(e) => setFormDefaultThinking(e.target.value as ThinkingEffort)}
+                      className="rounded bg-[var(--bg-surface)] border border-[var(--border-decorative)] px-1.5 py-0.5 text-[11px]"
+                    >
+                      {formThinkingEfforts.map((eff) => {
+                        const opt = THINKING_EFFORT_OPTIONS.find((x) => x.id === eff);
+                        return (
+                          <option key={eff} value={eff}>
+                            {t("admin.models.default_prefix")}: {opt ? t(opt.labelKey) : eff}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </div>
                   <div className="flex flex-wrap gap-1.5">
                     {THINKING_EFFORT_OPTIONS.map((opt) => {
                       const active = formThinkingEfforts.includes(opt.id);
@@ -1672,10 +1844,10 @@ export function ModelConfigRoute() {
                       );
                     })}
                   </div>
-                  {selectedProvider?.protocol === "gemini" && (
+                  {resolvedAutoProtocol === "gemini" && (
                     <div className="pt-2 flex items-center justify-between gap-2">
                       <span className="text-[11px] text-[var(--text-muted)]">
-                        metadata.gemini_thinking_mode
+                        {t("admin.models.gemini_thinking_mode_label")}
                       </span>
                       <select
                         value={formGeminiThinkingMode}
@@ -1684,231 +1856,226 @@ export function ModelConfigRoute() {
                         }
                         className="rounded bg-[var(--bg-surface)] border border-[var(--border-decorative)] px-2 py-0.5 text-[11px] font-mono"
                       >
-                        <option value="">(unset)</option>
+                        <option value="">--</option>
                         <option value="level">level</option>
                         <option value="budget">budget</option>
                       </select>
                     </div>
                   )}
-                </>
-              ) : (
-                <p className="text-[11px] text-[var(--text-muted)]">
-                  {t("admin.models.thinking_locked_off_hint")}
-                </p>
+                </div>
               )}
-            </div>
 
-            <div className="space-y-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3">
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-semibold text-[var(--text-secondary)]">
-                  {t("admin.models.service_tiers_label")}
-                </span>
-                <select
-                  value={formDefaultTier}
-                  onChange={(e) => setFormDefaultTier(e.target.value as ServiceTier)}
-                  className="rounded bg-[var(--bg-surface)] border border-[var(--border-decorative)] px-1.5 py-0.5 text-[11px]"
-                >
-                  {formServiceTiers.map((tier) => {
-                    const opt = SERVICE_TIER_OPTIONS.find((x) => x.id === tier);
-                    return (
-                      <option key={tier} value={tier}>
-                        {t("admin.models.default_prefix")}: {opt ? t(opt.labelKey) : tier}
-                      </option>
-                    );
-                  })}
-                </select>
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {SERVICE_TIER_OPTIONS.map((opt) => {
-                  const active = formServiceTiers.includes(opt.id);
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => {
-                        const next = active
-                          ? formServiceTiers.filter((x) => x !== opt.id)
-                          : [...formServiceTiers, opt.id];
-                        if (next.length === 0) return;
-                        setFormServiceTiers(next);
-                        if (!next.includes(formDefaultTier)) setFormDefaultTier(next[0]);
-                      }}
-                      className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold cursor-pointer transition-colors ${
-                        active
-                          ? "border-[var(--action-primary)] bg-[var(--action-primary)] text-[var(--action-on-primary)]"
-                          : "border-[var(--border-decorative)] bg-[var(--bg-surface)] text-[var(--text-muted)]"
-                      }`}
+              {supportsServiceTiersSection && (
+                <div className="space-y-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-[var(--text-secondary)]">
+                      {t("admin.models.service_tiers_label")}
+                    </span>
+                    <select
+                      value={formDefaultTier}
+                      onChange={(e) => setFormDefaultTier(e.target.value as ServiceTier)}
+                      className="rounded bg-[var(--bg-surface)] border border-[var(--border-decorative)] px-1.5 py-0.5 text-[11px]"
                     >
-                      {t(opt.labelKey)}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-
-          {/* billingexpr v1 定价发布区 */}
-          <div className="rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-canvas)] p-3.5 space-y-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
-                <Coins className="w-3.5 h-3.5 text-[var(--status-warning)]" />
-                <span>{t("admin.models.pricing_expr_section_title")}</span>
-              </div>
-              {editingModel?.latest_pricing ? (
-                <span
-                  className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-[var(--status-success)]/12 text-[var(--status-success)] max-w-xs truncate"
-                  title={editingModel.latest_pricing.expr_source}
-                >
-                  {editingModel.latest_pricing.currency} v{editingModel.latest_pricing.version}:{" "}
-                  {editingModel.latest_pricing.expr_source}
-                </span>
-              ) : (
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-[var(--status-warning)]/12 text-[var(--status-warning)]">
-                  {t("admin.models.pricing_missing_warn")}
-                </span>
+                      {formServiceTiers.map((tier) => {
+                        const opt = SERVICE_TIER_OPTIONS.find((x) => x.id === tier);
+                        return (
+                          <option key={tier} value={tier}>
+                            {t("admin.models.default_prefix")}: {opt ? t(opt.labelKey) : tier}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {SERVICE_TIER_OPTIONS.map((opt) => {
+                      const active = formServiceTiers.includes(opt.id);
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            const next = active
+                              ? formServiceTiers.filter((x) => x !== opt.id)
+                              : [...formServiceTiers, opt.id];
+                            if (next.length === 0) return;
+                            setFormServiceTiers(next);
+                            if (!next.includes(formDefaultTier)) setFormDefaultTier(next[0]);
+                          }}
+                          className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold cursor-pointer transition-colors ${
+                            active
+                              ? "border-[var(--action-primary)] bg-[var(--action-primary)] text-[var(--action-on-primary)]"
+                              : "border-[var(--border-decorative)] bg-[var(--bg-surface)] text-[var(--text-muted)]"
+                          }`}
+                        >
+                          {t(opt.labelKey)}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
               )}
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
-              <label className="space-y-1 text-[11px] text-[var(--text-secondary)]">
-                <span>{t("admin.users.pricing_currency")}</span>
-                <select
-                  value={formPricingCurrency}
-                  onChange={(e) => setFormPricingCurrency(e.target.value as "USD" | "CNY")}
-                  className="w-full h-8 px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-decorative)] text-xs font-mono"
-                >
-                  <option value="USD">USD</option>
-                  <option value="CNY">CNY</option>
-                </select>
-              </label>
-              <label className="space-y-1 text-[11px] text-[var(--text-secondary)] sm:col-span-3">
-                <span>{t("admin.models.pricing_expr_label")}</span>
-                <Input
-                  value={formPricingExpr}
-                  onChange={(e) => setFormPricingExpr(e.target.value)}
-                  placeholder='v1:tier("default", p*2.5 + cr*0.25 + c*10)'
-                  className="font-mono h-8"
-                />
-              </label>
-            </div>
-            <p className="text-[11px] text-[var(--text-muted)]">{t("admin.models.pricing_publish_hint")}</p>
-          </div>
-
-          <div className="flex items-center gap-2 pt-1">
-            <input
-              type="checkbox"
-              id="model_enabled"
-              checked={formModelEnabled}
-              onChange={(e) => setFormModelEnabled(e.target.checked)}
-              className="rounded accent-[var(--action-primary)] cursor-pointer h-3.5 w-3.5"
-            />
-            <label htmlFor="model_enabled" className="cursor-pointer font-medium text-xs">
-              {t("admin.models.modal_enabled")}
-            </label>
-          </div>
-
-          <div className="flex items-center justify-end gap-2 pt-4 border-t border-[var(--border-decorative)]">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => setModelModalOpen(false)}
-              disabled={submitting}
-            >
-              {t("common.cancel")}
-            </Button>
-            <Button
-              type="button"
-              variant="primary"
-              size="sm"
-              onClick={handleSubmitModel}
-              disabled={submitting}
-            >
-              {submitting ? t("common.saving") : t("common.save")}
-            </Button>
-          </div>
-        </div>
-      </Modal>
-
-      {/* 显式创建 Provider 模态框 */}
-      <Modal
-        open={providerModalOpen}
-        onClose={() => !creatingProvider && setProviderModalOpen(false)}
-        title={t("admin.providers.modal_create_title")}
-        maxWidth="md"
-      >
-        <div className="space-y-4 text-xs">
-          {providerFormError && (
-            <div className="p-3 rounded-xl bg-[var(--status-danger)]/10 border border-[var(--status-danger)]/30 text-[var(--status-danger)] font-medium">
-              {providerFormError}
             </div>
           )}
-          <label className="space-y-1 block">
-            <span className="font-semibold text-[var(--text-secondary)]">
-              {t("admin.providers.modal_code")}
-            </span>
-            <Input
-              value={newProvCode}
-              onChange={(e) => setNewProvCode(e.target.value)}
-              placeholder={t("admin.providers.modal_code_ph")}
-              className="font-mono"
-            />
-          </label>
-          <label className="space-y-1 block">
-            <span className="font-semibold text-[var(--text-secondary)]">
-              {t("admin.providers.modal_title")}
-            </span>
-            <Input
-              value={newProvTitle}
-              onChange={(e) => setNewProvTitle(e.target.value)}
-              placeholder={t("admin.providers.modal_title_ph")}
-            />
-          </label>
-          <label className="space-y-1 block">
-            <span className="font-semibold text-[var(--text-secondary)]">
-              {t("admin.providers.modal_protocol")}
-            </span>
-            <select
-              value={newProvProtocol}
-              onChange={(e) => setNewProvProtocol(e.target.value as ProviderProtocol)}
-              className="w-full h-9 px-3 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-decorative)] font-mono text-xs"
-            >
-              {PROVIDER_PROTOCOLS.map((proto) => (
-                <option key={proto} value={proto}>
-                  {proto}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="flex items-center gap-2 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={newProvEnabled}
-              onChange={(e) => setNewProvEnabled(e.target.checked)}
-              className="rounded accent-[var(--action-primary)] h-3.5 w-3.5"
-            />
-            <span>{t("admin.providers.modal_enabled")}</span>
-          </label>
-          <div className="flex justify-end gap-2 pt-3 border-t border-[var(--border-decorative)]">
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={() => setProviderModalOpen(false)}
-              disabled={creatingProvider}
-            >
-              {t("common.cancel")}
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="primary"
-              loading={creatingProvider}
-              onClick={handleCreateProviderSubmit}
-            >
-              {t("common.save")}
-            </Button>
-          </div>
+
+              <div className="flex items-center gap-2 pt-1">
+                <input
+                  type="checkbox"
+                  id="model_enabled"
+                  checked={formModelEnabled}
+                  onChange={(e) => setFormModelEnabled(e.target.checked)}
+                  className="rounded accent-[var(--action-primary)] cursor-pointer h-3.5 w-3.5"
+                />
+                <label htmlFor="model_enabled" className="cursor-pointer font-medium text-xs">
+                  {t("admin.models.modal_enabled")}
+                </label>
+              </div>
+            </div>
+          )}
+
+          {modelModalTab === "channels" && (
+            editingModel ? (
+              <ModelChannelMappingsPanel
+                model={editingModel}
+                channels={channels}
+                keys={keys}
+                pricings={pricings}
+                onUpdated={loadData}
+              />
+            ) : (
+              <div className="rounded-xl border border-dashed border-[var(--border-decorative)] bg-[var(--bg-canvas)]/50 p-6 text-center text-xs text-[var(--text-muted)]">
+                {t("admin.models.channels_save_first_hint")}
+              </div>
+            )
+          )}
+
+          {modelModalTab === "pricing" && (
+            <div className="space-y-3">
+              <div className="rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-canvas)] p-3.5 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
+                    <Coins className="w-3.5 h-3.5 text-[var(--status-warning)]" />
+                    <span>{t("admin.models.pricing_default_section_title")}</span>
+                  </div>
+                  {editingModel?.latest_pricing ? (
+                    <span
+                      className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-[var(--status-success)]/12 text-[var(--status-success)] max-w-xs truncate"
+                      title={editingModel.latest_pricing.expr_source}
+                    >
+                      {editingModel.latest_pricing.currency} v{editingModel.latest_pricing.version}:{" "}
+                      {editingModel.latest_pricing.expr_source}
+                    </span>
+                  ) : (
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-[var(--status-warning)]/12 text-[var(--status-warning)]">
+                      {t("admin.models.pricing_missing_warn")}
+                    </span>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+                  <label className="space-y-1 text-[11px] text-[var(--text-secondary)]">
+                    <span>{t("admin.users.pricing_currency")}</span>
+                    <select
+                      value={formPricingCurrency}
+                      onChange={(e) => setFormPricingCurrency(e.target.value as "USD" | "CNY")}
+                      className="w-full h-8 px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-decorative)] text-xs font-mono"
+                    >
+                      <option value="USD">USD</option>
+                      <option value="CNY">CNY</option>
+                    </select>
+                  </label>
+                  <label className="space-y-1 text-[11px] text-[var(--text-secondary)] sm:col-span-3">
+                    <span>{t("admin.models.pricing_expr_label")}</span>
+                    <Input
+                      value={formPricingExpr}
+                      onChange={(e) => setFormPricingExpr(e.target.value)}
+                      placeholder='v1:tier("default", p*2.5 + cr*0.25 + c*10)'
+                      className="font-mono h-8"
+                    />
+                  </label>
+                </div>
+                <p className="text-[11px] text-[var(--text-muted)]">{t("admin.models.pricing_publish_hint")}</p>
+              </div>
+
+              {editingModel && (
+                <div className="rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-canvas)] p-3.5 space-y-2">
+                  <div className="font-semibold text-xs text-[var(--text-primary)]">
+                    {t("admin.models.pricing_channel_overrides_title")}
+                  </div>
+                  {editingModelChannelOverrides.length === 0 ? (
+                    <p className="text-[11px] text-[var(--text-muted)]">
+                      {t("admin.models.pricing_channel_overrides_empty")}
+                    </p>
+                  ) : (
+                    <div className="divide-y divide-[var(--border-subtle)] rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-paper)] overflow-hidden">
+                      {editingModelChannelOverrides.map((ov) => {
+                        const ch = ov.channel_id ? channelMap.get(ov.channel_id) : undefined;
+                        return (
+                          <div
+                            key={ov.id}
+                            className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-[11px]"
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="font-semibold text-[var(--text-primary)] truncate">
+                                {ch?.title || ov.channel_id}
+                              </span>
+                              {ov.protocol && (
+                                <span className="px-1.5 py-0.2 rounded font-mono text-[10px] bg-[var(--bg-subtle)] border border-[var(--border-decorative)] text-[var(--text-secondary)]">
+                                  {ov.protocol}
+                                </span>
+                              )}
+                              <span className="px-1.5 py-0.2 rounded font-mono text-[10px] bg-[var(--action-primary)]/10 text-[var(--action-primary)]">
+                                {ov.currency} v{ov.version}
+                              </span>
+                            </div>
+                            <span
+                              className="font-mono text-[11px] text-[var(--text-muted)] max-w-md truncate"
+                              title={ov.expr_source}
+                            >
+                              {ov.expr_source}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {modelModalTab === "channels" ? (
+            <div className="flex items-center justify-end gap-2 pt-4 border-t border-[var(--border-decorative)]">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setModelModalOpen(false)}
+              >
+                {t("common.close")}
+              </Button>
+            </div>
+          ) : (
+            <div className="flex items-center justify-end gap-2 pt-4 border-t border-[var(--border-decorative)]">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setModelModalOpen(false)}
+                disabled={submitting}
+              >
+                {t("common.cancel")}
+              </Button>
+              <Button
+                type="button"
+                variant="primary"
+                size="sm"
+                onClick={handleSubmitModel}
+                disabled={submitting}
+              >
+                {submitting ? t("common.saving") : t("common.save")}
+              </Button>
+            </div>
+          )}
         </div>
       </Modal>
 

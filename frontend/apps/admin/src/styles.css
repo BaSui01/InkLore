@@ -64,7 +64,7 @@
     padding: 0;
     overflow-x: hidden;
     caret-color: var(--action-primary);
-    transition: background-color 180ms ease, color 180ms ease;
+    transition: background-color 220ms ease, color 180ms ease;
   }
 
   ::selection {

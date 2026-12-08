@@ -327,7 +327,7 @@ export function UserManagementRoute() {
   };
 
   return (
-    <div className="flex-1 flex flex-col h-full min-h-0 w-full overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+    <div className="inklore-glass-canvas flex-1 flex flex-col h-full min-h-0 w-full overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
       <AdminNotice
         error={actionError ?? loadError}
         success={actionSuccess}
@@ -503,7 +503,7 @@ export function UserManagementRoute() {
                   return (
                     <div
                       key={m.id}
-                      className="rounded-2xl border border-[var(--border-decorative)] bg-[var(--bg-surface)] p-4 space-y-3 shadow-[0_1px_2px_rgba(24,32,26,0.03)]"
+                      className="inklore-glass-card rounded-2xl border border-[var(--border-decorative)] bg-[var(--bg-surface)] p-4 space-y-3 shadow-[0_1px_2px_rgba(24,32,26,0.03)]"
                     >
                       <div className="flex items-start justify-between gap-2.5">
                         <div className="flex items-center gap-2.5 min-w-0">
