@@ -961,14 +961,14 @@ export function AppShell({
     <AppShellContext.Provider value={contextValue}>
       <div
         data-audience={audience}
-        className="min-h-screen w-full flex bg-[var(--bg-canvas)] text-[var(--text-primary)]"
+        className="inklore-glass-canvas min-h-screen w-full flex bg-[var(--bg-canvas)] text-[var(--text-primary)]"
       >
         {/* Desktop Resizable Sidebar (>=768px) */}
         <aside
           ref={sidebarRef}
           style={{ width: `${effectiveDesktopWidth}px` }}
           className={cn(
-            "hidden md:flex relative flex-col shrink-0 bg-[var(--bg-surface)] border-r border-[var(--border-decorative)] select-none sticky top-0 h-screen",
+            "inklore-glass-sidebar hidden md:flex relative flex-col shrink-0 bg-[var(--bg-surface)] border-r border-[var(--border-decorative)] select-none sticky top-0 h-screen",
             isResizing ? "transition-none" : "transition-[width] duration-200 ease-out"
           )}
         >
@@ -1034,7 +1034,7 @@ export function AppShell({
                   ? "none"
                   : "transform 220ms cubic-bezier(0.22, 1, 0.36, 1)",
               }}
-              className="relative z-10 w-72 max-w-[84vw] h-full bg-[var(--bg-surface)] border-r border-[var(--border-decorative)] flex flex-col shadow-2xl select-none touch-pan-y"
+              className="inklore-glass-sidebar relative z-10 w-72 max-w-[84vw] h-full bg-[var(--bg-surface)] border-r border-[var(--border-decorative)] flex flex-col shadow-2xl select-none touch-pan-y"
             >
               {renderSidebarBody(false, true)}
             </aside>
@@ -1044,7 +1044,7 @@ export function AppShell({
         {/* Main Viewport Column */}
         <div className="flex-1 min-w-0 flex flex-col min-h-screen">
           {/* Sticky Translucent Header */}
-          <header className="inklore-glass sticky top-0 z-30 min-h-14 px-3 sm:px-6 py-2 bg-[var(--bg-surface)]/85 backdrop-blur-md border-b border-[var(--border-subtle)] flex items-center justify-between gap-3">
+          <header className="inklore-glass inklore-glass-header sticky top-0 z-30 min-h-14 px-3 sm:px-6 py-2 bg-[var(--bg-surface)]/85 backdrop-blur-md border-b border-[var(--border-subtle)] flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
               <button
                 type="button"

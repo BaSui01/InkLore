@@ -5,15 +5,39 @@
 
 import React, { createContext, useContext, useState, useEffect, useMemo } from "react";
 import { Audience } from "@inklore/contracts";
-import { THEME_TOKENS, ThemeMode, ColorTokens } from "./tokens";
+import {
+  THEME_TOKENS,
+  THEME_ACCENT_PRESETS,
+  ThemeMode,
+  ThemeAccent,
+  ThemeSurface,
+  ColorTokens,
+} from "./tokens";
 import { ToastProvider } from "../components/Toast";
 import "./motion.css";
 
 interface ThemeContextValue {
   mode: ThemeMode;
   setMode: (mode: ThemeMode) => void;
+  accent: ThemeAccent;
+  setAccent: (accent: ThemeAccent) => void;
+  surface: ThemeSurface;
+  setSurface: (surface: ThemeSurface) => void;
   audience: Audience;
   tokens: ColorTokens;
+}
+
+const VALID_ACCENTS: readonly ThemeAccent[] = [
+  "sage",
+  "glacier",
+  "amethyst",
+  "rose",
+  "amber",
+  "obsidian",
+];
+
+function isValidAccent(val: string | null): val is ThemeAccent {
+  return val != null && (VALID_ACCENTS as readonly string[]).includes(val);
 }
 
 const ThemeContext = createContext<ThemeContextValue | null>(null);
@@ -22,9 +46,20 @@ export interface ThemeProviderProps {
   children: React.ReactNode;
   audience: Audience;
   defaultMode?: ThemeMode;
+  defaultAccent?: ThemeAccent;
+  defaultSurface?: ThemeSurface;
 }
 
-export function ThemeProvider({ children, audience, defaultMode = "light" }: ThemeProviderProps) {
+export function ThemeProvider({
+  children,
+  audience,
+  defaultMode = "light",
+  defaultAccent = "sage",
+  defaultSurface,
+}: ThemeProviderProps) {
+  const resolvedDefaultSurface: ThemeSurface =
+    defaultSurface ?? (audience === "admin" ? "glass" : "solid");
+
   const [mode, setModeState] = useState<ThemeMode>(() => {
     if (typeof localStorage !== "undefined") {
       const saved = localStorage.getItem(`inklore_${audience}_theme`);
@@ -33,6 +68,26 @@ export function ThemeProvider({ children, audience, defaultMode = "light" }: The
       }
     }
     return defaultMode;
+  });
+
+  const [accent, setAccentState] = useState<ThemeAccent>(() => {
+    if (typeof localStorage !== "undefined") {
+      const saved = localStorage.getItem(`inklore_${audience}_accent`);
+      if (isValidAccent(saved)) {
+        return saved;
+      }
+    }
+    return defaultAccent;
+  });
+
+  const [surface, setSurfaceState] = useState<ThemeSurface>(() => {
+    if (typeof localStorage !== "undefined") {
+      const saved = localStorage.getItem(`inklore_${audience}_surface`);
+      if (saved === "glass" || saved === "solid") {
+        return saved;
+      }
+    }
+    return resolvedDefaultSurface;
   });
 
   const setMode = (newMode: ThemeMode) => {
@@ -44,7 +99,36 @@ export function ThemeProvider({ children, audience, defaultMode = "light" }: The
     }
   };
 
-  const tokens = THEME_TOKENS[audience][mode];
+  const setAccent = (newAccent: ThemeAccent) => {
+    setAccentState(newAccent);
+    if (typeof localStorage !== "undefined") {
+      try {
+        localStorage.setItem(`inklore_${audience}_accent`, newAccent);
+      } catch {}
+    }
+  };
+
+  const setSurface = (newSurface: ThemeSurface) => {
+    setSurfaceState(newSurface);
+    if (typeof localStorage !== "undefined") {
+      try {
+        localStorage.setItem(`inklore_${audience}_surface`, newSurface);
+      } catch {}
+    }
+  };
+
+  const accentPalette = THEME_ACCENT_PRESETS[accent][mode];
+  const tokens = useMemo<ColorTokens>(() => {
+    const base = THEME_TOKENS[audience][mode];
+    return {
+      ...base,
+      actionPrimary: accentPalette.actionPrimary,
+      actionHover: accentPalette.actionHover,
+      actionOnPrimary: accentPalette.actionOnPrimary,
+      focusRing: accentPalette.focusRing,
+      statusInfo: accentPalette.statusInfo,
+    };
+  }, [audience, mode, accentPalette]);
 
   // 注入 CSS 变量到 document.documentElement
   useEffect(() => {
@@ -74,6 +158,34 @@ export function ThemeProvider({ children, audience, defaultMode = "light" }: The
     root.style.setProperty("--diff-remove-bg", tokens.diffRemoveBg);
     root.style.setProperty("--overlay-backdrop", tokens.overlayBackdrop);
 
+    // Liquid Glass & Ambient Mesh 变量
+    root.style.setProperty("--ambient-a", accentPalette.ambientA);
+    root.style.setProperty("--ambient-b", accentPalette.ambientB);
+    if (mode === "dark") {
+      root.style.setProperty("--glass-bg", "rgba(26, 31, 27, 0.72)");
+      root.style.setProperty("--glass-surface", "rgba(30, 35, 31, 0.68)");
+      root.style.setProperty("--glass-card-bg", "rgba(34, 40, 36, 0.64)");
+      root.style.setProperty("--glass-border", "rgba(255, 255, 255, 0.11)");
+      root.style.setProperty("--glass-highlight", "rgba(255, 255, 255, 0.14)");
+      root.style.setProperty(
+        "--glass-shadow",
+        "0 12px 32px -12px rgba(0, 0, 0, 0.45), 0 2px 8px rgba(0, 0, 0, 0.28)"
+      );
+    } else {
+      root.style.setProperty("--glass-bg", "rgba(255, 255, 255, 0.76)");
+      root.style.setProperty("--glass-surface", "rgba(255, 255, 255, 0.72)");
+      root.style.setProperty("--glass-card-bg", "rgba(255, 255, 255, 0.78)");
+      root.style.setProperty("--glass-border", "rgba(30, 36, 32, 0.08)");
+      root.style.setProperty("--glass-highlight", "rgba(255, 255, 255, 0.85)");
+      root.style.setProperty(
+        "--glass-shadow",
+        "0 10px 30px -12px rgba(24, 32, 26, 0.10), 0 1px 3px rgba(24, 32, 26, 0.04)"
+      );
+    }
+
+    root.dataset.surface = surface;
+    root.dataset.accent = accent;
+
     if (mode === "dark") {
       root.classList.add("dark");
       root.classList.add("dark-mode");
@@ -81,11 +193,11 @@ export function ThemeProvider({ children, audience, defaultMode = "light" }: The
       root.classList.remove("dark");
       root.classList.remove("dark-mode");
     }
-  }, [mode, tokens]);
+  }, [mode, accent, surface, tokens, accentPalette]);
 
   const contextValue = useMemo(
-    () => ({ mode, setMode, audience, tokens }),
-    [mode, audience, tokens]
+    () => ({ mode, setMode, accent, setAccent, surface, setSurface, audience, tokens }),
+    [mode, accent, surface, audience, tokens]
   );
 
   return (

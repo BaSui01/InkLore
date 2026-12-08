@@ -6,6 +6,154 @@
 import { Audience } from "@inklore/contracts";
 
 export type ThemeMode = "light" | "dark";
+export type ThemeAccent = "sage" | "glacier" | "amethyst" | "rose" | "amber" | "obsidian";
+export type ThemeSurface = "glass" | "solid";
+
+export interface AccentPaletteTokens {
+  actionPrimary: string;
+  actionHover: string;
+  actionOnPrimary: string;
+  focusRing: string;
+  statusInfo: string;
+  ambientA: string;
+  ambientB: string;
+  swatch: string;
+}
+
+export const THEME_ACCENT_PRESETS: Record<ThemeAccent, Record<ThemeMode, AccentPaletteTokens>> = {
+  sage: {
+    light: {
+      actionPrimary: "#2F5748",
+      actionHover: "#244539",
+      actionOnPrimary: "#FFFFFF",
+      focusRing: "#42715F",
+      statusInfo: "#2F5748",
+      ambientA: "rgba(47, 87, 72, 0.13)",
+      ambientB: "rgba(198, 146, 58, 0.09)",
+      swatch: "#2F5748",
+    },
+    dark: {
+      actionPrimary: "#9BC2A2",
+      actionHover: "#B2D4B8",
+      actionOnPrimary: "#152119",
+      focusRing: "#9BC2A2",
+      statusInfo: "#9BC2A2",
+      ambientA: "rgba(155, 194, 162, 0.16)",
+      ambientB: "rgba(239, 206, 143, 0.10)",
+      swatch: "#9BC2A2",
+    },
+  },
+  glacier: {
+    light: {
+      actionPrimary: "#1D4ED8",
+      actionHover: "#1E40AF",
+      actionOnPrimary: "#FFFFFF",
+      focusRing: "#2563EB",
+      statusInfo: "#1D4ED8",
+      ambientA: "rgba(37, 99, 235, 0.12)",
+      ambientB: "rgba(14, 165, 233, 0.10)",
+      swatch: "#2563EB",
+    },
+    dark: {
+      actionPrimary: "#7DD3FC",
+      actionHover: "#BAE6FD",
+      actionOnPrimary: "#0C1929",
+      focusRing: "#7DD3FC",
+      statusInfo: "#7DD3FC",
+      ambientA: "rgba(56, 189, 248, 0.17)",
+      ambientB: "rgba(99, 102, 241, 0.12)",
+      swatch: "#38BDF8",
+    },
+  },
+  amethyst: {
+    light: {
+      actionPrimary: "#6D28D9",
+      actionHover: "#5B21B6",
+      actionOnPrimary: "#FFFFFF",
+      focusRing: "#7C3AED",
+      statusInfo: "#6D28D9",
+      ambientA: "rgba(124, 58, 237, 0.12)",
+      ambientB: "rgba(217, 70, 239, 0.08)",
+      swatch: "#7C3AED",
+    },
+    dark: {
+      actionPrimary: "#C4B5FD",
+      actionHover: "#DDD6FE",
+      actionOnPrimary: "#1B1330",
+      focusRing: "#C4B5FD",
+      statusInfo: "#C4B5FD",
+      ambientA: "rgba(167, 139, 250, 0.18)",
+      ambientB: "rgba(192, 132, 252, 0.11)",
+      swatch: "#A78BFA",
+    },
+  },
+  rose: {
+    light: {
+      actionPrimary: "#BE185D",
+      actionHover: "#9D174D",
+      actionOnPrimary: "#FFFFFF",
+      focusRing: "#DB2777",
+      statusInfo: "#BE185D",
+      ambientA: "rgba(219, 39, 119, 0.11)",
+      ambientB: "rgba(251, 146, 60, 0.08)",
+      swatch: "#DB2777",
+    },
+    dark: {
+      actionPrimary: "#F9A8D4",
+      actionHover: "#FBCFE8",
+      actionOnPrimary: "#2A0F1D",
+      focusRing: "#F9A8D4",
+      statusInfo: "#F9A8D4",
+      ambientA: "rgba(244, 114, 182, 0.16)",
+      ambientB: "rgba(251, 146, 60, 0.10)",
+      swatch: "#F472B6",
+    },
+  },
+  amber: {
+    light: {
+      actionPrimary: "#9A4D0E",
+      actionHover: "#7C3D0B",
+      actionOnPrimary: "#FFFFFF",
+      focusRing: "#B45309",
+      statusInfo: "#9A4D0E",
+      ambientA: "rgba(217, 119, 6, 0.13)",
+      ambientB: "rgba(234, 88, 12, 0.08)",
+      swatch: "#D97706",
+    },
+    dark: {
+      actionPrimary: "#FCD34D",
+      actionHover: "#FDE68A",
+      actionOnPrimary: "#241806",
+      focusRing: "#FCD34D",
+      statusInfo: "#FCD34D",
+      ambientA: "rgba(245, 158, 11, 0.16)",
+      ambientB: "rgba(249, 115, 22, 0.11)",
+      swatch: "#F59E0B",
+    },
+  },
+  obsidian: {
+    light: {
+      actionPrimary: "#1F2937",
+      actionHover: "#111827",
+      actionOnPrimary: "#FFFFFF",
+      focusRing: "#374151",
+      statusInfo: "#1F2937",
+      ambientA: "rgba(55, 65, 81, 0.10)",
+      ambientB: "rgba(100, 116, 139, 0.09)",
+      swatch: "#374151",
+    },
+    dark: {
+      actionPrimary: "#E2E8F0",
+      actionHover: "#F8FAFC",
+      actionOnPrimary: "#0F172A",
+      focusRing: "#CBD5E1",
+      statusInfo: "#E2E8F0",
+      ambientA: "rgba(148, 163, 184, 0.14)",
+      ambientB: "rgba(100, 116, 139, 0.12)",
+      swatch: "#94A3B8",
+    },
+  },
+};
 
 export interface ColorTokens {
   bgCanvas: string;

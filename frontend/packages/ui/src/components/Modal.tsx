@@ -210,7 +210,7 @@ export function Modal({
         ref={dialogRef}
         tabIndex={-1}
         className={cn(
-          "relative z-10 w-full bg-[var(--bg-surface)] rounded-2xl border border-[var(--border-decorative)] shadow-[0_24px_64px_-12px_rgba(20,25,21,0.28)] overflow-hidden flex flex-col max-h-[90dvh] text-[var(--text-primary)] outline-none",
+          "inklore-glass-modal relative z-10 w-full bg-[var(--bg-surface)] rounded-2xl border border-[var(--border-decorative)] shadow-[0_24px_64px_-12px_rgba(20,25,21,0.28)] overflow-hidden flex flex-col max-h-[90dvh] text-[var(--text-primary)] outline-none",
           closing
             ? "opacity-0 translate-y-1.5 scale-[0.985] transition-[opacity,transform] duration-[190ms] ease-[var(--ease-exit)] motion-reduce:translate-y-0 motion-reduce:scale-100"
             : "inklore-modal-surface",

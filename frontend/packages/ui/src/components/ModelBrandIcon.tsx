@@ -1,17 +1,69 @@
-import { useId } from "react";
 import { Cpu } from "lucide-react";
 import { cn } from "../utils/cn";
+
+import openaiSvg from "@lobehub/icons-static-svg/icons/openai.svg";
+import claudeColorSvg from "@lobehub/icons-static-svg/icons/claude-color.svg";
+import geminiColorSvg from "@lobehub/icons-static-svg/icons/gemini-color.svg";
+import googleColorSvg from "@lobehub/icons-static-svg/icons/google-color.svg";
+import deepseekColorSvg from "@lobehub/icons-static-svg/icons/deepseek-color.svg";
+import qwenColorSvg from "@lobehub/icons-static-svg/icons/qwen-color.svg";
+import metaColorSvg from "@lobehub/icons-static-svg/icons/meta-color.svg";
+import mistralColorSvg from "@lobehub/icons-static-svg/icons/mistral-color.svg";
+import grokSvg from "@lobehub/icons-static-svg/icons/grok.svg";
+import cohereColorSvg from "@lobehub/icons-static-svg/icons/cohere-color.svg";
+import voyageColorSvg from "@lobehub/icons-static-svg/icons/voyage-color.svg";
+import zhipuColorSvg from "@lobehub/icons-static-svg/icons/zhipu-color.svg";
+import moonshotSvg from "@lobehub/icons-static-svg/icons/moonshot.svg";
+import doubaoColorSvg from "@lobehub/icons-static-svg/icons/doubao-color.svg";
+import minimaxColorSvg from "@lobehub/icons-static-svg/icons/minimax-color.svg";
+import wenxinColorSvg from "@lobehub/icons-static-svg/icons/wenxin-color.svg";
+import hunyuanColorSvg from "@lobehub/icons-static-svg/icons/hunyuan-color.svg";
+import sparkColorSvg from "@lobehub/icons-static-svg/icons/spark-color.svg";
+import stepfunColorSvg from "@lobehub/icons-static-svg/icons/stepfun-color.svg";
+import baichuanColorSvg from "@lobehub/icons-static-svg/icons/baichuan-color.svg";
+import yiSvg from "@lobehub/icons-static-svg/icons/yi.svg";
+import siliconcloudColorSvg from "@lobehub/icons-static-svg/icons/siliconcloud-color.svg";
+import openrouterColorSvg from "@lobehub/icons-static-svg/icons/openrouter-color.svg";
+import groqSvg from "@lobehub/icons-static-svg/icons/groq.svg";
+import perplexityColorSvg from "@lobehub/icons-static-svg/icons/perplexity-color.svg";
+import ollamaSvg from "@lobehub/icons-static-svg/icons/ollama.svg";
+import azureColorSvg from "@lobehub/icons-static-svg/icons/azure-color.svg";
+import bedrockColorSvg from "@lobehub/icons-static-svg/icons/bedrock-color.svg";
+import vertexaiColorSvg from "@lobehub/icons-static-svg/icons/vertexai-color.svg";
+import huggingfaceColorSvg from "@lobehub/icons-static-svg/icons/huggingface-color.svg";
 
 export type ModelBrand =
   | "openai"
   | "anthropic"
   | "gemini"
+  | "google"
   | "deepseek"
-  | "typesafe"
   | "qwen"
   | "llama"
   | "mistral"
   | "grok"
+  | "cohere"
+  | "voyage"
+  | "zhipu"
+  | "kimi"
+  | "doubao"
+  | "minimax"
+  | "wenxin"
+  | "hunyuan"
+  | "spark"
+  | "stepfun"
+  | "baichuan"
+  | "yi"
+  | "siliconflow"
+  | "openrouter"
+  | "groq"
+  | "perplexity"
+  | "ollama"
+  | "azure"
+  | "bedrock"
+  | "vertex"
+  | "huggingface"
+  | "typesafe"
   | "generic";
 
 export interface ModelBrandIconProps {
@@ -45,15 +97,32 @@ export function resolveModelBrand({
   ) {
     return "typesafe";
   }
+  if (tokens.includes("vertex")) {
+    return "vertex";
+  }
+  if (tokens.includes("bedrock")) {
+    return "bedrock";
+  }
+  if (tokens.includes("azure")) {
+    return "azure";
+  }
+  if (tokens.includes("openrouter")) {
+    return "openrouter";
+  }
+  if (tokens.includes("siliconflow") || tokens.includes("siliconcloud")) {
+    return "siliconflow";
+  }
   if (
     tokens.includes("gemini") ||
     tokens.includes("gemma") ||
     tokens.includes("imagen") ||
     tokens.includes("veo") ||
-    tokens.includes("google") ||
     tokens.includes("interactions")
   ) {
     return "gemini";
+  }
+  if (tokens.includes("google")) {
+    return "google";
   }
   if (tokens.includes("claude") || tokens.includes("anthropic")) {
     return "anthropic";
@@ -61,7 +130,12 @@ export function resolveModelBrand({
   if (tokens.includes("deepseek")) {
     return "deepseek";
   }
-  if (tokens.includes("qwen")) {
+  if (
+    tokens.includes("qwen") ||
+    tokens.includes("tongyi") ||
+    tokens.includes("alibaba") ||
+    tokens.includes("dashscope")
+  ) {
     return "qwen";
   }
   if (tokens.includes("llama") || tokens.includes("meta")) {
@@ -76,6 +150,63 @@ export function resolveModelBrand({
   }
   if (tokens.includes("grok") || tokens.includes("xai")) {
     return "grok";
+  }
+  if (tokens.includes("groq")) {
+    return "groq";
+  }
+  if (tokens.includes("cohere") || tokens.includes("command-r")) {
+    return "cohere";
+  }
+  if (tokens.includes("voyage")) {
+    return "voyage";
+  }
+  if (
+    tokens.includes("zhipu") ||
+    tokens.includes("chatglm") ||
+    /\bglm[-_\s]?\d/.test(tokens)
+  ) {
+    return "zhipu";
+  }
+  if (tokens.includes("kimi") || tokens.includes("moonshot")) {
+    return "kimi";
+  }
+  if (
+    tokens.includes("doubao") ||
+    tokens.includes("bytedance") ||
+    tokens.includes("volcengine") ||
+    /\bark\b/.test(tokens)
+  ) {
+    return "doubao";
+  }
+  if (tokens.includes("minimax") || tokens.includes("abab")) {
+    return "minimax";
+  }
+  if (tokens.includes("wenxin") || tokens.includes("ernie") || tokens.includes("baidu")) {
+    return "wenxin";
+  }
+  if (tokens.includes("hunyuan") || tokens.includes("tencent")) {
+    return "hunyuan";
+  }
+  if (tokens.includes("spark") || tokens.includes("iflytek")) {
+    return "spark";
+  }
+  if (tokens.includes("stepfun") || /\bstep[-_\s]?\d/.test(tokens)) {
+    return "stepfun";
+  }
+  if (tokens.includes("baichuan")) {
+    return "baichuan";
+  }
+  if (tokens.includes("01.ai") || /\byi[-_\s]/.test(tokens)) {
+    return "yi";
+  }
+  if (tokens.includes("perplexity") || tokens.includes("sonar")) {
+    return "perplexity";
+  }
+  if (tokens.includes("ollama")) {
+    return "ollama";
+  }
+  if (tokens.includes("huggingface") || tokens.includes("hugging-face")) {
+    return "huggingface";
   }
   if (
     tokens.includes("gpt") ||
@@ -93,27 +224,54 @@ export function resolveModelBrand({
   return "generic";
 }
 
-const BRAND_TILE_CLASSES: Record<ModelBrand, string> = {
-  openai:
-    "bg-[#10A37F]/12 text-[#10A37F] border-[#10A37F]/25 dark:bg-[#10A37F]/18 dark:text-[#34D399]",
-  anthropic:
-    "bg-[#D97757]/12 text-[#D97757] border-[#D97757]/25 dark:bg-[#D97757]/18 dark:text-[#F09A7E]",
-  gemini:
-    "bg-[#4285F4]/10 text-[#4285F4] border-[#4285F4]/25 dark:bg-[#4285F4]/16 dark:text-[#8AB4F8]",
-  deepseek:
-    "bg-[#4D6BFE]/12 text-[#4D6BFE] border-[#4D6BFE]/25 dark:bg-[#4D6BFE]/18 dark:text-[#849BFF]",
-  typesafe:
-    "bg-[#0F766E]/12 text-[#0F766E] border-[#0F766E]/25 dark:bg-[#14B8A6]/16 dark:text-[#5EEAD4]",
-  qwen: "bg-[#6366F1]/12 text-[#6366F1] border-[#6366F1]/25 dark:bg-[#818CF8]/18 dark:text-[#A5B4FC]",
-  llama: "bg-[#0668E1]/12 text-[#0668E1] border-[#0668E1]/25 dark:bg-[#38BDF8]/16 dark:text-[#7DD3FC]",
-  mistral:
-    "bg-[#F97316]/12 text-[#F97316] border-[#F97316]/25 dark:bg-[#FB923C]/16 dark:text-[#FDBA74]",
-  grok: "bg-[var(--bg-subtle)] text-[var(--text-primary)] border-[var(--border-decorative)]",
-  generic:
-    "bg-[var(--action-primary)]/10 text-[var(--action-primary)] border-[var(--action-primary)]/20",
+interface BrandAsset {
+  src: string;
+  isMonochrome?: boolean;
+}
+
+const BRAND_ASSETS: Partial<Record<ModelBrand, BrandAsset>> = {
+  openai: { src: openaiSvg, isMonochrome: true },
+  anthropic: { src: claudeColorSvg },
+  gemini: { src: geminiColorSvg },
+  google: { src: googleColorSvg },
+  deepseek: { src: deepseekColorSvg },
+  qwen: { src: qwenColorSvg },
+  llama: { src: metaColorSvg },
+  mistral: { src: mistralColorSvg },
+  grok: { src: grokSvg, isMonochrome: true },
+  cohere: { src: cohereColorSvg },
+  voyage: { src: voyageColorSvg },
+  zhipu: { src: zhipuColorSvg },
+  kimi: { src: moonshotSvg, isMonochrome: true },
+  doubao: { src: doubaoColorSvg },
+  minimax: { src: minimaxColorSvg },
+  wenxin: { src: wenxinColorSvg },
+  hunyuan: { src: hunyuanColorSvg },
+  spark: { src: sparkColorSvg },
+  stepfun: { src: stepfunColorSvg },
+  baichuan: { src: baichuanColorSvg },
+  yi: { src: yiSvg, isMonochrome: true },
+  siliconflow: { src: siliconcloudColorSvg },
+  openrouter: { src: openrouterColorSvg },
+  groq: { src: groqSvg, isMonochrome: true },
+  perplexity: { src: perplexityColorSvg },
+  ollama: { src: ollamaSvg, isMonochrome: true },
+  azure: { src: azureColorSvg },
+  bedrock: { src: bedrockColorSvg },
+  vertex: { src: vertexaiColorSvg },
+  huggingface: { src: huggingfaceColorSvg },
 };
 
-function BrandSvg({
+const NEUTRAL_TILE_CLASS =
+  "bg-[var(--bg-canvas)] border-[var(--border-decorative)] shadow-[0_1px_2px_rgba(24,32,26,0.04)]";
+
+const TYPESAFE_TILE_CLASS =
+  "bg-[#0F766E]/10 text-[#0F766E] border-[#0F766E]/25 dark:bg-[#14B8A6]/15 dark:text-[#5EEAD4]";
+
+const GENERIC_TILE_CLASS =
+  "bg-[var(--action-primary)]/10 text-[var(--action-primary)] border-[var(--action-primary)]/20";
+
+function BrandGraphic({
   brand,
   size,
   className,
@@ -122,127 +280,61 @@ function BrandSvg({
   size: number;
   className?: string;
 }) {
-  const uid = useId().replace(/:/g, "");
-  const common = {
-    width: size,
-    height: size,
-    "aria-hidden": true as const,
-    className: cn("shrink-0", className),
-  };
-
-  switch (brand) {
-    case "openai":
-      return (
-        <svg {...common} viewBox="0 0 24 24" fill="currentColor">
-          <path d="M22.282 9.821a5.985 5.985 0 0 0-.516-4.91 6.046 6.046 0 0 0-6.51-2.9A6.065 6.065 0 0 0 4.981 4.18a5.985 5.985 0 0 0-3.998 2.9 6.046 6.046 0 0 0 .743 7.097 5.98 5.98 0 0 0 .51 4.911 6.051 6.051 0 0 0 6.515 2.9A5.985 5.985 0 0 0 13.26 24a6.056 6.056 0 0 0 5.772-4.206 5.99 5.99 0 0 0 3.997-2.9 6.056 6.056 0 0 0-.747-7.073zM13.26 22.43a4.476 4.476 0 0 1-2.876-1.04l.141-.081 4.779-2.758a.795.795 0 0 0 .392-.681v-6.737l2.02 1.168a.071.071 0 0 1 .038.052v5.583a4.504 4.504 0 0 1-4.494 4.494zM3.6 18.304a4.47 4.47 0 0 1-.535-3.014l.142.085 4.783 2.759a.771.771 0 0 0 .78 0l5.843-3.369v2.332a.08.08 0 0 1-.033.062L9.74 19.95a4.5 4.5 0 0 1-6.14-1.646zM2.34 7.896a4.485 4.485 0 0 1 2.366-1.973V11.6a.766.766 0 0 0 .388.676l5.815 3.355-2.02 1.168a.076.076 0 0 1-.071 0l-4.83-2.786A4.504 4.504 0 0 1 2.34 7.896zm16.597 3.855l-5.833-3.387L15.119 7.2a.076.076 0 0 1 .071 0l4.83 2.791a4.494 4.494 0 0 1-.676 8.105v-5.678a.79.79 0 0 0-.407-.667zm2.01-3.023l-.141-.085-4.774-2.782a.776.776 0 0 0-.785 0L9.409 9.23V6.897a.066.066 0 0 1 .028-.061l4.83-2.787a4.5 4.5 0 0 1 6.68 4.66zm-12.64 4.135l-2.02-1.164a.08.08 0 0 1-.038-.057V6.075a4.5 4.5 0 0 1 7.375-3.453l-.142.08L8.704 5.46a.795.795 0 0 0-.393.681zm1.097-2.365l2.602-1.5 2.607 1.5v2.999l-2.597 1.5-2.607-1.5Z" />
-        </svg>
-      );
-
-    case "anthropic":
-      return (
-        <svg {...common} viewBox="0 0 24 24" fill="currentColor">
-          <path d="M12 2.25l1.28 5.2 4.18-3.36-1.95 4.98 5.34-.65-4.46 2.98L21 13.75l-5.22.84 2.86 4.48-4.78-2.39-.86 5.32-1.98-4.97-3.98 3.59.84-5.29-5.22-.84 4.61-2.35-4.46-2.98 5.34.65-1.95-4.98 4.18 3.36z" />
-        </svg>
-      );
-
-    case "gemini":
-      return (
-        <svg {...common} viewBox="0 0 24 24">
-          <defs>
-            <linearGradient id={`gemini-${uid}`} x1="0%" y1="0%" x2="100%" y2="100%">
-              <stop offset="0%" stopColor="#4285F4" />
-              <stop offset="52%" stopColor="#9B72CB" />
-              <stop offset="100%" stopColor="#D96570" />
-            </linearGradient>
-          </defs>
-          <path
-            fill={`url(#gemini-${uid})`}
-            d="M12 2c.38 4.96 4.04 8.62 9 9-4.96.38-8.62 4.04-9 9-.38-4.96-4.04-8.62-9-9 4.96-.38 8.62-4.04 9-9z"
-          />
-        </svg>
-      );
-
-    case "deepseek":
-      return (
-        <svg {...common} viewBox="0 0 24 24" fill="currentColor">
-          <path d="M19.8 7.6c-1.5-.3-3.1.4-4.2 1.5-.5-.9-1.4-1.6-2.6-1.8-.9-.2-1.9 0-2.7.5-.7-1.1-2-1.8-3.5-1.6-2.3.3-4.1 2.2-4.2 4.5-.2 4.2 3.3 7.8 8.4 7.8 4.8 0 8.5-3.2 9.4-7.4.3-1.4.4-2.4-.6-3.5zm-9.4 4.7a1.1 1.1 0 1 1 0-2.2 1.1 1.1 0 0 1 0 2.2z" />
-        </svg>
-      );
-
-    case "typesafe":
-      return (
-        <svg {...common} viewBox="0 0 24 24" fill="none">
-          <path
-            d="M12 2.75L20 7.25v9.5L12 21.25 4 16.75v-9.5L12 2.75Z"
-            stroke="currentColor"
-            strokeWidth="1.9"
-            strokeLinejoin="round"
-          />
-          <path
-            d="M8.5 11.2L11 13.8L15.8 8.8"
-            stroke="currentColor"
-            strokeWidth="2.1"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </svg>
-      );
-
-    case "qwen":
-      return (
-        <svg {...common} viewBox="0 0 24 24" fill="none">
-          <circle cx="12" cy="12" r="8.25" stroke="currentColor" strokeWidth="2.1" />
-          <path
-            d="M14.2 14.2L19.5 19.5"
-            stroke="currentColor"
-            strokeWidth="2.2"
-            strokeLinecap="round"
-          />
-          <circle cx="12" cy="12" r="2.6" fill="currentColor" />
-        </svg>
-      );
-
-    case "llama":
-      return (
-        <svg {...common} viewBox="0 0 24 24" fill="none">
-          <path
-            d="M7.5 16.5C4.8 16.5 3 14.6 3 12c0-2.6 1.8-4.5 4.5-4.5 2.4 0 3.7 2 4.5 4.5.8 2.5 2.1 4.5 4.5 4.5 2.7 0 4.5-1.9 4.5-4.5 0-2.6-1.8-4.5-4.5-4.5-2.4 0-3.7 2-4.5 4.5-.8 2.5-2.1 4.5-4.5 4.5Z"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinejoin="round"
-          />
-        </svg>
-      );
-
-    case "mistral":
-      return (
-        <svg {...common} viewBox="0 0 24 24" fill="currentColor">
-          <rect x="3" y="4" width="4" height="4" rx="0.6" />
-          <rect x="17" y="4" width="4" height="4" rx="0.6" />
-          <rect x="3" y="10" width="8" height="4" rx="0.6" />
-          <rect x="13" y="10" width="8" height="4" rx="0.6" />
-          <rect x="3" y="16" width="4" height="4" rx="0.6" />
-          <rect x="10" y="16" width="4" height="4" rx="0.6" />
-          <rect x="17" y="16" width="4" height="4" rx="0.6" />
-        </svg>
-      );
-
-    case "grok":
-      return (
-        <svg {...common} viewBox="0 0 24 24" fill="none">
-          <circle cx="12" cy="12" r="8.5" stroke="currentColor" strokeWidth="2" />
-          <path
-            d="M7.5 16.5L16.5 7.5"
-            stroke="currentColor"
-            strokeWidth="2.1"
-            strokeLinecap="round"
-          />
-        </svg>
-      );
-
-    default:
-      return <Cpu width={size} height={size} aria-hidden="true" className={cn("shrink-0", className)} />;
+  const asset = BRAND_ASSETS[brand];
+  if (asset) {
+    return (
+      <img
+        src={asset.src}
+        alt=""
+        aria-hidden="true"
+        width={size}
+        height={size}
+        draggable={false}
+        style={{ width: size, height: size }}
+        className={cn(
+          "shrink-0 object-contain select-none",
+          asset.isMonochrome && "dark:invert",
+          className
+        )}
+      />
+    );
   }
+
+  if (brand === "typesafe") {
+    return (
+      <svg
+        width={size}
+        height={size}
+        viewBox="0 0 24 24"
+        fill="none"
+        aria-hidden="true"
+        className={cn("shrink-0 text-[#0F766E] dark:text-[#5EEAD4]", className)}
+      >
+        <path
+          d="M12 2.75L20 7.25v9.5L12 21.25 4 16.75v-9.5L12 2.75Z"
+          stroke="currentColor"
+          strokeWidth="1.9"
+          strokeLinejoin="round"
+        />
+        <path
+          d="M8.5 11.2L11 13.8L15.8 8.8"
+          stroke="currentColor"
+          strokeWidth="2.1"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    );
+  }
+
+  return (
+    <Cpu
+      width={size}
+      height={size}
+      aria-hidden="true"
+      className={cn("shrink-0 text-[var(--action-primary)]", className)}
+    />
+  );
 }
 
 export function ModelBrandIcon({
@@ -255,42 +347,28 @@ export function ModelBrandIcon({
   tileClassName,
 }: ModelBrandIconProps) {
   const brand = resolveModelBrand({ name, provider, protocol });
-  const colorClass =
-    brand === "openai"
-      ? "text-[#10A37F] dark:text-[#34D399]"
-      : brand === "anthropic"
-      ? "text-[#D97757]"
-      : brand === "deepseek"
-      ? "text-[#4D6BFE] dark:text-[#849BFF]"
-      : brand === "typesafe"
-      ? "text-[#0F766E] dark:text-[#5EEAD4]"
-      : brand === "qwen"
-      ? "text-[#6366F1] dark:text-[#A5B4FC]"
-      : brand === "llama"
-      ? "text-[#0668E1] dark:text-[#7DD3FC]"
-      : brand === "mistral"
-      ? "text-[#F97316]"
-      : brand === "grok"
-      ? "text-[var(--text-primary)]"
-      : brand === "generic"
-      ? "text-[var(--action-primary)]"
-      : "";
-
-  const svg = <BrandSvg brand={brand} size={size} className={cn(colorClass, className)} />;
+  const graphic = <BrandGraphic brand={brand} size={size} className={className} />;
 
   if (!withTile) {
-    return svg;
+    return graphic;
   }
+
+  const tileTheme =
+    brand === "typesafe"
+      ? TYPESAFE_TILE_CLASS
+      : brand === "generic"
+      ? GENERIC_TILE_CLASS
+      : NEUTRAL_TILE_CLASS;
 
   return (
     <span
       className={cn(
         "w-9 h-9 rounded-xl border flex items-center justify-center shrink-0",
-        BRAND_TILE_CLASSES[brand],
+        tileTheme,
         tileClassName
       )}
     >
-      <BrandSvg brand={brand} size={size} className={className} />
+      {graphic}
     </span>
   );
 }
