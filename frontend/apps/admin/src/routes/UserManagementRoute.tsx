@@ -834,7 +834,9 @@ export function UserManagementRoute() {
               budget={budget}
               pricings={pricings}
               models={models}
+              members={members}
               onBudgetUpdated={(updated) => setBudget(updated)}
+              onPricingCreated={loadData}
               onSuccess={(msg) => {
                 setActionError(null);
                 setActionSuccess(msg);

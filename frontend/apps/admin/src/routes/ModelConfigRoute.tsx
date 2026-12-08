@@ -1,7 +1,7 @@
 /**
  * @inklore/admin-console - 模型配置、能力治理与定价面板 (ModelConfigRoute)
- * 参考 New-API 模型目录架构：按模型品牌 (Vendor) 组织，独立于渠道协议，
- * 展示完整元数据 (Vendor / Description / Tags / Thinking / Service Tiers)、接入渠道数与最新 CNY/1M 计费定价。
+ * 严格遵循单标准架构：显式指定 provider_id、vendor、model_type、capabilities、metadata 与三元 Token 约束，
+ * 零名称子串猜测、零静默供应商创建、零隐式默认值回退。
  */
 
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -34,14 +34,19 @@ import { AdminNotice } from "../components/AdminNotice";
 import { AdminHeader } from "../components/AdminHeader";
 import { EmptyState } from "../components/EmptyState";
 import { ModelStatsOverview } from "../components/ModelStatsOverview";
-import { ModelTokenFields } from "../components/ModelTokenFields";
+import {
+  ModelTokenFields,
+  validateModelTokenTernary,
+} from "../components/ModelTokenFields";
 import { StatusBadge } from "../components/StatusBadge";
 import {
   LlmChannel,
   LlmModel,
   LlmProvider,
+  ProviderProtocol,
   createLlmModel,
   createLlmPricing,
+  createLlmProvider,
   deleteLlmModel,
   fetchLlmChannels,
   fetchLlmModels,
@@ -51,47 +56,52 @@ import {
 import { useAdminSession } from "../context/AdminSessionContext";
 import { navigateAdmin } from "../navigation";
 import {
-  FLAGSHIP_MODEL_PRESETS_2026,
+  EMBEDDING_DIMENSION_PRESETS,
+  GeminiThinkingMode,
+  IMAGE_API_MODES,
+  ImageApiMode,
   MODEL_TYPE_OPTIONS,
   ModelType,
+  RERANK_WIRE_FORMATS,
+  RerankWireFormat,
   SERVICE_TIER_OPTIONS,
   ServiceTier,
   THINKING_EFFORT_OPTIONS,
   ThinkingEffort,
   composeModelCapabilities,
-  resolveModelClassification,
-  toBackendModelType,
+  hasCapability,
+  hasVisionCapability,
+  isProviderCompatibleWithModelType,
+  parseExplicitModelType,
+  readMetadataBoolean,
+  readMetadataString,
+  requiresZeroOutputTokens,
+  supportsVisionForModelType,
 } from "../utils/modelCapabilities";
 import {
   PRESET_VENDORS,
-  ensureVendorProvider,
-  inferVendorFromModelName,
+  PROVIDER_PROTOCOLS,
 } from "../utils/protocolPresets";
 
-function resolveModelVendorCode(m: LlmModel, prov?: LlmProvider): string {
-  if (m.vendor && m.vendor.trim()) return m.vendor.trim().toLowerCase();
-  const code = (prov?.code || "").trim().toLowerCase();
-  if (code) {
-    if (code === "gemini" || code.startsWith("gemini_") || code === "google") return "google";
-    if (code.startsWith("openai")) return "openai";
-    if (code === "anthropic" || code === "claude") return "anthropic";
-    if (code === "typesafe") return "typesafe";
-    if (code === "deepseek") return "deepseek";
-    if (code === "qwen") return "qwen";
-  }
-  return inferVendorFromModelName(m.upstream_name);
-}
-
 function formatVendorDisplay(vendorCode: string): string {
-  const preset = PRESET_VENDORS.find((v) => v.code === vendorCode);
+  const lower = vendorCode.trim().toLowerCase();
+  const preset = PRESET_VENDORS.find((v) => v.code === lower);
   if (preset) return preset.name;
-  return vendorCode ? vendorCode.charAt(0).toUpperCase() + vendorCode.slice(1) : "Custom";
+  return vendorCode
+    ? vendorCode.charAt(0).toUpperCase() + vendorCode.slice(1)
+    : "-";
 }
 
-function formatMicrosYuan(micros?: number | null): string {
-  if (micros == null) return "-";
-  const yuan = micros / 1_000_000;
-  return yuan >= 1 ? yuan.toFixed(2) : yuan.toFixed(4).replace(/0+$/, "").replace(/\.$/, "");
+function formatTokenShort(tokens: number): string {
+  if (!Number.isFinite(tokens)) return "-";
+  if (tokens === 0) return "0";
+  if (tokens >= 1_000_000) {
+    return `${(tokens / 1_000_000).toFixed(tokens % 1_000_000 === 0 ? 0 : 1)}M`;
+  }
+  if (tokens >= 1024) {
+    return `${Math.round(tokens / 1024)}K`;
+  }
+  return String(tokens);
 }
 
 export function ModelConfigRoute() {
@@ -121,7 +131,7 @@ export function ModelConfigRoute() {
   const [selectedStatusFilter, setSelectedStatusFilter] = useState("all");
   const [selectedChannelFilter, setSelectedChannelFilter] = useState("all");
 
-  // 默认表格视图（高信息密度，可切换卡片视图）
+  // 视图切换
   const [viewModel, setViewModel] = useState<"grid" | "table">(() => {
     return (localStorage.getItem("inklore_admin_models_view") as "grid" | "table") || "table";
   });
@@ -135,34 +145,55 @@ export function ModelConfigRoute() {
   const [modelPage, setModelPage] = useState(1);
   const [modelPageSize, setModelPageSize] = useState(12);
 
-  // 编辑/创建模态框状态
+  // 编辑/创建模型模态框状态
   const [modelModalOpen, setModelModalOpen] = useState(false);
   const [editingModel, setEditingModel] = useState<LlmModel | null>(null);
-  const [formVendor, setFormVendor] = useState<string>("openai");
-  const [vendorManuallyChanged, setVendorManuallyChanged] = useState(false);
+  const [formProviderId, setFormProviderId] = useState("");
+  const [formVendor, setFormVendor] = useState("");
   const [formModelUpstreamName, setFormModelUpstreamName] = useState("");
   const [formModelTitle, setFormModelTitle] = useState("");
   const [titleManuallyChanged, setTitleManuallyChanged] = useState(false);
   const [formModelDescription, setFormModelDescription] = useState("");
   const [formModelTagsInput, setFormModelTagsInput] = useState("");
 
-  // 类型与能力参数
-  const [formModelPrimaryType, setFormModelPrimaryType] = useState<ModelType>("text");
+  // 显式类型与能力参数
+  const [formModelPrimaryType, setFormModelPrimaryType] = useState<ModelType>("llm");
   const [formModelSupportsVision, setFormModelSupportsVision] = useState(false);
-  const [formThinkingEfforts, setFormThinkingEfforts] = useState<ThinkingEffort[]>(["off", "low", "medium", "high"]);
-  const [formDefaultThinking, setFormDefaultThinking] = useState<ThinkingEffort>("medium");
-  const [formServiceTiers, setFormServiceTiers] = useState<ServiceTier[]>(["standard", "fast"]);
+  const [formCapTools, setFormCapTools] = useState(false);
+  const [formCapStructured, setFormCapStructured] = useState(false);
+  const [formCapReasoning, setFormCapReasoning] = useState(false);
+
+  const [formThinkingEfforts, setFormThinkingEfforts] = useState<ThinkingEffort[]>(["off"]);
+  const [formDefaultThinking, setFormDefaultThinking] = useState<ThinkingEffort>("off");
+  const [formServiceTiers, setFormServiceTiers] = useState<ServiceTier[]>(["standard"]);
   const [formDefaultTier, setFormDefaultTier] = useState<ServiceTier>("standard");
 
-  const [formModelContextWindow, setFormModelContextWindow] = useState("1000000");
-  const [formModelMaxOutput, setFormModelMaxOutput] = useState("128000");
+  // 三元 Token 参数
+  const [formModelContextWindow, setFormModelContextWindow] = useState("");
+  const [formModelMaxOutput, setFormModelMaxOutput] = useState("");
   const [formModelEnabled, setFormModelEnabled] = useState(true);
 
-  // 计费定价修订（CNY / 1M Tokens，保存时同步发布定价规则以免运行期 ErrPricing）
-  const [formPriceInput, setFormPriceInput] = useState("");
-  const [formPriceOutput, setFormPriceOutput] = useState("");
-  const [formPriceCache, setFormPriceCache] = useState("");
+  // 类型专有元数据与嵌入维度
+  const [formImageApiMode, setFormImageApiMode] = useState<ImageApiMode>("openai_images");
+  const [formEmbeddingDims, setFormEmbeddingDims] = useState("1536");
+  const [formSupportsTaskType, setFormSupportsTaskType] = useState(false);
+  const [formRequiresL2Norm, setFormRequiresL2Norm] = useState(false);
+  const [formRerankWireFormat, setFormRerankWireFormat] = useState<RerankWireFormat>("cohere_v2");
+  const [formGeminiThinkingMode, setFormGeminiThinkingMode] = useState<"" | GeminiThinkingMode>("");
+
+  // billingexpr v1 定价
+  const [formPricingCurrency, setFormPricingCurrency] = useState<"USD" | "CNY">("USD");
+  const [formPricingExpr, setFormPricingExpr] = useState("");
   const [modelFormError, setModelFormError] = useState<string | null>(null);
+
+  // 快速创建 Provider 子模态框（显式创建，零静默后台创建）
+  const [providerModalOpen, setProviderModalOpen] = useState(false);
+  const [newProvCode, setNewProvCode] = useState("");
+  const [newProvTitle, setNewProvTitle] = useState("");
+  const [newProvProtocol, setNewProvProtocol] = useState<ProviderProtocol>("openai");
+  const [newProvEnabled, setNewProvEnabled] = useState(true);
+  const [creatingProvider, setCreatingProvider] = useState(false);
+  const [providerFormError, setProviderFormError] = useState<string | null>(null);
 
   // 删除模型确认
   const [deleteModelConfirmOpen, setDeleteModelConfirmOpen] = useState(false);
@@ -173,7 +204,11 @@ export function ModelConfigRoute() {
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [m, p, c] = await Promise.all([fetchLlmModels(), fetchLlmProviders(), fetchLlmChannels()]);
+      const [m, p, c] = await Promise.all([
+        fetchLlmModels(),
+        fetchLlmProviders(),
+        fetchLlmChannels(),
+      ]);
       setModels(m);
       setProviders(p);
       setChannels(c);
@@ -198,6 +233,11 @@ export function ModelConfigRoute() {
     return map;
   }, [providers]);
 
+  const selectedProvider = useMemo(
+    () => providerMap.get(formProviderId),
+    [providerMap, formProviderId]
+  );
+
   const modelChannelsMap = useMemo(() => {
     const map = new Map<string, LlmChannel[]>();
     channels.forEach((ch) => {
@@ -219,91 +259,185 @@ export function ModelConfigRoute() {
     const total = models.length;
     let llmCount = 0;
     let visionCount = 0;
-    let specializedCount = 0;
     let unboundCount = 0;
 
     models.forEach((m) => {
-      const parsed = resolveModelClassification(m.capabilities, m.upstream_name, m.model_type);
-      if (parsed.primaryType === "text") {
-        llmCount++;
-        if (parsed.supportsVision) visionCount++;
-      } else {
-        specializedCount++;
-      }
+      const mt = parseExplicitModelType(m.model_type);
+      if (mt === "llm") llmCount++;
+      if (hasVisionCapability(m.capabilities)) visionCount++;
       const chCount = m.channel_count ?? (modelChannelsMap.get(m.id)?.length || 0);
       if (chCount === 0) unboundCount++;
     });
 
-    return { total, llmCount, visionCount, specializedCount, unboundCount };
+    return { total, llmCount, visionCount, unboundCount };
   }, [models, modelChannelsMap]);
 
   const handleOpenCreateModelModal = () => {
     setEditingModel(null);
     setModelFormError(null);
-    setFormVendor("openai");
-    setVendorManuallyChanged(false);
+    const firstProv = providers[0];
+    setFormProviderId(firstProv?.id || "");
+    setFormVendor(firstProv?.code || "");
     setFormModelUpstreamName("");
     setFormModelTitle("");
     setTitleManuallyChanged(false);
     setFormModelDescription("");
     setFormModelTagsInput("");
-    setFormModelPrimaryType("text");
-    setFormModelSupportsVision(true);
-    setFormThinkingEfforts(["off", "low", "medium", "high"]);
-    setFormDefaultThinking("medium");
-    setFormServiceTiers(["standard", "fast"]);
+    setFormModelPrimaryType("llm");
+    setFormModelSupportsVision(false);
+    setFormCapTools(false);
+    setFormCapStructured(false);
+    setFormCapReasoning(false);
+    setFormThinkingEfforts(["off"]);
+    setFormDefaultThinking("off");
+    setFormServiceTiers(["standard"]);
     setFormDefaultTier("standard");
-    setFormModelContextWindow("1000000");
-    setFormModelMaxOutput("128000");
+    setFormModelContextWindow("");
+    setFormModelMaxOutput("");
     setFormModelEnabled(true);
-    setFormPriceInput("");
-    setFormPriceOutput("");
-    setFormPriceCache("");
+    setFormImageApiMode("openai_images");
+    setFormEmbeddingDims("1536");
+    setFormSupportsTaskType(false);
+    setFormRequiresL2Norm(false);
+    setFormRerankWireFormat("cohere_v2");
+    setFormGeminiThinkingMode("");
+    setFormPricingCurrency("USD");
+    setFormPricingExpr("");
     setModelModalOpen(true);
   };
 
   const handleOpenEditModelModal = (m: LlmModel) => {
-    const prov = providerMap.get(m.provider_id);
+    const mt = parseExplicitModelType(m.model_type) || "llm";
     setEditingModel(m);
     setModelFormError(null);
-    setFormVendor(resolveModelVendorCode(m, prov));
-    setVendorManuallyChanged(true);
+    setFormProviderId(m.provider_id);
+    setFormVendor(m.vendor || "");
     setFormModelUpstreamName(m.upstream_name);
     setFormModelTitle(m.title);
     setTitleManuallyChanged(true);
     setFormModelDescription(m.description || "");
     setFormModelTagsInput((m.tags || []).join(", "));
 
-    const parsed = resolveModelClassification(m.capabilities, m.upstream_name, m.model_type);
-    setFormModelPrimaryType(parsed.primaryType);
-    setFormModelSupportsVision(parsed.supportsVision);
-    const effs = (m.supported_thinking_efforts?.length ? m.supported_thinking_efforts : ["off"]) as ThinkingEffort[];
-    const tiers = (m.supported_service_tiers?.length ? m.supported_service_tiers : ["standard"]) as ServiceTier[];
-    setFormThinkingEfforts(effs);
-    setFormDefaultThinking((m.default_thinking_effort as ThinkingEffort) || effs[0] || "off");
-    setFormServiceTiers(tiers);
-    setFormDefaultTier((m.default_service_tier as ServiceTier) || tiers[0] || "standard");
+    setFormModelPrimaryType(mt);
+    setFormModelSupportsVision(hasVisionCapability(m.capabilities));
+    setFormCapTools(hasCapability(m.capabilities, "tools"));
+    setFormCapStructured(hasCapability(m.capabilities, "structured"));
+    setFormCapReasoning(hasCapability(m.capabilities, "reasoning"));
 
-    setFormModelContextWindow(String(m.context_window || 128000));
-    setFormModelMaxOutput(String(m.max_output_tokens || 8192));
+    const effs = (
+      m.supported_thinking_efforts?.length ? m.supported_thinking_efforts : ["off"]
+    ) as ThinkingEffort[];
+    const tiers = (
+      m.supported_service_tiers?.length ? m.supported_service_tiers : ["standard"]
+    ) as ServiceTier[];
+    setFormThinkingEfforts(effs);
+    setFormDefaultThinking((m.default_thinking_effort as ThinkingEffort) || effs[0]);
+    setFormServiceTiers(tiers);
+    setFormDefaultTier((m.default_service_tier as ServiceTier) || tiers[0]);
+
+    setFormModelContextWindow(String(m.context_window));
+    setFormModelMaxOutput(String(m.max_output_tokens));
     setFormModelEnabled(m.enabled);
-    setFormPriceInput("");
-    setFormPriceOutput("");
-    setFormPriceCache("");
+
+    const imgMode = readMetadataString(m.metadata, "image_api_mode");
+    setFormImageApiMode(
+      (IMAGE_API_MODES as readonly string[]).includes(imgMode)
+        ? (imgMode as ImageApiMode)
+        : "openai_images"
+    );
+    setFormEmbeddingDims(
+      m.embedding_dimensions != null ? String(m.embedding_dimensions) : ""
+    );
+    setFormSupportsTaskType(readMetadataBoolean(m.metadata, "supports_task_type"));
+    setFormRequiresL2Norm(readMetadataBoolean(m.metadata, "requires_l2_norm"));
+
+    const rerankFmt = readMetadataString(m.metadata, "rerank_wire_format");
+    setFormRerankWireFormat(
+      (RERANK_WIRE_FORMATS as readonly string[]).includes(rerankFmt)
+        ? (rerankFmt as RerankWireFormat)
+        : "cohere_v2"
+    );
+
+    const gMode = readMetadataString(m.metadata, "gemini_thinking_mode");
+    setFormGeminiThinkingMode(
+      gMode === "level" || gMode === "budget" ? gMode : ""
+    );
+
+    setFormPricingCurrency(m.latest_pricing?.currency || "USD");
+    setFormPricingExpr("");
     setModelModalOpen(true);
   };
 
-  const handleUpstreamNameChange = (val: string) => {
-    setFormModelUpstreamName(val);
-    if (!editingModel && !titleManuallyChanged) {
-      setFormModelTitle(val);
+  const handleSelectModelType = (nextType: ModelType) => {
+    setFormModelPrimaryType(nextType);
+    if (!supportsVisionForModelType(nextType)) {
+      setFormModelSupportsVision(false);
     }
-    if (!editingModel && !vendorManuallyChanged && val.trim()) {
-      setFormVendor(inferVendorFromModelName(val));
+    if (requiresZeroOutputTokens(nextType)) {
+      setFormModelMaxOutput("0");
+    } else if (nextType === "llm" && formModelMaxOutput === "0") {
+      setFormModelMaxOutput("");
+    }
+    if (nextType !== "llm") {
+      setFormCapTools(false);
+      setFormCapStructured(false);
+      setFormCapReasoning(false);
+      setFormThinkingEfforts(["off"]);
+      setFormDefaultThinking("off");
+    }
+  };
+
+  const handleCreateProviderSubmit = async () => {
+    const code = newProvCode.trim();
+    const title = newProvTitle.trim();
+    if (!code || !title) {
+      setProviderFormError(t("admin.models.err_provider_fields"));
+      return;
+    }
+    setProviderFormError(null);
+    setCreatingProvider(true);
+    try {
+      const created = await createLlmProvider({
+        code,
+        title,
+        protocol: newProvProtocol,
+        enabled: newProvEnabled,
+      });
+      setProviders((prev) => [created, ...prev]);
+      setFormProviderId(created.id);
+      if (!formVendor.trim()) {
+        setFormVendor(created.code);
+      }
+      setProviderModalOpen(false);
+      setNewProvCode("");
+      setNewProvTitle("");
+    } catch (err: unknown) {
+      setProviderFormError(safeErrorText(err, t));
+    } finally {
+      setCreatingProvider(false);
     }
   };
 
   const handleSubmitModel = async () => {
+    if (!formProviderId) {
+      setModelFormError(t("admin.models.err_provider_required"));
+      return;
+    }
+    const prov = providerMap.get(formProviderId);
+    if (!prov) {
+      setModelFormError(t("admin.models.err_provider_required"));
+      return;
+    }
+    if (!isProviderCompatibleWithModelType(prov.protocol, formModelPrimaryType)) {
+      setModelFormError(
+        t("admin.models.err_provider_type_incompatible", prov.protocol, formModelPrimaryType)
+      );
+      return;
+    }
+    if (!formVendor.trim()) {
+      setModelFormError(t("admin.models.err_vendor_required"));
+      return;
+    }
     if (!formModelUpstreamName.trim()) {
       setModelFormError(t("admin.models.err_upstream_required"));
       return;
@@ -313,38 +447,97 @@ export function ModelConfigRoute() {
       return;
     }
 
-    const windowNum = parseInt(formModelContextWindow, 10);
-    const maxOutputNum = parseInt(formModelMaxOutput, 10);
-    if (!windowNum || windowNum < 1 || windowNum > 2000000) {
-      setModelFormError(t("admin.models.err_context_window_range") || "上下文窗口需在 1 ~ 2,000,000 Tokens 之间");
-      return;
-    }
-    if (!maxOutputNum || maxOutputNum < 1 || maxOutputNum > 400000) {
-      setModelFormError("单次最大输出需在 1 ~ 400,000 Tokens 之间");
-      return;
-    }
-    if (maxOutputNum > windowNum) {
-      setModelFormError("单次最大输出不能大于上下文窗口大小");
+    const tokenCheck = validateModelTokenTernary(
+      formModelPrimaryType,
+      formModelContextWindow,
+      formModelMaxOutput
+    );
+    if (tokenCheck.errorKey) {
+      setModelFormError(t(tokenCheck.errorKey));
       return;
     }
 
-    const hasPricingDraft =
-      formPriceInput.trim() !== "" || formPriceOutput.trim() !== "" || formPriceCache.trim() !== "";
-    const parsedInputYuan = Number(formPriceInput || "0");
-    const parsedOutputYuan = Number(formPriceOutput || "0");
-    const parsedCacheYuan = Number(formPriceCache || "0");
-    if (
-      hasPricingDraft &&
-      (Number.isNaN(parsedInputYuan) ||
-        parsedInputYuan < 0 ||
-        Number.isNaN(parsedOutputYuan) ||
-        parsedOutputYuan < 0 ||
-        Number.isNaN(parsedCacheYuan) ||
-        parsedCacheYuan < 0)
-    ) {
-      setModelFormError("定价单价必须为非负数字");
+    if (formModelPrimaryType === "llm") {
+      if (formThinkingEfforts.length === 0 || !formThinkingEfforts.includes(formDefaultThinking)) {
+        setModelFormError(t("admin.models.err_thinking_required"));
+        return;
+      }
+    }
+    if (formServiceTiers.length === 0 || !formServiceTiers.includes(formDefaultTier)) {
+      setModelFormError(t("admin.models.err_service_tier_required"));
       return;
     }
+
+    let embeddingDimensions: number | null = null;
+    if (formModelPrimaryType === "embedding") {
+      const dim = Number(formEmbeddingDims.trim());
+      if (!Number.isInteger(dim) || dim < 64 || dim > 8192) {
+        setModelFormError(t("admin.models.err_embedding_dims_range"));
+        return;
+      }
+      embeddingDimensions = dim;
+    }
+
+    const exprSource = formPricingExpr.trim();
+    if (exprSource && !exprSource.startsWith("v1:")) {
+      setModelFormError(t("admin.models.err_pricing_expr_v1"));
+      return;
+    }
+
+    const metadata: Record<string, unknown> = { ...(editingModel?.metadata || {}) };
+    delete metadata.image_api_mode;
+    delete metadata.supports_task_type;
+    delete metadata.requires_l2_norm;
+    delete metadata.rerank_wire_format;
+    delete metadata.gemini_thinking_mode;
+
+    if (formModelPrimaryType === "image") {
+      metadata.image_api_mode = formImageApiMode;
+    } else if (formModelPrimaryType === "embedding") {
+      metadata.supports_task_type = formSupportsTaskType;
+      metadata.requires_l2_norm = formRequiresL2Norm;
+    } else if (formModelPrimaryType === "rerank") {
+      metadata.rerank_wire_format = formRerankWireFormat;
+    } else if (formModelPrimaryType === "llm" && prov.protocol === "gemini" && formGeminiThinkingMode) {
+      metadata.gemini_thinking_mode = formGeminiThinkingMode;
+    }
+
+    const capabilities = composeModelCapabilities({
+      modelType: formModelPrimaryType,
+      vision: supportsVisionForModelType(formModelPrimaryType) && formModelSupportsVision,
+      tools: formModelPrimaryType === "llm" && formCapTools,
+      structured: formModelPrimaryType === "llm" && formCapStructured,
+      reasoning:
+        formModelPrimaryType === "llm" &&
+        (formCapReasoning || formThinkingEfforts.some((e) => e !== "off")),
+    });
+
+    const tags = formModelTagsInput
+      .split(/[,，\n]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    const payload = {
+      provider_id: formProviderId,
+      vendor: formVendor.trim(),
+      upstream_name: formModelUpstreamName.trim(),
+      title: formModelTitle.trim(),
+      description: formModelDescription.trim(),
+      tags,
+      metadata,
+      model_type: formModelPrimaryType,
+      capabilities,
+      supported_thinking_efforts:
+        formModelPrimaryType === "llm" ? formThinkingEfforts : ["off"],
+      default_thinking_effort:
+        formModelPrimaryType === "llm" ? formDefaultThinking : "off",
+      supported_service_tiers: formServiceTiers,
+      default_service_tier: formDefaultTier,
+      context_window: tokenCheck.contextWindow,
+      max_output_tokens: tokenCheck.maxOutputTokens,
+      embedding_dimensions: embeddingDimensions,
+      enabled: formModelEnabled,
+    };
 
     setModelFormError(null);
     setActionError(null);
@@ -352,59 +545,21 @@ export function ModelConfigRoute() {
     setSubmitting(true);
 
     try {
-      const vendorProv = await ensureVendorProvider(formVendor || "openai", providers);
-      const targetProviderId = editingModel?.provider_id || vendorProv.id;
-
-      const hasReasoning = formThinkingEfforts.some((e) => e !== "off");
-      const capabilities = composeModelCapabilities(
-        formModelPrimaryType,
-        formModelSupportsVision,
-        hasReasoning
-      );
-      const isEmbedding = formModelPrimaryType === "embedding";
-      const effs = formThinkingEfforts.length > 0 ? formThinkingEfforts : (["off"] as ThinkingEffort[]);
-      const tiers = formServiceTiers.length > 0 ? formServiceTiers : (["standard"] as ServiceTier[]);
-      const tags = formModelTagsInput
-        .split(/[,，\n]+/)
-        .map((s) => s.trim())
-        .filter(Boolean);
-
-      const basePayload = {
-        provider_id: editingModel ? vendorProv.id || targetProviderId : vendorProv.id,
-        vendor: formVendor || "openai",
-        upstream_name: formModelUpstreamName.trim(),
-        title: formModelTitle.trim(),
-        description: formModelDescription.trim(),
-        tags,
-        model_type: toBackendModelType(formModelPrimaryType),
-        capabilities,
-        supported_thinking_efforts: effs,
-        supported_service_tiers: tiers,
-        default_thinking_effort: effs.includes(formDefaultThinking) ? formDefaultThinking : effs[0],
-        default_service_tier: tiers.includes(formDefaultTier) ? formDefaultTier : tiers[0],
-        context_window: windowNum,
-        max_output_tokens: maxOutputNum,
-        enabled: formModelEnabled,
-        embedding_dimensions: isEmbedding ? 1536 : null,
-      };
-
       let savedModel: LlmModel;
       if (editingModel) {
         savedModel = await updateLlmModel(editingModel.id, {
           expected_revision: editingModel.revision,
-          ...basePayload,
+          ...payload,
         });
       } else {
-        savedModel = await createLlmModel(basePayload);
+        savedModel = await createLlmModel(payload);
       }
 
-      if (hasPricingDraft) {
+      if (exprSource) {
         await createLlmPricing({
           model_id: savedModel.id,
-          currency: "CNY",
-          input_micros_per_million: Math.round(parsedInputYuan * 1_000_000),
-          output_micros_per_million: Math.round(parsedOutputYuan * 1_000_000),
-          cache_micros_per_million: Math.round(parsedCacheYuan * 1_000_000),
+          currency: formPricingCurrency,
+          expr_source: exprSource,
           effective_at: new Date().toISOString(),
         });
       }
@@ -444,13 +599,24 @@ export function ModelConfigRoute() {
     }
   };
 
-  // 按 Vendor 去重后的筛选与展示列表
+  const availableVendors = useMemo(() => {
+    const map = new Map<string, string>();
+    PRESET_VENDORS.forEach((v) => map.set(v.code, v.name));
+    models.forEach((m) => {
+      const code = (m.vendor || "").trim().toLowerCase();
+      if (code && !map.has(code)) {
+        map.set(code, formatVendorDisplay(code));
+      }
+    });
+    return Array.from(map.entries()).map(([code, name]) => ({ code, name }));
+  }, [models]);
+
   const filteredModels = useMemo(() => {
     return models.filter((m) => {
-      const prov = providerMap.get(m.provider_id);
-      const vendorCode = resolveModelVendorCode(m, prov);
+      const vendorCode = (m.vendor || "").trim().toLowerCase();
       const channelTitles = (modelChannelsMap.get(m.id) || []).map((c) => c.title.toLowerCase());
-      const parsed = resolveModelClassification(m.capabilities, m.upstream_name, m.model_type);
+      const modelType = parseExplicitModelType(m.model_type);
+      const supportsVision = hasVisionCapability(m.capabilities);
 
       if (modelSearchQuery.trim()) {
         const q = modelSearchQuery.toLowerCase();
@@ -467,14 +633,12 @@ export function ModelConfigRoute() {
       if (selectedVendorFilter !== "all" && vendorCode !== selectedVendorFilter) {
         return false;
       }
-      if (selectedTypeFilter !== "all" && parsed.primaryType !== selectedTypeFilter) {
+      if (selectedTypeFilter !== "all" && modelType !== selectedTypeFilter) {
         return false;
       }
       if (selectedVisionFilter !== "all") {
-        if (selectedVisionFilter === "vision" && !parsed.supportsVision) return false;
-        if (selectedVisionFilter === "text_only" && (parsed.primaryType !== "text" || parsed.supportsVision)) {
-          return false;
-        }
+        if (selectedVisionFilter === "vision" && !supportsVision) return false;
+        if (selectedVisionFilter === "no_vision" && supportsVision) return false;
       }
       if (selectedStatusFilter !== "all") {
         if (selectedStatusFilter === "enabled" && !m.enabled) return false;
@@ -495,7 +659,6 @@ export function ModelConfigRoute() {
     selectedVisionFilter,
     selectedStatusFilter,
     selectedChannelFilter,
-    providerMap,
     modelChannelsMap,
   ]);
 
@@ -506,11 +669,9 @@ export function ModelConfigRoute() {
 
   const vendorFilterOptions = useMemo(() => {
     const opts = [{ label: t("admin.components.filter_provider"), value: "all" }];
-    PRESET_VENDORS.forEach((v) => {
-      opts.push({ label: v.name, value: v.code });
-    });
+    availableVendors.forEach((v) => opts.push({ label: v.name, value: v.code }));
     return opts;
-  }, [t]);
+  }, [availableVendors, t]);
 
   const typeFilterOptions = useMemo(() => {
     const opts = [{ label: t("admin.models.filter_type"), value: "all" }];
@@ -524,7 +685,7 @@ export function ModelConfigRoute() {
     () => [
       { label: t("admin.models.filter_vision_all"), value: "all" },
       { label: t("admin.models.filter_vision_yes"), value: "vision" },
-      { label: t("admin.models.filter_vision_no"), value: "text_only" },
+      { label: t("admin.models.filter_vision_no"), value: "no_vision" },
     ],
     [t]
   );
@@ -564,6 +725,8 @@ export function ModelConfigRoute() {
     setSelectedChannelFilter("all");
     setModelPage(1);
   };
+
+  const visionAllowed = supportsVisionForModelType(formModelPrimaryType);
 
   return (
     <div className="flex-1 flex flex-col h-full min-h-0 w-full overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
@@ -615,6 +778,17 @@ export function ModelConfigRoute() {
               aria-label={t("common.refresh")}
             >
               {t("common.refresh")}
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              icon={<Plus className="w-3.5 h-3.5" />}
+              onClick={() => {
+                setProviderFormError(null);
+                setProviderModalOpen(true);
+              }}
+            >
+              {t("admin.models.add_provider_btn")}
             </Button>
             <Button
               size="sm"
@@ -697,7 +871,7 @@ export function ModelConfigRoute() {
                 action={
                   hasModelFilters ? (
                     <Button size="sm" variant="outline" onClick={handleResetModelFilters}>
-                      {t("common.reset_filters")}
+                      {t("admin.components.reset_filters")}
                     </Button>
                   ) : (
                     <Button
@@ -716,12 +890,14 @@ export function ModelConfigRoute() {
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
               {paginatedModels.map((m) => {
                 const prov = providerMap.get(m.provider_id);
-                const vendorCode = resolveModelVendorCode(m, prov);
+                const vendorCode = m.vendor || prov?.code || "";
                 const boundChannels = modelChannelsMap.get(m.id) || [];
                 const chCount = m.channel_count ?? boundChannels.length;
-                const parsed = resolveModelClassification(m.capabilities, m.upstream_name, m.model_type);
-                const typeOpt = MODEL_TYPE_OPTIONS.find((tp) => tp.id === parsed.primaryType);
+                const modelType = parseExplicitModelType(m.model_type);
+                const supportsVision = hasVisionCapability(m.capabilities);
+                const typeOpt = MODEL_TYPE_OPTIONS.find((tp) => tp.id === modelType);
                 const pricing = m.latest_pricing;
+                const maxInput = m.max_input_tokens ?? m.context_window - m.max_output_tokens;
 
                 return (
                   <div
@@ -748,7 +924,7 @@ export function ModelConfigRoute() {
                       <div className="flex flex-col items-end gap-1.5 shrink-0">
                         <StatusBadge status={m.enabled ? "enabled" : "disabled"} />
                         <span className="text-[10px] font-medium px-2 py-0.5 rounded-md bg-[var(--bg-subtle)] text-[var(--text-secondary)] border border-[var(--border-decorative)]">
-                          {formatVendorDisplay(vendorCode)}
+                          {formatVendorDisplay(vendorCode)} · {prov?.protocol || "-"}
                         </span>
                       </div>
                     </div>
@@ -760,17 +936,17 @@ export function ModelConfigRoute() {
 
                       <div className="flex flex-wrap items-center gap-1.5">
                         <Badge variant="default" size="sm" className="font-medium">
-                          {typeOpt ? t(typeOpt.labelKey) : parsed.primaryType}
+                          {typeOpt ? t(typeOpt.labelKey) : m.model_type || "-"}
                         </Badge>
-                        {parsed.primaryType === "text" && (
+                        {supportsVisionForModelType(modelType) && (
                           <Badge
-                            variant={parsed.supportsVision ? "success" : "secondary"}
+                            variant={supportsVision ? "success" : "secondary"}
                             size="sm"
                             className="gap-1 font-semibold"
                           >
-                            {parsed.supportsVision && <Eye className="w-3 h-3" />}
+                            {supportsVision && <Eye className="w-3 h-3" />}
                             <span>
-                              {parsed.supportsVision
+                              {supportsVision
                                 ? t("admin.models.vision_supported")
                                 : t("admin.models.vision_unsupported")}
                             </span>
@@ -792,19 +968,15 @@ export function ModelConfigRoute() {
                             {t("admin.models.col_context_window")}
                           </span>
                           <span className="font-mono font-semibold text-xs text-[var(--text-primary)]">
-                            {m.context_window >= 1_000_000
-                              ? `${(m.context_window / 1_000_000).toFixed(m.context_window % 1_000_000 === 0 ? 0 : 1)}M`
-                              : `${Math.round(m.context_window / 1024)}K`}
+                            {formatTokenShort(m.context_window)}
                           </span>
                         </div>
                         <div className="p-2 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)]">
                           <span className="text-[10px] text-[var(--text-muted)] block">
-                            {t("admin.models.col_max_output")}
+                            {t("admin.models.col_in_out")}
                           </span>
                           <span className="font-mono font-semibold text-xs text-[var(--text-primary)]">
-                            {m.max_output_tokens >= 1_000_000
-                              ? `${(m.max_output_tokens / 1_000_000).toFixed(m.max_output_tokens % 1_000_000 === 0 ? 0 : 1)}M`
-                              : `${Math.round(m.max_output_tokens / 1024)}K`}
+                            {formatTokenShort(maxInput)} / {formatTokenShort(m.max_output_tokens)}
                           </span>
                         </div>
                         <div className="p-2 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)]">
@@ -812,8 +984,11 @@ export function ModelConfigRoute() {
                             {t("admin.models.col_pricing")}
                           </span>
                           {pricing ? (
-                            <span className="font-mono font-semibold text-[11px] text-[var(--text-primary)]">
-                              ¥{formatMicrosYuan(pricing.input_micros_per_million)}/{formatMicrosYuan(pricing.output_micros_per_million)}
+                            <span
+                              className="font-mono font-semibold text-[11px] text-[var(--text-primary)] truncate block"
+                              title={pricing.expr_source}
+                            >
+                              {pricing.currency} v{pricing.version}
                             </span>
                           ) : (
                             <span className="text-[10px] font-medium text-[var(--status-warning)]">
@@ -876,11 +1051,11 @@ export function ModelConfigRoute() {
                   <thead className="sticky top-0 bg-[var(--bg-subtle)]/80 border-b border-[var(--border-decorative)] text-[var(--text-secondary)] font-semibold z-10 font-mono">
                     <tr>
                       <th className="p-3.5 whitespace-nowrap min-w-[190px]">{t("admin.models.col_title")}</th>
-                      <th className="p-3.5 whitespace-nowrap min-w-[110px]">{t("admin.models.col_provider")}</th>
-                      <th className="p-3.5 whitespace-nowrap min-w-[110px]">{t("admin.models.col_type")}</th>
-                      <th className="p-3.5 whitespace-nowrap min-w-[130px]">{t("admin.models.col_pricing")}</th>
+                      <th className="p-3.5 whitespace-nowrap min-w-[120px]">{t("admin.models.col_provider")}</th>
+                      <th className="p-3.5 whitespace-nowrap min-w-[120px]">{t("admin.models.col_type")}</th>
+                      <th className="p-3.5 whitespace-nowrap min-w-[170px]">{t("admin.models.col_pricing")}</th>
                       <th className="p-3.5 whitespace-nowrap min-w-[110px]">{t("admin.models.col_channels")}</th>
-                      <th className="p-3.5 whitespace-nowrap min-w-[95px]">
+                      <th className="p-3.5 whitespace-nowrap min-w-[130px]">
                         {t("admin.models.col_context_window")}
                       </th>
                       <th className="p-3.5 whitespace-nowrap min-w-[95px]">{t("admin.models.col_readiness")}</th>
@@ -891,12 +1066,14 @@ export function ModelConfigRoute() {
                   <tbody className="divide-y divide-[var(--border-subtle)]">
                     {paginatedModels.map((m) => {
                       const prov = providerMap.get(m.provider_id);
-                      const vendorCode = resolveModelVendorCode(m, prov);
+                      const vendorCode = m.vendor || prov?.code || "";
                       const boundChannels = modelChannelsMap.get(m.id) || [];
                       const chCount = m.channel_count ?? boundChannels.length;
-                      const parsed = resolveModelClassification(m.capabilities, m.upstream_name, m.model_type);
-                      const typeOpt = MODEL_TYPE_OPTIONS.find((tp) => tp.id === parsed.primaryType);
+                      const modelType = parseExplicitModelType(m.model_type);
+                      const supportsVision = hasVisionCapability(m.capabilities);
+                      const typeOpt = MODEL_TYPE_OPTIONS.find((tp) => tp.id === modelType);
                       const pricing = m.latest_pricing;
+                      const maxInput = m.max_input_tokens ?? m.context_window - m.max_output_tokens;
                       const isReady = chCount > 0 && Boolean(pricing) && m.enabled;
 
                       return (
@@ -935,16 +1112,19 @@ export function ModelConfigRoute() {
                             </div>
                           </td>
                           <td className="p-3.5 whitespace-nowrap">
-                            <span className="font-medium text-[var(--text-primary)]">
+                            <div className="font-medium text-[var(--text-primary)]">
                               {formatVendorDisplay(vendorCode)}
-                            </span>
+                            </div>
+                            <div className="font-mono text-[10px] text-[var(--text-muted)]">
+                              {prov?.title || m.provider_id} ({prov?.protocol || "-"})
+                            </div>
                           </td>
                           <td className="p-3.5 whitespace-nowrap">
                             <div className="flex items-center gap-1.5 flex-wrap">
                               <Badge variant="default" size="sm">
-                                {typeOpt ? t(typeOpt.labelKey) : parsed.primaryType}
+                                {typeOpt ? t(typeOpt.labelKey) : m.model_type || "-"}
                               </Badge>
-                              {parsed.primaryType === "text" && parsed.supportsVision && (
+                              {supportsVision && (
                                 <Badge variant="success" size="sm" className="gap-1">
                                   <Eye className="w-3 h-3" />
                                 </Badge>
@@ -953,9 +1133,11 @@ export function ModelConfigRoute() {
                           </td>
                           <td className="p-3.5 font-mono tabular-nums whitespace-nowrap">
                             {pricing ? (
-                              <span className="text-[var(--text-primary)]">
-                                ¥{formatMicrosYuan(pricing.input_micros_per_million)} / ¥
-                                {formatMicrosYuan(pricing.output_micros_per_million)}
+                              <span
+                                className="text-[11px] text-[var(--text-primary)] block max-w-[200px] truncate"
+                                title={pricing.expr_source}
+                              >
+                                {pricing.currency} · {pricing.expr_source}
                               </span>
                             ) : (
                               <button
@@ -989,7 +1171,7 @@ export function ModelConfigRoute() {
                             )}
                           </td>
                           <td className="p-3.5 font-mono tabular-nums whitespace-nowrap">
-                            {Math.round((m.context_window || 0) / 1024)}K / {Math.round((m.max_output_tokens || 0) / 1024)}K
+                            {formatTokenShort(m.context_window)} ({formatTokenShort(maxInput)} / {formatTokenShort(m.max_output_tokens)})
                           </td>
                           <td className="p-3.5 whitespace-nowrap">
                             {isReady ? (
@@ -1051,7 +1233,7 @@ export function ModelConfigRoute() {
         />
       </div>
 
-      {/* Model Create/Edit Modal (Centered, No Drawer) */}
+      {/* Model Create/Edit Modal */}
       <Modal
         open={modelModalOpen}
         onClose={() => !submitting && setModelModalOpen(false)}
@@ -1065,58 +1247,76 @@ export function ModelConfigRoute() {
             </div>
           )}
 
-          {/* 旗舰模型一键预设 */}
-          <div className="space-y-1.5">
-            <label className="font-semibold text-[var(--text-secondary)]">
-              2026.12 官方旗舰快捷预设（点击填充，各项参数均可自由调整）
-            </label>
-            <div className="flex flex-wrap gap-1.5">
-              {FLAGSHIP_MODEL_PRESETS_2026.map((preset) => (
+          {/* 显式 Provider 与 Vendor 与标识 */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <label className="font-semibold text-[var(--text-secondary)]">
+                  {t("admin.models.modal_provider")}
+                </label>
                 <button
-                  key={preset.id}
                   type="button"
                   onClick={() => {
-                    setFormModelUpstreamName(preset.upstreamName);
-                    setFormModelTitle(preset.title);
-                    setTitleManuallyChanged(true);
-                    setFormVendor(inferVendorFromModelName(preset.upstreamName));
-                    setVendorManuallyChanged(false);
-                    setFormModelPrimaryType(preset.primaryType);
-                    setFormModelSupportsVision(preset.supportsVision);
-                    setFormModelContextWindow(String(preset.contextWindow));
-                    setFormModelMaxOutput(String(preset.maxOutputTokens));
-                    setFormThinkingEfforts(preset.thinkingEfforts);
-                    setFormDefaultThinking(preset.defaultThinking);
-                    setFormServiceTiers(preset.serviceTiers);
-                    setFormDefaultTier(preset.defaultTier);
+                    setProviderFormError(null);
+                    setProviderModalOpen(true);
                   }}
-                  className="rounded-lg border border-[var(--border-decorative)] bg-[var(--bg-canvas)] px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:border-[var(--action-primary)] hover:text-[var(--action-primary)] transition-colors cursor-pointer"
+                  className="text-[11px] font-medium text-[var(--action-primary)] hover:underline cursor-pointer"
                 >
-                  {preset.title}
+                  + {t("admin.models.add_provider_btn")}
                 </button>
-              ))}
+              </div>
+              <select
+                value={formProviderId}
+                onChange={(e) => {
+                  const nextId = e.target.value;
+                  setFormProviderId(nextId);
+                  const p = providerMap.get(nextId);
+                  if (p && !formVendor.trim()) {
+                    setFormVendor(p.code);
+                  }
+                }}
+                className="w-full h-9 px-3 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-decorative)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--action-primary)] transition-colors cursor-pointer text-xs"
+              >
+                <option value="">{t("admin.models.modal_provider_ph")}</option>
+                {providers.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.title} ({p.code} · {p.protocol})
+                  </option>
+                ))}
+              </select>
             </div>
-          </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="space-y-1">
               <label className="font-semibold text-[var(--text-secondary)]">
                 {t("admin.models.vendor_label")}
               </label>
-              <select
-                value={formVendor}
-                onChange={(e) => {
-                  setFormVendor(e.target.value);
-                  setVendorManuallyChanged(true);
-                }}
-                className="w-full h-9 px-3 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-decorative)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--action-primary)] transition-colors cursor-pointer text-xs"
-              >
-                {PRESET_VENDORS.map((v) => (
-                  <option key={v.code} value={v.code}>
-                    {v.name}
-                  </option>
-                ))}
-              </select>
+              <div className="flex items-center gap-2">
+                <Input
+                  value={formVendor}
+                  onChange={(e) => setFormVendor(e.target.value)}
+                  placeholder="openai / anthropic / google / deepseek / typesafe"
+                  className="font-mono flex-1"
+                />
+                <select
+                  value={
+                    PRESET_VENDORS.some((v) => v.code === formVendor.trim().toLowerCase())
+                      ? formVendor.trim().toLowerCase()
+                      : ""
+                  }
+                  onChange={(e) => {
+                    if (e.target.value) setFormVendor(e.target.value);
+                  }}
+                  aria-label={t("admin.models.vendor_label")}
+                  className="h-9 px-2 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-decorative)] text-[var(--text-primary)] text-xs cursor-pointer"
+                >
+                  <option value="">--</option>
+                  {PRESET_VENDORS.map((v) => (
+                    <option key={v.code} value={v.code}>
+                      {v.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
 
             <div className="space-y-1">
@@ -1125,8 +1325,15 @@ export function ModelConfigRoute() {
               </label>
               <Input
                 value={formModelUpstreamName}
-                onChange={(e) => handleUpstreamNameChange(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setFormModelUpstreamName(val);
+                  if (!editingModel && !titleManuallyChanged) {
+                    setFormModelTitle(val);
+                  }
+                }}
                 placeholder={t("admin.models.modal_upstream_name_ph")}
+                className="font-mono"
               />
             </div>
 
@@ -1145,7 +1352,7 @@ export function ModelConfigRoute() {
             </div>
           </div>
 
-          {/* 简介与标签元数据 */}
+          {/* 简介与标签 */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="space-y-1">
               <label className="font-semibold text-[var(--text-secondary)]">
@@ -1169,195 +1376,391 @@ export function ModelConfigRoute() {
             </div>
           </div>
 
-          {/* 模型类型 */}
+          {/* 显式模型类型 (5 类) */}
           <div className="space-y-1.5">
             <label className="font-semibold text-[var(--text-secondary)]">
               {t("admin.models.section_type")}
             </label>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
               {MODEL_TYPE_OPTIONS.map((tp) => {
                 const isSelected = formModelPrimaryType === tp.id;
+                const incompatible =
+                  selectedProvider != null &&
+                  !isProviderCompatibleWithModelType(selectedProvider.protocol, tp.id);
                 return (
                   <button
                     key={tp.id}
                     type="button"
-                    onClick={() => {
-                      setFormModelPrimaryType(tp.id);
-                      if (tp.id === "embedding") {
-                        setFormModelContextWindow("8192");
-                        setFormModelMaxOutput("2048");
-                      }
-                    }}
+                    onClick={() => handleSelectModelType(tp.id)}
                     className={`p-2 rounded-xl border text-left transition-all cursor-pointer ${
                       isSelected
-                        ? "bg-[var(--action-primary)]/10 border-[var(--action-primary)] text-[var(--action-primary)] shadow-xs"
+                        ? incompatible
+                          ? "bg-[var(--status-danger)]/10 border-[var(--status-danger)] text-[var(--status-danger)] shadow-xs"
+                          : "bg-[var(--action-primary)]/10 border-[var(--action-primary)] text-[var(--action-primary)] shadow-xs"
                         : "bg-[var(--bg-canvas)] border-[var(--border-decorative)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                     }`}
                   >
                     <div className="flex items-center justify-between gap-1">
                       <span className="font-semibold text-[11px] truncate">{t(tp.labelKey)}</span>
-                      {isSelected && <Check className="w-3.5 h-3.5 shrink-0 text-[var(--action-primary)]" />}
+                      {isSelected && <Check className="w-3.5 h-3.5 shrink-0" />}
                     </div>
                   </button>
                 );
               })}
             </div>
+            {selectedProvider &&
+              !isProviderCompatibleWithModelType(selectedProvider.protocol, formModelPrimaryType) && (
+                <p className="text-[11px] text-[var(--status-danger)] font-medium">
+                  {t(
+                    "admin.models.err_provider_type_incompatible",
+                    selectedProvider.protocol,
+                    formModelPrimaryType
+                  )}
+                </p>
+              )}
           </div>
 
-          {formModelPrimaryType === "text" && (
-            <div className="space-y-1.5">
-              <label className="font-semibold text-[var(--text-secondary)]">
-                {t("admin.models.section_core_capabilities")}
-              </label>
-              <div
-                onClick={() => setFormModelSupportsVision(!formModelSupportsVision)}
-                className={`p-3 rounded-xl border transition-all cursor-pointer flex items-center justify-between ${
-                  formModelSupportsVision
-                    ? "bg-[var(--status-success)]/10 border-[var(--status-success)]/40 shadow-xs"
-                    : "bg-[var(--bg-canvas)] border-[var(--border-decorative)] hover:bg-[var(--bg-subtle)]/40"
-                }`}
-              >
-                <div className="flex items-center gap-2.5">
-                  <div
-                    className={`w-6 h-6 rounded-lg flex items-center justify-center ${
-                      formModelSupportsVision
-                        ? "bg-[var(--status-success)]/20 text-[var(--status-success)]"
-                        : "bg-[var(--bg-subtle)] text-[var(--text-muted)]"
-                    }`}
-                  >
-                    <Eye className="w-3.5 h-3.5" />
-                  </div>
+          {/* 显式独立 Vision 开关与 LLM 扩展能力 */}
+          <div className="space-y-2">
+            <label className="font-semibold text-[var(--text-secondary)]">
+              {t("admin.models.section_core_capabilities")}
+            </label>
+            <div
+              onClick={() => visionAllowed && setFormModelSupportsVision(!formModelSupportsVision)}
+              className={`p-3 rounded-xl border transition-all flex items-center justify-between ${
+                !visionAllowed
+                  ? "bg-[var(--bg-subtle)]/40 border-[var(--border-decorative)] opacity-60 cursor-not-allowed"
+                  : formModelSupportsVision
+                  ? "bg-[var(--status-success)]/10 border-[var(--status-success)]/40 shadow-xs cursor-pointer"
+                  : "bg-[var(--bg-canvas)] border-[var(--border-decorative)] hover:bg-[var(--bg-subtle)]/40 cursor-pointer"
+              }`}
+            >
+              <div className="flex items-center gap-2.5">
+                <div
+                  className={`w-6 h-6 rounded-lg flex items-center justify-center ${
+                    formModelSupportsVision && visionAllowed
+                      ? "bg-[var(--status-success)]/20 text-[var(--status-success)]"
+                      : "bg-[var(--bg-subtle)] text-[var(--text-muted)]"
+                  }`}
+                >
+                  <Eye className="w-3.5 h-3.5" />
+                </div>
+                <div>
                   <span
-                    className={`font-semibold text-xs ${
-                      formModelSupportsVision ? "text-[var(--status-success)]" : "text-[var(--text-primary)]"
+                    className={`font-semibold text-xs block ${
+                      formModelSupportsVision && visionAllowed
+                        ? "text-[var(--status-success)]"
+                        : "text-[var(--text-primary)]"
                     }`}
                   >
                     {t("admin.models.vision_toggle_label")}
                   </span>
+                  {!visionAllowed && (
+                    <span className="text-[11px] text-[var(--text-muted)]">
+                      {t("admin.models.vision_disabled_rerank")}
+                    </span>
+                  )}
                 </div>
-                <input
-                  type="checkbox"
-                  checked={formModelSupportsVision}
-                  onChange={() => {}}
-                  className="rounded accent-[var(--action-primary)] cursor-pointer h-4 w-4 pointer-events-none"
-                />
               </div>
+              <input
+                type="checkbox"
+                disabled={!visionAllowed}
+                checked={visionAllowed && formModelSupportsVision}
+                onChange={() => {}}
+                className="rounded accent-[var(--action-primary)] h-4 w-4 pointer-events-none"
+              />
             </div>
-          )}
 
+            {formModelPrimaryType === "llm" && (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <label className="flex items-center gap-2 p-2.5 rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-canvas)] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={formCapTools}
+                    onChange={(e) => setFormCapTools(e.target.checked)}
+                    className="rounded accent-[var(--action-primary)] h-3.5 w-3.5"
+                  />
+                  <span className="font-medium">{t("admin.models.cap_tools")}</span>
+                </label>
+                <label className="flex items-center gap-2 p-2.5 rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-canvas)] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={formCapStructured}
+                    onChange={(e) => setFormCapStructured(e.target.checked)}
+                    className="rounded accent-[var(--action-primary)] h-3.5 w-3.5"
+                  />
+                  <span className="font-medium">{t("admin.models.cap_structured")}</span>
+                </label>
+                <label className="flex items-center gap-2 p-2.5 rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-canvas)] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={formCapReasoning}
+                    onChange={(e) => setFormCapReasoning(e.target.checked)}
+                    className="rounded accent-[var(--action-primary)] h-3.5 w-3.5"
+                  />
+                  <span className="font-medium">{t("admin.models.cap_reasoning")}</span>
+                </label>
+              </div>
+            )}
+          </div>
+
+          {/* 三元 Token 约束 */}
           <ModelTokenFields
+            modelType={formModelPrimaryType}
             formModelContextWindow={formModelContextWindow}
             formModelMaxOutput={formModelMaxOutput}
             setFormModelContextWindow={setFormModelContextWindow}
             setFormModelMaxOutput={setFormModelMaxOutput}
           />
 
-          {(formModelPrimaryType === "text" || formModelPrimaryType === "decision") && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-              <div className="space-y-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3">
-                <div className="flex items-center justify-between">
-                  <span className="font-semibold text-[var(--text-secondary)]">支持的思考强度档位</span>
-                  <select
-                    value={formDefaultThinking}
-                    onChange={(e) => setFormDefaultThinking(e.target.value as ThinkingEffort)}
-                    className="rounded bg-[var(--bg-surface)] border border-[var(--border-decorative)] px-1.5 py-0.5 text-[11px]"
-                    title="默认思考档位"
-                  >
-                    {formThinkingEfforts.map((eff) => (
-                      <option key={eff} value={eff}>
-                        默认：{THINKING_EFFORT_OPTIONS.find((x) => x.id === eff)?.label ?? eff}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+          {/* 按 model_type 动态渲染专有配置面板 */}
+          {formModelPrimaryType === "image" && (
+            <div className="rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-canvas)] p-3.5 space-y-2">
+              <label className="font-semibold text-[var(--text-secondary)] block">
+                {t("admin.models.image_api_mode_label")}
+              </label>
+              <select
+                value={formImageApiMode}
+                onChange={(e) => setFormImageApiMode(e.target.value as ImageApiMode)}
+                className="w-full h-9 px-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-decorative)] text-xs font-mono"
+              >
+                {IMAGE_API_MODES.map((mode) => (
+                  <option key={mode} value={mode}>
+                    {mode}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {formModelPrimaryType === "decision" && (
+            <div className="rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-canvas)] p-3.5 space-y-1.5">
+              <div className="font-semibold text-[var(--text-primary)]">
+                {t("admin.models.decision_spec_title")}
+              </div>
+              <p className="text-[11px] text-[var(--text-secondary)]">
+                {t("admin.models.decision_spec_hint")}
+              </p>
+              {selectedProvider && selectedProvider.protocol === "anthropic" && (
+                <p className="text-[11px] font-medium text-[var(--status-danger)]">
+                  {t("admin.models.decision_protocol_error")}
+                </p>
+              )}
+            </div>
+          )}
+
+          {formModelPrimaryType === "embedding" && (
+            <div className="rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-canvas)] p-3.5 space-y-3">
+              <div className="space-y-1.5">
+                <label className="font-semibold text-[var(--text-secondary)] block">
+                  {t("admin.models.embedding_dims_label")}
+                </label>
+                <Input
+                  type="number"
+                  min={64}
+                  max={8192}
+                  value={formEmbeddingDims}
+                  onChange={(e) => setFormEmbeddingDims(e.target.value)}
+                  className="font-mono"
+                />
                 <div className="flex flex-wrap gap-1.5">
-                  {THINKING_EFFORT_OPTIONS.map((opt) => {
-                    const active = formThinkingEfforts.includes(opt.id);
-                    return (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => {
-                          const next = active
-                            ? formThinkingEfforts.filter((x) => x !== opt.id)
-                            : [...formThinkingEfforts, opt.id];
-                          if (next.length === 0) return;
-                          setFormThinkingEfforts(next);
-                          if (!next.includes(formDefaultThinking)) setFormDefaultThinking(next[0]);
-                        }}
-                        className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold cursor-pointer transition-colors ${
-                          active
-                            ? "border-[var(--accent-gold)] bg-[var(--accent-gold-subtle)] text-[var(--accent-gold-text)]"
-                            : "border-[var(--border-decorative)] bg-[var(--bg-surface)] text-[var(--text-muted)]"
-                        }`}
-                      >
-                        {opt.label}
-                      </button>
-                    );
-                  })}
+                  {EMBEDDING_DIMENSION_PRESETS.map((dim) => (
+                    <button
+                      key={dim}
+                      type="button"
+                      onClick={() => setFormEmbeddingDims(String(dim))}
+                      className="text-[11px] font-mono px-2 py-0.5 rounded bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] border border-[var(--border-decorative)] cursor-pointer"
+                    >
+                      {dim}
+                    </button>
+                  ))}
                 </div>
               </div>
-
-              <div className="space-y-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3">
-                <div className="flex items-center justify-between">
-                  <span className="font-semibold text-[var(--text-secondary)]">支持的服务速度档位</span>
-                  <select
-                    value={formDefaultTier}
-                    onChange={(e) => setFormDefaultTier(e.target.value as ServiceTier)}
-                    className="rounded bg-[var(--bg-surface)] border border-[var(--border-decorative)] px-1.5 py-0.5 text-[11px]"
-                    title="默认速度档位"
-                  >
-                    {formServiceTiers.map((tier) => (
-                      <option key={tier} value={tier}>
-                        默认：{SERVICE_TIER_OPTIONS.find((x) => x.id === tier)?.label ?? tier}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {SERVICE_TIER_OPTIONS.map((opt) => {
-                    const active = formServiceTiers.includes(opt.id);
-                    return (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => {
-                          const next = active
-                            ? formServiceTiers.filter((x) => x !== opt.id)
-                            : [...formServiceTiers, opt.id];
-                          if (next.length === 0) return;
-                          setFormServiceTiers(next);
-                          if (!next.includes(formDefaultTier)) setFormDefaultTier(next[0]);
-                        }}
-                        className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold cursor-pointer transition-colors ${
-                          active
-                            ? "border-[var(--action-primary)] bg-[var(--action-primary)] text-[var(--action-on-primary)]"
-                            : "border-[var(--border-decorative)] bg-[var(--bg-surface)] text-[var(--text-muted)]"
-                        }`}
-                      >
-                        {opt.label}
-                      </button>
-                    );
-                  })}
-                </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <label className="flex items-center gap-2 p-2.5 rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-surface)] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={formSupportsTaskType}
+                    onChange={(e) => setFormSupportsTaskType(e.target.checked)}
+                    className="rounded accent-[var(--action-primary)] h-3.5 w-3.5"
+                  />
+                  <span>{t("admin.models.supports_task_type_label")}</span>
+                </label>
+                <label className="flex items-center gap-2 p-2.5 rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-surface)] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={formRequiresL2Norm}
+                    onChange={(e) => setFormRequiresL2Norm(e.target.checked)}
+                    className="rounded accent-[var(--action-primary)] h-3.5 w-3.5"
+                  />
+                  <span>{t("admin.models.requires_l2_norm_label")}</span>
+                </label>
               </div>
             </div>
           )}
 
-          {/* 计费定价版本发布区（打通预算扣费死锁） */}
+          {formModelPrimaryType === "rerank" && (
+            <div className="rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-canvas)] p-3.5 space-y-2">
+              <label className="font-semibold text-[var(--text-secondary)] block">
+                {t("admin.models.rerank_wire_format_label")}
+              </label>
+              <select
+                value={formRerankWireFormat}
+                onChange={(e) => setFormRerankWireFormat(e.target.value as RerankWireFormat)}
+                className="w-full h-9 px-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-decorative)] text-xs font-mono"
+              >
+                {RERANK_WIRE_FORMATS.map((fmt) => (
+                  <option key={fmt} value={fmt}>
+                    {fmt}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {/* 显式思考档位与服务速度档位 */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+            <div className="space-y-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-[var(--text-secondary)]">
+                  {t("admin.models.thinking_efforts_label")}
+                </span>
+                {formModelPrimaryType === "llm" ? (
+                  <select
+                    value={formDefaultThinking}
+                    onChange={(e) => setFormDefaultThinking(e.target.value as ThinkingEffort)}
+                    className="rounded bg-[var(--bg-surface)] border border-[var(--border-decorative)] px-1.5 py-0.5 text-[11px]"
+                  >
+                    {formThinkingEfforts.map((eff) => {
+                      const opt = THINKING_EFFORT_OPTIONS.find((x) => x.id === eff);
+                      return (
+                        <option key={eff} value={eff}>
+                          {t("admin.models.default_prefix")}: {opt ? t(opt.labelKey) : eff}
+                        </option>
+                      );
+                    })}
+                  </select>
+                ) : (
+                  <span className="font-mono text-[11px] text-[var(--text-muted)]">off</span>
+                )}
+              </div>
+              {formModelPrimaryType === "llm" ? (
+                <>
+                  <div className="flex flex-wrap gap-1.5">
+                    {THINKING_EFFORT_OPTIONS.map((opt) => {
+                      const active = formThinkingEfforts.includes(opt.id);
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            const next = active
+                              ? formThinkingEfforts.filter((x) => x !== opt.id)
+                              : [...formThinkingEfforts, opt.id];
+                            if (next.length === 0) return;
+                            setFormThinkingEfforts(next);
+                            if (!next.includes(formDefaultThinking)) setFormDefaultThinking(next[0]);
+                          }}
+                          className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold cursor-pointer transition-colors ${
+                            active
+                              ? "border-[var(--accent-gold)] bg-[var(--accent-gold-subtle)] text-[var(--accent-gold-text)]"
+                              : "border-[var(--border-decorative)] bg-[var(--bg-surface)] text-[var(--text-muted)]"
+                          }`}
+                        >
+                          {t(opt.labelKey)}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {selectedProvider?.protocol === "gemini" && (
+                    <div className="pt-2 flex items-center justify-between gap-2">
+                      <span className="text-[11px] text-[var(--text-muted)]">
+                        metadata.gemini_thinking_mode
+                      </span>
+                      <select
+                        value={formGeminiThinkingMode}
+                        onChange={(e) =>
+                          setFormGeminiThinkingMode(e.target.value as "" | GeminiThinkingMode)
+                        }
+                        className="rounded bg-[var(--bg-surface)] border border-[var(--border-decorative)] px-2 py-0.5 text-[11px] font-mono"
+                      >
+                        <option value="">(unset)</option>
+                        <option value="level">level</option>
+                        <option value="budget">budget</option>
+                      </select>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <p className="text-[11px] text-[var(--text-muted)]">
+                  {t("admin.models.thinking_locked_off_hint")}
+                </p>
+              )}
+            </div>
+
+            <div className="space-y-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-[var(--text-secondary)]">
+                  {t("admin.models.service_tiers_label")}
+                </span>
+                <select
+                  value={formDefaultTier}
+                  onChange={(e) => setFormDefaultTier(e.target.value as ServiceTier)}
+                  className="rounded bg-[var(--bg-surface)] border border-[var(--border-decorative)] px-1.5 py-0.5 text-[11px]"
+                >
+                  {formServiceTiers.map((tier) => {
+                    const opt = SERVICE_TIER_OPTIONS.find((x) => x.id === tier);
+                    return (
+                      <option key={tier} value={tier}>
+                        {t("admin.models.default_prefix")}: {opt ? t(opt.labelKey) : tier}
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {SERVICE_TIER_OPTIONS.map((opt) => {
+                  const active = formServiceTiers.includes(opt.id);
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => {
+                        const next = active
+                          ? formServiceTiers.filter((x) => x !== opt.id)
+                          : [...formServiceTiers, opt.id];
+                        if (next.length === 0) return;
+                        setFormServiceTiers(next);
+                        if (!next.includes(formDefaultTier)) setFormDefaultTier(next[0]);
+                      }}
+                      className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold cursor-pointer transition-colors ${
+                        active
+                          ? "border-[var(--action-primary)] bg-[var(--action-primary)] text-[var(--action-on-primary)]"
+                          : "border-[var(--border-decorative)] bg-[var(--bg-surface)] text-[var(--text-muted)]"
+                      }`}
+                    >
+                      {t(opt.labelKey)}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          {/* billingexpr v1 定价发布区 */}
           <div className="rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-canvas)] p-3.5 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
                 <Coins className="w-3.5 h-3.5 text-[var(--status-warning)]" />
-                <span>{t("admin.models.pricing_section_title")}</span>
+                <span>{t("admin.models.pricing_expr_section_title")}</span>
               </div>
               {editingModel?.latest_pricing ? (
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-[var(--status-success)]/12 text-[var(--status-success)]">
-                  {t(
-                    "admin.models.pricing_current_badge",
-                    formatMicrosYuan(editingModel.latest_pricing.input_micros_per_million),
-                    formatMicrosYuan(editingModel.latest_pricing.output_micros_per_million)
-                  )}
+                <span
+                  className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-[var(--status-success)]/12 text-[var(--status-success)] max-w-xs truncate"
+                  title={editingModel.latest_pricing.expr_source}
+                >
+                  {editingModel.latest_pricing.currency} v{editingModel.latest_pricing.version}:{" "}
+                  {editingModel.latest_pricing.expr_source}
                 </span>
               ) : (
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-[var(--status-warning)]/12 text-[var(--status-warning)]">
@@ -1366,52 +1769,24 @@ export function ModelConfigRoute() {
               )}
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
               <label className="space-y-1 text-[11px] text-[var(--text-secondary)]">
-                <span>{t("admin.models.pricing_input_label")}</span>
-                <Input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  value={formPriceInput}
-                  onChange={(e) => setFormPriceInput(e.target.value)}
-                  placeholder={
-                    editingModel?.latest_pricing
-                      ? formatMicrosYuan(editingModel.latest_pricing.input_micros_per_million)
-                      : "e.g. 10.00"
-                  }
-                  className="font-mono h-8"
-                />
+                <span>{t("admin.users.pricing_currency")}</span>
+                <select
+                  value={formPricingCurrency}
+                  onChange={(e) => setFormPricingCurrency(e.target.value as "USD" | "CNY")}
+                  className="w-full h-8 px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-decorative)] text-xs font-mono"
+                >
+                  <option value="USD">USD</option>
+                  <option value="CNY">CNY</option>
+                </select>
               </label>
-              <label className="space-y-1 text-[11px] text-[var(--text-secondary)]">
-                <span>{t("admin.models.pricing_output_label")}</span>
+              <label className="space-y-1 text-[11px] text-[var(--text-secondary)] sm:col-span-3">
+                <span>{t("admin.models.pricing_expr_label")}</span>
                 <Input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  value={formPriceOutput}
-                  onChange={(e) => setFormPriceOutput(e.target.value)}
-                  placeholder={
-                    editingModel?.latest_pricing
-                      ? formatMicrosYuan(editingModel.latest_pricing.output_micros_per_million)
-                      : "e.g. 30.00"
-                  }
-                  className="font-mono h-8"
-                />
-              </label>
-              <label className="space-y-1 text-[11px] text-[var(--text-secondary)]">
-                <span>{t("admin.models.pricing_cache_label")}</span>
-                <Input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  value={formPriceCache}
-                  onChange={(e) => setFormPriceCache(e.target.value)}
-                  placeholder={
-                    editingModel?.latest_pricing
-                      ? formatMicrosYuan(editingModel.latest_pricing.cache_micros_per_million)
-                      : "e.g. 2.50"
-                  }
+                  value={formPricingExpr}
+                  onChange={(e) => setFormPricingExpr(e.target.value)}
+                  placeholder='v1:tier("default", p*2.5 + cr*0.25 + c*10)'
                   className="font-mono h-8"
                 />
               </label>
@@ -1450,6 +1825,88 @@ export function ModelConfigRoute() {
               disabled={submitting}
             >
               {submitting ? t("common.saving") : t("common.save")}
+            </Button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* 显式创建 Provider 模态框 */}
+      <Modal
+        open={providerModalOpen}
+        onClose={() => !creatingProvider && setProviderModalOpen(false)}
+        title={t("admin.providers.modal_create_title")}
+        maxWidth="md"
+      >
+        <div className="space-y-4 text-xs">
+          {providerFormError && (
+            <div className="p-3 rounded-xl bg-[var(--status-danger)]/10 border border-[var(--status-danger)]/30 text-[var(--status-danger)] font-medium">
+              {providerFormError}
+            </div>
+          )}
+          <label className="space-y-1 block">
+            <span className="font-semibold text-[var(--text-secondary)]">
+              {t("admin.providers.modal_code")}
+            </span>
+            <Input
+              value={newProvCode}
+              onChange={(e) => setNewProvCode(e.target.value)}
+              placeholder={t("admin.providers.modal_code_ph")}
+              className="font-mono"
+            />
+          </label>
+          <label className="space-y-1 block">
+            <span className="font-semibold text-[var(--text-secondary)]">
+              {t("admin.providers.modal_title")}
+            </span>
+            <Input
+              value={newProvTitle}
+              onChange={(e) => setNewProvTitle(e.target.value)}
+              placeholder={t("admin.providers.modal_title_ph")}
+            />
+          </label>
+          <label className="space-y-1 block">
+            <span className="font-semibold text-[var(--text-secondary)]">
+              {t("admin.providers.modal_protocol")}
+            </span>
+            <select
+              value={newProvProtocol}
+              onChange={(e) => setNewProvProtocol(e.target.value as ProviderProtocol)}
+              className="w-full h-9 px-3 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-decorative)] font-mono text-xs"
+            >
+              {PROVIDER_PROTOCOLS.map((proto) => (
+                <option key={proto} value={proto}>
+                  {proto}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="flex items-center gap-2 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={newProvEnabled}
+              onChange={(e) => setNewProvEnabled(e.target.checked)}
+              className="rounded accent-[var(--action-primary)] h-3.5 w-3.5"
+            />
+            <span>{t("admin.providers.modal_enabled")}</span>
+          </label>
+          <div className="flex justify-end gap-2 pt-3 border-t border-[var(--border-decorative)]">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => setProviderModalOpen(false)}
+              disabled={creatingProvider}
+            >
+              {t("common.cancel")}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="primary"
+              loading={creatingProvider}
+              onClick={handleCreateProviderSubmit}
+            >
+              {t("common.save")}
             </Button>
           </div>
         </div>

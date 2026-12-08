@@ -318,9 +318,9 @@ export function ChannelsRoute() {
 
   const renderChannelCard = (ch: LlmChannel) => {
     const prov = providerMap.get(ch.provider_id);
-    const protoId = normalizeProtocolId(ch.protocol || prov?.protocol, prov?.code);
-    const protoOpt = getProtocolOption(protoId);
-    const resolvedUrl = resolveEndpointPreview(protoId, ch.base_url);
+    const protoId = normalizeProtocolId(ch.protocol || prov?.protocol);
+    const protoOpt = protoId ? getProtocolOption(protoId) : undefined;
+    const resolvedUrl = protoId ? resolveEndpointPreview(protoId, ch.base_url) : ch.base_url;
     const boundKeys = keyMap.get(ch.id) || [];
     const probeStatus = probeLatencyMap[ch.id];
     const isCooling = ch.breaker_state === "open" || ch.breaker_state === "cooling";
@@ -362,8 +362,8 @@ export function ChannelsRoute() {
           <div className="flex items-start gap-3 min-w-0">
             <ModelBrandIcon
               name={ch.title}
-              provider={protoOpt.providerCode}
-              protocol={protoId}
+              provider={protoOpt?.providerCode || prov?.code}
+              protocol={protoId || undefined}
               size={18}
               withTile
             />
@@ -373,7 +373,7 @@ export function ChannelsRoute() {
               </h3>
               <div className="flex items-center gap-1.5 mt-1 flex-wrap">
                 <span className="inline-flex items-center px-1.5 py-0.2 rounded text-[10px] font-mono font-medium bg-[var(--bg-subtle)] text-[var(--text-secondary)] border border-[var(--border-decorative)]">
-                  {t(protoOpt.labelKey)}
+                  {protoOpt ? t(protoOpt.labelKey) : ch.protocol || t("admin.dashboard.protocol_unknown")}
                 </span>
                 {probeStatus && (
                   <span
@@ -405,7 +405,7 @@ export function ChannelsRoute() {
                 {t("admin.channels.col_endpoint")}
               </span>
               <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-[var(--bg-subtle)] text-[var(--text-secondary)]">
-                {protoOpt.endpointPath}
+                {protoOpt?.endpointPath || "-"}
               </span>
             </div>
             <div className="flex items-center justify-between gap-1.5 pl-2.5 pr-1 py-1 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-decorative)] font-mono text-[11px] text-[var(--text-secondary)]">
@@ -444,8 +444,8 @@ export function ChannelsRoute() {
                   >
                     <ModelBrandIcon
                       name={b.upstream || b.name}
-                      provider={b.vendor || protoOpt.providerCode}
-                      protocol={protoId}
+                      provider={b.vendor || protoOpt?.providerCode}
+                      protocol={protoId || undefined}
                       size={13}
                     />
                     <span>{b.name}</span>
@@ -798,8 +798,8 @@ export function ChannelsRoute() {
                     <tbody className="divide-y divide-[var(--border-subtle)] text-[var(--text-secondary)]">
                       {paginatedChannels.map((ch) => {
                         const prov = providerMap.get(ch.provider_id);
-                        const protoId = normalizeProtocolId(ch.protocol || prov?.protocol, prov?.code);
-                        const protoOpt = getProtocolOption(protoId);
+                        const protoId = normalizeProtocolId(ch.protocol || prov?.protocol);
+                        const protoOpt = protoId ? getProtocolOption(protoId) : undefined;
                         const mdl = ch.model_id ? modelMap.get(ch.model_id) : undefined;
                         const boundKeys = keyMap.get(ch.id) || [];
                         const probeStatus = probeLatencyMap[ch.id];
@@ -811,12 +811,12 @@ export function ChannelsRoute() {
                             <td className="px-4 py-3.5">
                               <div className="flex items-center gap-2 flex-wrap">
                                 <ModelBrandIcon
-                                  provider={protoOpt.providerCode}
-                                  protocol={protoId}
+                                  provider={protoOpt?.providerCode || prov?.code}
+                                  protocol={protoId || undefined}
                                   size={16}
                                 />
                                 <span className="px-1.5 py-0.5 rounded text-[11px] font-mono font-semibold bg-[var(--bg-subtle)] text-[var(--text-primary)] border border-[var(--border-decorative)]">
-                                  {t(protoOpt.labelKey)}
+                                  {protoOpt ? t(protoOpt.labelKey) : ch.protocol || t("admin.dashboard.protocol_unknown")}
                                 </span>
                                 {probeStatus && (
                                   <span

@@ -22,12 +22,22 @@ export async function fetchAdminTenants(): Promise<PlatformTenantSummary[]> {
 
 // --- 类型契约定义 ---
 
+export type ProviderProtocol = "openai" | "anthropic" | "gemini" | "typesafe";
+export type ChannelProtocol =
+  | "openai"
+  | "responses"
+  | "anthropic"
+  | "gemini"
+  | "interactions"
+  | "typesafe";
+export type LlmModelType = "llm" | "image" | "decision" | "embedding" | "rerank";
+
 export interface LlmProvider {
   id: string;
   revision: number;
   code: string;
   title: string;
-  protocol: string;
+  protocol: ProviderProtocol;
   enabled: boolean;
   created_at: string;
   updated_at: string;
@@ -37,13 +47,13 @@ export interface LlmModel {
   id: string;
   revision: number;
   provider_id: string;
-  vendor?: string;
+  vendor: string;
   upstream_name: string;
   title: string;
   description?: string;
   tags?: string[];
   metadata?: Record<string, unknown>;
-  model_type?: string;
+  model_type: LlmModelType;
   capabilities: string[];
   supported_thinking_efforts?: string[];
   supported_service_tiers?: string[];
@@ -51,12 +61,44 @@ export interface LlmModel {
   default_service_tier?: string;
   context_window: number;
   max_output_tokens: number;
-  embedding_dimensions?: number | null;
+  max_input_tokens: number;
+  embedding_dimensions: number | null;
   enabled: boolean;
   channel_count?: number;
   latest_pricing?: LlmPricing | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface ModelBatchItem {
+  provider_id: string;
+  vendor: string;
+  upstream_name: string;
+  title: string;
+  description?: string;
+  tags?: string[];
+  metadata?: Record<string, unknown>;
+  model_type: LlmModelType;
+  capabilities: string[];
+  supported_thinking_efforts?: string[];
+  default_thinking_effort?: string;
+  supported_service_tiers?: string[];
+  default_service_tier?: string;
+  context_window: number;
+  max_output_tokens: number;
+  embedding_dimensions?: number | null;
+  enabled: boolean;
+  currency?: "USD" | "CNY";
+  expr_source?: string;
+}
+
+export interface ModelBatchInput {
+  items: ModelBatchItem[];
+}
+
+export interface ModelBatchResult {
+  items: LlmModel[];
+  created_count: number;
 }
 
 export interface ChannelModelBinding {
@@ -81,7 +123,7 @@ export interface LlmChannel {
   id: string;
   revision: number;
   provider_id: string;
-  protocol?: string;
+  protocol?: ChannelProtocol;
   model_id?: string;
   model_ids?: string[];
   models?: ChannelModelBinding[];
@@ -134,6 +176,7 @@ export interface LlmBudget {
   remaining_micros: number;
   over_budget: boolean;
   currency: string;
+  usd_to_cny_rate?: number;
   created_at: string;
   updated_at: string;
 }
@@ -303,7 +346,7 @@ export async function fetchLlmUsage(limit = 20): Promise<LlmUsage[]> {
 
 export interface CreateChannelPayload {
   provider_id: string;
-  protocol?: string;
+  protocol?: ChannelProtocol;
   model_id?: string;
   model_ids?: string[];
   models?: ChannelModelBindingInput[];
@@ -356,7 +399,7 @@ export interface UpstreamModelItem {
 }
 
 export interface FetchUpstreamModelsPayload {
-  protocol: string;
+  protocol: ChannelProtocol | string;
   base_url: string;
   api_key?: string;
 }
@@ -368,7 +411,10 @@ export async function fetchUpstreamModels(payload: FetchUpstreamModelsPayload): 
     path: "/v1/llm/upstream-models",
     body: payload,
   });
-  return res.data.items || [];
+  if (!res.data || !Array.isArray(res.data.items)) {
+    throw new Error("Invalid upstream models response");
+  }
+  return res.data.items;
 }
 
 export interface ChannelTestInput {
@@ -448,7 +494,7 @@ export async function deleteLlmKey(keyId: string, expectedRevision: number): Pro
 export interface CreateProviderPayload {
   code: string;
   title: string;
-  protocol: string;
+  protocol: ProviderProtocol;
   enabled: boolean;
 }
 
@@ -487,13 +533,13 @@ export async function deleteLlmProvider(providerId: string, expectedRevision: nu
 
 export interface CreateModelPayload {
   provider_id: string;
-  vendor?: string;
+  vendor: string;
   upstream_name: string;
   title: string;
   description?: string;
   tags?: string[];
   metadata?: Record<string, unknown>;
-  model_type?: string;
+  model_type: LlmModelType;
   capabilities: string[];
   supported_thinking_efforts?: string[];
   supported_service_tiers?: string[];
@@ -519,6 +565,16 @@ export async function createLlmModel(payload: CreateModelPayload): Promise<LlmMo
   return res.data;
 }
 
+export async function batchCreateLlmModels(payload: ModelBatchInput): Promise<ModelBatchResult> {
+  const res = await adminClient.request<ModelBatchInput, ModelBatchResult>({
+    operationId: "admin.llm.batchCreateModels",
+    method: "POST",
+    path: "/v1/llm/models/batch",
+    body: payload,
+  });
+  return res.data;
+}
+
 export async function updateLlmModel(modelId: string, payload: UpdateModelPayload): Promise<LlmModel> {
   const res = await adminClient.request<UpdateModelPayload, LlmModel>({
     operationId: "admin.llm.updateModel",
@@ -529,21 +585,61 @@ export async function updateLlmModel(modelId: string, payload: UpdateModelPayloa
   return res.data;
 }
 
-
 export interface CreatePricingPayload {
   model_id: string;
-  currency: string;
-  input_micros_per_million: number;
-  output_micros_per_million: number;
-  cache_micros_per_million: number;
+  currency: "USD" | "CNY";
+  expr_source: string;
+  input_micros_per_million?: number;
+  output_micros_per_million?: number;
+  cache_micros_per_million?: number;
   effective_at: string;
 }
 
-export async function createLlmPricing(payload: CreatePricingPayload): Promise<any> {
-  const res = await adminClient.request<CreatePricingPayload, any>({
+export interface PricingPreviewRequest {
+  expr_source: string;
+  protocol?: ChannelProtocol;
+  input_tokens?: number;
+  output_tokens?: number;
+  cached_input_tokens?: number;
+  cache_creation_5m_tokens?: number;
+  cache_creation_1h_tokens?: number;
+  image_input_tokens?: number;
+  image_output_tokens?: number;
+  image_count?: number;
+  params?: Record<string, unknown>;
+  group_ratio?: number;
+  usd_to_cny_rate?: number;
+}
+
+export interface PricingPreviewResponse {
+  valid: boolean;
+  compiled_ast_hash: string;
+  referenced_vars: string[];
+  normalized_vars: Record<string, number>;
+  matched_tier: string;
+  request_multiplier: number;
+  group_ratio: number;
+  base_nano_usd: number;
+  final_nano_usd: number;
+  final_usd: number;
+  cost_micros: number;
+}
+
+export async function createLlmPricing(payload: CreatePricingPayload): Promise<LlmPricing> {
+  const res = await adminClient.request<CreatePricingPayload, LlmPricing>({
     operationId: "admin.llm.createPricing",
     method: "POST",
     path: "/v1/llm/pricing",
+    body: payload,
+  });
+  return res.data;
+}
+
+export async function previewLlmPricing(payload: PricingPreviewRequest): Promise<PricingPreviewResponse> {
+  const res = await adminClient.request<PricingPreviewRequest, PricingPreviewResponse>({
+    operationId: "admin.llm.previewPricing",
+    method: "POST",
+    path: "/v1/llm/pricing/preview",
     body: payload,
   });
   return res.data;
@@ -815,16 +911,79 @@ export interface RevisionCommandPayload {
 
 export interface LlmPricing {
   id: string;
-  revision: number;
+  revision?: number;
   model_id: string;
-  currency: string;
-  input_micros_per_million: number;
-  output_micros_per_million: number;
-  cache_micros_per_million: number;
+  currency: "USD" | "CNY";
+  expr_source: string;
+  compiled_ast_hash: string;
+  input_micros_per_million?: number;
+  output_micros_per_million?: number;
+  cache_micros_per_million?: number;
   effective_at: string;
   version: number;
   created_at: string;
   updated_at: string;
+}
+
+export interface BillingGroup {
+  id: string;
+  revision: number;
+  created_at: string;
+  updated_at: string;
+  code: string;
+  name: string;
+  group_ratio: number;
+  pre_consume_multiplier: number;
+  is_default: boolean;
+}
+
+export interface BillingGroupInput {
+  code: string;
+  name: string;
+  group_ratio: number;
+  pre_consume_multiplier: number;
+  is_default: boolean;
+}
+
+export interface BillingGroupUpdate extends BillingGroupInput {
+  expected_revision: number;
+}
+
+export interface UserWallet {
+  user_id: string;
+  group_code: string;
+  balance_nano_usd: number;
+  total_recharged_nano_usd: number;
+  total_consumed_nano_usd: number;
+  status: "active" | "frozen";
+  revision: number;
+  updated_at: string;
+}
+
+export interface WalletTransaction {
+  id: string;
+  user_id: string;
+  tx_kind:
+    | "recharge"
+    | "admin_adjust"
+    | "pre_consume_hold"
+    | "settle_refund"
+    | "settle_extra_debit"
+    | "release_hold";
+  amount_nano_usd: number;
+  balance_after_nano_usd: number;
+  reference_id: string | null;
+  note: string;
+  created_at: string;
+}
+
+export interface WalletAdjustInput {
+  delta_nano_usd: number;
+  tx_kind?: "recharge" | "admin_adjust";
+  group_code?: string;
+  status?: "active" | "frozen";
+  note?: string;
+  expected_revision?: number;
 }
 
 export async function fetchPlatformMembers(limit = 50, cursor?: string): Promise<PagedItems<PlatformMember>> {
@@ -900,8 +1059,15 @@ export async function deletePlatformMember(memberId: string): Promise<{ deleted:
   return res.data;
 }
 
-export async function updateLlmBudget(payload: { daily_limit_micros: number; expected_revision: number }): Promise<LlmBudget> {
-  const res = await adminClient.request<{ daily_limit_micros: number; expected_revision: number }, LlmBudget>({
+export async function updateLlmBudget(payload: {
+  daily_limit_micros: number;
+  usd_to_cny_rate?: number;
+  expected_revision: number;
+}): Promise<LlmBudget> {
+  const res = await adminClient.request<
+    { daily_limit_micros: number; usd_to_cny_rate?: number; expected_revision: number },
+    LlmBudget
+  >({
     operationId: "admin.llm.updateBudget",
     method: "PUT",
     path: "/v1/llm/budget",
@@ -918,4 +1084,79 @@ export async function fetchLlmPricings(limit = 100): Promise<LlmPricing[]> {
     query: { limit },
   });
   return res.data.items;
+}
+
+export async function listBillingGroups(limit = 100, cursor?: string): Promise<PagedItems<BillingGroup>> {
+  const query: Record<string, string | number> = { limit };
+  if (cursor) query.cursor = cursor;
+  const res = await adminClient.request<undefined, PagedItems<BillingGroup>>({
+    operationId: "admin.llm.listBillingGroups",
+    method: "GET",
+    path: "/v1/llm/billing-groups",
+    query,
+  });
+  return res.data;
+}
+
+export async function createBillingGroup(payload: BillingGroupInput): Promise<BillingGroup> {
+  const res = await adminClient.request<BillingGroupInput, BillingGroup>({
+    operationId: "admin.llm.createBillingGroup",
+    method: "POST",
+    path: "/v1/llm/billing-groups",
+    body: payload,
+  });
+  return res.data;
+}
+
+export async function updateBillingGroup(groupId: string, payload: BillingGroupUpdate): Promise<BillingGroup> {
+  const res = await adminClient.request<BillingGroupUpdate, BillingGroup>({
+    operationId: "admin.llm.updateBillingGroup",
+    method: "PUT",
+    path: `/v1/llm/billing-groups/${groupId}`,
+    body: payload,
+  });
+  return res.data;
+}
+
+export async function listWallets(
+  limit = 100,
+  cursor?: string,
+  userId?: string
+): Promise<PagedItems<UserWallet>> {
+  const query: Record<string, string | number> = { limit };
+  if (cursor) query.cursor = cursor;
+  if (userId) query.user_id = userId;
+  const res = await adminClient.request<undefined, PagedItems<UserWallet>>({
+    operationId: "admin.llm.listWallets",
+    method: "GET",
+    path: "/v1/llm/wallets",
+    query,
+  });
+  return res.data;
+}
+
+export async function listWalletTransactions(
+  userId: string,
+  limit = 50,
+  cursor?: string
+): Promise<PagedItems<WalletTransaction>> {
+  const query: Record<string, string | number> = { limit };
+  if (cursor) query.cursor = cursor;
+  const res = await adminClient.request<undefined, PagedItems<WalletTransaction>>({
+    operationId: "admin.llm.listWalletTransactions",
+    method: "GET",
+    path: `/v1/llm/wallets/${userId}/transactions`,
+    query,
+  });
+  return res.data;
+}
+
+export async function adjustWallet(userId: string, payload: WalletAdjustInput): Promise<UserWallet> {
+  const res = await adminClient.request<WalletAdjustInput, UserWallet>({
+    operationId: "admin.llm.adjustWallet",
+    method: "POST",
+    path: `/v1/llm/wallets/${userId}/adjust`,
+    body: payload,
+  });
+  return res.data;
 }
