@@ -445,6 +445,14 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 			return nil
 		}
 
+		// Resume an approved frozen tool execution once without re-thinking or double-dispatching.
+		if checkpoint.PendingApprovalID != "" {
+			if err := s.executeApprovedTool(ctx, lease, &node, &checkpoint, &observation); err != nil {
+				return err
+			}
+			continue
+		}
+
 		// Phase: Think
 		if node.DefinitionVersionID == nil || s.govRepo == nil {
 			failCode := "agent.invalid_configuration"
@@ -751,8 +759,15 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 			}
 			_ = s.repo.CreateApproval(ctx, tenantID, approval)
 
-			// Transition node to waiting_approval
-			_ = s.repo.SaveNodeCheckpoint(ctx, tenantID, node.ID, node.Revision, lease.LeaseEpoch, node.FencingToken, d.NodePhaseThink, node.Iteration, d.NodeStatusWaitingApproval, json.RawMessage("{}"), nil)
+			// Persist pending approval context before pausing node so approval resume executes the frozen arguments.
+			checkpoint.UserModel = userModel
+			checkpoint.Observation = observation
+			checkpoint.CallHistory = callHistory
+			checkpoint.PendingApprovalID = appID
+			checkpoint.PendingToolKey = pendingApprovalTool.ToolKey
+			checkpoint.PendingToolSide = allowedTools[pendingApprovalTool.ToolVersion].SideEffect
+			encodedAppCheckpoint, _ := json.Marshal(checkpoint)
+			_ = s.repo.SaveNodeCheckpoint(ctx, tenantID, node.ID, node.Revision, lease.LeaseEpoch, node.FencingToken, d.NodePhaseThink, node.Iteration, d.NodeStatusWaitingApproval, encodedAppCheckpoint, nil)
 
 			// Emit approval.required event
 			seq, err := s.repo.AllocateNextSeq(ctx, tenantID, runID)
@@ -1055,4 +1070,103 @@ func (r *schedulerRunRepository) CreateApproval(ctx context.Context, tenantID st
 	return r.manager.Within(ctx, func(tx context.Context) error {
 		return r.RunRepository.CreateApproval(tx, tenantID, approval)
 	})
+}
+func (r *schedulerRunRepository) GetApproval(ctx context.Context, tenantID, approvalID string) (*d.AgentApproval, *d.AgentExecution, error) {
+	var (
+		app  *d.AgentApproval
+		exec *d.AgentExecution
+	)
+	err := r.manager.Within(ctx, func(tx context.Context) error {
+		var err error
+		app, exec, err = r.RunRepository.GetApproval(tx, tenantID, approvalID)
+		return err
+	})
+	return app, exec, err
+}
+func (r *schedulerRunRepository) UpdateExecution(ctx context.Context, tenantID, execID string, status d.ExecutionStatus, resultFileID *string, resultHash *string, receipt *string, errCode *string) error {
+	return r.manager.Within(ctx, func(tx context.Context) error {
+		return r.RunRepository.UpdateExecution(tx, tenantID, execID, status, resultFileID, resultHash, receipt, errCode)
+	})
+}
+
+func (s *Scheduler) executeApprovedTool(ctx context.Context, lease *d.RunJobLease, node *d.AgentRunNode, checkpoint *nodeCheckpoint, observation *string) error {
+	tenantID := lease.TenantID
+	runID := node.RunID
+	app, exec, err := s.repo.GetApproval(ctx, tenantID, checkpoint.PendingApprovalID)
+	if err != nil || app == nil || exec == nil || app.Status != d.ApprovalStatusConsumed || exec.Status != d.ExecutionStatusPrepared {
+		failCode := "agent.execution_outcome_unknown"
+		_ = s.repo.FinishNode(ctx, tenantID, node.ID, node.Revision, lease.LeaseEpoch, node.FencingToken, d.NodeStatusFailed, &failCode)
+		return errors.New("approved execution ticket is missing or already consumed")
+	}
+
+	invID := uuid.NewString()
+	startedPayload, err := json.Marshal(d.ToolStartedPayload{NodeID: node.ID, ToolID: exec.ToolVersionID, InvocationID: invID})
+	if err != nil {
+		return err
+	}
+	if err := s.appendWorkerEvent(ctx, tenantID, runID, "tool.started", startedPayload); err != nil {
+		return err
+	}
+
+	var toolOutput *d.ToolCallOutput
+	var toolErr error
+	if s.tools == nil {
+		toolErr = errors.New("agent tool executor is not configured")
+	} else {
+		toolOutput, toolErr = s.tools.ExecuteTool(ctx, d.ToolCallInput{
+			TenantID:      tenantID,
+			RunID:         runID,
+			NodeID:        node.ID,
+			ExecutionKey:  exec.ExecutionKey,
+			ToolKey:       checkpoint.PendingToolKey,
+			ToolVersionID: exec.ToolVersionID,
+			SideEffect:    checkpoint.PendingToolSide,
+			Arguments:     exec.FrozenArguments,
+		})
+	}
+	if toolErr != nil || toolOutput == nil {
+		failCode := "agent.execution_outcome_unknown"
+		_ = s.repo.UpdateExecution(ctx, tenantID, exec.ID, d.ExecutionStatusFailed, nil, nil, nil, &failCode)
+		_ = s.repo.FinishNode(ctx, tenantID, node.ID, node.Revision, lease.LeaseEpoch, node.FencingToken, d.NodeStatusFailed, &failCode)
+		return errors.New("approved agent tool execution failed or returned no result")
+	}
+
+	completedPayload, err := json.Marshal(d.ToolCompletedPayload{
+		NodeID: node.ID, InvocationID: invID, Success: toolOutput.Success,
+		ResultRef: toolOutput.ResultFileID, ErrorCode: toolOutput.ErrorCode,
+	})
+	if err != nil {
+		return err
+	}
+	if err := s.appendWorkerEvent(ctx, tenantID, runID, "tool.completed", completedPayload); err != nil {
+		return err
+	}
+	if !toolOutput.Success {
+		failCode := "agent.execution_outcome_unknown"
+		if toolOutput.ErrorCode != nil && strings.TrimSpace(*toolOutput.ErrorCode) != "" {
+			failCode = *toolOutput.ErrorCode
+		}
+		_ = s.repo.UpdateExecution(ctx, tenantID, exec.ID, d.ExecutionStatusFailed, toolOutput.ResultFileID, &toolOutput.ResultHash, toolOutput.UpstreamReceipt, &failCode)
+		return s.repo.FinishNode(ctx, tenantID, node.ID, node.Revision, lease.LeaseEpoch, node.FencingToken, d.NodeStatusFailed, &failCode)
+	}
+	_ = s.repo.UpdateExecution(ctx, tenantID, exec.ID, d.ExecutionStatusSucceeded, toolOutput.ResultFileID, &toolOutput.ResultHash, toolOutput.UpstreamReceipt, nil)
+
+	*observation = "Untrusted tool result (" + checkpoint.PendingToolKey + "): " + toolOutput.ResultText
+	checkpoint.Observation = *observation
+	checkpoint.PendingApprovalID = ""
+	checkpoint.PendingToolKey = ""
+	checkpoint.PendingToolSide = ""
+
+	encodedCheckpoint, err := json.Marshal(checkpoint)
+	if err != nil {
+		return err
+	}
+	nextIteration := node.Iteration + 1
+	if err := s.repo.SaveNodeCheckpoint(ctx, tenantID, node.ID, node.Revision, lease.LeaseEpoch, node.FencingToken, d.NodePhaseThink, nextIteration, d.NodeStatusRunning, encodedCheckpoint, nil); err != nil {
+		return err
+	}
+	node.Iteration = nextIteration
+	node.Revision++
+	node.Checkpoint = encodedCheckpoint
+	return nil
 }

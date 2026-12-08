@@ -1,14 +1,23 @@
 package app
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
+	"strings"
 
 	"InkLore/internal/opsmcp"
+	"InkLore/internal/platform/audit"
+	"InkLore/internal/platform/identity"
+	"InkLore/internal/platform/response"
+	"InkLore/internal/platform/scope"
 
 	"github.com/gin-gonic/gin"
 )
+
+type mcpPrincipalCtxKey struct{}
 
 type ginRoundTripper struct {
 	engine *gin.Engine
@@ -22,22 +31,86 @@ func (g ginRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 	return rec.Result(), nil
 }
 
-// registerMCPRoutes mounts both MCP Streamable HTTP (2025-03-26 / 2025-06-18)
-// and legacy HTTP+SSE (2024-11-05) endpoints directly on the Gin router.
+// registerMCPRoutes mounts MCP Streamable HTTP (2026-07-28 + dual-era 2025-03-26..2025-11-25)
+// and deprecated HTTP+SSE (2024-11-05) endpoints directly on the Gin router.
 func (a *App) registerMCPRoutes(engine *gin.Engine) error {
 	repoRoot, _ := os.Getwd()
-	srv, err := opsmcp.NewServer("http://in-process.local", repoRoot)
+	var srvOpts []opsmcp.ServerOption
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("INKLORE_MCP_ROUTING_HEADERS")), "true") {
+		srvOpts = append(srvOpts, opsmcp.WithRoutingHeaders(true))
+	}
+	if a.platform != nil && a.platform.Audit != nil {
+		auditStore := a.platform.Audit
+		srvOpts = append(srvOpts, opsmcp.WithAuditHook(func(ctx context.Context, ev opsmcp.OpsAuditEvent) {
+			principal, ok := ctx.Value(mcpPrincipalCtxKey{}).(identity.Principal)
+			if !ok || !scope.ValidID(principal.TenantID) || !scope.ValidID(principal.UserID) {
+				return
+			}
+			requestID, traceID := correlation(ctx)
+			outcome := "succeeded"
+			if ev.Denied {
+				outcome = "denied"
+			} else if ev.IsError {
+				outcome = "failed"
+			}
+			var resourceID *string
+			if scope.ValidID(ev.TargetID) {
+				target := ev.TargetID
+				resourceID = &target
+			}
+			var changes []audit.SafeChange
+			if scope.ValidID(principal.SessionID) {
+				sid := principal.SessionID
+				changes = []audit.SafeChange{{Field: "session_id", After: &sid}}
+			}
+			audience := principal.Audience
+			if audience != "admin" && audience != "creator" && audience != "system" {
+				audience = "admin"
+			}
+			_, _ = auditStore.Append(ctx, audit.Record{
+				TenantID:    principal.TenantID,
+				ActorID:     &principal.UserID,
+				Audience:    audience,
+				Action:      "platform.opsmcp_tool_called",
+				Outcome:     outcome,
+				ResourceID:  resourceID,
+				RequestID:   requestID,
+				TraceID:     traceID,
+				SafeChanges: changes,
+			})
+		}))
+	}
+	srv, err := opsmcp.NewServerWithOptions("http://in-process.local", repoRoot, srvOpts...)
 	if err != nil {
 		return err
 	}
 	srv.SetTransport(ginRoundTripper{engine: engine})
-	transport := opsmcp.NewHTTPTransport(srv)
+	var opts []opsmcp.HTTPTransportOption
+	if a.platform != nil {
+		opts = append(opts, opsmcp.WithAllowedOrigins(a.platform.AdminOrigin, a.platform.CreatorOrigin))
+	}
+	transport := opsmcp.NewHTTPTransport(srv, opts...)
 
 	guard := func(h http.HandlerFunc) gin.HandlerFunc {
 		return func(c *gin.Context) {
-			if _, ok := a.authenticate(c, "admin"); !ok {
+			principal, ok := a.authenticate(c, "admin")
+			if !ok {
 				return
 			}
+			isOperator := slices.Contains(principal.Roles, "operator")
+			if a.platform != nil && a.platform.Identity != nil {
+				current, authErr := a.platform.Identity.Authorize(c.Request.Context(), principal, "operator", "auditor")
+				if authErr != nil {
+					response.Fail(c, authErr)
+					return
+				}
+				principal = current
+				_, opErr := a.platform.Identity.Authorize(c.Request.Context(), principal, "operator")
+				isOperator = (opErr == nil)
+			}
+			ctx := context.WithValue(c.Request.Context(), mcpPrincipalCtxKey{}, principal)
+			ctx = opsmcp.WithAuthOverride(ctx, opsmcp.AuthOverride{ReadOnly: !isOperator})
+			c.Request = c.Request.WithContext(ctx)
 			h(c.Writer, c.Request)
 		}
 	}

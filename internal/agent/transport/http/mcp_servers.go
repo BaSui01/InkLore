@@ -95,3 +95,36 @@ func (h *Handler) deleteMCPServer(c *gin.Context) {
 		return h.Service.DeleteMCPServer(ctx, p, id, rev)
 	})
 }
+
+func (h *Handler) discoverMCPServer(c *gin.Context) {
+	p, ok := h.authenticate(c, "admin", false)
+	if !ok {
+		return
+	}
+	id := c.Param("mcp_server_id")
+	res, err := h.Service.DiscoverMCPServer(c.Request.Context(), p, id)
+	if err != nil {
+		response.Fail(c, err)
+		return
+	}
+	response.OK(c, 200, res)
+}
+
+func (h *Handler) syncMCPServerTools(c *gin.Context) {
+	p, ok := h.authenticate(c, "admin", true)
+	if !ok {
+		return
+	}
+	id := c.Param("mcp_server_id")
+	input, raw, err := readStrictJSON[a.MCPSyncToolsInput](c)
+	if err != nil {
+		response.Fail(c, err)
+		return
+	}
+	h.command(c, p, raw, 200, func(ctx context.Context, current identity.Principal) error {
+		_, err := h.Service.GetMCPServer(ctx, current, id)
+		return err
+	}, func(ctx context.Context) (any, error) {
+		return h.Service.SyncMCPServerTools(ctx, p, id, input)
+	})
+}

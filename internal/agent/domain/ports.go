@@ -2,6 +2,7 @@ package domain
 
 import (
 	"context"
+	"encoding/json"
 )
 
 // ListQuery parameters for keyset pagination.
@@ -59,4 +60,43 @@ type GovernanceRepository interface {
 type MCPDeploymentAllowlistPort interface {
 	ValidateEndpoint(endpoint string) error
 	ValidateEnvRef(envRef string) error
+}
+
+// MCPSecretSealerPort seals plaintext MCP credentials into AES-256-GCM ciphertext.
+type MCPSecretSealerPort interface {
+	SealSecret(tenantID, plaintext string) (ciphertext string, fingerprint string, err error)
+}
+
+// RemoteMCPToolSpec describes a tool discovered from an external MCP server.
+type RemoteMCPToolSpec struct {
+	Name         string          `json:"name"`
+	Title        string          `json:"title,omitempty"`
+	Description  string          `json:"description,omitempty"`
+	InputSchema  json.RawMessage `json:"input_schema"`
+	OutputSchema json.RawMessage `json:"output_schema,omitempty"`
+	Annotations  map[string]any  `json:"annotations,omitempty"`
+}
+
+// RemoteMCPResourceSpec describes a resource discovered from an external MCP server.
+type RemoteMCPResourceSpec struct {
+	URI         string `json:"uri"`
+	Name        string `json:"name"`
+	Title       string `json:"title,omitempty"`
+	Description string `json:"description,omitempty"`
+	MimeType    string `json:"mime_type,omitempty"`
+}
+
+// MCPDiscoveryResult captures protocol era, capabilities, and remote tools/resources of an MCP server.
+type MCPDiscoveryResult struct {
+	ProtocolVersion string                  `json:"protocol_version"`
+	Era             string                  `json:"era"`
+	Capabilities    map[string]any          `json:"capabilities,omitempty"`
+	ServerInfo      map[string]any          `json:"server_info,omitempty"`
+	Tools           []RemoteMCPToolSpec     `json:"tools"`
+	Resources       []RemoteMCPResourceSpec `json:"resources,omitempty"`
+}
+
+// MCPServerInspectorPort probes an external MCP server for tools and resources.
+type MCPServerInspectorPort interface {
+	DiscoverServer(ctx context.Context, srv *MCPServer) (*MCPDiscoveryResult, error)
 }

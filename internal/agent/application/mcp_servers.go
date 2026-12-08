@@ -1,44 +1,103 @@
 package application
 
 import (
+	"context"
+	"encoding/json"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
 	d "InkLore/internal/agent/domain"
 	"InkLore/internal/platform/identity"
 	"InkLore/internal/platform/scope"
-	"context"
-	"time"
 
 	"github.com/google/uuid"
 )
 
-// CreateMCPServer validates endpoint and env_ref allowlists and registers an MCP server.
+var sanitizeKeyRe = regexp.MustCompile(`[^a-z0-9_]+`)
+
+func mcpServerToView(srv *d.MCPServer) *d.MCPServerView {
+	kind := srv.SecretKind
+	if kind == "" {
+		kind = d.MCPSecretKindEnvRef
+	}
+	hasSecret := kind == d.MCPSecretKindSecretStore && strings.TrimSpace(srv.EncryptedSecret) != ""
+	return &d.MCPServerView{
+		ID:                srv.ID,
+		Revision:          srv.Revision,
+		CreatedAt:         srv.CreatedAt,
+		UpdatedAt:         srv.UpdatedAt,
+		Title:             srv.Title,
+		Endpoint:          srv.Endpoint,
+		EnvRef:            srv.EnvRef,
+		SecretKind:        kind,
+		HasSecret:         hasSecret,
+		SecretFingerprint: srv.SecretFingerprint,
+		AllowedMethods:    srv.AllowedMethods,
+		Enabled:           srv.Enabled,
+	}
+}
+
+// CreateMCPServer validates endpoint and credential policies and registers an MCP server.
 func (s *GovernanceService) CreateMCPServer(ctx context.Context, p identity.Principal, input MCPServerInput) (*d.MCPServerView, error) {
 	if err := s.AuthorizeAdmin(p, true); err != nil {
 		return nil, err
 	}
-	if err := d.ValidateMCPServer(input.Title, input.Endpoint, input.EnvRef, input.AllowedMethods); err != nil {
+	secretKind := strings.TrimSpace(input.SecretKind)
+	if secretKind == "" {
+		secretKind = d.MCPSecretKindEnvRef
+	}
+	if secretKind != d.MCPSecretKindEnvRef && secretKind != d.MCPSecretKindSecretStore {
+		return nil, d.ErrValidationFailed(map[string]any{"reason": "invalid secret_kind"})
+	}
+	envRef := strings.TrimSpace(input.EnvRef)
+	if secretKind == d.MCPSecretKindSecretStore && envRef == "" {
+		envRef = "MCP_SECRET_STORE"
+	}
+	if err := d.ValidateMCPServer(input.Title, input.Endpoint, envRef, input.AllowedMethods); err != nil {
 		return nil, err
 	}
 	if err := s.allowlist.ValidateEndpoint(input.Endpoint); err != nil {
 		return nil, d.ErrInvalidConfiguration(map[string]any{"reason": "endpoint is not in deployment HTTPS allowlist", "error": err.Error()})
 	}
-	if err := s.allowlist.ValidateEnvRef(input.EnvRef); err != nil {
-		return nil, d.ErrInvalidConfiguration(map[string]any{"reason": "env_ref is not in deployment allowlist", "error": err.Error()})
+
+	var encryptedSecret, secretFingerprint string
+	if secretKind == d.MCPSecretKindSecretStore {
+		if s.mcpSealer == nil {
+			return nil, d.ErrInvalidConfiguration(map[string]any{"reason": "mcp secret sealer is not configured"})
+		}
+		if strings.TrimSpace(input.Secret) == "" {
+			return nil, d.ErrValidationFailed(map[string]any{"reason": "secret is required when secret_kind is secret_store"})
+		}
+		var err error
+		encryptedSecret, secretFingerprint, err = s.mcpSealer.SealSecret(p.TenantID, input.Secret)
+		if err != nil {
+			return nil, d.ErrInvalidConfiguration(map[string]any{"reason": "failed to seal mcp secret", "error": err.Error()})
+		}
+	} else {
+		if err := s.allowlist.ValidateEnvRef(envRef); err != nil {
+			return nil, d.ErrInvalidConfiguration(map[string]any{"reason": "env_ref is not in deployment allowlist", "error": err.Error()})
+		}
 	}
 
 	serverID := uuid.NewString()
 	now := time.Now().UTC()
 
 	srv := &d.MCPServer{
-		ID:             serverID,
-		TenantID:       p.TenantID,
-		CreatedAt:      now,
-		UpdatedAt:      now,
-		Revision:       1,
-		Title:          input.Title,
-		Endpoint:       input.Endpoint,
-		EnvRef:         input.EnvRef,
-		AllowedMethods: input.AllowedMethods,
-		Enabled:        input.Enabled,
+		ID:                serverID,
+		TenantID:          p.TenantID,
+		CreatedAt:         now,
+		UpdatedAt:         now,
+		Revision:          1,
+		Title:             input.Title,
+		Endpoint:          input.Endpoint,
+		EnvRef:            envRef,
+		SecretKind:        secretKind,
+		EncryptedSecret:   encryptedSecret,
+		SecretFingerprint: secretFingerprint,
+		AllowedMethods:    input.AllowedMethods,
+		Enabled:           input.Enabled,
 	}
 
 	err := s.manager.Within(ctx, func(txctx context.Context) error {
@@ -48,17 +107,7 @@ func (s *GovernanceService) CreateMCPServer(ctx context.Context, p identity.Prin
 		return nil, err
 	}
 
-	return &d.MCPServerView{
-		ID:             srv.ID,
-		Revision:       srv.Revision,
-		CreatedAt:      srv.CreatedAt,
-		UpdatedAt:      srv.UpdatedAt,
-		Title:          srv.Title,
-		Endpoint:       srv.Endpoint,
-		EnvRef:         srv.EnvRef,
-		AllowedMethods: srv.AllowedMethods,
-		Enabled:        srv.Enabled,
-	}, nil
+	return mcpServerToView(srv), nil
 }
 
 // GetMCPServer returns the registered MCP server.
@@ -75,17 +124,7 @@ func (s *GovernanceService) GetMCPServer(ctx context.Context, p identity.Princip
 		return nil, err
 	}
 
-	return &d.MCPServerView{
-		ID:             srv.ID,
-		Revision:       srv.Revision,
-		CreatedAt:      srv.CreatedAt,
-		UpdatedAt:      srv.UpdatedAt,
-		Title:          srv.Title,
-		Endpoint:       srv.Endpoint,
-		EnvRef:         srv.EnvRef,
-		AllowedMethods: srv.AllowedMethods,
-		Enabled:        srv.Enabled,
-	}, nil
+	return mcpServerToView(srv), nil
 }
 
 // ListMCPServers returns paginated MCP server views.
@@ -99,18 +138,8 @@ func (s *GovernanceService) ListMCPServers(ctx context.Context, p identity.Princ
 	}
 
 	views := make([]d.MCPServerView, 0, len(items))
-	for _, srv := range items {
-		views = append(views, d.MCPServerView{
-			ID:             srv.ID,
-			Revision:       srv.Revision,
-			CreatedAt:      srv.CreatedAt,
-			UpdatedAt:      srv.UpdatedAt,
-			Title:          srv.Title,
-			Endpoint:       srv.Endpoint,
-			EnvRef:         srv.EnvRef,
-			AllowedMethods: srv.AllowedMethods,
-			Enabled:        srv.Enabled,
-		})
+	for i := range items {
+		views = append(views, *mcpServerToView(&items[i]))
 	}
 
 	return &MCPServerPage{
@@ -131,14 +160,19 @@ func (s *GovernanceService) UpdateMCPServer(ctx context.Context, p identity.Prin
 	if input.ExpectedRevision < 1 {
 		return nil, d.ErrValidationFailed(map[string]any{"reason": "expected_revision must be >= 1"})
 	}
-	if err := d.ValidateMCPServer(input.Title, input.Endpoint, input.EnvRef, input.AllowedMethods); err != nil {
+	secretKind := strings.TrimSpace(input.SecretKind)
+	if secretKind != "" && secretKind != d.MCPSecretKindEnvRef && secretKind != d.MCPSecretKindSecretStore {
+		return nil, d.ErrValidationFailed(map[string]any{"reason": "invalid secret_kind"})
+	}
+	envRef := strings.TrimSpace(input.EnvRef)
+	if secretKind == d.MCPSecretKindSecretStore && envRef == "" {
+		envRef = "MCP_SECRET_STORE"
+	}
+	if err := d.ValidateMCPServer(input.Title, input.Endpoint, envRef, input.AllowedMethods); err != nil {
 		return nil, err
 	}
 	if err := s.allowlist.ValidateEndpoint(input.Endpoint); err != nil {
 		return nil, d.ErrInvalidConfiguration(map[string]any{"reason": "endpoint is not in deployment HTTPS allowlist", "error": err.Error()})
-	}
-	if err := s.allowlist.ValidateEnvRef(input.EnvRef); err != nil {
-		return nil, d.ErrInvalidConfiguration(map[string]any{"reason": "env_ref is not in deployment allowlist", "error": err.Error()})
 	}
 
 	var updatedView *d.MCPServerView
@@ -152,10 +186,41 @@ func (s *GovernanceService) UpdateMCPServer(ctx context.Context, p identity.Prin
 			return d.ErrVersionConflict(map[string]any{"expected": input.ExpectedRevision, "actual": currentSrv.Revision})
 		}
 
+		effectiveKind := secretKind
+		if effectiveKind == "" {
+			effectiveKind = currentSrv.SecretKind
+			if effectiveKind == "" {
+				effectiveKind = d.MCPSecretKindEnvRef
+			}
+		}
+
+		if effectiveKind == d.MCPSecretKindSecretStore {
+			if strings.TrimSpace(input.Secret) != "" {
+				if s.mcpSealer == nil {
+					return d.ErrInvalidConfiguration(map[string]any{"reason": "mcp secret sealer is not configured"})
+				}
+				enc, fp, sealErr := s.mcpSealer.SealSecret(p.TenantID, input.Secret)
+				if sealErr != nil {
+					return d.ErrInvalidConfiguration(map[string]any{"reason": "failed to seal mcp secret", "error": sealErr.Error()})
+				}
+				currentSrv.EncryptedSecret = enc
+				currentSrv.SecretFingerprint = fp
+			} else if strings.TrimSpace(currentSrv.EncryptedSecret) == "" {
+				return d.ErrValidationFailed(map[string]any{"reason": "secret is required when switching to secret_store"})
+			}
+		} else {
+			if err := s.allowlist.ValidateEnvRef(envRef); err != nil {
+				return d.ErrInvalidConfiguration(map[string]any{"reason": "env_ref is not in deployment allowlist", "error": err.Error()})
+			}
+			currentSrv.EncryptedSecret = ""
+			currentSrv.SecretFingerprint = ""
+		}
+
 		now := time.Now().UTC()
 		currentSrv.Title = input.Title
 		currentSrv.Endpoint = input.Endpoint
-		currentSrv.EnvRef = input.EnvRef
+		currentSrv.EnvRef = envRef
+		currentSrv.SecretKind = effectiveKind
 		currentSrv.AllowedMethods = input.AllowedMethods
 		currentSrv.Enabled = input.Enabled
 		currentSrv.UpdatedAt = now
@@ -163,18 +228,8 @@ func (s *GovernanceService) UpdateMCPServer(ctx context.Context, p identity.Prin
 		if err := s.repo.UpdateMCPServer(txctx, p.TenantID, currentSrv, input.ExpectedRevision); err != nil {
 			return err
 		}
-
-		updatedView = &d.MCPServerView{
-			ID:             currentSrv.ID,
-			Revision:       currentSrv.Revision + 1,
-			CreatedAt:      currentSrv.CreatedAt,
-			UpdatedAt:      now,
-			Title:          currentSrv.Title,
-			Endpoint:       currentSrv.Endpoint,
-			EnvRef:         currentSrv.EnvRef,
-			AllowedMethods: currentSrv.AllowedMethods,
-			Enabled:        currentSrv.Enabled,
-		}
+		currentSrv.Revision++
+		updatedView = mcpServerToView(currentSrv)
 		return nil
 	})
 
@@ -216,4 +271,238 @@ func (s *GovernanceService) DeleteMCPServer(ctx context.Context, p identity.Prin
 		Revision: expectedRevision + 1,
 		Deleted:  true,
 	}, nil
+}
+
+// DiscoverMCPServer probes an external MCP server (2026-07-28 + legacy fallback) for tools and resources.
+func (s *GovernanceService) DiscoverMCPServer(ctx context.Context, p identity.Principal, id string) (*d.MCPDiscoveryResult, error) {
+	if err := s.AuthorizeAdmin(p, false); err != nil {
+		return nil, err
+	}
+	if !scope.ValidID(id) {
+		return nil, d.ErrValidationFailed(map[string]any{"reason": "invalid mcp_server_id"})
+	}
+	if s.mcpInspector == nil {
+		return nil, d.ErrInvalidConfiguration(map[string]any{"reason": "mcp inspector is not configured"})
+	}
+	srv, err := s.repo.GetMCPServer(ctx, p.TenantID, id)
+	if err != nil {
+		return nil, err
+	}
+	return s.mcpInspector.DiscoverServer(ctx, srv)
+}
+
+// SyncMCPServerTools discovers remote MCP tools and freezes selected tools into tenant agent_tools.
+func (s *GovernanceService) SyncMCPServerTools(ctx context.Context, p identity.Principal, id string, input MCPSyncToolsInput) (*MCPSyncToolsResult, error) {
+	if err := s.AuthorizeAdmin(p, true); err != nil {
+		return nil, err
+	}
+	if !scope.ValidID(id) {
+		return nil, d.ErrValidationFailed(map[string]any{"reason": "invalid mcp_server_id"})
+	}
+	if s.mcpInspector == nil {
+		return nil, d.ErrInvalidConfiguration(map[string]any{"reason": "mcp inspector is not configured"})
+	}
+	srv, err := s.repo.GetMCPServer(ctx, p.TenantID, id)
+	if err != nil {
+		return nil, err
+	}
+	if !slices.Contains(srv.AllowedMethods, "tools/list") {
+		return nil, d.ErrInvalidConfiguration(map[string]any{"reason": "mcp server does not allow tools/list"})
+	}
+	disc, err := s.mcpInspector.DiscoverServer(ctx, srv)
+	if err != nil {
+		return nil, err
+	}
+
+	timeout := input.TimeoutSeconds
+	if timeout <= 0 {
+		timeout = 30
+	}
+	if timeout > 120 {
+		timeout = 120
+	}
+	sideEffect := strings.TrimSpace(input.SideEffect)
+	if sideEffect == "" {
+		sideEffect = string(d.SideEffectExternal)
+	}
+	approvalRequired := sideEffect == string(d.SideEffectExternal)
+	if input.ApprovalRequired != nil {
+		approvalRequired = *input.ApprovalRequired
+	}
+	if sideEffect == string(d.SideEffectExternal) {
+		approvalRequired = true
+	}
+
+	filterSet := map[string]bool{}
+	for _, n := range input.ToolNames {
+		if trimmed := strings.TrimSpace(n); trimmed != "" {
+			filterSet[trimmed] = true
+		}
+	}
+
+	prefix := sanitizeToolKeySegment(input.ToolKeyPrefix)
+	if prefix == "" {
+		prefix = "mcp"
+	}
+
+	var synced []d.ToolView
+	err = s.manager.Within(ctx, func(txctx context.Context) error {
+		for _, rt := range disc.Tools {
+			if len(filterSet) > 0 && !filterSet[rt.Name] {
+				continue
+			}
+			toolKey := buildSyncedToolKey(prefix, rt.Name)
+			title := strings.TrimSpace(rt.Title)
+			if title == "" {
+				title = rt.Name
+			}
+			if len(title) > 120 {
+				title = title[:120]
+			}
+			inSchema := rt.InputSchema
+			if len(inSchema) == 0 {
+				inSchema = json.RawMessage(`{"type":"object","properties":{}}`)
+			}
+			outSchema := rt.OutputSchema
+			if len(outSchema) == 0 {
+				outSchema = json.RawMessage(`{"type":"object","additionalProperties":true}`)
+			}
+			srvID := srv.ID
+			remoteName := rt.Name
+			if err := d.ValidateTool(toolKey, title, inSchema, outSchema, sideEffect, approvalRequired, timeout, &srvID, &remoteName); err != nil {
+				return err
+			}
+			now := time.Now().UTC()
+			existingTool, existingVer, getErr := s.repo.GetToolByKey(txctx, p.TenantID, toolKey)
+			if getErr == nil && existingTool != nil && existingVer != nil {
+				verID := uuid.NewString()
+				ver := &d.ToolVersion{
+					ID:               verID,
+					TenantID:         p.TenantID,
+					CreatedAt:        now,
+					UpdatedAt:        now,
+					ToolID:           existingTool.ID,
+					Version:          existingVer.Version + 1,
+					InputSchema:      inSchema,
+					OutputSchema:     outSchema,
+					SideEffect:       sideEffect,
+					ApprovalRequired: approvalRequired,
+					TimeoutSeconds:   timeout,
+					MCPServerID:      &srvID,
+					RemoteToolName:   &remoteName,
+				}
+				existingTool.Title = title
+				existingTool.Enabled = input.Enabled
+				existingTool.CurrentVersionID = &verID
+				existingTool.UpdatedAt = now
+				if err := s.repo.UpdateTool(txctx, p.TenantID, existingTool, ver, existingTool.Revision); err != nil {
+					return err
+				}
+				synced = append(synced, d.ToolView{
+					ID:               existingTool.ID,
+					Revision:         existingTool.Revision + 1,
+					CreatedAt:        existingTool.CreatedAt,
+					UpdatedAt:        now,
+					ToolKey:          existingTool.ToolKey,
+					Title:            existingTool.Title,
+					Enabled:          existingTool.Enabled,
+					ExecutionStatus:  s.executionStatus(txctx, p.TenantID, d.ToolView{ToolKey: existingTool.ToolKey, Enabled: existingTool.Enabled, CurrentVersionID: ver.ID, InputSchema: ver.InputSchema, OutputSchema: ver.OutputSchema, SideEffect: ver.SideEffect, ApprovalRequired: ver.ApprovalRequired, TimeoutSeconds: ver.TimeoutSeconds, MCPServerID: ver.MCPServerID, RemoteToolName: ver.RemoteToolName}),
+					InputSchema:      ver.InputSchema,
+					OutputSchema:     ver.OutputSchema,
+					SideEffect:       ver.SideEffect,
+					ApprovalRequired: ver.ApprovalRequired,
+					TimeoutSeconds:   ver.TimeoutSeconds,
+					MCPServerID:      ver.MCPServerID,
+					RemoteToolName:   ver.RemoteToolName,
+					CurrentVersionID: ver.ID,
+					Version:          ver.Version,
+				})
+				continue
+			}
+
+			toolID := uuid.NewString()
+			verID := uuid.NewString()
+			tool := &d.AgentTool{
+				ID:               toolID,
+				TenantID:         p.TenantID,
+				CreatedAt:        now,
+				UpdatedAt:        now,
+				Revision:         1,
+				ToolKey:          toolKey,
+				Title:            title,
+				Enabled:          input.Enabled,
+				CurrentVersionID: &verID,
+			}
+			ver := &d.ToolVersion{
+				ID:               verID,
+				TenantID:         p.TenantID,
+				CreatedAt:        now,
+				UpdatedAt:        now,
+				ToolID:           toolID,
+				Version:          1,
+				InputSchema:      inSchema,
+				OutputSchema:     outSchema,
+				SideEffect:       sideEffect,
+				ApprovalRequired: approvalRequired,
+				TimeoutSeconds:   timeout,
+				MCPServerID:      &srvID,
+				RemoteToolName:   &remoteName,
+			}
+			if err := s.repo.CreateTool(txctx, p.TenantID, tool, ver); err != nil {
+				return err
+			}
+			synced = append(synced, d.ToolView{
+				ID:               tool.ID,
+				Revision:         tool.Revision,
+				CreatedAt:        tool.CreatedAt,
+				UpdatedAt:        tool.UpdatedAt,
+				ToolKey:          tool.ToolKey,
+				Title:            tool.Title,
+				Enabled:          tool.Enabled,
+				ExecutionStatus:  s.executionStatus(txctx, p.TenantID, d.ToolView{ToolKey: tool.ToolKey, Enabled: tool.Enabled, CurrentVersionID: ver.ID, InputSchema: ver.InputSchema, OutputSchema: ver.OutputSchema, SideEffect: ver.SideEffect, ApprovalRequired: ver.ApprovalRequired, TimeoutSeconds: ver.TimeoutSeconds, MCPServerID: ver.MCPServerID, RemoteToolName: ver.RemoteToolName}),
+				InputSchema:      ver.InputSchema,
+				OutputSchema:     ver.OutputSchema,
+				SideEffect:       ver.SideEffect,
+				ApprovalRequired: ver.ApprovalRequired,
+				TimeoutSeconds:   ver.TimeoutSeconds,
+				MCPServerID:      ver.MCPServerID,
+				RemoteToolName:   ver.RemoteToolName,
+				CurrentVersionID: ver.ID,
+				Version:          ver.Version,
+			})
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	return &MCPSyncToolsResult{
+		MCPServerID:     srv.ID,
+		ProtocolVersion: disc.ProtocolVersion,
+		SyncedCount:     len(synced),
+		Tools:           synced,
+	}, nil
+}
+
+func sanitizeToolKeySegment(raw string) string {
+	lower := strings.ToLower(strings.TrimSpace(raw))
+	cleaned := sanitizeKeyRe.ReplaceAllString(lower, "_")
+	cleaned = strings.Trim(cleaned, "_")
+	return cleaned
+}
+
+func buildSyncedToolKey(prefix, remoteName string) string {
+	seg := sanitizeToolKeySegment(remoteName)
+	if seg == "" {
+		seg = "tool"
+	}
+	key := prefix + "_" + seg
+	if key[0] < 'a' || key[0] > 'z' {
+		key = "t_" + key
+	}
+	if len(key) > 64 {
+		key = key[:64]
+	}
+	return key
 }

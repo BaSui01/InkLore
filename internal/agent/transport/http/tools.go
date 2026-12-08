@@ -4,7 +4,9 @@ import (
 	a "InkLore/internal/agent/application"
 	d "InkLore/internal/agent/domain"
 	"InkLore/internal/platform/cursor"
+	"InkLore/internal/platform/identity"
 	"InkLore/internal/platform/response"
+	"context"
 	"encoding/json"
 	"sort"
 
@@ -87,4 +89,40 @@ func (h *Handler) getTool(c *gin.Context) {
 		return
 	}
 	response.OK(c, 200, view)
+}
+
+func (h *Handler) createTool(c *gin.Context) {
+	p, ok := h.authenticate(c, "admin", true)
+	if !ok {
+		return
+	}
+	input, raw, err := readStrictJSON[a.ToolInput](c)
+	if err != nil {
+		response.Fail(c, err)
+		return
+	}
+	h.command(c, p, raw, 201, func(ctx context.Context, current identity.Principal) error {
+		return h.Service.AuthorizeAdmin(current, true)
+	}, func(ctx context.Context) (any, error) {
+		return h.Service.CreateTool(ctx, p, input)
+	})
+}
+
+func (h *Handler) updateTool(c *gin.Context) {
+	p, ok := h.authenticate(c, "admin", true)
+	if !ok {
+		return
+	}
+	id := c.Param("tool_id")
+	input, raw, err := readStrictJSON[a.ToolUpdate](c)
+	if err != nil {
+		response.Fail(c, err)
+		return
+	}
+	h.command(c, p, raw, 200, func(ctx context.Context, current identity.Principal) error {
+		_, err := h.Service.GetTool(ctx, current, id)
+		return err
+	}, func(ctx context.Context) (any, error) {
+		return h.Service.UpdateTool(ctx, p, id, input)
+	})
 }

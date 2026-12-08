@@ -13,6 +13,8 @@ type GovernanceService struct {
 	allowlist    d.MCPDeploymentAllowlistPort
 	manager      *uow.Manager
 	builtinTools d.BuiltinToolCatalogPort
+	mcpSealer    d.MCPSecretSealerPort
+	mcpInspector d.MCPServerInspectorPort
 }
 
 // NewGovernanceService constructs the service.
@@ -35,6 +37,14 @@ func NewGovernanceService(repo d.GovernanceRepository, allowlist d.MCPDeployment
 
 func (s *GovernanceService) SetBuiltinToolCatalog(catalog d.BuiltinToolCatalogPort) {
 	s.builtinTools = catalog
+}
+
+func (s *GovernanceService) SetMCPSecretSealer(sealer d.MCPSecretSealerPort) {
+	s.mcpSealer = sealer
+}
+
+func (s *GovernanceService) SetMCPInspector(inspector d.MCPServerInspectorPort) {
+	s.mcpInspector = inspector
 }
 
 // AuthorizeAdmin verifies that the principal is an authenticated administrator

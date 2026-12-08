@@ -33,8 +33,10 @@ var (
 	}
 
 	validMethods = map[string]bool{
-		"tools/list": true,
-		"tools/call": true,
+		"tools/list":     true,
+		"tools/call":     true,
+		"resources/list": true,
+		"resources/read": true,
 	}
 
 	// Blacklisted environment variables that cannot be referenced via env_ref
@@ -250,8 +252,8 @@ func ValidateMCPServer(title, endpoint, envRef string, allowedMethods []string) 
 		return ErrInvalidConfiguration(map[string]any{"reason": "env_ref references forbidden system variable", "env_ref": envRef})
 	}
 
-	if len(allowedMethods) < 1 || len(allowedMethods) > 2 {
-		return ErrInvalidConfiguration(map[string]any{"reason": "allowed_methods must have 1 or 2 items"})
+	if len(allowedMethods) < 1 || len(allowedMethods) > len(validMethods) {
+		return ErrInvalidConfiguration(map[string]any{"reason": "allowed_methods must have 1 to 4 items"})
 	}
 	seenMethod := make(map[string]bool, len(allowedMethods))
 	for _, m := range allowedMethods {

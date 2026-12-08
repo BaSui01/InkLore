@@ -26,7 +26,9 @@ func (h *Handler) RegisterRoutes(r gin.IRoutes) {
 	// Tools: the built-in catalog is distinct from tenant-scoped frozen versions.
 	r.GET("/v1/agents/builtin-tools", h.listBuiltinTools)
 	r.GET("/v1/agents/tools", h.listTools)
+	r.POST("/v1/agents/tools", h.createTool)
 	r.GET("/v1/agents/tools/:tool_id", h.getTool)
+	r.PUT("/v1/agents/tools/:tool_id", h.updateTool)
 
 	// MCP Servers
 	r.GET("/v1/agents/mcp-servers", h.listMCPServers)
@@ -34,6 +36,8 @@ func (h *Handler) RegisterRoutes(r gin.IRoutes) {
 	r.GET("/v1/agents/mcp-servers/:mcp_server_id", h.getMCPServer)
 	r.PUT("/v1/agents/mcp-servers/:mcp_server_id", h.updateMCPServer)
 	r.DELETE("/v1/agents/mcp-servers/:mcp_server_id", h.deleteMCPServer)
+	r.POST("/v1/agents/mcp-servers/:mcp_server_id/discover", h.discoverMCPServer)
+	r.POST("/v1/agents/mcp-servers/:mcp_server_id/sync-tools", h.syncMCPServerTools)
 
 	// Creator Catalog
 	r.GET("/v1/agents/catalog/definitions", h.catalogDefinitions)

@@ -105,6 +105,8 @@ type MCPServerInput struct {
 	Title          string   `json:"title"`
 	Endpoint       string   `json:"endpoint"`
 	EnvRef         string   `json:"env_ref"`
+	SecretKind     string   `json:"secret_kind,omitempty"`
+	Secret         string   `json:"secret,omitempty"`
 	AllowedMethods []string `json:"allowed_methods"`
 	Enabled        bool     `json:"enabled"`
 }
@@ -114,9 +116,29 @@ type MCPServerUpdate struct {
 	Title            string   `json:"title"`
 	Endpoint         string   `json:"endpoint"`
 	EnvRef           string   `json:"env_ref"`
+	SecretKind       string   `json:"secret_kind,omitempty"`
+	Secret           string   `json:"secret,omitempty"`
 	AllowedMethods   []string `json:"allowed_methods"`
 	Enabled          bool     `json:"enabled"`
 	ExpectedRevision int64    `json:"expected_revision"`
+}
+
+// MCPSyncToolsInput configures which remote MCP tools to freeze into tenant agent_tools.
+type MCPSyncToolsInput struct {
+	ToolNames        []string `json:"tool_names,omitempty"`
+	ToolKeyPrefix    string   `json:"tool_key_prefix,omitempty"`
+	SideEffect       string   `json:"side_effect,omitempty"`
+	ApprovalRequired *bool    `json:"approval_required,omitempty"`
+	TimeoutSeconds   int      `json:"timeout_seconds,omitempty"`
+	Enabled          bool     `json:"enabled"`
+}
+
+// MCPSyncToolsResult summarizes synced/updated frozen tool versions.
+type MCPSyncToolsResult struct {
+	MCPServerID     string       `json:"mcp_server_id"`
+	ProtocolVersion string       `json:"protocol_version"`
+	SyncedCount     int          `json:"synced_count"`
+	Tools           []d.ToolView `json:"tools"`
 }
 
 // MCPServerPage wraps a paginated list of MCP servers.

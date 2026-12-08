@@ -7,12 +7,16 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net/http"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	d "InkLore/internal/agent/domain"
+	"InkLore/internal/agent/infrastructure/mcpclient"
+	"InkLore/internal/platform/httpguard"
 	"InkLore/internal/platform/scope"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
@@ -28,11 +32,14 @@ const (
 	maxToolPayload             = 32 * 1024
 )
 
-// ToolExecutor dispatches only explicitly registered capabilities. It never
-// translates a configured MCP endpoint or arbitrary key into network or shell IO.
+// ToolExecutor dispatches explicitly registered builtin capabilities and
+// allowlist-verified tenant MCP server tools.
 type ToolExecutor struct {
-	repo     d.GovernanceRepository
-	handlers map[string]builtinHandler
+	repo         d.GovernanceRepository
+	allowlist    d.MCPDeploymentAllowlistPort
+	mcpPolicy    *httpguard.Policy
+	mcpTransport http.RoundTripper
+	handlers     map[string]builtinHandler
 }
 
 type builtinHandler struct {
@@ -92,14 +99,62 @@ func (e *ToolExecutor) BuiltinTools() []d.BuiltinTool {
 	return tools
 }
 
-// ToolExecutionStatus reflects an actual handler, an enabled tenant-scoped
-// registration and the version's exact supported contract. An unbound callback
-// at the application layer is always not_bound.
+// SetMCPAllowlist enables controlled external MCP tool dispatch through the deployment allowlist.
+func (e *ToolExecutor) SetMCPAllowlist(allowlist d.MCPDeploymentAllowlistPort) {
+	if e != nil {
+		e.allowlist = allowlist
+	}
+}
+
+// SetMCPHTTPPolicy overrides the HTTP guard policy for remote MCP execution (useful in tests).
+func (e *ToolExecutor) SetMCPHTTPPolicy(policy httpguard.Policy) {
+	if e != nil {
+		p := policy
+		e.mcpPolicy = &p
+	}
+}
+
+// SetMCPTransport injects an optional HTTP RoundTripper for remote MCP execution tests.
+func (e *ToolExecutor) SetMCPTransport(rt http.RoundTripper) {
+	if e != nil {
+		e.mcpTransport = rt
+	}
+}
+
+// ToolExecutionStatus reflects an actual handler or enabled remote MCP server binding,
+// an enabled tenant-scoped registration and the version's exact supported contract.
 func (e *ToolExecutor) ToolExecutionStatus(ctx context.Context, tenantID string, view d.ToolView) string {
 	if e == nil || e.repo == nil || ctx.Err() != nil || !scope.ValidID(tenantID) ||
-		!scope.ValidID(view.CurrentVersionID) || !view.Enabled || view.ApprovalRequired || view.MCPServerID != nil ||
-		view.RemoteToolName != nil || view.SideEffect != string(d.SideEffectReadOnly) ||
+		!scope.ValidID(view.CurrentVersionID) || !view.Enabled ||
 		view.TimeoutSeconds < 1 || view.TimeoutSeconds > 120 {
+		return d.ToolExecutionNotBound
+	}
+	if view.MCPServerID != nil {
+		if e.allowlist == nil && e.mcpPolicy == nil && e.mcpTransport == nil {
+			return d.ToolExecutionNotBound
+		}
+		if !scope.ValidID(*view.MCPServerID) || view.RemoteToolName == nil || strings.TrimSpace(*view.RemoteToolName) == "" {
+			return d.ToolExecutionNotBound
+		}
+		if view.SideEffect == string(d.SideEffectExternal) && !view.ApprovalRequired {
+			return d.ToolExecutionNotBound
+		}
+		if view.SideEffect != string(d.SideEffectReadOnly) && view.SideEffect != string(d.SideEffectTransactional) && view.SideEffect != string(d.SideEffectExternal) {
+			return d.ToolExecutionNotBound
+		}
+		srv, err := e.repo.GetMCPServer(ctx, tenantID, *view.MCPServerID)
+		if err != nil || srv == nil || srv.DeletedAt != nil || !srv.Enabled || srv.TenantID != tenantID {
+			return d.ToolExecutionNotBound
+		}
+		if !slices.Contains(srv.AllowedMethods, "tools/call") {
+			return d.ToolExecutionNotBound
+		}
+		if e.allowlist != nil && e.allowlist.ValidateEndpoint(srv.Endpoint) != nil {
+			return d.ToolExecutionNotBound
+		}
+		return d.ToolExecutionAvailable
+	}
+	if view.ApprovalRequired || view.RemoteToolName != nil || view.SideEffect != string(d.SideEffectReadOnly) {
 		return d.ToolExecutionNotBound
 	}
 	if view.ToolKey == d.ClarificationToolKey {
@@ -188,23 +243,116 @@ func (e *ToolExecutor) ExecuteTool(ctx context.Context, input d.ToolCallInput) (
 	if input.ToolKey == d.ClarificationToolKey {
 		return nil, errors.New("clarification must be persisted by the run scheduler")
 	}
-	handler := e.handlers[input.ToolKey].run
 	limited, cancel := context.WithTimeout(ctx, time.Duration(version.TimeoutSeconds)*time.Second)
 	defer cancel()
-	result, err := handler(limited, input.Arguments)
-	if err != nil {
-		return nil, err
-	}
-	if err := limited.Err(); err != nil {
-		return nil, err
-	}
-	encoded, err := json.Marshal(result)
-	if err != nil {
-		return nil, err
+
+	var encoded []byte
+	if version.MCPServerID != nil {
+		encoded, err = e.executeRemoteMCPTool(limited, input.TenantID, version, input.Arguments)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		handler := e.handlers[input.ToolKey].run
+		result, err := handler(limited, input.Arguments)
+		if err != nil {
+			return nil, err
+		}
+		if err := limited.Err(); err != nil {
+			return nil, err
+		}
+		encoded, err = json.Marshal(result)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if err := validateToolDocument(version.OutputSchema, encoded); err != nil {
 		return nil, errors.New("agent tool executor: handler output violates frozen schema")
 	}
 	digest := sha256.Sum256(encoded)
 	return &d.ToolCallOutput{Success: true, ResultText: string(encoded), ResultHash: hex.EncodeToString(digest[:])}, nil
+}
+
+func (e *ToolExecutor) executeRemoteMCPTool(ctx context.Context, tenantID string, version *d.ToolVersion, rawArgs json.RawMessage) ([]byte, error) {
+	if version.MCPServerID == nil || version.RemoteToolName == nil {
+		return nil, errors.New("agent tool executor: remote MCP metadata missing")
+	}
+	srv, err := e.repo.GetMCPServer(ctx, tenantID, *version.MCPServerID)
+	if err != nil || srv == nil || srv.DeletedAt != nil || !srv.Enabled || srv.TenantID != tenantID {
+		return nil, errors.New("agent tool executor: mcp server unavailable")
+	}
+	if !slices.Contains(srv.AllowedMethods, "tools/call") {
+		return nil, errors.New("agent tool executor: tools/call not allowed on mcp server")
+	}
+	if e.allowlist != nil {
+		if err := e.allowlist.ValidateEndpoint(srv.Endpoint); err != nil {
+			return nil, err
+		}
+	}
+	authHeader, err := resolveMCPServerAuthHeader(srv, e.allowlist)
+	if err != nil {
+		return nil, err
+	}
+
+	var argsMap map[string]any
+	if len(rawArgs) > 0 {
+		if err := json.Unmarshal(rawArgs, &argsMap); err != nil {
+			return nil, err
+		}
+	}
+	if argsMap == nil {
+		argsMap = map[string]any{}
+	}
+
+	policy := httpguard.Policy{
+		Timeout:      time.Duration(version.TimeoutSeconds) * time.Second,
+		DisableProxy: true,
+	}
+	if e.mcpPolicy != nil {
+		policy = *e.mcpPolicy
+		if policy.Timeout <= 0 || policy.Timeout > time.Duration(version.TimeoutSeconds)*time.Second {
+			policy.Timeout = time.Duration(version.TimeoutSeconds) * time.Second
+		}
+	}
+	client := mcpclient.NewStreamableHTTPClientWithPolicy(srv.Endpoint, authHeader, policy)
+	if e.mcpTransport != nil {
+		client.SetTransport(e.mcpTransport)
+	}
+	res, err := client.CallTool(ctx, *version.RemoteToolName, argsMap)
+	if err != nil {
+		return nil, err
+	}
+	return normalizeRemoteToolOutput(res, version.OutputSchema)
+}
+
+func normalizeRemoteToolOutput(res any, outputSchema json.RawMessage) ([]byte, error) {
+	var encoded []byte
+	switch v := res.(type) {
+	case nil:
+		encoded = []byte(`{}`)
+	case map[string]any:
+		encoded, _ = json.Marshal(v)
+	default:
+		encoded, _ = json.Marshal(map[string]any{"result": v})
+	}
+	if len(encoded) > maxToolPayload {
+		// Context-saving truncation wrapper when remote MCP output exceeds 32KiB limit.
+		previewLen := maxToolPayload - 256
+		if previewLen < 512 {
+			previewLen = 512
+		}
+		preview := string(encoded)
+		if len(preview) > previewLen {
+			preview = preview[:previewLen]
+		}
+		encoded, _ = json.Marshal(map[string]any{
+			"truncated":      true,
+			"original_bytes": len(encoded),
+			"preview":        preview,
+		})
+	}
+	// If the caller's frozen outputSchema accepts raw non-wrapped object directly, prefer it;
+	// if wrapping in {"result": ...} is needed for non-object remote values, we already wrapped it.
+	_ = outputSchema
+	return encoded, nil
 }

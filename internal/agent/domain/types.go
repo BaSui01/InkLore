@@ -212,32 +212,43 @@ const (
 	ToolExecutionAvailable = "available"
 )
 
+const (
+	MCPSecretKindEnvRef      = "env_ref"
+	MCPSecretKindSecretStore = "secret_store"
+)
+
 // MCPServer represents a registered MCP endpoint.
 type MCPServer struct {
-	ID             string     `json:"id"`
-	TenantID       string     `json:"tenant_id"`
-	CreatedAt      time.Time  `json:"created_at"`
-	UpdatedAt      time.Time  `json:"updated_at"`
-	Revision       int64      `json:"revision"`
-	Title          string     `json:"title"`
-	Endpoint       string     `json:"endpoint"`
-	EnvRef         string     `json:"env_ref"`
-	AllowedMethods []string   `json:"allowed_methods"`
-	Enabled        bool       `json:"enabled"`
-	DeletedAt      *time.Time `json:"deleted_at,omitempty"`
+	ID                string     `json:"id"`
+	TenantID          string     `json:"tenant_id"`
+	CreatedAt         time.Time  `json:"created_at"`
+	UpdatedAt         time.Time  `json:"updated_at"`
+	Revision          int64      `json:"revision"`
+	Title             string     `json:"title"`
+	Endpoint          string     `json:"endpoint"`
+	EnvRef            string     `json:"env_ref"`
+	SecretKind        string     `json:"secret_kind"`
+	EncryptedSecret   string     `json:"-"`
+	SecretFingerprint string     `json:"secret_fingerprint,omitempty"`
+	AllowedMethods    []string   `json:"allowed_methods"`
+	Enabled           bool       `json:"enabled"`
+	DeletedAt         *time.Time `json:"deleted_at,omitempty"`
 }
 
 // MCPServerView conforms to API MCPServer schema.
 type MCPServerView struct {
-	ID             string    `json:"id"`
-	Revision       int64     `json:"revision"`
-	CreatedAt      time.Time `json:"created_at"`
-	UpdatedAt      time.Time `json:"updated_at"`
-	Title          string    `json:"title"`
-	Endpoint       string    `json:"endpoint"`
-	EnvRef         string    `json:"env_ref"`
-	AllowedMethods []string  `json:"allowed_methods"`
-	Enabled        bool      `json:"enabled"`
+	ID                string    `json:"id"`
+	Revision          int64     `json:"revision"`
+	CreatedAt         time.Time `json:"created_at"`
+	UpdatedAt         time.Time `json:"updated_at"`
+	Title             string    `json:"title"`
+	Endpoint          string    `json:"endpoint"`
+	EnvRef            string    `json:"env_ref"`
+	SecretKind        string    `json:"secret_kind"`
+	HasSecret         bool      `json:"has_secret"`
+	SecretFingerprint string    `json:"secret_fingerprint,omitempty"`
+	AllowedMethods    []string  `json:"allowed_methods"`
+	Enabled           bool      `json:"enabled"`
 }
 
 // CatalogDefinition represents creator-safe definition metadata.
