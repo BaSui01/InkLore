@@ -595,7 +595,7 @@ func buildDecisionProbeRequest(protocol, baseURL, apiKey, model string) (endpoin
 			Model: model,
 			Input: "ping",
 			Questions: map[string]any{
-				"ok": map[string]any{"type": "noul", "question": "Is this text non-empty?"},
+				"ok": map[string]any{"type": "noul", "instructions": "Is this text non-empty?"},
 			},
 		})
 		return endpoint, method, headers, body, err
@@ -617,7 +617,7 @@ func buildDecisionProbeRequest(protocol, baseURL, apiKey, model string) (endpoin
 			Model: model,
 			State: "ping",
 			Questions: map[string]any{
-				"ok": map[string]any{"type": "noul", "question": "Is this text non-empty?"},
+				"ok": map[string]any{"type": "noul", "instructions": "Is this text non-empty?"},
 			},
 		})
 		return endpoint, method, headers, body, err

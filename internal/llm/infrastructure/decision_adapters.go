@@ -521,16 +521,15 @@ type geminiDecisionRequest struct {
 }
 
 type geminiDecisionResponse struct {
-	Results map[string]struct {
+	Model   string `json:"model,omitempty"`
+	Answers map[string]struct {
 		Type          string             `json:"type"`
-		Answer        any                `json:"answer"`
-		SelectedKey   string             `json:"selected_key,omitempty"`
-		Probability   float64            `json:"probability"`
+		Choice        string             `json:"choice,omitempty"`
+		Noul          float64            `json:"noul,omitempty"`
 		ExpectedScore float64            `json:"expected_score,omitempty"`
-		Probabilities map[string]float64 `json:"probabilities"`
-		Distribution  map[string]float64 `json:"distribution,omitempty"`
-		Confidence    float64            `json:"confidence"`
-	} `json:"results"`
+		Probabilities map[string]float64 `json:"probabilities,omitempty"`
+		Confidence    float64            `json:"confidence,omitempty"`
+	} `json:"answers"`
 	Usage         *decisionUsagePayload     `json:"usage,omitempty"`
 	UsageMetadata *geminiImageUsageMetadata `json:"usageMetadata,omitempty"`
 	Error         *struct {
@@ -538,14 +537,14 @@ type geminiDecisionResponse struct {
 	} `json:"error,omitempty"`
 }
 
-func buildGeminiQuestionsMap(questions []domain.DecisionQuestion) map[string]any {
+func buildDecisionQuestionsMap(questions []domain.DecisionQuestion, promptKey string) map[string]any {
 	out := make(map[string]any, len(questions))
 	for _, q := range questions {
 		switch q.Kind {
 		case domain.DecisionKindBoolean:
 			out[q.Name] = map[string]any{
-				"type":     "noul",
-				"question": q.Prompt,
+				"type":    "noul",
+				promptKey: q.Prompt,
 			}
 		case domain.DecisionKindChoice:
 			criteria := make(map[string]string, len(q.Options))
@@ -558,7 +557,7 @@ func buildGeminiQuestionsMap(questions []domain.DecisionQuestion) map[string]any
 			}
 			out[q.Name] = map[string]any{
 				"type":     "choice",
-				"question": q.Prompt,
+				promptKey:  q.Prompt,
 				"criteria": criteria,
 			}
 		case domain.DecisionKindScore:
@@ -573,7 +572,7 @@ func buildGeminiQuestionsMap(questions []domain.DecisionQuestion) map[string]any
 			}
 			out[q.Name] = map[string]any{
 				"type":     "score",
-				"question": q.Prompt,
+				promptKey:  q.Prompt,
 				"criteria": criteria,
 			}
 		}
@@ -581,11 +580,19 @@ func buildGeminiQuestionsMap(questions []domain.DecisionQuestion) map[string]any
 	return out
 }
 
+func buildGeminiDecisionQuestionsMap(questions []domain.DecisionQuestion) map[string]any {
+	return buildDecisionQuestionsMap(questions, "instructions")
+}
+
+func buildTypeSafeQuestionsMap(questions []domain.DecisionQuestion) map[string]any {
+	return buildDecisionQuestionsMap(questions, "question")
+}
+
 func (r *ProviderRouter) decideGemini(ctx context.Context, target upstreamTarget, model string, req domain.DecisionRequest, questions []domain.DecisionQuestion) (domain.DecisionResult, error) {
 	body, err := json.Marshal(geminiDecisionRequest{
 		Model:     model,
 		Input:     buildGeminiDecisionInput(req),
-		Questions: buildGeminiQuestionsMap(questions),
+		Questions: buildGeminiDecisionQuestionsMap(questions),
 	})
 	if err != nil {
 		return domain.DecisionResult{}, err
@@ -617,91 +624,44 @@ func (r *ProviderRouter) decideGemini(ctx context.Context, target upstreamTarget
 
 	answers := make(map[string]domain.DecisionAnswer, len(questions))
 	for _, q := range questions {
-		ans, ok := decoded.Results[q.Name]
+		ans, ok := decoded.Answers[q.Name]
 		if !ok {
 			continue
 		}
-		dist := ans.Probabilities
-		if len(dist) == 0 {
-			dist = ans.Distribution
-		}
 		da := domain.DecisionAnswer{
 			Kind:         q.Kind,
-			Distribution: dist,
+			Distribution: ans.Probabilities,
 			Confidence:   ans.Confidence,
 		}
 		switch q.Kind {
 		case domain.DecisionKindBoolean:
-			prob := ans.Probability
-			selected := ""
-			switch v := ans.Answer.(type) {
-			case bool:
-				if v {
-					selected = "true"
-					if prob == 0 {
-						prob = 1
-					}
-				} else {
-					selected = "false"
-				}
-			case string:
-				selected = strings.TrimSpace(v)
-			case float64:
-				if prob == 0 {
-					prob = v
-				}
+			da.Probability = ans.Noul
+			if ans.Noul >= 0.5 {
+				da.SelectedKey = "true"
+			} else {
+				da.SelectedKey = "false"
 			}
-			if selected == "" {
-				if prob >= 0.5 {
-					selected = "true"
-				} else {
-					selected = "false"
-				}
-			}
-			da.SelectedKey = selected
-			da.Probability = prob
 			if da.Confidence == 0 {
-				da.Confidence = prob
+				da.Confidence = ans.Noul
 			}
 		case domain.DecisionKindChoice:
-			selected := strings.TrimSpace(ans.SelectedKey)
+			selected := strings.TrimSpace(ans.Choice)
 			if selected == "" {
-				if s, ok := ans.Answer.(string); ok {
-					selected = strings.TrimSpace(s)
-				}
-			}
-			if selected == "" {
-				selected = maxDistributionKey(dist)
+				selected = maxDistributionKey(ans.Probabilities)
 			}
 			da.SelectedKey = selected
 			if da.Confidence == 0 && selected != "" {
-				da.Confidence = dist[selected]
-			}
-			if da.Confidence == 0 {
-				da.Confidence = ans.Probability
+				da.Confidence = ans.Probabilities[selected]
 			}
 		case domain.DecisionKindScore:
 			da.ExpectedScore = ans.ExpectedScore
-			if da.ExpectedScore == 0 {
-				if f, ok := ans.Answer.(float64); ok {
-					da.ExpectedScore = f
-				}
-			}
-			selected := strings.TrimSpace(ans.SelectedKey)
+			selected := strings.TrimSpace(ans.Choice)
 			if selected == "" {
-				if s, ok := ans.Answer.(string); ok {
-					selected = strings.TrimSpace(s)
-				}
-			}
-			if selected == "" {
-				selected = maxDistributionKey(dist)
+				selected = maxDistributionKey(ans.Probabilities)
 			}
 			da.SelectedKey = selected
 			if da.Confidence == 0 && selected != "" {
-				da.Confidence = dist[selected]
-			}
-			if da.Confidence == 0 {
-				da.Confidence = ans.Probability
+				da.Confidence = ans.Probabilities[selected]
 			}
 		}
 		answers[q.Name] = da
@@ -732,7 +692,6 @@ type typeSafeDecisionResponse struct {
 	Answers map[string]struct {
 		Type          string             `json:"type"`
 		Choice        string             `json:"choice"`
-		SelectedKey   string             `json:"selected_key,omitempty"`
 		Noul          float64            `json:"noul"`
 		ExpectedScore float64            `json:"expected_score,omitempty"`
 		Confidence    float64            `json:"confidence,omitempty"`
@@ -748,7 +707,7 @@ func (r *ProviderRouter) decideTypeSafe(ctx context.Context, target upstreamTarg
 	body, err := json.Marshal(typeSafeDecisionRequest{
 		Model:     model,
 		State:     buildGeminiDecisionInput(req),
-		Questions: buildGeminiQuestionsMap(questions),
+		Questions: buildTypeSafeQuestionsMap(questions),
 	})
 	if err != nil {
 		return domain.DecisionResult{}, err
@@ -803,9 +762,6 @@ func (r *ProviderRouter) decideTypeSafe(ctx context.Context, target upstreamTarg
 		case domain.DecisionKindChoice:
 			selected := strings.TrimSpace(ans.Choice)
 			if selected == "" {
-				selected = strings.TrimSpace(ans.SelectedKey)
-			}
-			if selected == "" {
 				selected = maxDistributionKey(ans.Probabilities)
 			}
 			da.SelectedKey = selected
@@ -814,10 +770,7 @@ func (r *ProviderRouter) decideTypeSafe(ctx context.Context, target upstreamTarg
 			}
 		case domain.DecisionKindScore:
 			da.ExpectedScore = ans.ExpectedScore
-			selected := strings.TrimSpace(ans.SelectedKey)
-			if selected == "" {
-				selected = strings.TrimSpace(ans.Choice)
-			}
+			selected := strings.TrimSpace(ans.Choice)
 			if selected == "" {
 				selected = maxDistributionKey(ans.Probabilities)
 			}

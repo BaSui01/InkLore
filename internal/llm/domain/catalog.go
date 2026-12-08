@@ -211,13 +211,57 @@ func IsValidServiceTier(v string) bool {
 }
 
 type ProtocolMeta struct {
-	ID                     string   `json:"id"`
-	ProviderProtocol       string   `json:"provider_protocol"`
-	EndpointPath           string   `json:"endpoint_path"`
-	SupportsUpstreamModels bool     `json:"supports_upstream_models"`
-	IsDecisionEndpoint     bool     `json:"is_decision_endpoint"`
-	SupportsServiceTiers   bool     `json:"supports_service_tiers"`
-	SupportedModelTypes    []string `json:"supported_model_types"`
+	ID                     string            `json:"id"`
+	ProviderProtocol       string            `json:"provider_protocol"`
+	EndpointPath           string            `json:"endpoint_path"`
+	EndpointsByModelType   map[string]string `json:"endpoints_by_model_type"`
+	SupportsUpstreamModels bool              `json:"supports_upstream_models"`
+	IsDecisionEndpoint     bool              `json:"is_decision_endpoint"`
+	SupportsServiceTiers   bool              `json:"supports_service_tiers"`
+	SupportedModelTypes    []string          `json:"supported_model_types"`
+}
+
+// EndpointFor returns the canonical upstream endpoint path for a (channelProtocol, modelType) pair.
+// Returns "" when the combination is invalid or unsupported.
+func EndpointFor(channelProtocol, modelType string) string {
+	cp := strings.ToLower(strings.TrimSpace(channelProtocol))
+	mt := strings.TrimSpace(modelType)
+	if !ValidateChannelModelType(cp, mt) {
+		return ""
+	}
+	switch cp {
+	case ProtocolOpenAI:
+		switch mt {
+		case ModelTypeLLM:
+			return "/v1/chat/completions"
+		case ModelTypeImage:
+			return "/v1/images/generations"
+		case ModelTypeDecision:
+			return "/v1/decisions"
+		case ModelTypeEmbedding:
+			return "/v1/embeddings"
+		case ModelTypeRerank:
+			return "/v1/rerank"
+		}
+	case ProtocolResponses:
+		return "/v1/responses"
+	case ProtocolAnthropic:
+		return "/v1/messages"
+	case ProtocolGemini:
+		switch mt {
+		case ModelTypeLLM, ModelTypeImage:
+			return "/v1beta/models/{model}:generateContent"
+		case ModelTypeDecision:
+			return "/v1beta/decisions"
+		case ModelTypeEmbedding:
+			return "/v1beta/models/{model}:embedContent"
+		}
+	case ProtocolInteractions:
+		return "/v1beta/interactions"
+	case ProtocolTypeSafe:
+		return "/v1/systemone"
+	}
+	return ""
 }
 
 type ModelTypeMeta struct {
@@ -268,14 +312,22 @@ func SupportedCatalogMetadata() CatalogMetadata {
 
 	channelProtocols := make([]ProtocolMeta, 0, len(channelSpecs))
 	for _, spec := range channelSpecs {
+		supportedTypes := supportedTypesFor(spec.id)
+		endpointsByType := make(map[string]string, len(supportedTypes))
+		for _, mt := range supportedTypes {
+			if ep := EndpointFor(spec.id, mt); ep != "" {
+				endpointsByType[mt] = ep
+			}
+		}
 		channelProtocols = append(channelProtocols, ProtocolMeta{
 			ID:                     spec.id,
 			ProviderProtocol:       ProviderProtocolForChannel(spec.id),
 			EndpointPath:           spec.endpoint,
+			EndpointsByModelType:   endpointsByType,
 			SupportsUpstreamModels: spec.upstream,
 			IsDecisionEndpoint:     spec.decision,
 			SupportsServiceTiers:   spec.serviceTiers,
-			SupportedModelTypes:    supportedTypesFor(spec.id),
+			SupportedModelTypes:    supportedTypes,
 		})
 	}
 
@@ -486,8 +538,18 @@ type ChannelInput struct {
 }
 
 type UpstreamModelItem struct {
-	ID   string `json:"id"`
-	Name string `json:"name,omitempty"`
+	ID                  string   `json:"id"`
+	Name                string   `json:"name,omitempty"`
+	Description         string   `json:"description,omitempty"`
+	OwnedBy             string   `json:"owned_by,omitempty"`
+	Vendor              string   `json:"vendor,omitempty"`
+	ModelType           string   `json:"model_type,omitempty"`
+	Capabilities        []string `json:"capabilities,omitempty"`
+	SupportedProtocols  []string `json:"supported_protocols,omitempty"`
+	ContextWindow       int64    `json:"context_window,omitempty"`
+	MaxOutputTokens     int64    `json:"max_output_tokens,omitempty"`
+	Tags                []string `json:"tags,omitempty"`
+	SuggestedExprSource string   `json:"suggested_expr_source,omitempty"`
 }
 
 type UpstreamModelsQuery struct {

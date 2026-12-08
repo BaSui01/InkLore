@@ -386,3 +386,34 @@ func TestCatalogProtocolAndCapabilityHelpers(t *testing.T) {
 		t.Fatalf("expected 'auto' structured mode to be rejected")
 	}
 }
+
+func TestEndpointForAndSupportedCatalogMetadata(t *testing.T) {
+	if got := EndpointFor(ProtocolOpenAI, ModelTypeDecision); got != "/v1/decisions" {
+		t.Fatalf("EndpointFor(openai, decision) = %q, want /v1/decisions", got)
+	}
+	if got := EndpointFor(ProtocolGemini, ModelTypeDecision); got != "/v1beta/decisions" {
+		t.Fatalf("EndpointFor(gemini, decision) = %q, want /v1beta/decisions", got)
+	}
+	if got := EndpointFor(ProtocolTypeSafe, ModelTypeDecision); got != "/v1/systemone" {
+		t.Fatalf("EndpointFor(typesafe, decision) = %q, want /v1/systemone", got)
+	}
+	if got := EndpointFor(ProtocolTypeSafe, ModelTypeLLM); got != "" {
+		t.Fatalf("EndpointFor(typesafe, llm) = %q, want empty", got)
+	}
+
+	meta := SupportedCatalogMetadata()
+	for _, protoMeta := range meta.ChannelProtocols {
+		for _, mt := range protoMeta.SupportedModelTypes {
+			want := EndpointFor(protoMeta.ID, mt)
+			if want == "" {
+				t.Fatalf("missing EndpointFor for valid (%s, %s)", protoMeta.ID, mt)
+			}
+			if got := protoMeta.EndpointsByModelType[mt]; got != want {
+				t.Fatalf("EndpointsByModelType[%s][%s] = %q, want %q", protoMeta.ID, mt, got, want)
+			}
+		}
+		if len(protoMeta.EndpointsByModelType) != len(protoMeta.SupportedModelTypes) {
+			t.Fatalf("protocol %s endpoint map size = %d, want %d", protoMeta.ID, len(protoMeta.EndpointsByModelType), len(protoMeta.SupportedModelTypes))
+		}
+	}
+}

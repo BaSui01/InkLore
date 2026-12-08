@@ -421,10 +421,11 @@ func TestDecisionGeminiOrderedScoreChoiceAndNoulGoldenPayload(t *testing.T) {
 		rawReqBytes, _ = io.ReadAll(r.Body)
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{
-			"results": {
-				"is_coherent": {"type": "noul", "probability": 0.92, "confidence": 0.92},
-				"tone_route": {"type": "choice", "answer": "dark", "probabilities": {"dark": 0.81, "light": 0.19}},
-				"pacing_score": {"type": "score", "answer": "3: Good", "expected_score": 2.8, "probabilities": {"1: Poor": 0.05, "2: Fair": 0.15, "3: Good": 0.80}}
+			"model": "gemini-decision-1",
+			"answers": {
+				"is_coherent": {"type": "noul", "noul": 0.92, "confidence": 0.92},
+				"tone_route": {"type": "choice", "choice": "dark", "probabilities": {"dark": 0.81, "light": 0.19}},
+				"pacing_score": {"type": "score", "choice": "3: Good", "expected_score": 2.8, "probabilities": {"1: Poor": 0.05, "2: Fair": 0.15, "3: Good": 0.80}}
 			},
 			"usage": {
 				"input_tokens": 512,
@@ -497,7 +498,7 @@ func TestDecisionGeminiOrderedScoreChoiceAndNoulGoldenPayload(t *testing.T) {
 	}
 
 	noulQ := decodedReq.Questions["is_coherent"].(map[string]any)
-	if noulQ["type"] != "noul" || noulQ["question"] != "Is the scene coherent?" {
+	if noulQ["type"] != "noul" || noulQ["instructions"] != "Is the scene coherent?" {
 		t.Fatalf("unexpected noul question: %#v", noulQ)
 	}
 
