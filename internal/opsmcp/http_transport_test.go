@@ -44,21 +44,26 @@ func TestStreamableHTTPProtocols(t *testing.T) {
 	}
 
 	// 2026-07-28 server/discover
-	discReq := httptest.NewRequest(http.MethodPost, "/v1/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":"d1","method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}}`))
+	discReq := httptest.NewRequest(http.MethodPost, "/v1/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":"d1","method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}`))
 	discReq.Header.Set("MCP-Protocol-Version", "2026-07-28")
+	discReq.Header.Set("Mcp-Method", "server/discover")
 	discRec := httptest.NewRecorder()
 	tr.HandleStreamable(discRec, discReq)
 	if discRec.Code != http.StatusOK || !strings.Contains(discRec.Body.String(), "2026-07-28") {
 		t.Fatalf("discover failed: status=%d body=%s", discRec.Code, discRec.Body.String())
 	}
+	if discRec.Header().Get("Mcp-Session-Id") != "" {
+		t.Fatalf("2026-07-28 must not mint Mcp-Session-Id, got %q", discRec.Header().Get("Mcp-Session-Id"))
+	}
 
-	// HeaderMismatch check
-	badReq := httptest.NewRequest(http.MethodPost, "/v1/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":"d2","method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2025-11-25"}}}`))
+	// HeaderMismatch check (-32020)
+	badReq := httptest.NewRequest(http.MethodPost, "/v1/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":"d2","method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2025-11-25","io.modelcontextprotocol/clientCapabilities":{}}}}`))
 	badReq.Header.Set("MCP-Protocol-Version", "2026-07-28")
+	badReq.Header.Set("Mcp-Method", "tools/list")
 	badRec := httptest.NewRecorder()
 	tr.HandleStreamable(badRec, badReq)
-	if badRec.Code != http.StatusBadRequest || !strings.Contains(badRec.Body.String(), "HeaderMismatch") {
-		t.Fatalf("expected HeaderMismatch 400, got %d %s", badRec.Code, badRec.Body.String())
+	if badRec.Code != http.StatusBadRequest || !strings.Contains(badRec.Body.String(), "HeaderMismatch") || !strings.Contains(badRec.Body.String(), "-32020") {
+		t.Fatalf("expected HeaderMismatch 400 (-32020), got %d %s", badRec.Code, badRec.Body.String())
 	}
 
 	// Notification should return 202 Accepted
