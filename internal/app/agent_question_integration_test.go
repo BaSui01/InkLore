@@ -193,7 +193,7 @@ func newQuestionFixture(t *testing.T) *questionFixture {
 	}
 	provider, model, policy, policyVersion, definition, defVersion, tool, toolVersion := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
 	exec(`INSERT INTO llm_providers(id,tenant_id,code,title,protocol,enabled) VALUES(?,?,'test','Test','openai',true)`, provider, tenant)
-	exec(`INSERT INTO llm_models(id,tenant_id,provider_id,upstream_name,title,capabilities,context_window,max_output_tokens,enabled) VALUES(?,?,?,'test','Test',ARRAY['text'],4096,512,true)`, model, tenant, provider)
+	exec(`INSERT INTO llm_models(id,tenant_id,provider_id,upstream_name,title,vendor,model_type,capabilities,context_window,max_output_tokens,enabled) VALUES(?,?,?,'test','Test','openai','llm',ARRAY['text'],4096,512,true)`, model, tenant, provider)
 	exec(`INSERT INTO llm_task_policies(id,tenant_id,task_key,title,enabled) VALUES(?,?,'question_test','Test',true)`, policy, tenant)
 	exec(`INSERT INTO llm_task_policy_versions(id,tenant_id,policy_id,version,primary_model_id,max_output_tokens,temperature,timeout_seconds,max_retries,required_capabilities,output_mode,task_kinds) VALUES(?,?,?,1,?,128,0.2,30,0,ARRAY['text'],'text',ARRAY['outline_suggest'])`, policyVersion, tenant, policy, model)
 	exec(`UPDATE llm_task_policies SET current_version_id=? WHERE id=?`, policyVersion, policy)

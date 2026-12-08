@@ -18,6 +18,7 @@ import (
 	agenti "InkLore/internal/agent/infrastructure"
 	"InkLore/internal/app/adapters"
 	llma "InkLore/internal/llm/application"
+	"InkLore/internal/llm/billingexpr"
 	llmd "InkLore/internal/llm/domain"
 	llmi "InkLore/internal/llm/infrastructure"
 	"InkLore/internal/platform/audit"
@@ -51,7 +52,7 @@ func newAgentUsageFixture(t *testing.T, status int, estimated bool, responseCont
 		t.Fatal(err)
 	}
 	tenant := f.principal.TenantID
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		f.calls.Add(1)
 		if status != 200 {
 			w.WriteHeader(status)
@@ -65,6 +66,9 @@ func newAgentUsageFixture(t *testing.T, status int, estimated bool, responseCont
 		fmt.Fprintf(w, `{"choices":[{"message":{"content":%s},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}`, encodedContent)
 	}))
 	t.Cleanup(server.Close)
+	prevTransport := http.DefaultTransport
+	http.DefaultTransport = server.Client().Transport
+	t.Cleanup(func() { http.DefaultTransport = prevTransport })
 	var model struct{ ID, ProviderID string }
 	if err := f.db.Raw("SELECT id,provider_id FROM llm_models WHERE tenant_id=?", tenant).Scan(&model).Error; err != nil {
 		t.Fatal(err)
@@ -83,13 +87,17 @@ func newAgentUsageFixture(t *testing.T, status int, estimated bool, responseCont
 			t.Fatal(err)
 		}
 	}
-	exec(`UPDATE llm_providers SET protocol='ollama' WHERE tenant_id=?`, tenant)
+	compiledPricing, err := billingexpr.Compile(`v1:tier("default", p * 1.0 + cr * 0.5 + c * 2.0)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec(`UPDATE llm_providers SET protocol='openai' WHERE tenant_id=?`, tenant)
 	exec(`UPDATE llm_models SET capabilities=ARRAY['text','tools'] WHERE tenant_id=?`, tenant)
-	exec(`INSERT INTO llm_channels(id,tenant_id,provider_id,title,base_url,weight,rpm,concurrency,enabled) VALUES(?,?,?,'Usage fixture',?,100,1000,10,true)`, channel, tenant, model.ProviderID, server.URL)
+	exec(`INSERT INTO llm_channels(id,tenant_id,provider_id,title,protocol,base_url,weight,rpm,concurrency,enabled) VALUES(?,?,?,'Usage fixture','openai',?,100,1000,10,true)`, channel, tenant, model.ProviderID, server.URL)
 	exec(`INSERT INTO llm_channel_models(tenant_id,channel_id,model_id,upstream_model) VALUES(?,?,?,'test')`, tenant, channel, model.ID)
 	exec(`INSERT INTO llm_keys(id,tenant_id,channel_id,title,secret_kind,secret_locator,secret_version,fingerprint,weight,rpm,concurrency,enabled) VALUES(?,?,?,'Usage fixture','env',?,'v1',repeat('a',64),100,1000,10,true)`, key, tenant, channel, keyEnv)
-	exec(`INSERT INTO llm_pricing_revisions(tenant_id,model_id,version,input_micros_per_million,output_micros_per_million,cache_micros_per_million,effective_at) VALUES(?,?,1,1000000,2000000,500000,clock_timestamp()-interval '1 minute')`, tenant, model.ID)
-	exec(`INSERT INTO llm_budgets(tenant_id,daily_limit_micros) VALUES(?,1000000)`, tenant)
+	exec(`INSERT INTO llm_pricing_revisions(tenant_id,model_id,version,input_micros_per_million,output_micros_per_million,cache_micros_per_million,expr_source,compiled_ast_hash,effective_at) VALUES(?,?,1,1000000,2000000,500000,?,?,clock_timestamp()-interval '1 minute')`, tenant, model.ID, compiledPricing.Source(), compiledPricing.Hash())
+	exec(`INSERT INTO llm_budgets(tenant_id,daily_limit_micros,usd_to_cny_rate) VALUES(?,1000000,1.000000)`, tenant)
 	client := redis.NewClient(&redis.Options{Addr: os.Getenv("REDIS_ADDR"), MaxRetries: -1})
 	t.Cleanup(func() { _ = client.Close() })
 	if err := client.Ping(context.Background()).Err(); err != nil {
@@ -185,10 +193,11 @@ func TestAgentGatewayUsageAndTerminationPG(t *testing.T) {
 			f := newAgentUsageFixture(t, test.status, test.estimated)
 			run := f.create(t)
 			processed, err := f.scheduler.ClaimAndExecute(context.Background(), uuid.NewString())
-			if !processed || (test.status == 200 && err != nil) || (test.status != 200 && err == nil) {
+			expectFailure := test.status != 200 || test.estimated
+			if !processed || (!expectFailure && err != nil) || (expectFailure && err == nil) {
 				t.Fatalf("worker processed=%v error=%v", processed, err)
 			}
-			if test.status != 200 {
+			if expectFailure {
 				if err := f.db.Exec(`UPDATE platform_jobs SET lease_until=clock_timestamp()-interval '1 second' WHERE resource_id=?`, run.ID).Error; err != nil {
 					t.Fatal(err)
 				}
@@ -198,7 +207,7 @@ func TestAgentGatewayUsageAndTerminationPG(t *testing.T) {
 			}
 			f.assertUsage(t, run.ID, test.estimated)
 			want := "succeeded"
-			if test.status != 200 {
+			if expectFailure {
 				want = "failed"
 			}
 			f.assertScalar(t, 1, `SELECT count(*) FROM agent_runs WHERE id=? AND status=? AND cardinality(usage_receipt_ids)=1`, run.ID, want)

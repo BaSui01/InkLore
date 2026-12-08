@@ -52,7 +52,7 @@ func TestLLMSecretReferencesHTTPPG(t *testing.T) {
 	}
 	t.Setenv("LLM_SECRET_BINDINGS", string(bindings))
 	channel := uuid.NewString()
-	if err := f.db.Exec(`INSERT INTO llm_channels(id,tenant_id,provider_id,title,base_url,weight,rpm,concurrency,enabled) VALUES(?,?,?,'HTTP secret fixture','https://example.invalid',1,10,1,true)`, channel, tenant, provider).Error; err != nil {
+	if err := f.db.Exec(`INSERT INTO llm_channels(id,tenant_id,provider_id,title,protocol,base_url,weight,rpm,concurrency,enabled) VALUES(?,?,?,'HTTP secret fixture','openai','https://example.invalid',1,10,1,true)`, channel, tenant, provider).Error; err != nil {
 		t.Fatal(err)
 	}
 	audits := audit.New(f.manager)
@@ -106,8 +106,8 @@ func TestLLMSecretReferencesHTTPPG(t *testing.T) {
 		return server
 	}
 	f.server = newServer()
-	in := llmd.KeyInput{ChannelID: channel, Title: "Environment reference", SecretRef: llmd.SecretRef{Kind: "env", Locator: envName, Version: "v1"}, Weight: 1, RPM: 10, Concurrency: 1, Enabled: true}
-	status, raw, _, err := f.request("POST", "/v1/llm/keys", uuid.NewString(), in)
+	sealedIn := llmd.KeyInput{ChannelID: channel, Title: "Encrypted secret store key", APIKey: credential, Weight: 1, RPM: 10, Concurrency: 1, Enabled: true}
+	status, raw, _, err := f.request("POST", "/v1/llm/keys", uuid.NewString(), sealedIn)
 	if err != nil || status != 503 || bytes.Contains(raw, []byte(credential)) {
 		t.Fatalf("missing pepper did not safely reject key write: %d %s %v", status, raw, err)
 	}
@@ -115,24 +115,10 @@ func TestLLMSecretReferencesHTTPPG(t *testing.T) {
 	t.Setenv("LLM_SECRET_PEPPER", strings.Repeat("p", 32))
 	f.server = newServer()
 	t.Setenv("JWT_SIGNING_KEY", "isolated-jwt-key-not-authorized-for-llm")
-	unauthorized := in
-	unauthorized.SecretRef.Locator = "JWT_SIGNING_KEY"
-	status, raw, _, err = f.request("POST", "/v1/llm/keys", uuid.NewString(), unauthorized)
-	if err != nil || status != 503 || bytes.Contains(raw, []byte("isolated-jwt-key-not-authorized-for-llm")) {
-		t.Fatalf("arbitrary environment variable was authorized: %d %v", status, err)
-	}
-	otherProvider, otherChannel := uuid.NewString(), uuid.NewString()
-	if err := f.db.Exec(`INSERT INTO llm_providers(id,tenant_id,code,title,protocol,enabled) VALUES(?,?,'unbound','Unbound','openai',true)`, otherProvider, tenant).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := f.db.Exec(`INSERT INTO llm_channels(id,tenant_id,provider_id,title,base_url,weight,rpm,concurrency,enabled) VALUES(?,?,?,'Unbound','https://example.invalid',1,10,1,true)`, otherChannel, tenant, otherProvider).Error; err != nil {
-		t.Fatal(err)
-	}
-	unauthorized = in
-	unauthorized.ChannelID = otherChannel
-	status, _, _, err = f.request("POST", "/v1/llm/keys", uuid.NewString(), unauthorized)
-	if err != nil || status != 503 {
-		t.Fatalf("other provider was authorized to use the binding: %d %v", status, err)
+	envRejected := llmd.KeyInput{ChannelID: channel, Title: "Environment reference", SecretRef: llmd.SecretRef{Kind: "env", Locator: envName, Version: "v1"}, Weight: 1, RPM: 10, Concurrency: 1, Enabled: true}
+	status, raw, _, err = f.request("POST", "/v1/llm/keys", uuid.NewString(), envRejected)
+	if err != nil || status != 422 || bytes.Contains(raw, []byte(credential)) {
+		t.Fatalf("env secret_ref over HTTP was not rejected with 422: %d %s %v", status, raw, err)
 	}
 	for _, ref := range []llmd.SecretRef{
 		{Kind: "plain", Locator: "UPPERCASE_SECRET", Version: "v1"},
@@ -140,53 +126,53 @@ func TestLLMSecretReferencesHTTPPG(t *testing.T) {
 		{Kind: "env", Locator: "enc:v1:legacy", Version: "v1"},
 		{Kind: "secret_store", Locator: credential, Version: "v1"},
 	} {
-		invalid := in
-		invalid.SecretRef = ref
+		invalid := llmd.KeyInput{ChannelID: channel, Title: "Invalid ref", SecretRef: ref, Weight: 1, RPM: 10, Concurrency: 1, Enabled: true}
 		status, raw, _, err = f.request("POST", "/v1/llm/keys", uuid.NewString(), invalid)
 		if err != nil || status != 422 || bytes.Contains(raw, []byte(ref.Locator)) {
 			t.Fatalf("raw reference validation: status=%d error=%v", status, err)
 		}
 	}
-	status, raw, _, err = f.request("POST", "/v1/llm/keys", uuid.NewString(), in)
+	status, raw, _, err = f.request("POST", "/v1/llm/keys", uuid.NewString(), sealedIn)
 	if err != nil || status != 201 || bytes.Contains(raw, []byte(credential)) {
-		t.Fatalf("valid reference write: %d %s %v", status, raw, err)
+		t.Fatalf("valid api_key seal write: %d %s %v", status, raw, err)
 	}
 	var response struct {
 		Data llmd.Key `json:"data"`
 	}
-	if err := json.Unmarshal(raw, &response); err != nil || response.Data.SecretRef.Locator != envName {
-		t.Fatalf("reference response: %s %v", raw, err)
+	if err := json.Unmarshal(raw, &response); err != nil || response.Data.SecretRef.Kind != "secret_store" || response.Data.SecretRef.Locator != "****" {
+		t.Fatalf("sealed key response leaked or lost mask: %s %v", raw, err)
 	}
-	f.assertScalar(t, 1, `SELECT count(*) FROM llm_keys WHERE tenant_id=? AND secret_kind='env' AND secret_locator=?`, tenant, envName)
-	f.assertScalar(t, 1, `SELECT count(*) FROM platform_audit_events WHERE tenant_id=? AND action='llm.catalog_mutation'`, tenant)
-	// Legacy values are read as a fixed mask, including uppercase contents that
-	// previously looked like an environment name and escaped redaction.
-	if err := f.db.Exec(`UPDATE llm_keys SET secret_kind='secret_store',secret_locator='UPPERCASE_SECRET' WHERE tenant_id=? AND id=?`, tenant, response.Data.ID).Error; err != nil {
+	f.assertScalar(t, 1, `SELECT count(*) FROM llm_keys WHERE tenant_id=? AND secret_kind='secret_store' AND secret_locator='secret://db/encrypted' AND encrypted_secret<>''`, tenant)
+	var stored struct {
+		EncryptedSecret string
+		Fingerprint     string
+	}
+	if err := f.db.Raw(`SELECT encrypted_secret, fingerprint FROM llm_keys WHERE tenant_id=? AND id=?`, tenant, response.Data.ID).Scan(&stored).Error; err != nil {
 		t.Fatal(err)
 	}
+	if strings.Contains(stored.EncryptedSecret, credential) || len(stored.Fingerprint) != 64 {
+		t.Fatalf("encrypted secret or fingerprint invalid: fpLen=%d", len(stored.Fingerprint))
+	}
+	decrypted, err := llmi.DecryptKeySecret(stored.EncryptedSecret)
+	if err != nil || string(decrypted) != credential {
+		t.Fatalf("sealed secret decrypt mismatch: err=%v", err)
+	}
+	f.assertScalar(t, 1, `SELECT count(*) FROM platform_audit_events WHERE tenant_id=? AND action='llm.catalog_mutation'`, tenant)
 	path := "/v1/llm/keys/" + response.Data.ID
 	status, raw, _, err = f.request("GET", path, "", nil)
-	if err != nil || status != 200 || bytes.Contains(raw, []byte("UPPERCASE_SECRET")) {
-		t.Fatalf("legacy reference leaked: status=%d error=%v", status, err)
+	if err != nil || status != 200 || bytes.Contains(raw, []byte(credential)) {
+		t.Fatalf("key readback leaked secret: status=%d error=%v", status, err)
 	}
 	if err := json.Unmarshal(raw, &response); err != nil || response.Data.SecretRef.Locator != "****" {
-		t.Fatal("legacy reference was not masked")
+		t.Fatal("key readback was not masked")
 	}
-	update := map[string]any{"channel_id": channel, "title": in.Title, "secret_ref": map[string]any{"kind": "env", "locator": envName, "version": "v2"}, "weight": 1, "rpm": 10, "concurrency": 1, "enabled": true, "expected_revision": response.Data.Revision}
-	deniedRotation := map[string]any{}
-	for name, value := range update {
-		deniedRotation[name] = value
-	}
-	deniedRotation["secret_ref"] = map[string]any{"kind": "env", "locator": "JWT_SIGNING_KEY", "version": "v2"}
-	status, _, _, err = f.request("PUT", path, uuid.NewString(), deniedRotation)
-	if err != nil || status != 503 {
-		t.Fatalf("rotation bypassed credential authorization: %d %v", status, err)
-	}
+	rotatedSecret := "rotated-isolated-credential-never-stored-in-plaintext"
+	update := map[string]any{"channel_id": channel, "title": sealedIn.Title, "api_key": rotatedSecret, "weight": 1, "rpm": 10, "concurrency": 1, "enabled": true, "expected_revision": response.Data.Revision}
 	key := uuid.NewString()
 	for i := 0; i < 2; i++ {
 		status, raw, _, err = f.request("PUT", path, key, update)
-		if err != nil || status != 200 || bytes.Contains(raw, []byte(credential)) {
-			t.Fatalf("reference rotation/replay: status=%d error=%v", status, err)
+		if err != nil || status != 200 || bytes.Contains(raw, []byte(rotatedSecret)) {
+			t.Fatalf("secret rotation/replay: status=%d error=%v", status, err)
 		}
 	}
 	f.assertScalar(t, 2, `SELECT revision FROM llm_keys WHERE tenant_id=? AND id=?`, tenant, response.Data.ID)
