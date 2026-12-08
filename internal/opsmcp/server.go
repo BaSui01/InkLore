@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -399,6 +400,8 @@ var resourcePaths = map[string]string{
 	"llm_pricing":        "/v1/llm/pricing",
 	"llm_usage":          "/v1/llm/usage",
 	"llm_budget":         "/v1/llm/budget",
+	"llm_billing_groups": "/v1/llm/billing-groups",
+	"llm_wallets":        "/v1/llm/wallets",
 	"members":            "/v1/platform/members",
 	"tenants":            "/v1/platform/tenants",
 	"mail_settings":      "/v1/platform/mail-settings",
@@ -485,6 +488,24 @@ func (s *Server) toolAdminAction(ctx context.Context, args map[string]any) (stri
 		return s.doAPI(ctx, http.MethodPost, "/v1/llm/upstream-models", nil, args["body"], false)
 	case "channel_test":
 		return s.doAPI(ctx, http.MethodPost, "/v1/llm/channels/test", nil, args["body"], false)
+	case "pricing_preview":
+		if args["body"] == nil {
+			return "body required for pricing_preview", true
+		}
+		return s.doAPI(ctx, http.MethodPost, "/v1/llm/pricing/preview", nil, args["body"], false)
+	case "wallet_adjust":
+		if id == "" {
+			return "id (user_id) required for wallet_adjust", true
+		}
+		if args["body"] == nil {
+			return "body required for wallet_adjust", true
+		}
+		return s.doAPI(ctx, http.MethodPost, "/v1/llm/wallets/"+url.PathEscape(id)+"/adjust", nil, args["body"], true)
+	case "models_batch":
+		if args["body"] == nil {
+			return "body required for models_batch", true
+		}
+		return s.doAPI(ctx, http.MethodPost, "/v1/llm/models/batch", nil, args["body"], true)
 	case "member_reset_password":
 		return s.doAPI(ctx, http.MethodPost, "/v1/platform/members/"+id+"/reset-password", nil, args["body"], true)
 	case "member_revoke_sessions":
@@ -628,12 +649,13 @@ func toolDefinitions() []map[string]any {
 	for k := range resourcePaths {
 		resources = append(resources, k)
 	}
+	slices.Sort(resources)
 	return []map[string]any{
 		{"name": "ops_health", "description": "Check InkLore API /healthz, /readyz, /v1/platform/status, and /v1/platform/secret-references.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{}}},
 		{"name": "ops_logs", "description": "Read local InkLore log files (LOG_FILE, logs/*.log, air.log), /v1/platform/project-logs, and /v1/platform/audit-events.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"kind": map[string]any{"type": "string", "enum": []string{"local", "project", "audit", "all"}}, "file": map[string]any{"type": "string"}, "lines": map[string]any{"type": "integer"}, "grep": map[string]any{"type": "string"}, "level": map[string]any{"type": "string"}, "path": map[string]any{"type": "string"}, "action": map[string]any{"type": "string"}}}},
 		{"name": "ops_login", "description": "Authenticate Admin Console session via bearer_token, cookie, /v1/auth/login, or switch tenant.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"bearer_token": map[string]any{"type": "string"}, "cookie": map[string]any{"type": "string"}, "email": map[string]any{"type": "string"}, "password": map[string]any{"type": "string"}, "captcha_id": map[string]any{"type": "string"}, "captcha_answer": map[string]any{"type": "string"}, "switch_tenant_id": map[string]any{"type": "string"}}}},
-		{"name": "admin_crud", "description": "Unified single & batch CRUD for all InkLore Admin resources (LLM catalog, members, tenants, mail settings, agent catalog).", "inputSchema": map[string]any{"type": "object", "required": []string{"resource", "action"}, "properties": map[string]any{"resource": map[string]any{"type": "string", "enum": resources}, "action": map[string]any{"type": "string", "enum": []string{"list", "get", "create", "update", "delete", "batch_create", "batch_update", "batch_delete"}}, "id": map[string]any{"type": "string"}, "expected_revision": map[string]any{"type": "string"}, "query": map[string]any{"type": "object"}, "body": map[string]any{"type": "object"}, "items": map[string]any{"type": "array", "items": map[string]any{"type": "object"}}}}},
-		{"name": "admin_action", "description": "Execute Admin operational actions (upstream_models, channel_test, member_reset_password, member_revoke_sessions, mail_test, audit_export, raw_request).", "inputSchema": map[string]any{"type": "object", "required": []string{"operation"}, "properties": map[string]any{"operation": map[string]any{"type": "string", "enum": []string{"upstream_models", "channel_test", "member_reset_password", "member_revoke_sessions", "mail_test", "audit_export", "raw_request"}}, "id": map[string]any{"type": "string"}, "method": map[string]any{"type": "string"}, "path": map[string]any{"type": "string"}, "query": map[string]any{"type": "object"}, "body": map[string]any{"type": "object"}, "idempotent": map[string]any{"type": "boolean"}}}},
+		{"name": "admin_crud", "description": "Unified single & batch CRUD for all InkLore Admin resources (LLM catalog, billing groups, wallets, members, tenants, mail settings, agent catalog).", "inputSchema": map[string]any{"type": "object", "required": []string{"resource", "action"}, "properties": map[string]any{"resource": map[string]any{"type": "string", "enum": resources}, "action": map[string]any{"type": "string", "enum": []string{"list", "get", "create", "update", "delete", "batch_create", "batch_update", "batch_delete"}}, "id": map[string]any{"type": "string"}, "expected_revision": map[string]any{"type": "string"}, "query": map[string]any{"type": "object"}, "body": map[string]any{"type": "object"}, "items": map[string]any{"type": "array", "items": map[string]any{"type": "object"}}}}},
+		{"name": "admin_action", "description": "Execute Admin operational actions (upstream_models, channel_test, pricing_preview, wallet_adjust, models_batch, member_reset_password, member_revoke_sessions, mail_test, audit_export, raw_request).", "inputSchema": map[string]any{"type": "object", "required": []string{"operation"}, "properties": map[string]any{"operation": map[string]any{"type": "string", "enum": []string{"upstream_models", "channel_test", "pricing_preview", "wallet_adjust", "models_batch", "member_reset_password", "member_revoke_sessions", "mail_test", "audit_export", "raw_request"}}, "id": map[string]any{"type": "string"}, "method": map[string]any{"type": "string"}, "path": map[string]any{"type": "string"}, "query": map[string]any{"type": "object"}, "body": map[string]any{"type": "object"}, "idempotent": map[string]any{"type": "boolean"}}}},
 	}
 }
 
