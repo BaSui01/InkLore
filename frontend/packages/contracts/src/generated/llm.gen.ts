@@ -617,6 +617,8 @@ export interface components {
             model_ids?: components["schemas"]["UUID"][];
             models?: {
                 model_id: components["schemas"]["UUID"];
+                /** @enum {string} */
+                protocol?: "openai" | "responses" | "anthropic" | "gemini" | "interactions" | "typesafe";
                 upstream_model?: string;
                 priority?: number;
                 weight?: number;
@@ -649,6 +651,8 @@ export interface components {
                 id?: components["schemas"]["UUID"];
                 channel_id?: components["schemas"]["UUID"];
                 model_id?: components["schemas"]["UUID"];
+                /** @enum {string} */
+                protocol?: "openai" | "responses" | "anthropic" | "gemini" | "interactions" | "typesafe";
                 upstream_model?: string;
                 priority?: number;
                 weight?: number;
@@ -689,6 +693,9 @@ export interface components {
         };
         KeyInput: {
             channel_id: components["schemas"]["UUID"];
+            /** @enum {string} */
+            protocol?: "openai" | "responses" | "anthropic" | "gemini" | "interactions" | "typesafe";
+            model_ids?: components["schemas"]["UUID"][];
             title: string;
             secret_ref?: components["schemas"]["KeySecretRef"];
             api_key?: string;
@@ -703,6 +710,9 @@ export interface components {
             created_at: components["schemas"]["Timestamp"];
             updated_at: components["schemas"]["Timestamp"];
             channel_id: components["schemas"]["UUID"];
+            /** @enum {string} */
+            protocol?: "openai" | "responses" | "anthropic" | "gemini" | "interactions" | "typesafe";
+            model_ids?: components["schemas"]["UUID"][];
             title: string;
             secret_ref: components["schemas"]["SecretRef"];
             weight: number;
@@ -751,6 +761,8 @@ export interface components {
         };
         PricingInput: {
             model_id: components["schemas"]["UUID"];
+            channel_id?: components["schemas"]["UUID"] | null;
+            protocol?: ("openai" | "responses" | "anthropic" | "gemini" | "interactions" | "typesafe") | null;
             /** @enum {string} */
             currency: "USD" | "CNY";
             expr_source: string;
@@ -767,6 +779,8 @@ export interface components {
             created_at: components["schemas"]["Timestamp"];
             updated_at: components["schemas"]["Timestamp"];
             model_id: components["schemas"]["UUID"];
+            channel_id?: components["schemas"]["UUID"] | null;
+            protocol?: ("openai" | "responses" | "anthropic" | "gemini" | "interactions" | "typesafe") | null;
             /** @enum {string} */
             currency: "USD" | "CNY";
             expr_source: string;
@@ -920,6 +934,8 @@ export interface components {
             model_ids?: components["schemas"]["UUID"][];
             models?: {
                 model_id: components["schemas"]["UUID"];
+                /** @enum {string} */
+                protocol?: "openai" | "responses" | "anthropic" | "gemini" | "interactions" | "typesafe";
                 upstream_model?: string;
                 priority?: number;
                 weight?: number;
@@ -941,6 +957,9 @@ export interface components {
         };
         KeyUpdate: {
             channel_id: components["schemas"]["UUID"];
+            /** @enum {string} */
+            protocol?: "openai" | "responses" | "anthropic" | "gemini" | "interactions" | "typesafe";
+            model_ids?: components["schemas"]["UUID"][];
             title: string;
             secret_ref?: components["schemas"]["KeySecretRef"];
             api_key?: string;

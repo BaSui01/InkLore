@@ -340,6 +340,12 @@
   "/v1/inspiration/styles/{style_id}/versions/{version_id}": {
    "$ref": "./generated/paths-inspiration-02.json#/paths/~1v1~1inspiration~1styles~1{style_id}~1versions~1{version_id}"
   },
+  "/v1/llm/billing-groups": {
+   "$ref": "./generated/paths-llm-01.json#/paths/~1v1~1llm~1billing-groups"
+  },
+  "/v1/llm/billing-groups/{group_id}": {
+   "$ref": "./generated/paths-llm-01.json#/paths/~1v1~1llm~1billing-groups~1{group_id}"
+  },
   "/v1/llm/budget": {
    "$ref": "./generated/paths-llm-01.json#/paths/~1v1~1llm~1budget"
   },
@@ -348,6 +354,9 @@
   },
   "/v1/llm/channels/{channel_id}": {
    "$ref": "./generated/paths-llm-01.json#/paths/~1v1~1llm~1channels~1{channel_id}"
+  },
+  "/v1/llm/creator/wallet": {
+   "$ref": "./generated/paths-llm-01.json#/paths/~1v1~1llm~1creator~1wallet"
   },
   "/v1/llm/keys": {
    "$ref": "./generated/paths-llm-01.json#/paths/~1v1~1llm~1keys"
@@ -358,17 +367,23 @@
   "/v1/llm/models": {
    "$ref": "./generated/paths-llm-01.json#/paths/~1v1~1llm~1models"
   },
+  "/v1/llm/models/batch": {
+   "$ref": "./generated/paths-llm-01.json#/paths/~1v1~1llm~1models~1batch"
+  },
   "/v1/llm/models/{model_id}": {
    "$ref": "./generated/paths-llm-01.json#/paths/~1v1~1llm~1models~1{model_id}"
   },
   "/v1/llm/pricing": {
-   "$ref": "./generated/paths-llm-01.json#/paths/~1v1~1llm~1pricing"
+   "$ref": "./generated/paths-llm-02.json#/paths/~1v1~1llm~1pricing"
+  },
+  "/v1/llm/pricing/preview": {
+   "$ref": "./generated/paths-llm-02.json#/paths/~1v1~1llm~1pricing~1preview"
   },
   "/v1/llm/pricing/{pricing_id}": {
-   "$ref": "./generated/paths-llm-01.json#/paths/~1v1~1llm~1pricing~1{pricing_id}"
+   "$ref": "./generated/paths-llm-02.json#/paths/~1v1~1llm~1pricing~1{pricing_id}"
   },
   "/v1/llm/providers": {
-   "$ref": "./generated/paths-llm-01.json#/paths/~1v1~1llm~1providers"
+   "$ref": "./generated/paths-llm-02.json#/paths/~1v1~1llm~1providers"
   },
   "/v1/llm/providers/{provider_id}": {
    "$ref": "./generated/paths-llm-02.json#/paths/~1v1~1llm~1providers~1{provider_id}"
@@ -387,6 +402,15 @@
   },
   "/v1/llm/usage/{usage_id}": {
    "$ref": "./generated/paths-llm-02.json#/paths/~1v1~1llm~1usage~1{usage_id}"
+  },
+  "/v1/llm/wallets": {
+   "$ref": "./generated/paths-llm-02.json#/paths/~1v1~1llm~1wallets"
+  },
+  "/v1/llm/wallets/{user_id}/adjust": {
+   "$ref": "./generated/paths-llm-02.json#/paths/~1v1~1llm~1wallets~1{user_id}~1adjust"
+  },
+  "/v1/llm/wallets/{user_id}/transactions": {
+   "$ref": "./generated/paths-llm-02.json#/paths/~1v1~1llm~1wallets~1{user_id}~1transactions"
   },
   "/v1/outline/beats/{beat_id}": {
    "$ref": "./generated/paths-outline-01.json#/paths/~1v1~1outline~1beats~1{beat_id}"
@@ -439,12 +463,6 @@
   "/v1/outline/scenes/{scene_id}/restore": {
    "$ref": "./generated/paths-outline-02.json#/paths/~1v1~1outline~1scenes~1{scene_id}~1restore"
   },
-  "/v1/platform/audit-events": {
-   "$ref": "./generated/paths-platform-01.json#/paths/~1v1~1platform~1audit-events"
-  },
-  "/v1/platform/audit-events/export": {
-   "$ref": "./generated/paths-platform-01.json#/paths/~1v1~1platform~1audit-events~1export"
-  },
   "/v1/platform/events": {
    "$ref": "./generated/paths-platform-01.json#/paths/~1v1~1platform~1events"
   },
@@ -456,6 +474,12 @@
   },
   "/v1/platform/files/{file_id}/download": {
    "$ref": "./generated/paths-platform-01.json#/paths/~1v1~1platform~1files~1{file_id}~1download"
+  },
+  "/v1/platform/logs": {
+   "$ref": "./generated/paths-platform-01.json#/paths/~1v1~1platform~1logs"
+  },
+  "/v1/platform/logs/export": {
+   "$ref": "./generated/paths-platform-01.json#/paths/~1v1~1platform~1logs~1export"
   },
   "/v1/platform/mail-settings": {
    "$ref": "./generated/paths-platform-01.json#/paths/~1v1~1platform~1mail-settings"
@@ -475,8 +499,8 @@
   "/v1/platform/members/{member_id}/revoke-sessions": {
    "$ref": "./generated/paths-platform-01.json#/paths/~1v1~1platform~1members~1{member_id}~1revoke-sessions"
   },
-  "/v1/platform/project-logs": {
-   "$ref": "./generated/paths-platform-01.json#/paths/~1v1~1platform~1project-logs"
+  "/v1/platform/metrics": {
+   "$ref": "./generated/paths-platform-01.json#/paths/~1v1~1platform~1metrics"
   },
   "/v1/platform/secret-references": {
    "$ref": "./generated/paths-platform-01.json#/paths/~1v1~1platform~1secret-references"

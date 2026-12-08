@@ -88,6 +88,36 @@ func (e ChannelBreakerState) Valid() bool {
 	}
 }
 
+// Defines values for ChannelModelsProtocol.
+const (
+	ChannelModelsProtocolAnthropic    ChannelModelsProtocol = "anthropic"
+	ChannelModelsProtocolGemini       ChannelModelsProtocol = "gemini"
+	ChannelModelsProtocolInteractions ChannelModelsProtocol = "interactions"
+	ChannelModelsProtocolOpenai       ChannelModelsProtocol = "openai"
+	ChannelModelsProtocolResponses    ChannelModelsProtocol = "responses"
+	ChannelModelsProtocolTypesafe     ChannelModelsProtocol = "typesafe"
+)
+
+// Valid indicates whether the value is a known member of the ChannelModelsProtocol enum.
+func (e ChannelModelsProtocol) Valid() bool {
+	switch e {
+	case ChannelModelsProtocolAnthropic:
+		return true
+	case ChannelModelsProtocolGemini:
+		return true
+	case ChannelModelsProtocolInteractions:
+		return true
+	case ChannelModelsProtocolOpenai:
+		return true
+	case ChannelModelsProtocolResponses:
+		return true
+	case ChannelModelsProtocolTypesafe:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ChannelProtocol.
 const (
 	ChannelProtocolAnthropic    ChannelProtocol = "anthropic"
@@ -118,6 +148,36 @@ func (e ChannelProtocol) Valid() bool {
 	}
 }
 
+// Defines values for ChannelInputModelsProtocol.
+const (
+	ChannelInputModelsProtocolAnthropic    ChannelInputModelsProtocol = "anthropic"
+	ChannelInputModelsProtocolGemini       ChannelInputModelsProtocol = "gemini"
+	ChannelInputModelsProtocolInteractions ChannelInputModelsProtocol = "interactions"
+	ChannelInputModelsProtocolOpenai       ChannelInputModelsProtocol = "openai"
+	ChannelInputModelsProtocolResponses    ChannelInputModelsProtocol = "responses"
+	ChannelInputModelsProtocolTypesafe     ChannelInputModelsProtocol = "typesafe"
+)
+
+// Valid indicates whether the value is a known member of the ChannelInputModelsProtocol enum.
+func (e ChannelInputModelsProtocol) Valid() bool {
+	switch e {
+	case ChannelInputModelsProtocolAnthropic:
+		return true
+	case ChannelInputModelsProtocolGemini:
+		return true
+	case ChannelInputModelsProtocolInteractions:
+		return true
+	case ChannelInputModelsProtocolOpenai:
+		return true
+	case ChannelInputModelsProtocolResponses:
+		return true
+	case ChannelInputModelsProtocolTypesafe:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ChannelInputProtocol.
 const (
 	ChannelInputProtocolAnthropic    ChannelInputProtocol = "anthropic"
@@ -142,6 +202,36 @@ func (e ChannelInputProtocol) Valid() bool {
 	case ChannelInputProtocolResponses:
 		return true
 	case ChannelInputProtocolTypesafe:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ChannelUpdateModelsProtocol.
+const (
+	ChannelUpdateModelsProtocolAnthropic    ChannelUpdateModelsProtocol = "anthropic"
+	ChannelUpdateModelsProtocolGemini       ChannelUpdateModelsProtocol = "gemini"
+	ChannelUpdateModelsProtocolInteractions ChannelUpdateModelsProtocol = "interactions"
+	ChannelUpdateModelsProtocolOpenai       ChannelUpdateModelsProtocol = "openai"
+	ChannelUpdateModelsProtocolResponses    ChannelUpdateModelsProtocol = "responses"
+	ChannelUpdateModelsProtocolTypesafe     ChannelUpdateModelsProtocol = "typesafe"
+)
+
+// Valid indicates whether the value is a known member of the ChannelUpdateModelsProtocol enum.
+func (e ChannelUpdateModelsProtocol) Valid() bool {
+	switch e {
+	case ChannelUpdateModelsProtocolAnthropic:
+		return true
+	case ChannelUpdateModelsProtocolGemini:
+		return true
+	case ChannelUpdateModelsProtocolInteractions:
+		return true
+	case ChannelUpdateModelsProtocolOpenai:
+		return true
+	case ChannelUpdateModelsProtocolResponses:
+		return true
+	case ChannelUpdateModelsProtocolTypesafe:
 		return true
 	default:
 		return false
@@ -235,6 +325,66 @@ func (e KeyHealth) Valid() bool {
 	}
 }
 
+// Defines values for KeyProtocol.
+const (
+	KeyProtocolAnthropic    KeyProtocol = "anthropic"
+	KeyProtocolGemini       KeyProtocol = "gemini"
+	KeyProtocolInteractions KeyProtocol = "interactions"
+	KeyProtocolOpenai       KeyProtocol = "openai"
+	KeyProtocolResponses    KeyProtocol = "responses"
+	KeyProtocolTypesafe     KeyProtocol = "typesafe"
+)
+
+// Valid indicates whether the value is a known member of the KeyProtocol enum.
+func (e KeyProtocol) Valid() bool {
+	switch e {
+	case KeyProtocolAnthropic:
+		return true
+	case KeyProtocolGemini:
+		return true
+	case KeyProtocolInteractions:
+		return true
+	case KeyProtocolOpenai:
+		return true
+	case KeyProtocolResponses:
+		return true
+	case KeyProtocolTypesafe:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for KeyInputProtocol.
+const (
+	KeyInputProtocolAnthropic    KeyInputProtocol = "anthropic"
+	KeyInputProtocolGemini       KeyInputProtocol = "gemini"
+	KeyInputProtocolInteractions KeyInputProtocol = "interactions"
+	KeyInputProtocolOpenai       KeyInputProtocol = "openai"
+	KeyInputProtocolResponses    KeyInputProtocol = "responses"
+	KeyInputProtocolTypesafe     KeyInputProtocol = "typesafe"
+)
+
+// Valid indicates whether the value is a known member of the KeyInputProtocol enum.
+func (e KeyInputProtocol) Valid() bool {
+	switch e {
+	case KeyInputProtocolAnthropic:
+		return true
+	case KeyInputProtocolGemini:
+		return true
+	case KeyInputProtocolInteractions:
+		return true
+	case KeyInputProtocolOpenai:
+		return true
+	case KeyInputProtocolResponses:
+		return true
+	case KeyInputProtocolTypesafe:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for KeySecretRefKind.
 const (
 	KeySecretRefKindEnv         KeySecretRefKind = "env"
@@ -247,6 +397,36 @@ func (e KeySecretRefKind) Valid() bool {
 	case KeySecretRefKindEnv:
 		return true
 	case KeySecretRefKindSecretStore:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for KeyUpdateProtocol.
+const (
+	KeyUpdateProtocolAnthropic    KeyUpdateProtocol = "anthropic"
+	KeyUpdateProtocolGemini       KeyUpdateProtocol = "gemini"
+	KeyUpdateProtocolInteractions KeyUpdateProtocol = "interactions"
+	KeyUpdateProtocolOpenai       KeyUpdateProtocol = "openai"
+	KeyUpdateProtocolResponses    KeyUpdateProtocol = "responses"
+	KeyUpdateProtocolTypesafe     KeyUpdateProtocol = "typesafe"
+)
+
+// Valid indicates whether the value is a known member of the KeyUpdateProtocol enum.
+func (e KeyUpdateProtocol) Valid() bool {
+	switch e {
+	case KeyUpdateProtocolAnthropic:
+		return true
+	case KeyUpdateProtocolGemini:
+		return true
+	case KeyUpdateProtocolInteractions:
+		return true
+	case KeyUpdateProtocolOpenai:
+		return true
+	case KeyUpdateProtocolResponses:
+		return true
+	case KeyUpdateProtocolTypesafe:
 		return true
 	default:
 		return false
@@ -379,6 +559,36 @@ func (e PricingCurrency) Valid() bool {
 	}
 }
 
+// Defines values for PricingProtocol.
+const (
+	PricingProtocolAnthropic    PricingProtocol = "anthropic"
+	PricingProtocolGemini       PricingProtocol = "gemini"
+	PricingProtocolInteractions PricingProtocol = "interactions"
+	PricingProtocolOpenai       PricingProtocol = "openai"
+	PricingProtocolResponses    PricingProtocol = "responses"
+	PricingProtocolTypesafe     PricingProtocol = "typesafe"
+)
+
+// Valid indicates whether the value is a known member of the PricingProtocol enum.
+func (e PricingProtocol) Valid() bool {
+	switch e {
+	case PricingProtocolAnthropic:
+		return true
+	case PricingProtocolGemini:
+		return true
+	case PricingProtocolInteractions:
+		return true
+	case PricingProtocolOpenai:
+		return true
+	case PricingProtocolResponses:
+		return true
+	case PricingProtocolTypesafe:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for PricingInputCurrency.
 const (
 	PricingInputCurrencyCNY PricingInputCurrency = "CNY"
@@ -391,6 +601,36 @@ func (e PricingInputCurrency) Valid() bool {
 	case PricingInputCurrencyCNY:
 		return true
 	case PricingInputCurrencyUSD:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PricingInputProtocol.
+const (
+	PricingInputProtocolAnthropic    PricingInputProtocol = "anthropic"
+	PricingInputProtocolGemini       PricingInputProtocol = "gemini"
+	PricingInputProtocolInteractions PricingInputProtocol = "interactions"
+	PricingInputProtocolOpenai       PricingInputProtocol = "openai"
+	PricingInputProtocolResponses    PricingInputProtocol = "responses"
+	PricingInputProtocolTypesafe     PricingInputProtocol = "typesafe"
+)
+
+// Valid indicates whether the value is a known member of the PricingInputProtocol enum.
+func (e PricingInputProtocol) Valid() bool {
+	switch e {
+	case PricingInputProtocolAnthropic:
+		return true
+	case PricingInputProtocolGemini:
+		return true
+	case PricingInputProtocolInteractions:
+		return true
+	case PricingInputProtocolOpenai:
+		return true
+	case PricingInputProtocolResponses:
+		return true
+	case PricingInputProtocolTypesafe:
 		return true
 	default:
 		return false
@@ -1479,13 +1719,14 @@ type Channel struct {
 	ModelId            *UUID               `json:"model_id,omitempty"`
 	ModelIds           *[]UUID             `json:"model_ids,omitempty"`
 	Models             *[]struct {
-		ChannelId     *UUID   `json:"channel_id,omitempty"`
-		Enabled       *bool   `json:"enabled,omitempty"`
-		Id            *UUID   `json:"id,omitempty"`
-		ModelId       *UUID   `json:"model_id,omitempty"`
-		Priority      *int    `json:"priority,omitempty"`
-		UpstreamModel *string `json:"upstream_model,omitempty"`
-		Weight        *int    `json:"weight,omitempty"`
+		ChannelId     *UUID                  `json:"channel_id,omitempty"`
+		Enabled       *bool                  `json:"enabled,omitempty"`
+		Id            *UUID                  `json:"id,omitempty"`
+		ModelId       *UUID                  `json:"model_id,omitempty"`
+		Priority      *int                   `json:"priority,omitempty"`
+		Protocol      *ChannelModelsProtocol `json:"protocol,omitempty"`
+		UpstreamModel *string                `json:"upstream_model,omitempty"`
+		Weight        *int                   `json:"weight,omitempty"`
 	} `json:"models,omitempty"`
 	Priority      int             `json:"priority"`
 	Protocol      ChannelProtocol `json:"protocol"`
@@ -1502,6 +1743,9 @@ type Channel struct {
 // ChannelBreakerState defines model for Channel.BreakerState.
 type ChannelBreakerState string
 
+// ChannelModelsProtocol defines model for Channel.Models.Protocol.
+type ChannelModelsProtocol string
+
 // ChannelProtocol defines model for Channel.Protocol.
 type ChannelProtocol string
 
@@ -1514,11 +1758,12 @@ type ChannelInput struct {
 	ModelId     *UUID   `json:"model_id,omitempty"`
 	ModelIds    *[]UUID `json:"model_ids,omitempty"`
 	Models      *[]struct {
-		Enabled       *bool   `json:"enabled,omitempty"`
-		ModelId       UUID    `json:"model_id"`
-		Priority      *int    `json:"priority,omitempty"`
-		UpstreamModel *string `json:"upstream_model,omitempty"`
-		Weight        *int    `json:"weight,omitempty"`
+		Enabled       *bool                       `json:"enabled,omitempty"`
+		ModelId       UUID                        `json:"model_id"`
+		Priority      *int                        `json:"priority,omitempty"`
+		Protocol      *ChannelInputModelsProtocol `json:"protocol,omitempty"`
+		UpstreamModel *string                     `json:"upstream_model,omitempty"`
+		Weight        *int                        `json:"weight,omitempty"`
 	} `json:"models,omitempty"`
 	Priority      int                  `json:"priority"`
 	Protocol      ChannelInputProtocol `json:"protocol"`
@@ -1528,6 +1773,9 @@ type ChannelInput struct {
 	UpstreamModel *string              `json:"upstream_model,omitempty"`
 	Weight        int                  `json:"weight"`
 }
+
+// ChannelInputModelsProtocol defines model for ChannelInput.Models.Protocol.
+type ChannelInputModelsProtocol string
 
 // ChannelInputProtocol defines model for ChannelInput.Protocol.
 type ChannelInputProtocol string
@@ -1549,11 +1797,12 @@ type ChannelUpdate struct {
 	ModelId          *UUID    `json:"model_id,omitempty"`
 	ModelIds         *[]UUID  `json:"model_ids,omitempty"`
 	Models           *[]struct {
-		Enabled       *bool   `json:"enabled,omitempty"`
-		ModelId       UUID    `json:"model_id"`
-		Priority      *int    `json:"priority,omitempty"`
-		UpstreamModel *string `json:"upstream_model,omitempty"`
-		Weight        *int    `json:"weight,omitempty"`
+		Enabled       *bool                        `json:"enabled,omitempty"`
+		ModelId       UUID                         `json:"model_id"`
+		Priority      *int                         `json:"priority,omitempty"`
+		Protocol      *ChannelUpdateModelsProtocol `json:"protocol,omitempty"`
+		UpstreamModel *string                      `json:"upstream_model,omitempty"`
+		Weight        *int                         `json:"weight,omitempty"`
 	} `json:"models,omitempty"`
 	Priority      int                   `json:"priority"`
 	Protocol      ChannelUpdateProtocol `json:"protocol"`
@@ -1563,6 +1812,9 @@ type ChannelUpdate struct {
 	UpstreamModel *string               `json:"upstream_model,omitempty"`
 	Weight        int                   `json:"weight"`
 }
+
+// ChannelUpdateModelsProtocol defines model for ChannelUpdate.Models.Protocol.
+type ChannelUpdateModelsProtocol string
 
 // ChannelUpdateProtocol defines model for ChannelUpdate.Protocol.
 type ChannelUpdateProtocol string
@@ -1645,15 +1897,17 @@ type FieldError struct {
 
 // Key defines model for Key.
 type Key struct {
-	ChannelId   UUID      `json:"channel_id"`
-	Concurrency int       `json:"concurrency"`
-	CreatedAt   Timestamp `json:"created_at"`
-	Enabled     bool      `json:"enabled"`
-	Fingerprint string    `json:"fingerprint"`
-	Health      KeyHealth `json:"health"`
-	Id          UUID      `json:"id"`
-	Revision    Revision  `json:"revision"`
-	Rpm         int       `json:"rpm"`
+	ChannelId   UUID         `json:"channel_id"`
+	Concurrency int          `json:"concurrency"`
+	CreatedAt   Timestamp    `json:"created_at"`
+	Enabled     bool         `json:"enabled"`
+	Fingerprint string       `json:"fingerprint"`
+	Health      KeyHealth    `json:"health"`
+	Id          UUID         `json:"id"`
+	ModelIds    *[]UUID      `json:"model_ids,omitempty"`
+	Protocol    *KeyProtocol `json:"protocol,omitempty"`
+	Revision    Revision     `json:"revision"`
+	Rpm         int          `json:"rpm"`
 
 	// SecretRef Read-only credential metadata. Legacy sensitive locators are returned as a fixed mask.
 	SecretRef SecretRef `json:"secret_ref"`
@@ -1665,19 +1919,27 @@ type Key struct {
 // KeyHealth defines model for Key.Health.
 type KeyHealth string
 
+// KeyProtocol defines model for Key.Protocol.
+type KeyProtocol string
+
 // KeyInput defines model for KeyInput.
 type KeyInput struct {
-	ApiKey      *string `json:"api_key,omitempty"`
-	ChannelId   UUID    `json:"channel_id"`
-	Concurrency int     `json:"concurrency"`
-	Enabled     bool    `json:"enabled"`
-	Rpm         int     `json:"rpm"`
+	ApiKey      *string           `json:"api_key,omitempty"`
+	ChannelId   UUID              `json:"channel_id"`
+	Concurrency int               `json:"concurrency"`
+	Enabled     bool              `json:"enabled"`
+	ModelIds    *[]UUID           `json:"model_ids,omitempty"`
+	Protocol    *KeyInputProtocol `json:"protocol,omitempty"`
+	Rpm         int               `json:"rpm"`
 
 	// SecretRef A deployment-managed credential reference. Plaintext keys and legacy encrypted locators cannot be written.
 	SecretRef *KeySecretRef `json:"secret_ref,omitempty"`
 	Title     string        `json:"title"`
 	Weight    int           `json:"weight"`
 }
+
+// KeyInputProtocol defines model for KeyInput.Protocol.
+type KeyInputProtocol string
 
 // KeyPage defines model for KeyPage.
 type KeyPage struct {
@@ -1698,18 +1960,23 @@ type KeySecretRefKind string
 
 // KeyUpdate defines model for KeyUpdate.
 type KeyUpdate struct {
-	ApiKey           *string  `json:"api_key,omitempty"`
-	ChannelId        UUID     `json:"channel_id"`
-	Concurrency      int      `json:"concurrency"`
-	Enabled          bool     `json:"enabled"`
-	ExpectedRevision Revision `json:"expected_revision"`
-	Rpm              int      `json:"rpm"`
+	ApiKey           *string            `json:"api_key,omitempty"`
+	ChannelId        UUID               `json:"channel_id"`
+	Concurrency      int                `json:"concurrency"`
+	Enabled          bool               `json:"enabled"`
+	ExpectedRevision Revision           `json:"expected_revision"`
+	ModelIds         *[]UUID            `json:"model_ids,omitempty"`
+	Protocol         *KeyUpdateProtocol `json:"protocol,omitempty"`
+	Rpm              int                `json:"rpm"`
 
 	// SecretRef A deployment-managed credential reference. Plaintext keys and legacy encrypted locators cannot be written.
 	SecretRef *KeySecretRef `json:"secret_ref,omitempty"`
 	Title     string        `json:"title"`
 	Weight    int           `json:"weight"`
 }
+
+// KeyUpdateProtocol defines model for KeyUpdate.Protocol.
+type KeyUpdateProtocol string
 
 // Model defines model for Model.
 type Model struct {
@@ -1911,6 +2178,7 @@ type PriceSnapshot struct {
 type Pricing struct {
 	// CacheMicrosPerMillion 兼容字段（可选）；新定价以 billingexpr v1 expr_source 为准。
 	CacheMicrosPerMillion *int            `json:"cache_micros_per_million,omitempty"`
+	ChannelId             *UUID           `json:"channel_id,omitempty"`
 	CompiledAstHash       string          `json:"compiled_ast_hash"`
 	CreatedAt             Timestamp       `json:"created_at"`
 	Currency              PricingCurrency `json:"currency"`
@@ -1923,18 +2191,23 @@ type Pricing struct {
 	ModelId               UUID `json:"model_id"`
 
 	// OutputMicrosPerMillion 兼容字段（可选）；新定价以 billingexpr v1 expr_source 为准。
-	OutputMicrosPerMillion *int      `json:"output_micros_per_million,omitempty"`
-	UpdatedAt              Timestamp `json:"updated_at"`
-	Version                int       `json:"version"`
+	OutputMicrosPerMillion *int             `json:"output_micros_per_million,omitempty"`
+	Protocol               *PricingProtocol `json:"protocol,omitempty"`
+	UpdatedAt              Timestamp        `json:"updated_at"`
+	Version                int              `json:"version"`
 }
 
 // PricingCurrency defines model for Pricing.Currency.
 type PricingCurrency string
 
+// PricingProtocol defines model for Pricing.Protocol.
+type PricingProtocol string
+
 // PricingInput defines model for PricingInput.
 type PricingInput struct {
 	// CacheMicrosPerMillion 兼容字段（可选）；新定价以 billingexpr v1 expr_source 为准。
 	CacheMicrosPerMillion *int                 `json:"cache_micros_per_million,omitempty"`
+	ChannelId             *UUID                `json:"channel_id,omitempty"`
 	Currency              PricingInputCurrency `json:"currency"`
 	EffectiveAt           Timestamp            `json:"effective_at"`
 	ExprSource            string               `json:"expr_source"`
@@ -1944,11 +2217,15 @@ type PricingInput struct {
 	ModelId               UUID `json:"model_id"`
 
 	// OutputMicrosPerMillion 兼容字段（可选）；新定价以 billingexpr v1 expr_source 为准。
-	OutputMicrosPerMillion *int `json:"output_micros_per_million,omitempty"`
+	OutputMicrosPerMillion *int                  `json:"output_micros_per_million,omitempty"`
+	Protocol               *PricingInputProtocol `json:"protocol,omitempty"`
 }
 
 // PricingInputCurrency defines model for PricingInput.Currency.
 type PricingInputCurrency string
+
+// PricingInputProtocol defines model for PricingInput.Protocol.
+type PricingInputProtocol string
 
 // PricingPage defines model for PricingPage.
 type PricingPage struct {

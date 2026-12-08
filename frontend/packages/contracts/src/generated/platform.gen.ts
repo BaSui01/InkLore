@@ -90,23 +90,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/platform/project-logs": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** 按租户查询脱敏项目运行日志 */
-        get: operations["platformListProjectLogs"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v1/auth/login": {
         parameters: {
             query?: never;
@@ -453,15 +436,15 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/platform/audit-events": {
+    "/v1/platform/logs": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** 读取脱敏审计 */
-        get: operations["platformListAudit"];
+        /** 统一按租户查询运行日志与安全审计事件 */
+        get: operations["platformListLogs"];
         put?: never;
         post?: never;
         delete?: never;
@@ -470,15 +453,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/platform/audit-events/export": {
+    "/v1/platform/logs/export": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** 导出31天内最多10000条脱敏审计 */
-        get: operations["platformExportAudit"];
+        /** 导出31天内最多10000条脱敏运行日志或审计事件 */
+        get: operations["platformExportLogs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/platform/metrics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取运行时进程指标与LLM调用观测摘要 */
+        get: operations["platformGetMetrics"];
         put?: never;
         post?: never;
         delete?: never;
@@ -855,6 +855,41 @@ export interface components {
             }[];
             created_at: components["schemas"]["Timestamp"];
         };
+        PlatformLogEntry: {
+            id: components["schemas"]["UUID"];
+            /** @enum {string} */
+            source: "project" | "audit";
+            created_at: components["schemas"]["Timestamp"];
+            /** @enum {string} */
+            level: "DEBUG" | "INFO" | "WARN" | "ERROR";
+            request_id: string;
+            trace_id: string;
+            domain: string;
+            event: string;
+            operation: string;
+            error_code: string;
+            status: number | null;
+            duration_ms: number | null;
+            actor_id: components["schemas"]["UUID"] | null;
+            audience: string | null;
+            action: string | null;
+            outcome: string | null;
+            resource_id: components["schemas"]["UUID"] | null;
+            safe_changes: {
+                field: string;
+                before: string | null;
+                after: string | null;
+            }[];
+        };
+        PlatformMetrics: {
+            observed_at: components["schemas"]["Timestamp"];
+            uptime_seconds: number;
+            goroutines: number;
+            heap_alloc_mb: number;
+            heap_sys_mb: number;
+            gc_cycles: number;
+            prometheus_text: string;
+        };
         Status: {
             observed_at: components["schemas"]["Timestamp"];
             service_version: string;
@@ -1230,57 +1265,6 @@ export interface operations {
             429: components["responses"]["TooManyRequests"];
             500: components["responses"]["InternalError"];
             503: components["responses"]["Unavailable"];
-        };
-    };
-    platformListProjectLogs: {
-        parameters: {
-            query?: {
-                limit?: components["parameters"]["Limit"];
-                cursor?: components["parameters"]["Cursor"];
-                level?: "DEBUG" | "INFO" | "WARN" | "ERROR";
-                domain?: string;
-                operation?: string;
-                search?: string;
-                from?: components["schemas"]["Timestamp"];
-                to?: components["schemas"]["Timestamp"];
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description 当前租户的安全日志游标页 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SuccessMeta"] & {
-                        data: components["schemas"]["PageMeta"] & {
-                            items: {
-                                /** Format: uuid */
-                                id: string;
-                                created_at: components["schemas"]["Timestamp"];
-                                /** @enum {string} */
-                                level: "DEBUG" | "INFO" | "WARN" | "ERROR";
-                                event: string;
-                                domain: string;
-                                operation: string;
-                                error_code: string;
-                                request_id: string;
-                                trace_id: string;
-                                status: number | null;
-                                duration_ms: number | null;
-                            }[];
-                        };
-                    };
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            500: components["responses"]["InternalError"];
         };
     };
     authLogin: {
@@ -2067,14 +2051,23 @@ export interface operations {
             500: components["responses"]["InternalError"];
         };
     };
-    platformListAudit: {
+    platformListLogs: {
         parameters: {
             query?: {
                 limit?: components["parameters"]["Limit"];
                 cursor?: components["parameters"]["Cursor"];
+                source?: "all" | "project" | "audit";
+                level?: "DEBUG" | "INFO" | "WARN" | "ERROR";
+                domain?: string;
+                operation?: string;
+                action?: string;
+                outcome?: "succeeded" | "denied" | "failed";
+                trace_id?: string;
+                request_id?: components["schemas"]["UUID"];
+                status_min?: number;
+                search?: string;
                 from?: components["schemas"]["Timestamp"];
                 to?: components["schemas"]["Timestamp"];
-                action?: string;
             };
             header?: never;
             path?: never;
@@ -2082,7 +2075,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description 成功 */
+            /** @description 当前租户的统一日志与审计游标页 */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -2090,7 +2083,7 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["SuccessMeta"] & {
                         data: components["schemas"]["PageMeta"] & {
-                            items: components["schemas"]["Audit"][];
+                            items: components["schemas"]["PlatformLogEntry"][];
                         };
                     };
                 };
@@ -2103,12 +2096,21 @@ export interface operations {
             500: components["responses"]["InternalError"];
         };
     };
-    platformExportAudit: {
+    platformExportLogs: {
         parameters: {
             query?: {
+                source?: "all" | "project" | "audit";
+                level?: "DEBUG" | "INFO" | "WARN" | "ERROR";
+                domain?: string;
+                operation?: string;
+                action?: string;
+                outcome?: "succeeded" | "denied" | "failed";
+                trace_id?: string;
+                request_id?: components["schemas"]["UUID"];
+                status_min?: number;
+                search?: string;
                 from?: components["schemas"]["Timestamp"];
                 to?: components["schemas"]["Timestamp"];
-                action?: string;
             };
             header?: never;
             path?: never;
@@ -2116,7 +2118,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description 每行Audit对象，无正文与凭据，超出上限422要求缩小时间窗 */
+            /** @description 每行统一日志/审计对象，无正文与凭据，超出上限422要求缩小时间窗 */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -2130,7 +2132,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
-            /** @description 审计导出超过31天或10000条上限 */
+            /** @description 导出超过31天或10000条上限 */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -2139,6 +2141,34 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            500: components["responses"]["InternalError"];
+        };
+    };
+    platformGetMetrics: {
+        parameters: {
+            query?: {
+                format?: "json" | "prometheus";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 运行时指标JSON或Prometheus文本 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuccessMeta"] & {
+                        data: components["schemas"]["PlatformMetrics"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             500: components["responses"]["InternalError"];
         };
     };

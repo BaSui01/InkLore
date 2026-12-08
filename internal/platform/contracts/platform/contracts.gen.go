@@ -308,6 +308,48 @@ func (e MailSettingsSmtpSecurity) Valid() bool {
 	}
 }
 
+// Defines values for PlatformLogEntryLevel.
+const (
+	PlatformLogEntryLevelDEBUG PlatformLogEntryLevel = "DEBUG"
+	PlatformLogEntryLevelERROR PlatformLogEntryLevel = "ERROR"
+	PlatformLogEntryLevelINFO  PlatformLogEntryLevel = "INFO"
+	PlatformLogEntryLevelWARN  PlatformLogEntryLevel = "WARN"
+)
+
+// Valid indicates whether the value is a known member of the PlatformLogEntryLevel enum.
+func (e PlatformLogEntryLevel) Valid() bool {
+	switch e {
+	case PlatformLogEntryLevelDEBUG:
+		return true
+	case PlatformLogEntryLevelERROR:
+		return true
+	case PlatformLogEntryLevelINFO:
+		return true
+	case PlatformLogEntryLevelWARN:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PlatformLogEntrySource.
+const (
+	PlatformLogEntrySourceAudit   PlatformLogEntrySource = "audit"
+	PlatformLogEntrySourceProject PlatformLogEntrySource = "project"
+)
+
+// Valid indicates whether the value is a known member of the PlatformLogEntrySource enum.
+func (e PlatformLogEntrySource) Valid() bool {
+	switch e {
+	case PlatformLogEntrySourceAudit:
+		return true
+	case PlatformLogEntrySourceProject:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ResetPasswordResultReset.
 const (
 	ResetPasswordResultResetTrue ResetPasswordResultReset = true
@@ -704,21 +746,6 @@ func (e AuthWSTicket200JSONResponseBodyCode) Valid() bool {
 	}
 }
 
-// Defines values for PlatformListAudit200JSONResponseBodyCode.
-const (
-	PlatformListAudit200JSONResponseBodyCodeOk PlatformListAudit200JSONResponseBodyCode = "ok"
-)
-
-// Valid indicates whether the value is a known member of the PlatformListAudit200JSONResponseBodyCode enum.
-func (e PlatformListAudit200JSONResponseBodyCode) Valid() bool {
-	switch e {
-	case PlatformListAudit200JSONResponseBodyCodeOk:
-		return true
-	default:
-		return false
-	}
-}
-
 // Defines values for PlatformUploadFile201JSONResponseBodyCode.
 const (
 	PlatformUploadFile201JSONResponseBodyCodeOk PlatformUploadFile201JSONResponseBodyCode = "ok"
@@ -758,6 +785,153 @@ const (
 func (e PlatformGetFile200JSONResponseBodyCode) Valid() bool {
 	switch e {
 	case PlatformGetFile200JSONResponseBodyCodeOk:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PlatformListLogsParamsSource.
+const (
+	PlatformListLogsParamsSourceAll     PlatformListLogsParamsSource = "all"
+	PlatformListLogsParamsSourceAudit   PlatformListLogsParamsSource = "audit"
+	PlatformListLogsParamsSourceProject PlatformListLogsParamsSource = "project"
+)
+
+// Valid indicates whether the value is a known member of the PlatformListLogsParamsSource enum.
+func (e PlatformListLogsParamsSource) Valid() bool {
+	switch e {
+	case PlatformListLogsParamsSourceAll:
+		return true
+	case PlatformListLogsParamsSourceAudit:
+		return true
+	case PlatformListLogsParamsSourceProject:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PlatformListLogsParamsLevel.
+const (
+	PlatformListLogsParamsLevelDEBUG PlatformListLogsParamsLevel = "DEBUG"
+	PlatformListLogsParamsLevelERROR PlatformListLogsParamsLevel = "ERROR"
+	PlatformListLogsParamsLevelINFO  PlatformListLogsParamsLevel = "INFO"
+	PlatformListLogsParamsLevelWARN  PlatformListLogsParamsLevel = "WARN"
+)
+
+// Valid indicates whether the value is a known member of the PlatformListLogsParamsLevel enum.
+func (e PlatformListLogsParamsLevel) Valid() bool {
+	switch e {
+	case PlatformListLogsParamsLevelDEBUG:
+		return true
+	case PlatformListLogsParamsLevelERROR:
+		return true
+	case PlatformListLogsParamsLevelINFO:
+		return true
+	case PlatformListLogsParamsLevelWARN:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PlatformListLogsParamsOutcome.
+const (
+	PlatformListLogsParamsOutcomeDenied    PlatformListLogsParamsOutcome = "denied"
+	PlatformListLogsParamsOutcomeFailed    PlatformListLogsParamsOutcome = "failed"
+	PlatformListLogsParamsOutcomeSucceeded PlatformListLogsParamsOutcome = "succeeded"
+)
+
+// Valid indicates whether the value is a known member of the PlatformListLogsParamsOutcome enum.
+func (e PlatformListLogsParamsOutcome) Valid() bool {
+	switch e {
+	case PlatformListLogsParamsOutcomeDenied:
+		return true
+	case PlatformListLogsParamsOutcomeFailed:
+		return true
+	case PlatformListLogsParamsOutcomeSucceeded:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PlatformListLogs200JSONResponseBodyCode.
+const (
+	PlatformListLogs200JSONResponseBodyCodeOk PlatformListLogs200JSONResponseBodyCode = "ok"
+)
+
+// Valid indicates whether the value is a known member of the PlatformListLogs200JSONResponseBodyCode enum.
+func (e PlatformListLogs200JSONResponseBodyCode) Valid() bool {
+	switch e {
+	case PlatformListLogs200JSONResponseBodyCodeOk:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PlatformExportLogsParamsSource.
+const (
+	PlatformExportLogsParamsSourceAll     PlatformExportLogsParamsSource = "all"
+	PlatformExportLogsParamsSourceAudit   PlatformExportLogsParamsSource = "audit"
+	PlatformExportLogsParamsSourceProject PlatformExportLogsParamsSource = "project"
+)
+
+// Valid indicates whether the value is a known member of the PlatformExportLogsParamsSource enum.
+func (e PlatformExportLogsParamsSource) Valid() bool {
+	switch e {
+	case PlatformExportLogsParamsSourceAll:
+		return true
+	case PlatformExportLogsParamsSourceAudit:
+		return true
+	case PlatformExportLogsParamsSourceProject:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PlatformExportLogsParamsLevel.
+const (
+	PlatformExportLogsParamsLevelDEBUG PlatformExportLogsParamsLevel = "DEBUG"
+	PlatformExportLogsParamsLevelERROR PlatformExportLogsParamsLevel = "ERROR"
+	PlatformExportLogsParamsLevelINFO  PlatformExportLogsParamsLevel = "INFO"
+	PlatformExportLogsParamsLevelWARN  PlatformExportLogsParamsLevel = "WARN"
+)
+
+// Valid indicates whether the value is a known member of the PlatformExportLogsParamsLevel enum.
+func (e PlatformExportLogsParamsLevel) Valid() bool {
+	switch e {
+	case PlatformExportLogsParamsLevelDEBUG:
+		return true
+	case PlatformExportLogsParamsLevelERROR:
+		return true
+	case PlatformExportLogsParamsLevelINFO:
+		return true
+	case PlatformExportLogsParamsLevelWARN:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PlatformExportLogsParamsOutcome.
+const (
+	PlatformExportLogsParamsOutcomeDenied    PlatformExportLogsParamsOutcome = "denied"
+	PlatformExportLogsParamsOutcomeFailed    PlatformExportLogsParamsOutcome = "failed"
+	PlatformExportLogsParamsOutcomeSucceeded PlatformExportLogsParamsOutcome = "succeeded"
+)
+
+// Valid indicates whether the value is a known member of the PlatformExportLogsParamsOutcome enum.
+func (e PlatformExportLogsParamsOutcome) Valid() bool {
+	switch e {
+	case PlatformExportLogsParamsOutcomeDenied:
+		return true
+	case PlatformExportLogsParamsOutcomeFailed:
+		return true
+	case PlatformExportLogsParamsOutcomeSucceeded:
 		return true
 	default:
 		return false
@@ -899,63 +1073,33 @@ func (e PlatformRevokeSessions200JSONResponseBodyCode) Valid() bool {
 	}
 }
 
-// Defines values for PlatformListProjectLogsParamsLevel.
+// Defines values for PlatformGetMetricsParamsFormat.
 const (
-	PlatformListProjectLogsParamsLevelDEBUG PlatformListProjectLogsParamsLevel = "DEBUG"
-	PlatformListProjectLogsParamsLevelERROR PlatformListProjectLogsParamsLevel = "ERROR"
-	PlatformListProjectLogsParamsLevelINFO  PlatformListProjectLogsParamsLevel = "INFO"
-	PlatformListProjectLogsParamsLevelWARN  PlatformListProjectLogsParamsLevel = "WARN"
+	Json       PlatformGetMetricsParamsFormat = "json"
+	Prometheus PlatformGetMetricsParamsFormat = "prometheus"
 )
 
-// Valid indicates whether the value is a known member of the PlatformListProjectLogsParamsLevel enum.
-func (e PlatformListProjectLogsParamsLevel) Valid() bool {
+// Valid indicates whether the value is a known member of the PlatformGetMetricsParamsFormat enum.
+func (e PlatformGetMetricsParamsFormat) Valid() bool {
 	switch e {
-	case PlatformListProjectLogsParamsLevelDEBUG:
+	case Json:
 		return true
-	case PlatformListProjectLogsParamsLevelERROR:
-		return true
-	case PlatformListProjectLogsParamsLevelINFO:
-		return true
-	case PlatformListProjectLogsParamsLevelWARN:
+	case Prometheus:
 		return true
 	default:
 		return false
 	}
 }
 
-// Defines values for PlatformListProjectLogs200JSONResponseBodyCode.
+// Defines values for PlatformGetMetrics200JSONResponseBodyCode.
 const (
-	PlatformListProjectLogs200JSONResponseBodyCodeOk PlatformListProjectLogs200JSONResponseBodyCode = "ok"
+	PlatformGetMetrics200JSONResponseBodyCodeOk PlatformGetMetrics200JSONResponseBodyCode = "ok"
 )
 
-// Valid indicates whether the value is a known member of the PlatformListProjectLogs200JSONResponseBodyCode enum.
-func (e PlatformListProjectLogs200JSONResponseBodyCode) Valid() bool {
+// Valid indicates whether the value is a known member of the PlatformGetMetrics200JSONResponseBodyCode enum.
+func (e PlatformGetMetrics200JSONResponseBodyCode) Valid() bool {
 	switch e {
-	case PlatformListProjectLogs200JSONResponseBodyCodeOk:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for PlatformListProjectLogs200JSONResponseBodyDataItemsLevel.
-const (
-	PlatformListProjectLogs200JSONResponseBodyDataItemsLevelDEBUG PlatformListProjectLogs200JSONResponseBodyDataItemsLevel = "DEBUG"
-	PlatformListProjectLogs200JSONResponseBodyDataItemsLevelERROR PlatformListProjectLogs200JSONResponseBodyDataItemsLevel = "ERROR"
-	PlatformListProjectLogs200JSONResponseBodyDataItemsLevelINFO  PlatformListProjectLogs200JSONResponseBodyDataItemsLevel = "INFO"
-	PlatformListProjectLogs200JSONResponseBodyDataItemsLevelWARN  PlatformListProjectLogs200JSONResponseBodyDataItemsLevel = "WARN"
-)
-
-// Valid indicates whether the value is a known member of the PlatformListProjectLogs200JSONResponseBodyDataItemsLevel enum.
-func (e PlatformListProjectLogs200JSONResponseBodyDataItemsLevel) Valid() bool {
-	switch e {
-	case PlatformListProjectLogs200JSONResponseBodyDataItemsLevelDEBUG:
-		return true
-	case PlatformListProjectLogs200JSONResponseBodyDataItemsLevelERROR:
-		return true
-	case PlatformListProjectLogs200JSONResponseBodyDataItemsLevelINFO:
-		return true
-	case PlatformListProjectLogs200JSONResponseBodyDataItemsLevelWARN:
+	case PlatformGetMetrics200JSONResponseBodyCodeOk:
 		return true
 	default:
 		return false
@@ -1005,24 +1149,6 @@ func (e PlatformListTenants200JSONResponseBodyCode) Valid() bool {
 	default:
 		return false
 	}
-}
-
-// Audit defines model for Audit.
-type Audit struct {
-	Action      string      `json:"action"`
-	ActorId     UUID        `json:"actor_id"`
-	Audience    interface{} `json:"audience"`
-	CreatedAt   Timestamp   `json:"created_at"`
-	Id          UUID        `json:"id"`
-	Outcome     interface{} `json:"outcome"`
-	RequestId   UUID        `json:"request_id"`
-	ResourceId  UUID        `json:"resource_id"`
-	SafeChanges []struct {
-		After  *string `json:"after"`
-		Before *string `json:"before"`
-		Field  string  `json:"field"`
-	} `json:"safe_changes"`
-	TraceId string `json:"trace_id"`
 }
 
 // CSRF defines model for CSRF.
@@ -1267,6 +1393,49 @@ type Member struct {
 type PageMeta struct {
 	HasMore    bool    `json:"has_more"`
 	NextCursor *string `json:"next_cursor"`
+}
+
+// PlatformLogEntry defines model for PlatformLogEntry.
+type PlatformLogEntry struct {
+	Action      *string               `json:"action"`
+	ActorId     UUID                  `json:"actor_id"`
+	Audience    *string               `json:"audience"`
+	CreatedAt   Timestamp             `json:"created_at"`
+	Domain      string                `json:"domain"`
+	DurationMs  *int                  `json:"duration_ms"`
+	ErrorCode   string                `json:"error_code"`
+	Event       string                `json:"event"`
+	Id          UUID                  `json:"id"`
+	Level       PlatformLogEntryLevel `json:"level"`
+	Operation   string                `json:"operation"`
+	Outcome     *string               `json:"outcome"`
+	RequestId   string                `json:"request_id"`
+	ResourceId  UUID                  `json:"resource_id"`
+	SafeChanges []struct {
+		After  *string `json:"after"`
+		Before *string `json:"before"`
+		Field  string  `json:"field"`
+	} `json:"safe_changes"`
+	Source  PlatformLogEntrySource `json:"source"`
+	Status  *int                   `json:"status"`
+	TraceId string                 `json:"trace_id"`
+}
+
+// PlatformLogEntryLevel defines model for PlatformLogEntry.Level.
+type PlatformLogEntryLevel string
+
+// PlatformLogEntrySource defines model for PlatformLogEntry.Source.
+type PlatformLogEntrySource string
+
+// PlatformMetrics defines model for PlatformMetrics.
+type PlatformMetrics struct {
+	GcCycles       int       `json:"gc_cycles"`
+	Goroutines     int       `json:"goroutines"`
+	HeapAllocMb    float32   `json:"heap_alloc_mb"`
+	HeapSysMb      float32   `json:"heap_sys_mb"`
+	ObservedAt     Timestamp `json:"observed_at"`
+	PrometheusText string    `json:"prometheus_text"`
+	UptimeSeconds  float32   `json:"uptime_seconds"`
 }
 
 // Principal defines model for Principal.
@@ -1611,25 +1780,6 @@ type AuthWSTicketJSONBody struct {
 // AuthWSTicket200JSONResponseBodyCode defines parameters for AuthWSTicket.
 type AuthWSTicket200JSONResponseBodyCode string
 
-// PlatformListAuditParams defines parameters for PlatformListAudit.
-type PlatformListAuditParams struct {
-	Limit  *Limit     `form:"limit,omitempty" json:"limit,omitempty"`
-	Cursor *Cursor    `form:"cursor,omitempty" json:"cursor,omitempty"`
-	From   *Timestamp `form:"from,omitempty" json:"from,omitempty"`
-	To     *Timestamp `form:"to,omitempty" json:"to,omitempty"`
-	Action *string    `form:"action,omitempty" json:"action,omitempty"`
-}
-
-// PlatformListAudit200JSONResponseBodyCode defines parameters for PlatformListAudit.
-type PlatformListAudit200JSONResponseBodyCode string
-
-// PlatformExportAuditParams defines parameters for PlatformExportAudit.
-type PlatformExportAuditParams struct {
-	From   *Timestamp `form:"from,omitempty" json:"from,omitempty"`
-	To     *Timestamp `form:"to,omitempty" json:"to,omitempty"`
-	Action *string    `form:"action,omitempty" json:"action,omitempty"`
-}
-
 // PlatformUploadFileParams defines parameters for PlatformUploadFile.
 type PlatformUploadFileParams struct {
 	// IdempotencyKey 每个逻辑副作用命令一个UUID，24小时同键重放
@@ -1657,6 +1807,61 @@ type PlatformGetFile200JSONResponseBodyCode string
 type PlatformDownloadFileParams struct {
 	Range *string `json:"Range,omitempty"`
 }
+
+// PlatformListLogsParams defines parameters for PlatformListLogs.
+type PlatformListLogsParams struct {
+	Limit     *Limit                         `form:"limit,omitempty" json:"limit,omitempty"`
+	Cursor    *Cursor                        `form:"cursor,omitempty" json:"cursor,omitempty"`
+	Source    *PlatformListLogsParamsSource  `form:"source,omitempty" json:"source,omitempty"`
+	Level     *PlatformListLogsParamsLevel   `form:"level,omitempty" json:"level,omitempty"`
+	Domain    *string                        `form:"domain,omitempty" json:"domain,omitempty"`
+	Operation *string                        `form:"operation,omitempty" json:"operation,omitempty"`
+	Action    *string                        `form:"action,omitempty" json:"action,omitempty"`
+	Outcome   *PlatformListLogsParamsOutcome `form:"outcome,omitempty" json:"outcome,omitempty"`
+	TraceId   *string                        `form:"trace_id,omitempty" json:"trace_id,omitempty"`
+	RequestId *UUID                          `form:"request_id,omitempty" json:"request_id,omitempty"`
+	StatusMin *int                           `form:"status_min,omitempty" json:"status_min,omitempty"`
+	Search    *string                        `form:"search,omitempty" json:"search,omitempty"`
+	From      *Timestamp                     `form:"from,omitempty" json:"from,omitempty"`
+	To        *Timestamp                     `form:"to,omitempty" json:"to,omitempty"`
+}
+
+// PlatformListLogsParamsSource defines parameters for PlatformListLogs.
+type PlatformListLogsParamsSource string
+
+// PlatformListLogsParamsLevel defines parameters for PlatformListLogs.
+type PlatformListLogsParamsLevel string
+
+// PlatformListLogsParamsOutcome defines parameters for PlatformListLogs.
+type PlatformListLogsParamsOutcome string
+
+// PlatformListLogs200JSONResponseBodyCode defines parameters for PlatformListLogs.
+type PlatformListLogs200JSONResponseBodyCode string
+
+// PlatformExportLogsParams defines parameters for PlatformExportLogs.
+type PlatformExportLogsParams struct {
+	Source    *PlatformExportLogsParamsSource  `form:"source,omitempty" json:"source,omitempty"`
+	Level     *PlatformExportLogsParamsLevel   `form:"level,omitempty" json:"level,omitempty"`
+	Domain    *string                          `form:"domain,omitempty" json:"domain,omitempty"`
+	Operation *string                          `form:"operation,omitempty" json:"operation,omitempty"`
+	Action    *string                          `form:"action,omitempty" json:"action,omitempty"`
+	Outcome   *PlatformExportLogsParamsOutcome `form:"outcome,omitempty" json:"outcome,omitempty"`
+	TraceId   *string                          `form:"trace_id,omitempty" json:"trace_id,omitempty"`
+	RequestId *UUID                            `form:"request_id,omitempty" json:"request_id,omitempty"`
+	StatusMin *int                             `form:"status_min,omitempty" json:"status_min,omitempty"`
+	Search    *string                          `form:"search,omitempty" json:"search,omitempty"`
+	From      *Timestamp                       `form:"from,omitempty" json:"from,omitempty"`
+	To        *Timestamp                       `form:"to,omitempty" json:"to,omitempty"`
+}
+
+// PlatformExportLogsParamsSource defines parameters for PlatformExportLogs.
+type PlatformExportLogsParamsSource string
+
+// PlatformExportLogsParamsLevel defines parameters for PlatformExportLogs.
+type PlatformExportLogsParamsLevel string
+
+// PlatformExportLogsParamsOutcome defines parameters for PlatformExportLogs.
+type PlatformExportLogsParamsOutcome string
 
 // PlatformGetMailSettings200JSONResponseBodyCode defines parameters for PlatformGetMailSettings.
 type PlatformGetMailSettings200JSONResponseBodyCode string
@@ -1729,26 +1934,16 @@ type PlatformRevokeSessionsParams struct {
 // PlatformRevokeSessions200JSONResponseBodyCode defines parameters for PlatformRevokeSessions.
 type PlatformRevokeSessions200JSONResponseBodyCode string
 
-// PlatformListProjectLogsParams defines parameters for PlatformListProjectLogs.
-type PlatformListProjectLogsParams struct {
-	Limit     *Limit                              `form:"limit,omitempty" json:"limit,omitempty"`
-	Cursor    *Cursor                             `form:"cursor,omitempty" json:"cursor,omitempty"`
-	Level     *PlatformListProjectLogsParamsLevel `form:"level,omitempty" json:"level,omitempty"`
-	Domain    *string                             `form:"domain,omitempty" json:"domain,omitempty"`
-	Operation *string                             `form:"operation,omitempty" json:"operation,omitempty"`
-	Search    *string                             `form:"search,omitempty" json:"search,omitempty"`
-	From      *Timestamp                          `form:"from,omitempty" json:"from,omitempty"`
-	To        *Timestamp                          `form:"to,omitempty" json:"to,omitempty"`
+// PlatformGetMetricsParams defines parameters for PlatformGetMetrics.
+type PlatformGetMetricsParams struct {
+	Format *PlatformGetMetricsParamsFormat `form:"format,omitempty" json:"format,omitempty"`
 }
 
-// PlatformListProjectLogsParamsLevel defines parameters for PlatformListProjectLogs.
-type PlatformListProjectLogsParamsLevel string
+// PlatformGetMetricsParamsFormat defines parameters for PlatformGetMetrics.
+type PlatformGetMetricsParamsFormat string
 
-// PlatformListProjectLogs200JSONResponseBodyCode defines parameters for PlatformListProjectLogs.
-type PlatformListProjectLogs200JSONResponseBodyCode string
-
-// PlatformListProjectLogs200JSONResponseBodyDataItemsLevel defines parameters for PlatformListProjectLogs.
-type PlatformListProjectLogs200JSONResponseBodyDataItemsLevel string
+// PlatformGetMetrics200JSONResponseBodyCode defines parameters for PlatformGetMetrics.
+type PlatformGetMetrics200JSONResponseBodyCode string
 
 // PlatformListSecretReferencesParams defines parameters for PlatformListSecretReferences.
 type PlatformListSecretReferencesParams struct {
@@ -2110,12 +2305,6 @@ type ServerInterface interface {
 	// AuthWSTicket 签发一次性60秒WS票据
 	// (POST /v1/auth/ws-ticket)
 	AuthWSTicket(c *gin.Context)
-	// PlatformListAudit 读取脱敏审计
-	// (GET /v1/platform/audit-events)
-	PlatformListAudit(c *gin.Context, params PlatformListAuditParams)
-	// PlatformExportAudit 导出31天内最多10000条脱敏审计
-	// (GET /v1/platform/audit-events/export)
-	PlatformExportAudit(c *gin.Context, params PlatformExportAuditParams)
 	// PlatformUploadFile 上传20MiB以内文本或DOCX
 	// (POST /v1/platform/files)
 	PlatformUploadFile(c *gin.Context, params PlatformUploadFileParams)
@@ -2128,6 +2317,12 @@ type ServerInterface interface {
 	// PlatformDownloadFile 鉴权下载完整文件或单段Range
 	// (GET /v1/platform/files/{file_id}/download)
 	PlatformDownloadFile(c *gin.Context, fileId UUID, params PlatformDownloadFileParams)
+	// PlatformListLogs 统一按租户查询运行日志与安全审计事件
+	// (GET /v1/platform/logs)
+	PlatformListLogs(c *gin.Context, params PlatformListLogsParams)
+	// PlatformExportLogs 导出31天内最多10000条脱敏运行日志或审计事件
+	// (GET /v1/platform/logs/export)
+	PlatformExportLogs(c *gin.Context, params PlatformExportLogsParams)
 	// PlatformGetMailSettings 读取脱敏全局邮件配置
 	// (GET /v1/platform/mail-settings)
 	PlatformGetMailSettings(c *gin.Context)
@@ -2155,9 +2350,9 @@ type ServerInterface interface {
 	// PlatformRevokeSessions 吊销该租户成员所有会话
 	// (POST /v1/platform/members/{member_id}/revoke-sessions)
 	PlatformRevokeSessions(c *gin.Context, memberId UUID, params PlatformRevokeSessionsParams)
-	// PlatformListProjectLogs 按租户查询脱敏项目运行日志
-	// (GET /v1/platform/project-logs)
-	PlatformListProjectLogs(c *gin.Context, params PlatformListProjectLogsParams)
+	// PlatformGetMetrics 读取运行时进程指标与LLM调用观测摘要
+	// (GET /v1/platform/metrics)
+	PlatformGetMetrics(c *gin.Context, params PlatformGetMetricsParams)
 	// PlatformListSecretReferences 读取部署允许的凭据引用元数据
 	// (GET /v1/platform/secret-references)
 	PlatformListSecretReferences(c *gin.Context, params PlatformListSecretReferencesParams)
@@ -2580,108 +2775,6 @@ func (siw *ServerInterfaceWrapper) AuthWSTicket(c *gin.Context) {
 	siw.Handler.AuthWSTicket(c)
 }
 
-// PlatformListAudit operation middleware
-func (siw *ServerInterfaceWrapper) PlatformListAudit(c *gin.Context) {
-
-	var err error
-	_ = err
-
-	// Parameter object where we will unmarshal all parameters from the context
-	var params PlatformListAuditParams
-
-	// ------------- Optional query parameter "limit" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", c.Request.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
-	if err != nil {
-		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter limit: %w", err), http.StatusBadRequest)
-		return
-	}
-
-	// ------------- Optional query parameter "cursor" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", c.Request.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
-	if err != nil {
-		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter cursor: %w", err), http.StatusBadRequest)
-		return
-	}
-
-	// ------------- Optional query parameter "from" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "from", c.Request.URL.Query(), &params.From, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
-	if err != nil {
-		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter from: %w", err), http.StatusBadRequest)
-		return
-	}
-
-	// ------------- Optional query parameter "to" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "to", c.Request.URL.Query(), &params.To, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
-	if err != nil {
-		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter to: %w", err), http.StatusBadRequest)
-		return
-	}
-
-	// ------------- Optional query parameter "action" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "action", c.Request.URL.Query(), &params.Action, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
-	if err != nil {
-		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter action: %w", err), http.StatusBadRequest)
-		return
-	}
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		middleware(c)
-		if c.IsAborted() {
-			return
-		}
-	}
-
-	siw.Handler.PlatformListAudit(c, params)
-}
-
-// PlatformExportAudit operation middleware
-func (siw *ServerInterfaceWrapper) PlatformExportAudit(c *gin.Context) {
-
-	var err error
-	_ = err
-
-	// Parameter object where we will unmarshal all parameters from the context
-	var params PlatformExportAuditParams
-
-	// ------------- Optional query parameter "from" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "from", c.Request.URL.Query(), &params.From, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
-	if err != nil {
-		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter from: %w", err), http.StatusBadRequest)
-		return
-	}
-
-	// ------------- Optional query parameter "to" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "to", c.Request.URL.Query(), &params.To, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
-	if err != nil {
-		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter to: %w", err), http.StatusBadRequest)
-		return
-	}
-
-	// ------------- Optional query parameter "action" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "action", c.Request.URL.Query(), &params.Action, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
-	if err != nil {
-		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter action: %w", err), http.StatusBadRequest)
-		return
-	}
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		middleware(c)
-		if c.IsAborted() {
-			return
-		}
-	}
-
-	siw.Handler.PlatformExportAudit(c, params)
-}
-
 // PlatformUploadFile operation middleware
 func (siw *ServerInterfaceWrapper) PlatformUploadFile(c *gin.Context) {
 
@@ -2857,6 +2950,252 @@ func (siw *ServerInterfaceWrapper) PlatformDownloadFile(c *gin.Context) {
 	}
 
 	siw.Handler.PlatformDownloadFile(c, fileId, params)
+}
+
+// PlatformListLogs operation middleware
+func (siw *ServerInterfaceWrapper) PlatformListLogs(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params PlatformListLogsParams
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", c.Request.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter limit: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", c.Request.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter cursor: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "source" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "source", c.Request.URL.Query(), &params.Source, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter source: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "level" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "level", c.Request.URL.Query(), &params.Level, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter level: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "domain" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "domain", c.Request.URL.Query(), &params.Domain, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter domain: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "operation" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "operation", c.Request.URL.Query(), &params.Operation, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter operation: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "action" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "action", c.Request.URL.Query(), &params.Action, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter action: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "outcome" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "outcome", c.Request.URL.Query(), &params.Outcome, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter outcome: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "trace_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "trace_id", c.Request.URL.Query(), &params.TraceId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter trace_id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "request_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "request_id", c.Request.URL.Query(), &params.RequestId, runtime.BindQueryParameterOptions{Type: "string", Format: "uuid"})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter request_id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "status_min" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "status_min", c.Request.URL.Query(), &params.StatusMin, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter status_min: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "search" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "search", c.Request.URL.Query(), &params.Search, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter search: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "from" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "from", c.Request.URL.Query(), &params.From, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter from: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "to" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "to", c.Request.URL.Query(), &params.To, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter to: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.PlatformListLogs(c, params)
+}
+
+// PlatformExportLogs operation middleware
+func (siw *ServerInterfaceWrapper) PlatformExportLogs(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params PlatformExportLogsParams
+
+	// ------------- Optional query parameter "source" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "source", c.Request.URL.Query(), &params.Source, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter source: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "level" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "level", c.Request.URL.Query(), &params.Level, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter level: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "domain" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "domain", c.Request.URL.Query(), &params.Domain, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter domain: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "operation" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "operation", c.Request.URL.Query(), &params.Operation, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter operation: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "action" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "action", c.Request.URL.Query(), &params.Action, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter action: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "outcome" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "outcome", c.Request.URL.Query(), &params.Outcome, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter outcome: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "trace_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "trace_id", c.Request.URL.Query(), &params.TraceId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter trace_id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "request_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "request_id", c.Request.URL.Query(), &params.RequestId, runtime.BindQueryParameterOptions{Type: "string", Format: "uuid"})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter request_id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "status_min" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "status_min", c.Request.URL.Query(), &params.StatusMin, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter status_min: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "search" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "search", c.Request.URL.Query(), &params.Search, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter search: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "from" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "from", c.Request.URL.Query(), &params.From, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter from: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "to" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "to", c.Request.URL.Query(), &params.To, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter to: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.PlatformExportLogs(c, params)
 }
 
 // PlatformGetMailSettings operation middleware
@@ -3261,76 +3600,20 @@ func (siw *ServerInterfaceWrapper) PlatformRevokeSessions(c *gin.Context) {
 	siw.Handler.PlatformRevokeSessions(c, memberId, params)
 }
 
-// PlatformListProjectLogs operation middleware
-func (siw *ServerInterfaceWrapper) PlatformListProjectLogs(c *gin.Context) {
+// PlatformGetMetrics operation middleware
+func (siw *ServerInterfaceWrapper) PlatformGetMetrics(c *gin.Context) {
 
 	var err error
 	_ = err
 
 	// Parameter object where we will unmarshal all parameters from the context
-	var params PlatformListProjectLogsParams
+	var params PlatformGetMetricsParams
 
-	// ------------- Optional query parameter "limit" -------------
+	// ------------- Optional query parameter "format" -------------
 
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", c.Request.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "format", c.Request.URL.Query(), &params.Format, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
 	if err != nil {
-		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter limit: %w", err), http.StatusBadRequest)
-		return
-	}
-
-	// ------------- Optional query parameter "cursor" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", c.Request.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
-	if err != nil {
-		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter cursor: %w", err), http.StatusBadRequest)
-		return
-	}
-
-	// ------------- Optional query parameter "level" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "level", c.Request.URL.Query(), &params.Level, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
-	if err != nil {
-		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter level: %w", err), http.StatusBadRequest)
-		return
-	}
-
-	// ------------- Optional query parameter "domain" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "domain", c.Request.URL.Query(), &params.Domain, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
-	if err != nil {
-		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter domain: %w", err), http.StatusBadRequest)
-		return
-	}
-
-	// ------------- Optional query parameter "operation" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "operation", c.Request.URL.Query(), &params.Operation, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
-	if err != nil {
-		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter operation: %w", err), http.StatusBadRequest)
-		return
-	}
-
-	// ------------- Optional query parameter "search" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "search", c.Request.URL.Query(), &params.Search, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
-	if err != nil {
-		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter search: %w", err), http.StatusBadRequest)
-		return
-	}
-
-	// ------------- Optional query parameter "from" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "from", c.Request.URL.Query(), &params.From, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
-	if err != nil {
-		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter from: %w", err), http.StatusBadRequest)
-		return
-	}
-
-	// ------------- Optional query parameter "to" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "to", c.Request.URL.Query(), &params.To, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
-	if err != nil {
-		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter to: %w", err), http.StatusBadRequest)
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter format: %w", err), http.StatusBadRequest)
 		return
 	}
 
@@ -3341,7 +3624,7 @@ func (siw *ServerInterfaceWrapper) PlatformListProjectLogs(c *gin.Context) {
 		}
 	}
 
-	siw.Handler.PlatformListProjectLogs(c, params)
+	siw.Handler.PlatformGetMetrics(c, params)
 }
 
 // PlatformListSecretReferences operation middleware
@@ -3448,12 +3731,12 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	router.GET(options.BaseURL+"/v1/auth/session-csrf", wrapper.AuthSessionCSRF)
 	router.POST(options.BaseURL+"/v1/auth/switch-tenant", wrapper.AuthSwitchTenant)
 	router.POST(options.BaseURL+"/v1/auth/ws-ticket", wrapper.AuthWSTicket)
-	router.GET(options.BaseURL+"/v1/platform/audit-events", wrapper.PlatformListAudit)
-	router.GET(options.BaseURL+"/v1/platform/audit-events/export", wrapper.PlatformExportAudit)
 	router.POST(options.BaseURL+"/v1/platform/files", wrapper.PlatformUploadFile)
 	router.DELETE(options.BaseURL+"/v1/platform/files/:file_id", wrapper.PlatformDeleteFile)
 	router.GET(options.BaseURL+"/v1/platform/files/:file_id", wrapper.PlatformGetFile)
 	router.GET(options.BaseURL+"/v1/platform/files/:file_id/download", wrapper.PlatformDownloadFile)
+	router.GET(options.BaseURL+"/v1/platform/logs", wrapper.PlatformListLogs)
+	router.GET(options.BaseURL+"/v1/platform/logs/export", wrapper.PlatformExportLogs)
 	router.GET(options.BaseURL+"/v1/platform/mail-settings", wrapper.PlatformGetMailSettings)
 	router.PUT(options.BaseURL+"/v1/platform/mail-settings", wrapper.PlatformUpdateMailSettings)
 	router.POST(options.BaseURL+"/v1/platform/mail-settings/test", wrapper.PlatformTestMailSettings)
@@ -3463,7 +3746,7 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	router.PUT(options.BaseURL+"/v1/platform/members/:member_id", wrapper.PlatformUpdateMember)
 	router.POST(options.BaseURL+"/v1/platform/members/:member_id/reset-password", wrapper.PlatformResetPassword)
 	router.POST(options.BaseURL+"/v1/platform/members/:member_id/revoke-sessions", wrapper.PlatformRevokeSessions)
-	router.GET(options.BaseURL+"/v1/platform/project-logs", wrapper.PlatformListProjectLogs)
+	router.GET(options.BaseURL+"/v1/platform/metrics", wrapper.PlatformGetMetrics)
 	router.GET(options.BaseURL+"/v1/platform/secret-references", wrapper.PlatformListSecretReferences)
 	router.GET(options.BaseURL+"/v1/platform/status", wrapper.PlatformStatus)
 	router.GET(options.BaseURL+"/v1/platform/tenants", wrapper.PlatformListTenants)

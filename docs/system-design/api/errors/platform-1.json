@@ -6,7 +6,7 @@
    "recovery": "fix_input",
    "message_key": "errors.platform.audit_export_limit_exceeded",
    "operations": [
-    "platformExportAudit"
+    "platformExportLogs"
    ]
   },
   {

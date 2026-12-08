@@ -613,203 +613,6 @@
         }
       }
     },
-    "/v1/platform/project-logs": {
-      "get": {
-        "operationId": "platformListProjectLogs",
-        "summary": "按租户查询脱敏项目运行日志",
-        "tags": [
-          "platform"
-        ],
-        "x-permission": {
-          "audience": "admin",
-          "roles": [
-            "operator",
-            "auditor"
-          ],
-          "scope": "tenant"
-        },
-        "x-use-case": "FR-24 platform.project_logs",
-        "x-errors": [],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/Limit"
-          },
-          {
-            "$ref": "#/components/parameters/Cursor"
-          },
-          {
-            "name": "level",
-            "in": "query",
-            "schema": {
-              "type": "string",
-              "enum": [
-                "DEBUG",
-                "INFO",
-                "WARN",
-                "ERROR"
-              ]
-            }
-          },
-          {
-            "name": "domain",
-            "in": "query",
-            "schema": {
-              "type": "string",
-              "maxLength": 80
-            }
-          },
-          {
-            "name": "operation",
-            "in": "query",
-            "schema": {
-              "type": "string",
-              "maxLength": 160
-            }
-          },
-          {
-            "name": "search",
-            "in": "query",
-            "schema": {
-              "type": "string",
-              "maxLength": 200
-            }
-          },
-          {
-            "name": "from",
-            "in": "query",
-            "schema": {
-              "$ref": "#/components/schemas/Timestamp"
-            }
-          },
-          {
-            "name": "to",
-            "in": "query",
-            "schema": {
-              "$ref": "#/components/schemas/Timestamp"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "当前租户的安全日志游标页",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/SuccessMeta"
-                    },
-                    {
-                      "type": "object",
-                      "required": [
-                        "data"
-                      ],
-                      "properties": {
-                        "data": {
-                          "allOf": [
-                            {
-                              "$ref": "#/components/schemas/PageMeta"
-                            },
-                            {
-                              "type": "object",
-                              "required": [
-                                "items"
-                              ],
-                              "properties": {
-                                "items": {
-                                  "type": "array",
-                                  "maxItems": 100,
-                                  "items": {
-                                    "type": "object",
-                                    "required": [
-                                      "id",
-                                      "created_at",
-                                      "level",
-                                      "event",
-                                      "domain",
-                                      "operation",
-                                      "error_code",
-                                      "request_id",
-                                      "trace_id",
-                                      "status",
-                                      "duration_ms"
-                                    ],
-                                    "properties": {
-                                      "id": {
-                                        "type": "string",
-                                        "format": "uuid"
-                                      },
-                                      "created_at": {
-                                        "$ref": "#/components/schemas/Timestamp"
-                                      },
-                                      "level": {
-                                        "type": "string",
-                                        "enum": [
-                                          "DEBUG",
-                                          "INFO",
-                                          "WARN",
-                                          "ERROR"
-                                        ]
-                                      },
-                                      "event": {
-                                        "type": "string",
-                                        "maxLength": 80
-                                      },
-                                      "domain": {
-                                        "type": "string",
-                                        "maxLength": 80
-                                      },
-                                      "operation": {
-                                        "type": "string",
-                                        "maxLength": 160
-                                      },
-                                      "error_code": {
-                                        "type": "string",
-                                        "maxLength": 100
-                                      },
-                                      "request_id": {
-                                        "type": "string"
-                                      },
-                                      "trace_id": {
-                                        "type": "string"
-                                      },
-                                      "status": {
-                                        "type": "integer",
-                                        "nullable": true
-                                      },
-                                      "duration_ms": {
-                                        "type": "integer",
-                                        "nullable": true
-                                      }
-                                    }
-                                  }
-                                }
-                              }
-                            }
-                          ]
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/BadRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalError"
-          }
-        }
-      }
-    },
     "/v1/auth/login": {
       "post": {
         "operationId": "authLogin",
@@ -2762,10 +2565,10 @@
         }
       }
     },
-    "/v1/platform/audit-events": {
+    "/v1/platform/logs": {
       "get": {
-        "operationId": "platformListAudit",
-        "summary": "读取脱敏审计",
+        "operationId": "platformListLogs",
+        "summary": "统一按租户查询运行日志与安全审计事件",
         "tags": [
           "platform"
         ],
@@ -2777,7 +2580,7 @@
           ],
           "scope": "tenant"
         },
-        "x-use-case": "FR-24 platform.audit",
+        "x-use-case": "FR-24 platform.logs",
         "x-errors": [],
         "parameters": [
           {
@@ -2785,6 +2588,109 @@
           },
           {
             "$ref": "#/components/parameters/Cursor"
+          },
+          {
+            "name": "source",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "all",
+                "project",
+                "audit"
+              ]
+            }
+          },
+          {
+            "name": "level",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "DEBUG",
+                "INFO",
+                "WARN",
+                "ERROR"
+              ]
+            }
+          },
+          {
+            "name": "domain",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 80
+            }
+          },
+          {
+            "name": "operation",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 160
+            }
+          },
+          {
+            "name": "action",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            }
+          },
+          {
+            "name": "outcome",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "succeeded",
+                "denied",
+                "failed"
+              ]
+            }
+          },
+          {
+            "name": "trace_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-fA-F]{32}$"
+            }
+          },
+          {
+            "name": "request_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/UUID"
+            }
+          },
+          {
+            "name": "status_min",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 100,
+              "maximum": 599
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
           },
           {
             "name": "from",
@@ -2801,20 +2707,11 @@
             "schema": {
               "$ref": "#/components/schemas/Timestamp"
             }
-          },
-          {
-            "name": "action",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "maxLength": 100
-            }
           }
         ],
         "responses": {
           "200": {
-            "description": "成功",
+            "description": "当前租户的统一日志与审计游标页",
             "content": {
               "application/json": {
                 "schema": {
@@ -2843,7 +2740,7 @@
                                   "type": "array",
                                   "maxItems": 100,
                                   "items": {
-                                    "$ref": "#/components/schemas/Audit"
+                                    "$ref": "#/components/schemas/PlatformLogEntry"
                                   }
                                 }
                               }
@@ -2878,10 +2775,10 @@
         }
       }
     },
-    "/v1/platform/audit-events/export": {
+    "/v1/platform/logs/export": {
       "get": {
-        "operationId": "platformExportAudit",
-        "summary": "导出31天内最多10000条脱敏审计",
+        "operationId": "platformExportLogs",
+        "summary": "导出31天内最多10000条脱敏运行日志或审计事件",
         "tags": [
           "platform"
         ],
@@ -2893,7 +2790,7 @@
           ],
           "scope": "tenant"
         },
-        "x-use-case": "FR-24 platform.audit_export",
+        "x-use-case": "FR-24 platform.logs_export",
         "x-errors": [
           {
             "code": "platform.audit_export_limit_exceeded",
@@ -2902,6 +2799,109 @@
           }
         ],
         "parameters": [
+          {
+            "name": "source",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "all",
+                "project",
+                "audit"
+              ]
+            }
+          },
+          {
+            "name": "level",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "DEBUG",
+                "INFO",
+                "WARN",
+                "ERROR"
+              ]
+            }
+          },
+          {
+            "name": "domain",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 80
+            }
+          },
+          {
+            "name": "operation",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 160
+            }
+          },
+          {
+            "name": "action",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            }
+          },
+          {
+            "name": "outcome",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "succeeded",
+                "denied",
+                "failed"
+              ]
+            }
+          },
+          {
+            "name": "trace_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-fA-F]{32}$"
+            }
+          },
+          {
+            "name": "request_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/UUID"
+            }
+          },
+          {
+            "name": "status_min",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 100,
+              "maximum": 599
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          },
           {
             "name": "from",
             "in": "query",
@@ -2917,20 +2917,11 @@
             "schema": {
               "$ref": "#/components/schemas/Timestamp"
             }
-          },
-          {
-            "name": "action",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "maxLength": 100
-            }
           }
         ],
         "responses": {
           "200": {
-            "description": "每行Audit对象，无正文与凭据，超出上限422要求缩小时间窗",
+            "description": "每行统一日志/审计对象，无正文与凭据，超出上限422要求缩小时间窗",
             "content": {
               "application/x-ndjson": {
                 "schema": {
@@ -2956,7 +2947,7 @@
             "$ref": "#/components/responses/Conflict"
           },
           "422": {
-            "description": "审计导出超过31天或10000条上限",
+            "description": "导出超过31天或10000条上限",
             "content": {
               "application/json": {
                 "schema": {
@@ -2964,6 +2955,78 @@
                 }
               }
             }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/v1/platform/metrics": {
+      "get": {
+        "operationId": "platformGetMetrics",
+        "summary": "读取运行时进程指标与LLM调用观测摘要",
+        "tags": [
+          "platform"
+        ],
+        "x-permission": {
+          "audience": "admin",
+          "roles": [
+            "operator",
+            "auditor"
+          ],
+          "scope": "tenant"
+        },
+        "x-use-case": "FR-24 platform.metrics",
+        "x-errors": [],
+        "parameters": [
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "json",
+                "prometheus"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "运行时指标JSON或Prometheus文本",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessMeta"
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "data"
+                      ],
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/PlatformMetrics"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
@@ -4626,6 +4689,182 @@
           },
           "created_at": {
             "$ref": "#/components/schemas/Timestamp"
+          }
+        }
+      },
+      "PlatformLogEntry": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "source",
+          "created_at",
+          "level",
+          "request_id",
+          "trace_id",
+          "domain",
+          "event",
+          "operation",
+          "error_code",
+          "status",
+          "duration_ms",
+          "actor_id",
+          "audience",
+          "action",
+          "outcome",
+          "resource_id",
+          "safe_changes"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/UUID"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "project",
+              "audit"
+            ]
+          },
+          "created_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "level": {
+            "type": "string",
+            "enum": [
+              "DEBUG",
+              "INFO",
+              "WARN",
+              "ERROR"
+            ]
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "trace_id": {
+            "type": "string"
+          },
+          "domain": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "event": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "operation": {
+            "type": "string",
+            "maxLength": 160
+          },
+          "error_code": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "status": {
+            "type": "integer",
+            "nullable": true
+          },
+          "duration_ms": {
+            "type": "integer",
+            "nullable": true
+          },
+          "actor_id": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UUID"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "audience": {
+            "type": "string",
+            "nullable": true
+          },
+          "action": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 100
+          },
+          "outcome": {
+            "type": "string",
+            "nullable": true
+          },
+          "resource_id": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UUID"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "safe_changes": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "field",
+                "before",
+                "after"
+              ],
+              "properties": {
+                "field": {
+                  "type": "string",
+                  "maxLength": 120
+                },
+                "before": {
+                  "type": "string",
+                  "nullable": true,
+                  "maxLength": 512
+                },
+                "after": {
+                  "type": "string",
+                  "nullable": true,
+                  "maxLength": 512
+                }
+              }
+            }
+          }
+        }
+      },
+      "PlatformMetrics": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "observed_at",
+          "uptime_seconds",
+          "goroutines",
+          "heap_alloc_mb",
+          "heap_sys_mb",
+          "gc_cycles",
+          "prometheus_text"
+        ],
+        "properties": {
+          "observed_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "uptime_seconds": {
+            "type": "number"
+          },
+          "goroutines": {
+            "type": "integer"
+          },
+          "heap_alloc_mb": {
+            "type": "number"
+          },
+          "heap_sys_mb": {
+            "type": "number"
+          },
+          "gc_cycles": {
+            "type": "integer"
+          },
+          "prometheus_text": {
+            "type": "string"
           }
         }
       },

@@ -4405,6 +4405,17 @@
                 "model_id": {
                   "$ref": "#/components/schemas/UUID"
                 },
+                "protocol": {
+                  "type": "string",
+                  "enum": [
+                    "openai",
+                    "responses",
+                    "anthropic",
+                    "gemini",
+                    "interactions",
+                    "typesafe"
+                  ]
+                },
                 "upstream_model": {
                   "type": "string",
                   "maxLength": 120
@@ -4532,6 +4543,17 @@
                 },
                 "model_id": {
                   "$ref": "#/components/schemas/UUID"
+                },
+                "protocol": {
+                  "type": "string",
+                  "enum": [
+                    "openai",
+                    "responses",
+                    "anthropic",
+                    "gemini",
+                    "interactions",
+                    "typesafe"
+                  ]
                 },
                 "upstream_model": {
                   "type": "string",
@@ -4706,6 +4728,25 @@
           "channel_id": {
             "$ref": "#/components/schemas/UUID"
           },
+          "protocol": {
+            "type": "string",
+            "enum": [
+              "openai",
+              "responses",
+              "anthropic",
+              "gemini",
+              "interactions",
+              "typesafe"
+            ]
+          },
+          "model_ids": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UUID"
+            },
+            "maxItems": 500,
+            "uniqueItems": true
+          },
           "title": {
             "type": "string",
             "minLength": 1,
@@ -4766,6 +4807,23 @@
           },
           "channel_id": {
             "$ref": "#/components/schemas/UUID"
+          },
+          "protocol": {
+            "type": "string",
+            "enum": [
+              "openai",
+              "responses",
+              "anthropic",
+              "gemini",
+              "interactions",
+              "typesafe"
+            ]
+          },
+          "model_ids": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UUID"
+            }
           },
           "title": {
             "type": "string",
@@ -5050,6 +5108,34 @@
           "model_id": {
             "$ref": "#/components/schemas/UUID"
           },
+          "channel_id": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UUID"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "protocol": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "openai",
+                  "responses",
+                  "anthropic",
+                  "gemini",
+                  "interactions",
+                  "typesafe"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "currency": {
             "type": "string",
             "enum": [
@@ -5107,6 +5193,34 @@
           },
           "model_id": {
             "$ref": "#/components/schemas/UUID"
+          },
+          "channel_id": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UUID"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "protocol": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "openai",
+                  "responses",
+                  "anthropic",
+                  "gemini",
+                  "interactions",
+                  "typesafe"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "currency": {
             "type": "string",
@@ -5825,6 +5939,17 @@
                 "model_id": {
                   "$ref": "#/components/schemas/UUID"
                 },
+                "protocol": {
+                  "type": "string",
+                  "enum": [
+                    "openai",
+                    "responses",
+                    "anthropic",
+                    "gemini",
+                    "interactions",
+                    "typesafe"
+                  ]
+                },
                 "upstream_model": {
                   "type": "string",
                   "maxLength": 120
@@ -5910,6 +6035,25 @@
         "properties": {
           "channel_id": {
             "$ref": "#/components/schemas/UUID"
+          },
+          "protocol": {
+            "type": "string",
+            "enum": [
+              "openai",
+              "responses",
+              "anthropic",
+              "gemini",
+              "interactions",
+              "typesafe"
+            ]
+          },
+          "model_ids": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UUID"
+            },
+            "maxItems": 500,
+            "uniqueItems": true
           },
           "title": {
             "type": "string",

@@ -888,6 +888,196 @@
      }
     }
    },
+   "PlatformLogEntry": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "id",
+     "source",
+     "created_at",
+     "level",
+     "request_id",
+     "trace_id",
+     "domain",
+     "event",
+     "operation",
+     "error_code",
+     "status",
+     "duration_ms",
+     "actor_id",
+     "audience",
+     "action",
+     "outcome",
+     "resource_id",
+     "safe_changes"
+    ],
+    "properties": {
+     "id": {
+      "$ref": "./common.json#/components/schemas/UUID"
+     },
+     "source": {
+      "type": "string",
+      "enum": [
+       "project",
+       "audit"
+      ]
+     },
+     "created_at": {
+      "$ref": "./common.json#/components/schemas/Timestamp"
+     },
+     "level": {
+      "type": "string",
+      "enum": [
+       "DEBUG",
+       "INFO",
+       "WARN",
+       "ERROR"
+      ]
+     },
+     "request_id": {
+      "type": "string"
+     },
+     "trace_id": {
+      "type": "string"
+     },
+     "domain": {
+      "type": "string",
+      "maxLength": 80
+     },
+     "event": {
+      "type": "string",
+      "maxLength": 100
+     },
+     "operation": {
+      "type": "string",
+      "maxLength": 160
+     },
+     "error_code": {
+      "type": "string",
+      "maxLength": 100
+     },
+     "status": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "duration_ms": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "actor_id": {
+      "anyOf": [
+       {
+        "$ref": "./common.json#/components/schemas/UUID"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "audience": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "action": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "maxLength": 100
+     },
+     "outcome": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "resource_id": {
+      "anyOf": [
+       {
+        "$ref": "./common.json#/components/schemas/UUID"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "safe_changes": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": [
+        "field",
+        "before",
+        "after"
+       ],
+       "properties": {
+        "field": {
+         "type": "string",
+         "maxLength": 120
+        },
+        "before": {
+         "type": [
+          "string",
+          "null"
+         ],
+         "maxLength": 512
+        },
+        "after": {
+         "type": [
+          "string",
+          "null"
+         ],
+         "maxLength": 512
+        }
+       }
+      }
+     }
+    }
+   },
+   "PlatformMetrics": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "observed_at",
+     "uptime_seconds",
+     "goroutines",
+     "heap_alloc_mb",
+     "heap_sys_mb",
+     "gc_cycles",
+     "prometheus_text"
+    ],
+    "properties": {
+     "observed_at": {
+      "$ref": "./common.json#/components/schemas/Timestamp"
+     },
+     "uptime_seconds": {
+      "type": "number"
+     },
+     "goroutines": {
+      "type": "integer"
+     },
+     "heap_alloc_mb": {
+      "type": "number"
+     },
+     "heap_sys_mb": {
+      "type": "number"
+     },
+     "gc_cycles": {
+      "type": "integer"
+     },
+     "prometheus_text": {
+      "type": "string"
+     }
+    }
+   },
    "Status": {
     "type": "object",
     "additionalProperties": false,
