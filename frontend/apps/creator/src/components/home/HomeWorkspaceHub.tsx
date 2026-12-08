@@ -39,6 +39,8 @@ export interface HomeWorkspaceHubProps {
   onOpenNovel: (novelId: string) => void;
   onOpenTool: (view: "outline" | "worldview" | "analysis", novelId?: string) => void;
   models: LlmModel[];
+  modelsLoaded?: boolean;
+  modelsError?: unknown;
   definitions: CatalogDefinition[];
   selectedDefinitionId: string;
   onSelectDefinition: (id: string) => void;
@@ -61,16 +63,19 @@ export function HomeWorkspaceHub({
   onOpenNovel,
   onOpenTool,
   models,
+  modelsLoaded = true,
+  modelsError = null,
   definitions,
   selectedDefinitionId,
   onSelectDefinition,
 }: HomeWorkspaceHubProps) {
   const { t, locale } = useI18n();
   const { prefs, updatePrefs } = useWorkbenchPrefs();
-  const modelSpecs = toModelCapabilitySpecs(models, prefs.modelId);
-  const effectiveModelId = modelSpecs.some((m) => m.id === prefs.modelId)
-    ? prefs.modelId
-    : modelSpecs[0]?.id ?? "";
+  const modelSpecs = toModelCapabilitySpecs(models);
+  const selectedModel = modelSpecs.find((m) => m.id === prefs.modelId) ?? null;
+  const effectiveModelId = selectedModel?.id ?? "";
+  const noModelsAvailable = modelsLoaded && modelSpecs.length === 0;
+  const selectionInvalid = modelsLoaded && modelSpecs.length > 0 && Boolean(prefs.modelId) && !selectedModel;
   const number = new Intl.NumberFormat(locale);
   const hasBook = novelsCount > 0;
   const pct =
@@ -146,10 +151,21 @@ export function HomeWorkspaceHub({
                   tierTitle="响应档位"
                   thinkLabels={THINK_LABELS}
                   tierLabels={TIER_LABELS}
+                  selectionInvalid={selectionInvalid}
+                  loading={!modelsLoaded && !modelsError}
                   onSelect={({ modelId, thinkingEffort, serviceTier }) =>
                     updatePrefs({ modelId, thinkingEffort, serviceTier })
                   }
                 />
+                {noModelsAvailable ? (
+                  <span className="text-[11px] font-medium text-[var(--status-warning)]" role="status">
+                    {t("agentWorkbench.noModelsAvailable")}
+                  </span>
+                ) : selectionInvalid ? (
+                  <span className="text-[11px] font-medium text-[var(--status-danger)]" role="status">
+                    {t("agentWorkbench.modelSelectionInvalid")}
+                  </span>
+                ) : null}
               </div>
               <div className="home-hub-create-pair">
                 <Button

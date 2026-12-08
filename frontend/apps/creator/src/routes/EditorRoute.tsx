@@ -47,6 +47,7 @@ import {
 } from "@inklore/contracts";
 import { useCreatorSession } from "../context/CreatorSessionContext";
 import { countCodePoints, normalizeLf, downloadEditorDraft } from "./editorText";
+import { useWorkbenchPrefs } from "../features/agent-workbench";
 import { AgentWorkbench } from "./AgentWorkbench";
 import { PlainTextEditor } from "./PlainTextEditor";
 import { ConflictResolutionModal } from "./ConflictResolutionModal";
@@ -178,7 +179,9 @@ export function EditorRoute({
     endOffset: number;
   } | null>(null);
   const [availableModels, setAvailableModels] = useState<LlmModel[]>([]);
-  const [selectedModelId, setSelectedModelId] = useState<string>("");
+  const [modelsLoaded, setModelsLoaded] = useState(false);
+  const [modelsError, setModelsError] = useState<unknown>(null);
+  const { prefs: workbenchPrefs, updatePrefs: updateWorkbenchPrefs } = useWorkbenchPrefs();
 
   // 纯文本正文内容（遵循 00基线§2 与 03分册§2）
   const [bodyText, setBodyText] = useState("");
@@ -492,18 +495,28 @@ export function EditorRoute({
   }, [novelId]);
 
   useEffect(() => {
+    let alive = true;
+    setModelsLoaded(false);
+    setModelsError(null);
     api.llm
       .listModels({ limit: 50 })
       .then((models) => {
-        const active = (models || []).filter((m) => m.status !== "offline");
+        if (!alive) return;
+        const active = (models || []).filter(
+          (m) => m.model_type === "llm" && m.enabled !== false && m.status !== "offline"
+        );
         setAvailableModels(active);
-        if (active.length > 0) {
-          setSelectedModelId((prev) => prev || active[0].id);
-        }
+        setModelsLoaded(true);
       })
       .catch((err) => {
+        if (!alive) return;
         reportSafeDiagnostic("creator.models_load_failed", err);
+        setModelsError(err);
+        setModelsLoaded(true);
       });
+    return () => {
+      alive = false;
+    };
   }, [api]);
 
   // 切换章节前先保住当前草稿；新章节正文未读取成功时绝不展示旧章正文。
@@ -1828,29 +1841,69 @@ export function EditorRoute({
 
                 <div className="flex flex-wrap items-center gap-2 text-xs">
                   {/* 动态推理模型自选下拉器 */}
-                  <div className="flex items-center gap-1.5 h-8 px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-decorative)] text-[var(--text-primary)] shadow-2xs font-medium">
-                    <Bot className="w-3.5 h-3.5 text-[var(--action-primary)] shrink-0" />
-                    <span className="text-[var(--text-muted)] shrink-0">
-                      {t("editor.modelLabel")}:
-                    </span>
-                    <select
-                      value={selectedModelId}
-                      onChange={(e) => setSelectedModelId(e.target.value)}
-                      aria-label={t("editor.modelLabel")}
-                      className="bg-transparent font-medium text-[var(--text-primary)] outline-none cursor-pointer max-w-[130px] truncate text-xs"
-                      title={t("editor.modelSelectorTip")}
-                    >
-                      {availableModels.length === 0 ? (
-                        <option value="">{t("editor.modelLoading")}</option>
-                      ) : (
-                        availableModels.map((m) => (
-                          <option key={m.id} value={m.id}>
-                            {m.name || m.id}
-                          </option>
-                        ))
-                      )}
-                    </select>
-                  </div>
+                  {(() => {
+                    const hasActiveModel = availableModels.some(
+                      (m) => m.id === workbenchPrefs.modelId
+                    );
+                    const selectionInvalid =
+                      modelsLoaded &&
+                      availableModels.length > 0 &&
+                      Boolean(workbenchPrefs.modelId) &&
+                      !hasActiveModel;
+                    const selectValue = hasActiveModel ? workbenchPrefs.modelId : "";
+                    return (
+                      <div
+                        className={cn(
+                          "flex items-center gap-1.5 h-8 px-2.5 rounded-lg bg-[var(--bg-surface)] border text-[var(--text-primary)] shadow-2xs font-medium",
+                          selectionInvalid
+                            ? "border-[var(--status-danger)]/50 text-[var(--status-danger)]"
+                            : modelsLoaded && availableModels.length === 0
+                              ? "border-[var(--status-warning)]/50 text-[var(--status-warning)]"
+                              : "border-[var(--border-decorative)]"
+                        )}
+                      >
+                        <Bot className="w-3.5 h-3.5 text-[var(--action-primary)] shrink-0" />
+                        <span className="text-[var(--text-muted)] shrink-0">
+                          {t("editor.modelLabel")}:
+                        </span>
+                        <select
+                          value={selectValue}
+                          disabled={!modelsLoaded || availableModels.length === 0}
+                          onChange={(e) => updateWorkbenchPrefs({ modelId: e.target.value })}
+                          aria-label={t("editor.modelLabel")}
+                          className="bg-transparent font-medium text-[var(--text-primary)] outline-none cursor-pointer max-w-[150px] truncate text-xs disabled:cursor-not-allowed disabled:opacity-70"
+                          title={
+                            selectionInvalid
+                              ? t("agentWorkbench.modelSelectionInvalid")
+                              : modelsLoaded && availableModels.length === 0
+                                ? t("agentWorkbench.noModelsBlocked")
+                                : t("editor.modelSelectorTip")
+                          }
+                        >
+                          {!modelsLoaded ? (
+                            <option value="">{t("editor.modelLoading")}</option>
+                          ) : availableModels.length === 0 ? (
+                            <option value="">{t("agentWorkbench.noModelsAvailable")}</option>
+                          ) : (
+                            <>
+                              {!hasActiveModel ? (
+                                <option value="" disabled>
+                                  {selectionInvalid
+                                    ? t("agentWorkbench.modelInvalidShort")
+                                    : t("agentWorkbench.selectModelPrompt")}
+                                </option>
+                              ) : null}
+                              {availableModels.map((m) => (
+                                <option key={m.id} value={m.id}>
+                                  {m.title || m.name || m.id}
+                                </option>
+                              ))}
+                            </>
+                          )}
+                        </select>
+                      </div>
+                    );
+                  })()}
 
                   <Button
                     type="button"
@@ -2215,7 +2268,9 @@ export function EditorRoute({
         chapterRevision={currentRevision}
         chapterText={bodyText}
         models={availableModels}
-        selectedModelId={selectedModelId}
+        modelsLoaded={modelsLoaded}
+        modelsError={modelsError}
+        selectedModelId={workbenchPrefs.modelId}
         initialAgentRole={initialAgentRole}
         initialDefinitionId={initialAgentLaunch?.definitionId}
         initialInstruction={initialAgentLaunch?.instruction}

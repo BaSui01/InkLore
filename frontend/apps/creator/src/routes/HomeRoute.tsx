@@ -96,6 +96,8 @@ function HomePage({
   const [toolGuardHint, setToolGuardHint] = useState(false);
   const [showOnboarding, setShowOnboarding] = useState(() => !readStoredFlag(ONBOARDING_HIDDEN_KEY));
   const [homeModels, setHomeModels] = useState<LlmModel[]>([]);
+  const [homeModelsLoaded, setHomeModelsLoaded] = useState(false);
+  const [homeModelsError, setHomeModelsError] = useState<unknown>(null);
   const [homeDefinitions, setHomeDefinitions] = useState<CatalogDefinition[]>([]);
   const [selectedDefinitionId, setSelectedDefinitionId] = useState("");
 
@@ -110,11 +112,15 @@ function HomePage({
   useEffect(() => {
     if (!isAuthenticated || isBootstrapping) {
       setHomeModels([]);
+      setHomeModelsLoaded(false);
+      setHomeModelsError(null);
       setHomeDefinitions([]);
       setSelectedDefinitionId("");
       return;
     }
     let cancelled = false;
+    setHomeModelsLoaded(false);
+    setHomeModelsError(null);
     const api = getApiSDK();
     void Promise.allSettled([
       api.llm.listModels({ limit: 50 }),
@@ -123,7 +129,10 @@ function HomePage({
       if (cancelled) return;
       if (modelsRes.status === "fulfilled") {
         setHomeModels(modelsRes.value);
+      } else {
+        setHomeModelsError(modelsRes.reason);
       }
+      setHomeModelsLoaded(true);
       if (defsRes.status === "fulfilled") {
         const defs = defsRes.value;
         setHomeDefinitions(defs);
@@ -773,6 +782,8 @@ function HomePage({
           onOpenNovel={(id) => onOpenNovel(id)}
           onOpenTool={(view, id) => handleOpenTool(view, id)}
           models={homeModels}
+          modelsLoaded={homeModelsLoaded}
+          modelsError={homeModelsError}
           definitions={homeDefinitions}
           selectedDefinitionId={selectedDefinitionId}
           onSelectDefinition={setSelectedDefinitionId}

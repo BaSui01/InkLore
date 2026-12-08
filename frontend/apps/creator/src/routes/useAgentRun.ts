@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, type AgentRun, type ArtifactView, isApiError } from "@inklore/contracts";
 import { getApiSDK, StreamClient, RunEventBuffer, type AggregatedRunState, type ConnectionState, type StreamSubscription } from "@inklore/transport";
+import { getCreatorWalletSummary, type CreatorWalletSummary } from "../api/llm";
 
 export const terminalRun = (status: AgentRun["status"]) => ["succeeded", "completed", "failed", "cancelled"].includes(status);
 
@@ -24,12 +25,42 @@ export function useAgentRun(open: boolean, novelId: string, chapterId: string) {
   const [stale, setStale] = useState(false);
   const [connection, setConnection] = useState<ConnectionState>("idle");
   const [restart, setRestart] = useState(0);
+  const [wallet, setWallet] = useState<CreatorWalletSummary | null>(null);
+  const [walletLoading, setWalletLoading] = useState(false);
+  const [walletError, setWalletError] = useState<unknown>(null);
   const active = useRef<AgentRun | null>(null);
   const ended = run ? terminalRun(run.status) : false;
   const subscription = useRef<StreamSubscription | null>(null);
   const cursor = useRef(0);
   const eventBuffer = useRef<RunEventBuffer | null>(null);
   const generation = useRef(0);
+  const walletGeneration = useRef(0);
+  const walletAbort = useRef<AbortController | null>(null);
+  const settledWalletRunId = useRef<string | null>(null);
+
+  const refreshWallet = useCallback(async () => {
+    const currentGen = ++walletGeneration.current;
+    walletAbort.current?.abort();
+    const controller = new AbortController();
+    walletAbort.current = controller;
+    setWalletLoading(true);
+    setWalletError(null);
+    try {
+      const summary = await getCreatorWalletSummary(controller.signal);
+      if (currentGen !== walletGeneration.current) return null;
+      setWallet(summary);
+      return summary;
+    } catch (cause) {
+      if (controller.signal.aborted || currentGen !== walletGeneration.current) return null;
+      setWalletError(cause);
+      return null;
+    } finally {
+      if (currentGen === walletGeneration.current) {
+        setWalletLoading(false);
+      }
+    }
+  }, []);
+
   const adopt = useCallback((value: AgentRun) => {
     const matchesChapter =
       Boolean(chapterId) &&
@@ -49,7 +80,7 @@ export function useAgentRun(open: boolean, novelId: string, chapterId: string) {
   }, [chapterId, novelId]);
   const clear = useCallback(() => {
     generation.current++; subscription.current?.getBuffer().clear(); subscription.current?.unsubscribe(); subscription.current = null;
-    active.current = null; eventBuffer.current?.clear(); eventBuffer.current = null; cursor.current = 0; setRestoreId(null); setRun(null); setStatus(null); setSnapshot(null); setArtifacts([]); setStale(false); setRestoring(false); setConnection("closed"); runPointer(null);
+    active.current = null; eventBuffer.current?.clear(); eventBuffer.current = null; cursor.current = 0; setRestoreId(null); setRun(null); setStatus(null); setSnapshot(null); setArtifacts([]); setStale(false); setRestoring(false); setConnection("closed"); settledWalletRunId.current = null; runPointer(null);
   }, []);
   const handleError = useCallback((cause: unknown) => {
     if (isApiError(cause) && [401, 403, 404].includes(cause.httpStatus)) { clear(); setDenied(true); }
@@ -68,19 +99,43 @@ export function useAgentRun(open: boolean, novelId: string, chapterId: string) {
         const items = await api.agent.listArtifacts(runId);
         if (currentGeneration === generation.current && active.current?.id === runId) setArtifacts(items);
       }
+      if (terminalRun(fresh.status) && settledWalletRunId.current !== fresh.id) {
+        settledWalletRunId.current = fresh.id;
+        void refreshWallet();
+      }
       return fresh;
     } catch (cause) {
       if (currentGeneration === generation.current) handleError(cause);
       throw cause;
     }
-  }, [api, adopt, handleError]);
+  }, [api, adopt, handleError, refreshWallet]);
 
   useEffect(() => {
     const session = api.getSession();
     const epoch = session?.getSessionEpoch();
-    return session?.subscribe(value => { if (value.status !== "authenticated" || value.sessionEpoch !== epoch) { clear(); setDenied(true); } });
+    return session?.subscribe(value => {
+      if (value.status !== "authenticated" || value.sessionEpoch !== epoch) {
+        clear();
+        setDenied(true);
+        walletGeneration.current++;
+        walletAbort.current?.abort();
+        setWallet(null);
+        setWalletError(null);
+      }
+    });
   }, [api, clear]);
-  useEffect(() => () => { generation.current++; subscription.current?.unsubscribe(); }, []);
+  useEffect(() => () => {
+    generation.current++;
+    walletGeneration.current++;
+    walletAbort.current?.abort();
+    subscription.current?.unsubscribe();
+  }, []);
+
+  useEffect(() => {
+    if (!open || denied) return;
+    void refreshWallet();
+  }, [open, denied, refreshWallet]);
+
   useEffect(() => {
     if (!open || (!chapterId && !novelId) || active.current || denied) return;
     const id = new URL(window.location.href).searchParams.get("agentRun");
@@ -122,12 +177,14 @@ export function useAgentRun(open: boolean, novelId: string, chapterId: string) {
       onTerminal: event => {
         if (!alive) return;
         setStatus(event === "run.succeeded" ? "succeeded" : event === "run.failed" ? "failed" : "cancelled");
+        settledWalletRunId.current = run.id;
         void refresh(run.id).catch(() => {});
+        void refreshWallet();
       },
     });
     subscription.current = stream;
     return () => { alive = false; if (eventBuffer.current === stream.getBuffer()) cursor.current = stream.getCursor(); stream.unsubscribe(); if (subscription.current === stream) subscription.current = null; };
-  }, [open, run?.id, ended, api, refresh, handleError, restart]);
+  }, [open, run?.id, ended, api, refresh, handleError, refreshWallet, restart]);
 
   useEffect(() => {
     if (!open || !run?.id || terminalRun(run.status)) return;
@@ -136,5 +193,25 @@ export function useAgentRun(open: boolean, novelId: string, chapterId: string) {
     window.addEventListener("online", reconcile); document.addEventListener("visibilitychange", reconcile);
     return () => { clearInterval(timer); window.removeEventListener("online", reconcile); document.removeEventListener("visibilitychange", reconcile); };
   }, [open, run?.id, run?.status, refresh]);
-  return { run, status, snapshot, artifacts, error, setError, denied, restoring, restoreId, stale, connection, adopt, refresh, handleError, clear };
+  return {
+    run,
+    status,
+    snapshot,
+    artifacts,
+    error,
+    setError,
+    denied,
+    restoring,
+    restoreId,
+    stale,
+    connection,
+    wallet,
+    walletLoading,
+    walletError,
+    refreshWallet,
+    adopt,
+    refresh,
+    handleError,
+    clear,
+  };
 }

@@ -22,6 +22,17 @@ export interface WorkbenchPrefs {
 }
 
 const STORAGE_KEY = "inklore.workbench.prefs.v1";
+const PREFS_SYNC_EVENT = "inklore:workbench-prefs-updated";
+
+const VALID_THINKING_EFFORTS = new Set<ThinkingEffort>([
+  "off",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+]);
 
 export const DEFAULT_WORKBENCH_PREFS: WorkbenchPrefs = {
   navWidth: 252,
@@ -35,7 +46,7 @@ export const DEFAULT_WORKBENCH_PREFS: WorkbenchPrefs = {
   editorIndent: true,
   animPack: "ink_flow",
   permissionPolicy: "ask_risk",
-  modelId: "claude",
+  modelId: "",
   thinkingEffort: "medium",
   serviceTier: "standard",
   autoCompact: true,
@@ -56,6 +67,10 @@ function readInitialPrefs(): WorkbenchPrefs {
     return {
       ...DEFAULT_WORKBENCH_PREFS,
       ...parsed,
+      modelId: typeof parsed.modelId === "string" ? parsed.modelId : DEFAULT_WORKBENCH_PREFS.modelId,
+      thinkingEffort: VALID_THINKING_EFFORTS.has(parsed.thinkingEffort as ThinkingEffort)
+        ? (parsed.thinkingEffort as ThinkingEffort)
+        : DEFAULT_WORKBENCH_PREFS.thinkingEffort,
       navWidth: clampWidth(parsed.navWidth ?? DEFAULT_WORKBENCH_PREFS.navWidth, 210, 380),
       sideWidth: clampWidth(parsed.sideWidth ?? DEFAULT_WORKBENCH_PREFS.sideWidth, 320, 680),
     };
@@ -64,29 +79,55 @@ function readInitialPrefs(): WorkbenchPrefs {
   }
 }
 
+function applyPrefsSideEffects(prefs: WorkbenchPrefs) {
+  if (typeof document === "undefined") return;
+  document.documentElement.dataset.anim = prefs.animPack;
+  document.documentElement.style.setProperty("--editor-size", prefs.editorSize);
+  document.documentElement.style.setProperty("--editor-lh", prefs.editorLineHeight);
+  document.documentElement.style.setProperty("--editor-indent", prefs.editorIndent ? "2em" : "0");
+}
+
 export function useWorkbenchPrefs() {
   const [prefs, setPrefs] = useState<WorkbenchPrefs>(readInitialPrefs);
 
   useEffect(() => {
-    if (typeof window === "undefined") return;
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));
-    } catch {
-      // Ignore storage quota or private browsing errors
-    }
-    document.documentElement.dataset.anim = prefs.animPack;
-    document.documentElement.style.setProperty("--editor-size", prefs.editorSize);
-    document.documentElement.style.setProperty("--editor-lh", prefs.editorLineHeight);
-    document.documentElement.style.setProperty("--editor-indent", prefs.editorIndent ? "2em" : "0");
+    applyPrefsSideEffects(prefs);
   }, [prefs]);
 
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handleSync = () => {
+      const next = readInitialPrefs();
+      setPrefs((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
+    };
+    window.addEventListener(PREFS_SYNC_EVENT, handleSync);
+    window.addEventListener("storage", handleSync);
+    return () => {
+      window.removeEventListener(PREFS_SYNC_EVENT, handleSync);
+      window.removeEventListener("storage", handleSync);
+    };
+  }, []);
+
   const updatePrefs = useCallback((patch: Partial<WorkbenchPrefs>) => {
-    setPrefs((prev) => ({
-      ...prev,
-      ...patch,
-      navWidth: patch.navWidth !== undefined ? clampWidth(patch.navWidth, 210, 380) : prev.navWidth,
-      sideWidth: patch.sideWidth !== undefined ? clampWidth(patch.sideWidth, 320, 680) : prev.sideWidth,
-    }));
+    setPrefs((prev) => {
+      const next: WorkbenchPrefs = {
+        ...prev,
+        ...patch,
+        navWidth: patch.navWidth !== undefined ? clampWidth(patch.navWidth, 210, 380) : prev.navWidth,
+        sideWidth: patch.sideWidth !== undefined ? clampWidth(patch.sideWidth, 320, 680) : prev.sideWidth,
+      };
+      if (typeof window !== "undefined") {
+        try {
+          window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+          queueMicrotask(() => {
+            window.dispatchEvent(new CustomEvent(PREFS_SYNC_EVENT));
+          });
+        } catch {
+          // Ignore storage quota or private browsing errors
+        }
+      }
+      return next;
+    });
   }, []);
 
   const resetColumnWidths = useCallback(() => {

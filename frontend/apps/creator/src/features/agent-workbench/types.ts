@@ -46,7 +46,7 @@ export type ArtifactKind =
   | "analysis_result"
   | "audit_result";
 
-export type ThinkingEffort = "off" | "low" | "medium" | "high" | "xhigh";
+export type ThinkingEffort = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 export type ServiceTier = "standard" | "fast" | "ultrafast";
 export type AgentMotionPack = "ink_flow" | "minimal_pulse" | "orbital_radar" | "reduced";
 export type ToolPermissionPolicy = "read_only" | "ask_risk" | "auto";
@@ -55,8 +55,20 @@ export interface ModelCapabilitySpec {
   id: string;
   label: string;
   description: string;
+  contextWindow: number;
+  maxInputTokens: number;
+  maxOutputTokens: number;
+  supportsVision: boolean;
   supportedThinkingEfforts: ThinkingEffort[];
   supportedServiceTiers: ServiceTier[];
+}
+
+export interface WorkbenchImageAttachment {
+  id: string;
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+  dataUrl: string;
 }
 
 export interface ClarificationOption {

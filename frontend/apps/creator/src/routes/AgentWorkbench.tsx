@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, ArrowLeft, Check, ChevronDown, ChevronUp, RefreshCw, Settings, Square, ArrowUp, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Check, ChevronDown, ChevronUp, Eye, EyeOff, ImagePlus, RefreshCw, Settings, Square, ArrowUp, Wallet, X } from 'lucide-react';
 import {
   type ArtifactView,
   type CatalogDefinition,
@@ -23,8 +23,10 @@ import {
 } from '@inklore/ui';
 import { getApiSDK } from '@inklore/transport';
 import { QuestionCard, RunApprovals } from '@inklore/run-ui';
+import { formatCnyFromMicros, formatUsdFromNano } from '../api/llm';
 import {
   AgentMotionIcon,
+  formatTokenCount,
   ModelCapabilityCascade,
   THINK_LABELS,
   TIER_LABELS,
@@ -32,8 +34,8 @@ import {
   WorkbenchSettingsModal,
   useWorkbenchPrefs,
   type ModelCapabilitySpec,
-  type ServiceTier,
-  type ThinkingEffort,
+  type WorkbenchImageAttachment,
+  type WorkbenchSettingsTab,
 } from '../features/agent-workbench';
 import { ArtifactReviewModal } from './ArtifactReviewModal';
 import { terminalRun, useAgentRun } from './useAgentRun';
@@ -46,6 +48,8 @@ export interface AgentWorkbenchProps {
   chapterRevision: number | null;
   chapterText: string;
   models: LlmModel[];
+  modelsLoaded?: boolean;
+  modelsError?: unknown;
   selectedModelId: string;
   initialAgentRole?: 'architect' | 'writer';
   initialDefinitionId?: string;
@@ -94,6 +98,20 @@ const MAX_WORKBENCH_WIDTH = 780;
 const DISMISS_DISTANCE_PX = 110;
 const DISMISS_VELOCITY_PX_PER_MS = 0.45;
 const DRAG_START_THRESHOLD_PX = 4;
+const MAX_WORKBENCH_IMAGES = 4;
+const MAX_WORKBENCH_IMAGE_BYTES = 10 * 1024 * 1024;
+
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') resolve(reader.result);
+      else reject(new Error('Failed to read image file'));
+    };
+    reader.onerror = () => reject(reader.error ?? new Error('Failed to read image file'));
+    reader.readAsDataURL(file);
+  });
+}
 
 function clampWidth(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
@@ -159,9 +177,18 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
   const [offline, setOffline] = useState(!navigator.onLine);
 
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<WorkbenchSettingsTab>('layout');
   const [thinkOpen, setThinkOpen] = useState(true);
   const [viewingNodeId, setViewingNodeId] = useState<string | null>(null);
   const [activeQuestionTab, setActiveQuestionTab] = useState(0);
+  const [attachedImages, setAttachedImages] = useState<WorkbenchImageAttachment[]>([]);
+  const [imageGateNotice, setImageGateNotice] = useState<string | null>(null);
+  const imageInputRef = useRef<HTMLInputElement>(null);
+
+  const openSettings = (tab: WorkbenchSettingsTab = 'layout') => {
+    setSettingsInitialTab(tab);
+    setSettingsOpen(true);
+  };
 
   const createIntent = useRef<{ key: string; body: CreateRunInput } | null>(null);
   const cancelIntent = useRef<{ key: string; revision: number } | null>(null);
@@ -380,13 +407,67 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
   }, [props.open, props.initialInstruction, props.onConsumeLaunch, run, draftTouched]);
 
   const modelSpecs = useMemo<ModelCapabilitySpec[]>(
-    () => toModelCapabilitySpecs(props.models, props.selectedModelId),
-    [props.models, props.selectedModelId]
+    () => toModelCapabilitySpecs(props.models),
+    [props.models]
   );
 
-  const activeModelId = modelSpecs.some((m) => m.id === prefs.modelId)
-    ? prefs.modelId
-    : modelSpecs[0]?.id ?? '';
+  const selectedModel = useMemo<ModelCapabilitySpec | null>(
+    () => modelSpecs.find((m) => m.id === prefs.modelId) ?? null,
+    [modelSpecs, prefs.modelId]
+  );
+
+  const activeModelId = selectedModel?.id ?? '';
+  const noModelsAvailable = props.modelsLoaded !== false && modelSpecs.length === 0;
+  const selectionInvalid = modelSpecs.length > 0 && Boolean(prefs.modelId) && !selectedModel;
+  const modelMissing = modelSpecs.length > 0 && !selectedModel;
+  const supportsVision = Boolean(selectedModel?.supportsVision);
+  const visionMismatch = attachedImages.length > 0 && !supportsVision;
+
+  useEffect(() => {
+    if (supportsVision && imageGateNotice) {
+      setImageGateNotice(null);
+    }
+  }, [supportsVision, imageGateNotice]);
+
+  const appendImageFiles = useCallback(
+    async (files: File[]) => {
+      const imageFiles = files.filter((f) => f.type.startsWith('image/'));
+      if (imageFiles.length === 0) return;
+      if (!supportsVision) {
+        setImageGateNotice(t('agentWorkbench.pasteVisionBlocked'));
+        return;
+      }
+      if (attachedImages.length + imageFiles.length > MAX_WORKBENCH_IMAGES) {
+        setImageGateNotice(t('agentWorkbench.imageCountLimit', MAX_WORKBENCH_IMAGES));
+        return;
+      }
+      const next: WorkbenchImageAttachment[] = [];
+      for (const file of imageFiles) {
+        if (file.size > MAX_WORKBENCH_IMAGE_BYTES) {
+          setImageGateNotice(t('agentWorkbench.imageSizeLimit', file.name || 'image'));
+          return;
+        }
+        try {
+          const dataUrl = await readFileAsDataUrl(file);
+          next.push({
+            id: crypto.randomUUID(),
+            name: file.name || `pasted-image.${file.type.split('/')[1] || 'png'}`,
+            mimeType: file.type,
+            sizeBytes: file.size,
+            dataUrl,
+          });
+        } catch {
+          setImageGateNotice(t('common.failed'));
+          return;
+        }
+      }
+      if (next.length > 0) {
+        setAttachedImages((prev) => [...prev, ...next].slice(0, MAX_WORKBENCH_IMAGES));
+        setImageGateNotice(null);
+      }
+    },
+    [attachedImages.length, supportsVision, t]
+  );
 
   useEffect(() => {
     const update = () => setOffline(!navigator.onLine);
@@ -596,6 +677,7 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
     if (createLock.current || offline || state.denied || ime.isComposingRef.current || ime.justEndedRef.current) return;
+    if (!createIntent.current && (!selectedModel || selectionInvalid || noModelsAvailable || visionMismatch)) return;
     const isNovelTask = NOVEL_TASK_KINDS.includes(taskKind as (typeof NOVEL_TASK_KINDS)[number]);
     const targetReady = isNovelTask
       ? Boolean(props.novelId && props.novelRevision !== null)
@@ -628,9 +710,9 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
               instruction: instruction.trim(),
               definition_id: definition!.id,
               ...(workflowId ? { workflow_id: workflowId } : {}),
-              ...(activeModelId && activeModelId !== 'default' ? { model_id: activeModelId } : {}),
+              model_id: selectedModel!.id,
               thinking_enabled: prefs.thinkingEffort !== 'off',
-              reasoning_effort: prefs.thinkingEffort,
+              reasoning_effort: prefs.thinkingEffort as CreateRunInput['reasoning_effort'],
               service_tier: prefs.serviceTier,
               fast_mode: prefs.serviceTier === 'fast' || prefs.serviceTier === 'ultrafast',
             },
@@ -666,9 +748,9 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
               instruction: instruction.trim(),
               definition_id: definition!.id,
               ...(workflowId ? { workflow_id: workflowId } : {}),
-              ...(activeModelId && activeModelId !== 'default' ? { model_id: activeModelId } : {}),
+              model_id: selectedModel!.id,
               thinking_enabled: prefs.thinkingEffort !== 'off',
-              reasoning_effort: prefs.thinkingEffort,
+              reasoning_effort: prefs.thinkingEffort as CreateRunInput['reasoning_effort'],
               service_tier: prefs.serviceTier,
               fast_mode: prefs.serviceTier === 'fast' || prefs.serviceTier === 'ultrafast',
             },
@@ -901,6 +983,43 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
             {isDesktop && props.chapterRevision !== null ? <span className='font-mono text-[10.5px] tabular-nums text-[var(--text-muted)]'>rev.{props.chapterRevision}</span> : null}
           </div>
           <div className='flex items-center gap-1'>
+            <button
+              type='button'
+              onClick={() => openSettings('billing')}
+              title={
+                state.wallet
+                  ? `${t('agentWorkbench.walletBalance')}: ${formatUsdFromNano(state.wallet.wallet.balance_nano_usd)} · ${state.wallet.wallet.group_code} (${state.wallet.group_ratio}x)`
+                  : state.walletError != null
+                    ? t('agentWorkbench.walletLoadFailed')
+                    : t('agentWorkbench.walletLoading')
+              }
+              className={cn(
+                'inline-flex h-6 items-center gap-1 rounded-md border px-2 text-[10.5px] font-semibold tabular-nums transition-colors',
+                state.walletError != null && !state.wallet
+                  ? 'border-[var(--status-danger)]/40 bg-[var(--status-danger-bg)] text-[var(--status-danger)]'
+                  : state.wallet?.wallet.status === 'frozen'
+                    ? 'border-[var(--status-warning)]/40 bg-[var(--status-warning-bg)] text-[var(--status-warning)]'
+                    : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-control)] hover:text-[var(--text-primary)]'
+              )}
+            >
+              <Wallet size={11} aria-hidden='true' />
+              {state.walletLoading && !state.wallet ? (
+                <span>{t('agentWorkbench.walletHeaderLoading')}</span>
+              ) : state.wallet ? (
+                <>
+                  <span className='font-mono text-[var(--text-primary)]'>
+                    {formatUsdFromNano(state.wallet.wallet.balance_nano_usd)}
+                  </span>
+                  <span className='hidden md:inline text-[var(--text-muted)]'>
+                    · {state.wallet.wallet.group_code} ({state.wallet.group_ratio}x)
+                  </span>
+                </>
+              ) : state.walletError != null ? (
+                <span>{t('agentWorkbench.walletHeaderError')}</span>
+              ) : (
+                <span>{t('agentWorkbench.walletBalance')}</span>
+              )}
+            </button>
             {run && terminalRun(activeRunStatus ?? run.status) ? (
               <Button
                 type='button'
@@ -916,7 +1035,7 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                 {t('agentWorkbench.newRun')}
               </Button>
             ) : null}
-            <Button type='button' variant='ghost' size='icon' onClick={() => setSettingsOpen(true)} aria-label='工作台设置' title='工作台设置与动效方案'>
+            <Button type='button' variant='ghost' size='icon' onClick={() => openSettings('layout')} aria-label='工作台设置' title='工作台设置与动效方案'>
               <Settings size={15} />
             </Button>
             <Button type='button' variant='ghost' size='icon' onClick={attemptClose} aria-label={t('common.close')}>
@@ -955,6 +1074,19 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
           {state.denied ? <p className='rounded-lg bg-[var(--status-danger-bg)] px-3 py-2 text-xs text-[var(--status-danger)]' role='alert'>{t('agentQuestion.denied')}</p> : null}
           {state.restoring ? <p className='text-xs text-[var(--text-secondary)]' role='status'>{t('agentQuestion.restoring')}</p> : null}
           {state.error != null ? <ErrorPresenter error={state.error} variant='inline' onRetry={run || state.restoreId ? () => void state.refresh().catch(() => {}) : undefined} /> : null}
+          {props.modelsError != null ? <ErrorPresenter error={props.modelsError} variant='inline' /> : null}
+          {noModelsAvailable ? (
+            <div role='alert' className='flex items-start gap-2 rounded-lg border border-[var(--status-warning)]/40 bg-[var(--status-warning-bg)] px-3 py-2 text-xs text-[var(--status-warning)]'>
+              <AlertTriangle size={14} className='mt-0.5 shrink-0' aria-hidden='true' />
+              <span>{t('agentWorkbench.noModelsBlocked')}</span>
+            </div>
+          ) : null}
+          {selectionInvalid ? (
+            <div role='alert' className='flex items-start gap-2 rounded-lg border border-[var(--status-danger)]/40 bg-[var(--status-danger-bg)] px-3 py-2 text-xs text-[var(--status-danger)]'>
+              <AlertTriangle size={14} className='mt-0.5 shrink-0' aria-hidden='true' />
+              <span>{t('agentWorkbench.modelSelectionInvalid')}</span>
+            </div>
+          ) : null}
           {catalogError != null ? <ErrorPresenter error={catalogError} variant='inline' onRetry={() => void loadCatalog()} /> : null}
 
           {!run && !state.denied && !state.restoring && recoveringCreate ? (
@@ -1170,11 +1302,83 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
               if (event.key === 'Enter' && ime.shouldBlockKeyAction(event)) { event.preventDefault(); event.stopPropagation(); }
             }}
           >
+            <input
+              ref={imageInputRef}
+              type='file'
+              accept='image/png,image/jpeg,image/webp,image/gif'
+              multiple
+              className='hidden'
+              onChange={(event) => {
+                const files = Array.from(event.target.files ?? []);
+                event.target.value = '';
+                if (files.length > 0) void appendImageFiles(files);
+              }}
+            />
             <div className='px-3 pt-2 pb-1'>
               {props.initialSelection ? (
                 <div className='mb-1.5 flex items-center gap-2 text-[10.5px] text-[var(--action-primary)]'>
                   <span className='rounded bg-[var(--action-primary)]/10 px-1.5 py-0.5 font-semibold'>{t('agentWorkbench.selectionCount', Array.from(props.initialSelection.text).length)}</span>
                   <span className='font-mono tabular-nums text-[var(--text-muted)]'>{props.initialSelection.startOffset}–{props.initialSelection.endOffset}</span>
+                </div>
+              ) : null}
+              {attachedImages.length > 0 ? (
+                <div className='mb-2 flex flex-wrap gap-1.5'>
+                  {attachedImages.map((img) => (
+                    <div
+                      key={img.id}
+                      className={cn(
+                        'inline-flex items-center gap-1.5 rounded-lg border px-1.5 py-1 text-[11px]',
+                        visionMismatch
+                          ? 'border-[var(--status-danger)]/50 bg-[var(--status-danger-bg)] text-[var(--status-danger)]'
+                          : 'border-[var(--border-subtle)] bg-[var(--bg-paper)] text-[var(--text-primary)]'
+                      )}
+                    >
+                      <img src={img.dataUrl} alt={img.name} className='h-6 w-6 rounded object-cover' />
+                      <span className='max-w-[110px] truncate'>{img.name}</span>
+                      <button
+                        type='button'
+                        aria-label={t('agentWorkbench.removeImage', img.name)}
+                        onClick={() => setAttachedImages((prev) => prev.filter((item) => item.id !== img.id))}
+                        className='rounded p-0.5 text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]'
+                      >
+                        <X size={11} aria-hidden='true' />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+              {visionMismatch ? (
+                <div
+                  role='alert'
+                  className='mb-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--status-danger)]/40 bg-[var(--status-danger-bg)] px-2.5 py-1.5 text-[11px] text-[var(--status-danger)]'
+                >
+                  <span className='flex items-center gap-1.5'>
+                    <AlertTriangle size={12} className='shrink-0' aria-hidden='true' />
+                    <span>{t('agentWorkbench.visionMismatchWarning')}</span>
+                  </span>
+                  <button
+                    type='button'
+                    onClick={() => setAttachedImages([])}
+                    className='rounded border border-[var(--status-danger)]/40 bg-[var(--bg-surface)] px-2 py-0.5 text-[10.5px] font-semibold text-[var(--status-danger)] hover:opacity-90'
+                  >
+                    {t('agentWorkbench.removeAllImages')}
+                  </button>
+                </div>
+              ) : null}
+              {imageGateNotice && !visionMismatch ? (
+                <div
+                  role='status'
+                  className='mb-2 flex items-center justify-between gap-2 rounded-lg border border-[var(--status-warning)]/40 bg-[var(--status-warning-bg)] px-2.5 py-1.5 text-[11px] text-[var(--status-warning)]'
+                >
+                  <span>{imageGateNotice}</span>
+                  <button
+                    type='button'
+                    aria-label={t('common.close')}
+                    onClick={() => setImageGateNotice(null)}
+                    className='rounded p-0.5 hover:opacity-80'
+                  >
+                    <X size={11} aria-hidden='true' />
+                  </button>
                 </div>
               ) : null}
               <textarea
@@ -1185,6 +1389,19 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                 placeholder='输入创作指令，按 Enter 发送，Shift+Enter 换行…'
                 value={instruction}
                 onChange={(e) => { setInstruction(e.target.value); setDraftTouched(true); }}
+                onPaste={(e) => {
+                  const itemFiles = Array.from(e.clipboardData?.items ?? [])
+                    .filter((item) => item.kind === 'file' && item.type.startsWith('image/'))
+                    .map((item) => item.getAsFile())
+                    .filter((f): f is File => Boolean(f));
+                  const directFiles = Array.from(e.clipboardData?.files ?? []).filter((f) =>
+                    f.type.startsWith('image/')
+                  );
+                  const images = itemFiles.length > 0 ? itemFiles : directFiles;
+                  if (images.length === 0) return;
+                  e.preventDefault();
+                  void appendImageFiles(images);
+                }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && !ime.isComposingRef.current) {
                     e.preventDefault(); e.currentTarget.form?.requestSubmit();
@@ -1230,6 +1447,33 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
               </div>
 
               <div className='flex items-center gap-1.5'>
+                <button
+                  type='button'
+                  disabled={!supportsVision || offline || creating || uncertain || isRunActive}
+                  onClick={() => imageInputRef.current?.click()}
+                  aria-label={
+                    !selectedModel
+                      ? t('agentWorkbench.attachImageNoModel')
+                      : !selectedModel.supportsVision
+                        ? t('agentWorkbench.attachImageNoVision', selectedModel.label)
+                        : t('agentWorkbench.attachImage')
+                  }
+                  title={
+                    !selectedModel
+                      ? t('agentWorkbench.attachImageNoModel')
+                      : !selectedModel.supportsVision
+                        ? t('agentWorkbench.attachImageNoVision', selectedModel.label)
+                        : t('agentWorkbench.attachImageTip')
+                  }
+                  className={cn(
+                    'inline-flex h-6 items-center gap-1 rounded-md border px-1.5 text-[11px] font-semibold transition-colors',
+                    supportsVision
+                      ? 'border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[var(--text-primary)] hover:border-[var(--border-control)]'
+                      : 'cursor-not-allowed border-[var(--border-subtle)] bg-[var(--bg-paper)] text-[var(--text-muted)] opacity-50'
+                  )}
+                >
+                  <ImagePlus size={12} aria-hidden='true' />
+                </button>
                 <ModelCapabilityCascade
                   models={modelSpecs}
                   selectedModelId={activeModelId}
@@ -1239,6 +1483,9 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                   tierTitle='响应速度'
                   thinkLabels={THINK_LABELS}
                   tierLabels={TIER_LABELS}
+                  selectionInvalid={selectionInvalid}
+                  loading={props.modelsLoaded === false}
+                  disabled={creating || uncertain || isRunActive}
                   onSelect={(next) => updatePrefs(next)}
                 />
                 {isRunActive ? (
@@ -1246,12 +1493,57 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                     <Square size={11} />
                   </button>
                 ) : (
-                  <button type='submit' disabled={offline || creating || (!uncertain && (!taskKind || !policy || !instruction.trim() || (NOVEL_TASK_KINDS.includes(taskKind as (typeof NOVEL_TASK_KINDS)[number]) ? props.novelRevision === null : !props.chapterId || props.chapterRevision === null)))} aria-label={t('agentWorkbench.createRun')} className='grid h-6 w-6 place-items-center rounded-md bg-[var(--action-primary)] text-[var(--action-on-primary)] hover:opacity-90 disabled:opacity-40'>
+                  <button
+                    type='submit'
+                    disabled={
+                      offline ||
+                      creating ||
+                      (!uncertain &&
+                        (!selectedModel ||
+                          selectionInvalid ||
+                          noModelsAvailable ||
+                          modelMissing ||
+                          visionMismatch ||
+                          !taskKind ||
+                          !policy ||
+                          !instruction.trim() ||
+                          (NOVEL_TASK_KINDS.includes(taskKind as (typeof NOVEL_TASK_KINDS)[number])
+                            ? props.novelRevision === null
+                            : !props.chapterId || props.chapterRevision === null)))
+                    }
+                    aria-label={t('agentWorkbench.createRun')}
+                    className='grid h-6 w-6 place-items-center rounded-md bg-[var(--action-primary)] text-[var(--action-on-primary)] hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40'
+                  >
                     <ArrowUp size={13} />
                   </button>
                 )}
               </div>
             </div>
+            {selectedModel ? (
+              <div className='flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)]/60 px-2.5 py-1 text-[10px] tabular-nums text-[var(--text-muted)]'>
+                <span>
+                  {t(
+                    'agentWorkbench.tokenSpecsSummary',
+                    formatTokenCount(selectedModel.maxInputTokens),
+                    formatTokenCount(selectedModel.maxOutputTokens),
+                    formatTokenCount(selectedModel.contextWindow)
+                  )}
+                </span>
+                <span className='inline-flex items-center gap-1'>
+                  {selectedModel.supportsVision ? (
+                    <>
+                      <Eye size={10} className='text-[var(--action-primary)]' aria-hidden='true' />
+                      <span>{t('agentWorkbench.visionSupported')}</span>
+                    </>
+                  ) : (
+                    <>
+                      <EyeOff size={10} aria-hidden='true' />
+                      <span>{t('agentWorkbench.attachImageNoVision', selectedModel.label)}</span>
+                    </>
+                  )}
+                </span>
+              </div>
+            ) : null}
           </form>
         </div>
 
@@ -1273,12 +1565,42 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                   .filter(Boolean)
                   .join(' · ')}
               </span>
+            ) : state.wallet?.recent_receipts?.[0] ? (
+              <button
+                type='button'
+                onClick={() => openSettings('billing')}
+                className='truncate text-left hover:text-[var(--text-primary)]'
+              >
+                {[
+                  state.wallet.recent_receipts[0].matched_tier
+                    ? `${t('agentWorkbench.receiptTier')} ${state.wallet.recent_receipts[0].matched_tier}`
+                    : null,
+                  formatUsdFromNano(state.wallet.recent_receipts[0].cost_nano_usd),
+                  formatCnyFromMicros(state.wallet.recent_receipts[0].cost_micros),
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </button>
             ) : null}
           </div>
           <span className='font-mono text-[10px]'>{drawerWidth}px</span>
         </footer>
 
-        <WorkbenchSettingsModal open={settingsOpen} prefs={prefs} onUpdate={updatePrefs} onResetWidths={resetColumnWidths} onClose={() => setSettingsOpen(false)} />
+        <WorkbenchSettingsModal
+          open={settingsOpen}
+          prefs={prefs}
+          initialTab={settingsInitialTab}
+          models={modelSpecs}
+          selectedModel={selectedModel}
+          selectionInvalid={selectionInvalid}
+          wallet={state.wallet}
+          walletLoading={state.walletLoading}
+          walletError={state.walletError}
+          onRefreshWallet={() => void state.refreshWallet()}
+          onUpdate={updatePrefs}
+          onResetWidths={resetColumnWidths}
+          onClose={() => setSettingsOpen(false)}
+        />
 
         {review && !scopeUnknown && verifiedRunId === run?.id ? (
           <ArtifactReviewModal
