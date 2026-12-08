@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { RefreshCw, Wallet } from "lucide-react";
 import { useTranslation } from "@inklore/i18n";
 import { ErrorPresenter } from "@inklore/ui";
@@ -114,7 +115,7 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
   const resolveModelLabel = (modelId: string) =>
     models.find((m) => m.id === modelId)?.label ?? modelId.slice(0, 8);
 
-  return (
+  const modalContent = (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-xs"
       role="dialog"
@@ -544,4 +545,6 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
       </div>
     </div>
   );
+
+  return typeof document !== "undefined" ? createPortal(modalContent, document.body) : modalContent;
 };

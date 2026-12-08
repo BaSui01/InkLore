@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
-import { BarChart3, BookOpen, Check, ChevronDown, Compass, Feather, Globe, Languages, LogOut, Moon, Search, Sparkles, Sun, User, X } from "lucide-react";
-import { AppShell, type AppNavItem, Button, CommandPalette, type CommandPaletteItem, SegmentedControl, ThemeProvider, cn, isImeComposing, useAppShell, useImeComposition, useTheme } from "@inklore/ui";
+import { BarChart3, BookOpen, Check, ChevronDown, Compass, Feather, Globe, Languages, LogOut, Moon, Search, Sun, User, X } from "lucide-react";
+import { AppShell, type AppNavItem, Button, SegmentedControl, ThemeProvider, cn, useAppShell, useImeComposition, useTheme } from "@inklore/ui";
 import { I18nProvider, useI18n } from "@inklore/i18n";
 import { type Novel } from "@inklore/contracts";
 import { getApiSDK, reportSafeDiagnostic } from "@inklore/transport";
@@ -318,8 +318,7 @@ function NovelSwitcher({ novels, loading, activeNovelId, onSelectNovel }: NovelS
 
 function CreatorContent() {
   const { isAuthenticated, snapshot } = useCreatorSession();
-  const { t, locale, setLocale } = useI18n();
-  const { mode, setMode } = useTheme();
+  const { t } = useI18n();
   const api = useMemo(() => getApiSDK(), []);
   const [route, setRoute] = useState(() => { normalizeCreatorLocation(); return readCreatorLocation(); });
   const { view: currentView, returnTo, novelId: activeNovelId } = route;
@@ -332,19 +331,6 @@ function CreatorContent() {
   } | null>(null);
   const [novels, setNovels] = useState<Novel[]>([]);
   const [novelsLoading, setNovelsLoading] = useState(false);
-  const [cmdOpen, setCmdOpen] = useState(false);
-
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (isImeComposing(e)) return;
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        setCmdOpen((prev) => !prev);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
 
   useEffect(() => subscribeCreatorLocation(() => setRoute(readCreatorLocation())), []);
 
@@ -568,16 +554,6 @@ function CreatorContent() {
       }
       headerActions={
         <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => setCmdOpen(true)}
-            className="hidden sm:inline-flex items-center gap-2 h-8 px-2.5 rounded-lg bg-[var(--bg-paper)] border border-[var(--border-decorative)] text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:border-[var(--border-control)] transition-colors cursor-pointer"
-            aria-label="Command Palette"
-          >
-            <Search className="w-3.5 h-3.5" />
-            <span>快捷指令</span>
-            <kbd className="inklore-kbd">Ctrl K</kbd>
-          </button>
           <Button
             size="sm"
             variant="ghost"
@@ -614,73 +590,6 @@ function CreatorContent() {
           />
         )}
       </div>
-      <CommandPalette
-        open={cmdOpen}
-        onClose={() => setCmdOpen(false)}
-        items={[
-          {
-            id: "nav-home",
-            group: "导航",
-            label: t("home.nav.home"),
-            icon: <Compass className="w-4 h-4" />,
-            onSelect: () => navigateTo("home"),
-          },
-          {
-            id: "nav-editor",
-            group: "导航",
-            label: t("nav.writingStudio"),
-            icon: <Feather className="w-4 h-4" />,
-            onSelect: () => (resolvedNovelId ? handleOpenNovel(resolvedNovelId) : navigateTo("home")),
-          },
-          {
-            id: "nav-outline",
-            group: "导航",
-            label: t("nav.threeLevelOutline"),
-            icon: <BookOpen className="w-4 h-4" />,
-            onSelect: () => navigateTo("outline"),
-          },
-          {
-            id: "nav-worldview",
-            group: "导航",
-            label: t("nav.worldSettingAndKG"),
-            icon: <Globe className="w-4 h-4" />,
-            onSelect: () => navigateTo("worldview"),
-          },
-          {
-            id: "nav-analysis",
-            group: "导航",
-            label: t("nav.pacingAnalysis"),
-            icon: <BarChart3 className="w-4 h-4" />,
-            onSelect: () => navigateTo("analysis"),
-          },
-          {
-            id: "nav-agent-workbench",
-            group: "AI 创作",
-            label: t("home.newBook"),
-            description: t("home.newBookTip"),
-            accent: "gold",
-            icon: <Sparkles className="w-4 h-4" />,
-            onSelect: () =>
-              resolvedNovelId
-                ? handleOpenNovel(resolvedNovelId, { role: "writer" })
-                : navigateTo("home"),
-          },
-          {
-            id: "toggle-theme",
-            group: "外观与偏好",
-            label: mode === "dark" ? "切换为浅色宣纸主题" : "切换为深色护眼主题",
-            icon: mode === "dark" ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />,
-            onSelect: () => setMode(mode === "dark" ? "light" : "dark"),
-          },
-          {
-            id: "toggle-lang",
-            group: "外观与偏好",
-            label: locale === "zh-CN" ? "Switch to English" : "切换为简体中文",
-            icon: <Languages className="w-4 h-4" />,
-            onSelect: () => setLocale(locale === "zh-CN" ? "en-US" : "zh-CN"),
-          },
-        ] as CommandPaletteItem[]}
-      />
     </AppShell>
   );
 }

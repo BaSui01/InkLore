@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { AlertTriangle, ArrowLeft, Check, ChevronDown, ChevronUp, Eye, EyeOff, ImagePlus, RefreshCw, Settings, Square, ArrowUp, Wallet, X } from 'lucide-react';
 import {
   type ArtifactView,
@@ -931,7 +932,7 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
       ? (usage.output_tokens / streamElapsedSec).toFixed(1)
       : null;
 
-  return (
+  const workbenchOverlay = (
     <div
       hidden={!props.open}
       aria-hidden={!props.open || undefined}
@@ -1619,4 +1620,8 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
       </section>
     </div>
   );
+
+  return typeof document !== 'undefined'
+    ? createPortal(workbenchOverlay, document.body)
+    : workbenchOverlay;
 }
