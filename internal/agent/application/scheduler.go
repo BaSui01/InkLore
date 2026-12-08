@@ -428,6 +428,7 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 	}
 	callHistory := checkpoint.CallHistory
 	observation, userModel := checkpoint.Observation, checkpoint.UserModel
+	messages := checkpoint.Messages
 
 	// TAO Iterations
 	for node.Iteration < MaxTAOIterations {
@@ -496,9 +497,14 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 			TaskKey:           run.TaskKey,
 			PolicyVersionID:   run.PolicyVersionID,
 			Model:             userModel,
+			ThinkingEnabled:   checkpoint.ThinkingEnabled,
+			ReasoningEffort:   checkpoint.ReasoningEffort,
+			ServiceTier:       checkpoint.ServiceTier,
+			FastMode:          checkpoint.FastMode,
 			SystemInstruction: sysInstruction,
 			UserInstruction:   run.Instruction,
 			ContextText:       observation,
+			Messages:          messages,
 			MaxOutputTokens:   0,
 		}
 		if len(checkpoint.Clarifications) > 0 {

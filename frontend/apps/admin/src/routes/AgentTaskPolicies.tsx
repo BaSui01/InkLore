@@ -1,7 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { isApiError, isNetworkError } from "@inklore/contracts";
 import { useTranslation } from "@inklore/i18n";
-import { Button, ErrorPresenter, useImeComposition } from "@inklore/ui";
+import {
+  Badge,
+  Button,
+  Card,
+  CopyButton,
+  ErrorPresenter,
+  SkeletonCard,
+  SkeletonTableRows,
+  useImeComposition,
+  useToast,
+} from "@inklore/ui";
+import { Plus, RefreshCw, SlidersHorizontal } from "lucide-react";
+import { EmptyState } from "../components/EmptyState";
 import { adminSession, type LlmModel } from "../api/adminApi";
 import { type AgentPolicy, type AgentPolicyInput, getAgentPolicy, listAgentPolicies, listPolicyModels, publishAgentPolicy } from "../api/agentPolicies";
 import { STANDARD_TASK_KINDS } from "./AgentGovernanceModals";
@@ -13,10 +25,10 @@ const draftFrom = (value: AgentPolicy): Draft => ({ task_key: value.task_key, ta
 const limits = { max_output_tokens: [1, 16384, 1], temperature: [0, 2, 0.01], timeout_seconds: [1, 180, 1], max_retries: [0, 3, 1] } as const;
 
 export function AgentTaskPolicies() {
-  const { t } = useTranslation(); const ime = useImeComposition();
+  const { t } = useTranslation(); const ime = useImeComposition(); const toast = useToast();
   const [items, setItems] = useState<AgentPolicy[]>([]); const [models, setModels] = useState<LlmModel[]>([]);
   const [selected, setSelected] = useState<AgentPolicy | null>(null); const [draft, setDraft] = useState<Draft | null>(null);
-  const [loading, setLoading] = useState(false); const [saving, setSaving] = useState(false); const [unknown, setUnknown] = useState(false);
+  const [loading, setLoading] = useState(false); const [loadedOnce, setLoadedOnce] = useState(false); const [editingId, setEditingId] = useState<string | null>(null); const [saving, setSaving] = useState(false); const [unknown, setUnknown] = useState(false);
   const [error, setError] = useState<unknown>(null); const [invalid, setInvalid] = useState(false); const [denied, setDenied] = useState(false);
   const [saved, setSaved] = useState<AgentPolicy | null>(null); const [operator, setOperator] = useState(() => adminSession.getSnapshot().principal?.roles.includes("operator") ?? false);
   const generation = useRef(0); const detailRequest = useRef(0); const locked = useRef(false);
@@ -25,7 +37,7 @@ export function AgentTaskPolicies() {
   const fail = useCallback((cause: unknown) => { if (isApiError(cause) && [401, 403].includes(cause.httpStatus)) clear(); setError(cause); }, [clear]);
   const load = useCallback(async () => {
     const current = generation.current; setLoading(true);
-    try { const [policies, available] = await Promise.all([listAgentPolicies(), listPolicyModels()]); if (current === generation.current) { setItems(policies); setModels(available); setError(null); } }
+    try { const [policies, available] = await Promise.all([listAgentPolicies(), listPolicyModels()]); if (current === generation.current) { setItems(policies); setModels(available); setLoadedOnce(true); setError(null); } }
     catch (cause) { if (current === generation.current) fail(cause); }
     finally { if (current === generation.current) setLoading(false); }
   }, [fail]);
@@ -37,8 +49,10 @@ export function AgentTaskPolicies() {
     if (unknown || saving) return;
     const current = generation.current;
     const request = ++detailRequest.current;
+    setEditingId(id);
     try { const value = await getAgentPolicy(id); if (current === generation.current && request === detailRequest.current) { setSelected(value); setDraft(draftFrom(value)); setError(null); setSaved(null); setInvalid(false); } }
     catch (cause) { if (current === generation.current && request === detailRequest.current) fail(cause); }
+    finally { if (current === generation.current && request === detailRequest.current) setEditingId(null); }
   };
   const update = <K extends keyof Draft>(key: K, value: Draft[K]) => setDraft(previous => previous ? { ...previous, [key]: value } : previous);
   const submit = async (event: React.FormEvent) => {
@@ -55,39 +69,206 @@ export function AgentTaskPolicies() {
       if (current !== generation.current) return;
       intent.current = null; setUnknown(false); setSaved(value); setSelected(value); setDraft(null);
       setItems(previous => [value, ...previous.filter(item => item.id !== value.id)]);
+      toast.success(t("agentPolicy.published", value.version, value.current_version_id));
     } catch (cause) {
       if (current !== generation.current) return;
       const uncertain = isNetworkError(cause) || (isApiError(cause) && (cause.httpStatus >= 500 || cause.code === "platform.operation_in_progress"));
       setUnknown(uncertain); if (!uncertain) intent.current = null; fail(cause);
     } finally { locked.current = false; if (current === generation.current) setSaving(false); }
   };
-  const inputClass = "w-full min-w-0 rounded border border-[var(--border-decorative)] bg-[var(--bg-canvas)] p-2";
-  return <section aria-label={t("agentPolicy.title")} className="flex-1 min-h-0 overflow-auto p-4 space-y-4">
-    <header className="flex flex-wrap justify-between gap-2"><h2 className="font-semibold">{t("agentPolicy.title")}</h2><div className="flex gap-2"><Button variant="outline" disabled={loading || denied} onClick={() => void load()}>{t("common.refresh")}</Button>{operator && <Button disabled={saving || unknown} onClick={() => { detailRequest.current++; setSelected(null); setDraft(emptyDraft()); setSaved(null); setInvalid(false); setError(null); }}>{t("agentPolicy.create")}</Button>}</div></header>
-    <p className="text-sm text-[var(--text-secondary)]">{t("agentPolicy.notice")}</p>
-    {loading && <p role="status">{t("common.loading")}</p>}
-    {error != null && <ErrorPresenter error={error} onRetry={denied ? undefined : () => void load()} />}
-    {denied && <p role="alert">{t("agentQuestion.denied")}</p>}
-    {saved && <p role="status">{t("agentPolicy.published", saved.version, saved.current_version_id)}</p>}
-    {!loading && error == null && items.length === 0 && <p>{t("agentPolicy.empty")}</p>}
-    <div className="space-y-2">{items.map(item => <article key={item.id} className="rounded border border-[var(--border-decorative)] p-3 space-y-2 text-sm break-words"><h3 className="font-medium">{item.title} · v{item.version}</h3><p>{item.task_key} · {item.task_kinds.join(", ")}</p><p>{t("agentQuestion.policyBudget", item.version, item.max_output_tokens, item.timeout_seconds)}</p><p>{t("agentPolicy.current", item.revision, item.current_version_id)}</p><p>{t(item.enabled ? "agentPolicy.enabled" : "agentPolicy.disabled")}</p>{operator && <Button size="sm" variant="outline" disabled={saving || unknown} onClick={() => void edit(item.id)}>{t("agentPolicy.edit")}</Button>}</article>)}</div>
-    {draft && <form onSubmit={submit} className="rounded-xl border border-[var(--border-decorative)] p-4 space-y-4" onKeyDown={event => { if (event.key === "Enter" && ime.shouldBlockKeyAction(event)) { event.preventDefault(); event.stopPropagation(); } }}>
-      <h3 className="font-semibold">{t(selected ? "agentPolicy.edit" : "agentPolicy.create")}</h3>
-      {selected && <p className="text-xs break-words">{t("agentPolicy.current", selected.revision, selected.current_version_id)}</p>}
-      <fieldset disabled={saving || unknown || !operator} className="grid grid-cols-1 min-[700px]:grid-cols-2 gap-4 min-w-0">
-        <label className="space-y-1 text-sm"><span>{t("agentPolicy.key")}</span><input className={inputClass} required pattern="[a-z][a-z0-9_]{0,63}" readOnly={!!selected} value={draft.task_key} onChange={event => update("task_key", event.target.value)} /></label>
-        <label className="space-y-1 text-sm"><span>{t("agentPolicy.name")}</span><input className={inputClass} required maxLength={120} value={draft.title} onChange={event => update("title", event.target.value)} onCompositionStart={ime.handleCompositionStart} onCompositionEnd={ime.handleCompositionEnd} /></label>
-        <label className="space-y-1 text-sm"><span>{t("agentPolicy.model")}</span><select className={inputClass} required value={draft.primary_model_id} onChange={event => update("primary_model_id", event.target.value)}><option value="">{t("common.select")}</option>{models.map(model => <option key={model.id} value={model.id} disabled={!model.enabled}>{model.title} · {model.upstream_name}</option>)}</select></label>
-        <label className="space-y-1 text-sm"><span>{t("agentPolicy.output")}</span><select className={inputClass} value={draft.output_mode} onChange={event => update("output_mode", event.target.value as Draft["output_mode"])}>{["text", "structured", "embedding"].map(mode => <option key={mode} value={mode}>{mode}</option>)}</select></label>
-        {Object.entries(limits).map(([key, [min, max, step]]) => <label key={key} className="space-y-1 text-sm"><span>{t(`agentPolicy.${key}`)}</span><input aria-label={t(`agentPolicy.${key}`)} className={inputClass} type="number" min={min} max={max} step={step} required value={draft[key as keyof typeof limits]} onChange={event => update(key as keyof typeof limits, event.target.value)} />{selected && <small>{t("agentPolicy.previous", selected[key as keyof typeof limits])}</small>}</label>)}
-        <fieldset className="min-w-0 space-y-2"><legend className="text-sm mb-2">{t("agentPolicy.tasks")}</legend>{Array.from(new Set([...STANDARD_TASK_KINDS.map(item => item.value), ...draft.task_kinds])).map(kind => <label key={kind} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={draft.task_kinds.includes(kind)} onChange={event => update("task_kinds", event.target.checked ? [...draft.task_kinds, kind] : draft.task_kinds.filter(value => value !== kind))} /><span>{kind}</span></label>)}</fieldset>
-        <fieldset className="min-w-0 space-y-2"><legend className="text-sm mb-2">{t("agentPolicy.capabilities")}</legend>{CAPABILITIES.map(capability => <label key={capability} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={draft.required_capabilities.includes(capability)} onChange={event => update("required_capabilities", event.target.checked ? [...draft.required_capabilities, capability] : draft.required_capabilities.filter(value => value !== capability))} /><span>{capability}</span></label>)}</fieldset>
-        <fieldset className="min-w-0 space-y-2"><legend className="text-sm mb-2">{t("agentPolicy.fallbacks")}</legend>{[0, 1, 2].map(index => <label key={index} className="block text-sm">{t("agentPolicy.fallback", index + 1)}<select className={inputClass} value={draft.fallback_model_ids[index] ?? ""} onChange={event => { const values = [...draft.fallback_model_ids]; values[index] = event.target.value; update("fallback_model_ids", values.filter(Boolean)); }}><option value="">{t("agentPolicy.none")}</option>{models.map(model => <option key={model.id} value={model.id} disabled={!model.enabled || model.id === draft.primary_model_id || (draft.fallback_model_ids.includes(model.id) && draft.fallback_model_ids[index] !== model.id)}>{model.title}</option>)}</select></label>)}</fieldset>
-        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={draft.enabled} onChange={event => update("enabled", event.target.checked)} />{t("agentPolicy.enabled")}</label>
-      </fieldset>
-      {invalid && <p role="alert">{t("agentPolicy.invalid")}</p>}
-      {unknown && <p role="status">{t("agentQuestion.unknown")}</p>}
-      <div className="flex flex-wrap gap-2"><Button type="submit" loading={saving} disabled={!operator || denied}>{t(unknown ? "agentQuestion.retry" : "agentPolicy.publish")}</Button>{!unknown && <Button type="button" variant="outline" disabled={saving} onClick={() => setDraft(null)}>{t("common.cancel")}</Button>}{selected && !unknown && <Button type="button" variant="ghost" disabled={saving} onClick={() => void edit(selected.id)}>{t("agentPolicy.reload")}</Button>}</div>
-    </form>}
+  const inputClass = "w-full min-w-0 h-9 rounded-lg border border-[var(--border-decorative)] bg-[var(--bg-paper)] px-3 text-sm text-[var(--text-primary)] hover:border-[var(--border-control)] focus:outline-none focus:border-[var(--action-primary)] focus:ring-2 focus:ring-[var(--focus-ring)]/20 transition-colors";
+  return <section aria-label={t("agentPolicy.title")} className="flex-1 min-h-0 overflow-auto p-4 sm:p-6">
+    <div className="mx-auto max-w-6xl space-y-5">
+      <Card className="p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
+        <div className="space-y-1 min-w-0">
+          <h2 className="font-semibold text-sm text-[var(--text-primary)] flex items-center gap-2">
+            <SlidersHorizontal className="w-4 h-4 text-[var(--action-primary)]" />
+            <span>{t("agentPolicy.title")}</span>
+          </h2>
+          <p className="text-xs text-[var(--text-secondary)]">{t("agentPolicy.notice")}</p>
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          <Button size="sm" variant="outline" icon={<RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />} disabled={loading || denied} onClick={() => void load()} className="min-h-[44px] sm:min-h-0">{t("common.refresh")}</Button>
+          {operator && <Button size="sm" variant="primary" icon={<Plus className="w-3.5 h-3.5" />} disabled={saving || unknown} onClick={() => { detailRequest.current++; setSelected(null); setDraft(emptyDraft()); setSaved(null); setInvalid(false); setError(null); }} className="min-h-[44px] sm:min-h-0">{t("agentPolicy.create")}</Button>}
+        </div>
+      </Card>
+
+      {error != null && <ErrorPresenter error={error} onRetry={denied ? undefined : () => void load()} />}
+      {denied && <Card className="p-4 border-[var(--status-danger)]/40 text-sm text-[var(--status-danger)]" role="alert">{t("agentQuestion.denied")}</Card>}
+      {saved && <Card className="p-3.5 border-[var(--status-success)]/40 bg-[var(--status-success)]/8 text-xs font-medium text-[var(--status-success)] tabular-nums" role="status">{t("agentPolicy.published", saved.version, saved.current_version_id)}</Card>}
+
+      {!loadedOnce && loading ? (
+        <>
+          <div className="sm:hidden space-y-3" role="status" aria-busy="true">
+            {Array.from({ length: 3 }).map((_, idx) => (
+              <SkeletonCard key={idx} showFooter lines={3} />
+            ))}
+          </div>
+          <div className="hidden sm:block rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-surface)] overflow-hidden" role="status" aria-busy="true">
+            <table className="w-full text-xs text-left">
+              <tbody>
+                <SkeletonTableRows rows={4} columns={5} />
+              </tbody>
+            </table>
+          </div>
+        </>
+      ) : !loading && error == null && items.length === 0 ? (
+        <div className="py-6">
+          <EmptyState
+            icon={<SlidersHorizontal className="w-5 h-5 text-[var(--action-primary)]" />}
+            title={t("agentPolicy.empty")}
+            description={t("agentPolicy.notice")}
+            action={operator && <Button size="sm" variant="primary" icon={<Plus className="w-3.5 h-3.5" />} disabled={saving || unknown} onClick={() => { detailRequest.current++; setSelected(null); setDraft(emptyDraft()); setSaved(null); setInvalid(false); setError(null); }}>{t("agentPolicy.create")}</Button>}
+          />
+        </div>
+      ) : items.length > 0 ? (
+        <>
+          {/* 移动端结构化汇总卡片 (<640px) */}
+          <div className="sm:hidden space-y-3">
+            {items.map(item => (
+              <Card key={item.id} className="p-4 space-y-3 text-xs break-words">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <h3 className="font-semibold text-sm text-[var(--text-primary)] truncate tabular-nums">
+                      {item.title} · v{item.version}
+                    </h3>
+                    <div className="flex items-center gap-1 mt-0.5">
+                      <p className="font-mono text-[11px] text-[var(--text-muted)] truncate">{item.task_key}</p>
+                      <CopyButton text={item.task_key} size="icon" variant="ghost" className="h-6 w-6 shrink-0" />
+                    </div>
+                  </div>
+                  <Badge size="sm" variant={item.enabled ? "success" : "secondary"} className="shrink-0">
+                    {t(item.enabled ? "agentPolicy.enabled" : "agentPolicy.disabled")}
+                  </Badge>
+                </div>
+
+                <div className="flex flex-wrap gap-1.5">
+                  {item.task_kinds.map(kind => <Badge key={kind} size="sm" variant="outline">{kind}</Badge>)}
+                </div>
+
+                <p className="text-[var(--text-secondary)] font-mono tabular-nums">
+                  {t("agentQuestion.policyBudget", item.version, item.max_output_tokens, item.timeout_seconds)}
+                </p>
+
+                <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[11px] font-mono text-[var(--text-muted)] tabular-nums">
+                  <span className="truncate">{t("agentPolicy.current", item.revision, item.current_version_id)}</span>
+                  <CopyButton text={item.current_version_id} size="icon" variant="ghost" className="h-6 w-6 shrink-0" />
+                </div>
+
+                {operator && (
+                  <div className="pt-2 border-t border-[var(--border-subtle)]">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="w-full min-h-[44px]"
+                      loading={editingId === item.id}
+                      disabled={saving || unknown}
+                      onClick={() => void edit(item.id)}
+                    >
+                      {t("agentPolicy.edit")}
+                    </Button>
+                  </div>
+                )}
+              </Card>
+            ))}
+          </div>
+
+          {/* 桌面端高密度数据表 (>=640px) */}
+          <div className="hidden sm:block rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-surface)] overflow-hidden shadow-[0_1px_2px_rgba(24,32,26,0.03)]" aria-busy={loading}>
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[820px] text-xs text-left">
+                <thead className="bg-[var(--bg-subtle)]/90 backdrop-blur-xs text-[var(--text-secondary)] border-b border-[var(--border-decorative)] font-mono tracking-wider sticky top-0 z-10">
+                  <tr>
+                    <th scope="col" className="px-4 py-3 font-semibold whitespace-nowrap">{t("agentPolicy.name")}</th>
+                    <th scope="col" className="px-4 py-3 font-semibold whitespace-nowrap">{t("agentPolicy.tasks")}</th>
+                    <th scope="col" className="px-4 py-3 font-semibold whitespace-nowrap">{t("agentPolicy.max_output_tokens")} / {t("agentPolicy.timeout_seconds")}</th>
+                    <th scope="col" className="px-4 py-3 font-semibold whitespace-nowrap">{t("common.status")}</th>
+                    {operator && <th scope="col" className="px-4 py-3 font-semibold whitespace-nowrap text-right">{t("common.action")}</th>}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--border-subtle)] tabular-nums">
+                  {items.map(item => (
+                    <tr key={item.id} className="hover:bg-[var(--bg-subtle)]/50 transition-colors align-top">
+                      <td className="px-4 py-3.5 min-w-[200px]">
+                        <div className="font-semibold text-sm text-[var(--text-primary)]">
+                          {item.title} <span className="font-mono text-xs text-[var(--text-muted)]">v{item.version}</span>
+                        </div>
+                        <div className="flex items-center gap-1 text-[11px] font-mono text-[var(--text-muted)] mt-0.5">
+                          <span>{item.task_key}</span>
+                          <CopyButton text={item.task_key} size="icon" variant="ghost" className="h-5 w-5 shrink-0" />
+                        </div>
+                        <div className="flex items-center gap-1 text-[11px] font-mono text-[var(--text-muted)] mt-0.5">
+                          <span className="truncate max-w-[240px]">{t("agentPolicy.current", item.revision, item.current_version_id)}</span>
+                          <CopyButton text={item.current_version_id} size="icon" variant="ghost" className="h-5 w-5 shrink-0" />
+                        </div>
+                      </td>
+                      <td className="px-4 py-3.5">
+                        <div className="flex flex-wrap gap-1.5 max-w-[240px]">
+                          {item.task_kinds.map(kind => (
+                            <Badge key={kind} size="sm" variant="outline">{kind}</Badge>
+                          ))}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3.5 font-mono text-[var(--text-secondary)]">
+                        {t("agentQuestion.policyBudget", item.version, item.max_output_tokens, item.timeout_seconds)}
+                      </td>
+                      <td className="px-4 py-3.5 whitespace-nowrap">
+                        <Badge size="sm" variant={item.enabled ? "success" : "secondary"}>
+                          {t(item.enabled ? "agentPolicy.enabled" : "agentPolicy.disabled")}
+                        </Badge>
+                      </td>
+                      {operator && (
+                        <td className="px-4 py-3.5 text-right whitespace-nowrap">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            loading={editingId === item.id}
+                            disabled={saving || unknown}
+                            onClick={() => void edit(item.id)}
+                          >
+                            {t("agentPolicy.edit")}
+                          </Button>
+                        </td>
+                      )}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </>
+      ) : null}
+
+      {draft && (
+        <Card className="overflow-hidden">
+          <form onSubmit={submit} onKeyDown={event => { if (event.key === "Enter" && ime.shouldBlockKeyAction(event)) { event.preventDefault(); event.stopPropagation(); } }}>
+            <div className="px-5 py-3.5 border-b border-[var(--border-subtle)] bg-[var(--bg-paper)] flex flex-wrap items-center justify-between gap-2">
+              <h3 className="font-semibold text-sm text-[var(--text-primary)]">{t(selected ? "agentPolicy.edit" : "agentPolicy.create")}</h3>
+              {selected && <span className="text-[11px] font-mono text-[var(--text-muted)] break-all">{t("agentPolicy.current", selected.revision, selected.current_version_id)}</span>}
+            </div>
+            <div className="p-5 space-y-4">
+              <fieldset disabled={saving || unknown || !operator} className="grid grid-cols-1 min-[700px]:grid-cols-2 gap-4 min-w-0">
+                <label className="space-y-1.5 text-xs font-medium text-[var(--text-secondary)]"><span>{t("agentPolicy.key")}</span><input className={`${inputClass} font-mono`} required pattern="[a-z][a-z0-9_]{0,63}" readOnly={!!selected} value={draft.task_key} onChange={event => update("task_key", event.target.value)} /></label>
+                <label className="space-y-1.5 text-xs font-medium text-[var(--text-secondary)]"><span>{t("agentPolicy.name")}</span><input className={inputClass} required maxLength={120} value={draft.title} onChange={event => update("title", event.target.value)} onCompositionStart={ime.handleCompositionStart} onCompositionEnd={ime.handleCompositionEnd} /></label>
+                <label className="space-y-1.5 text-xs font-medium text-[var(--text-secondary)]"><span>{t("agentPolicy.model")}</span><select className={inputClass} required value={draft.primary_model_id} onChange={event => update("primary_model_id", event.target.value)}><option value="">{t("common.select")}</option>{models.map(model => <option key={model.id} value={model.id} disabled={!model.enabled}>{model.title} · {model.upstream_name}</option>)}</select></label>
+                <label className="space-y-1.5 text-xs font-medium text-[var(--text-secondary)]"><span>{t("agentPolicy.output")}</span><select className={inputClass} value={draft.output_mode} onChange={event => update("output_mode", event.target.value as Draft["output_mode"])}>{["text", "structured", "embedding"].map(mode => <option key={mode} value={mode}>{mode}</option>)}</select></label>
+                {Object.entries(limits).map(([key, [min, max, step]]) => <label key={key} className="space-y-1.5 text-xs font-medium text-[var(--text-secondary)]"><span>{t(`agentPolicy.${key}`)}</span><input aria-label={t(`agentPolicy.${key}`)} className={`${inputClass} font-mono tabular-nums`} type="number" min={min} max={max} step={step} required value={draft[key as keyof typeof limits]} onChange={event => update(key as keyof typeof limits, event.target.value)} />{selected && <small className="text-[11px] text-[var(--text-muted)] block">{t("agentPolicy.previous", selected[key as keyof typeof limits])}</small>}</label>)}
+                <fieldset className="min-w-0 space-y-2 p-3 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)]"><legend className="text-xs font-semibold text-[var(--text-primary)] px-1">{t("agentPolicy.tasks")}</legend>{Array.from(new Set([...STANDARD_TASK_KINDS.map(item => item.value), ...draft.task_kinds])).map(kind => <label key={kind} className="flex items-center gap-2 text-xs text-[var(--text-primary)] cursor-pointer"><input type="checkbox" className="rounded accent-[var(--action-primary)]" checked={draft.task_kinds.includes(kind)} onChange={event => update("task_kinds", event.target.checked ? [...draft.task_kinds, kind] : draft.task_kinds.filter(value => value !== kind))} /><span>{kind}</span></label>)}</fieldset>
+                <fieldset className="min-w-0 space-y-2 p-3 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)]"><legend className="text-xs font-semibold text-[var(--text-primary)] px-1">{t("agentPolicy.capabilities")}</legend><div className="grid grid-cols-2 gap-1.5">{CAPABILITIES.map(capability => <label key={capability} className="flex items-center gap-2 text-xs text-[var(--text-primary)] cursor-pointer"><input type="checkbox" className="rounded accent-[var(--action-primary)]" checked={draft.required_capabilities.includes(capability)} onChange={event => update("required_capabilities", event.target.checked ? [...draft.required_capabilities, capability] : draft.required_capabilities.filter(value => value !== capability))} /><span>{capability}</span></label>)}</div></fieldset>
+                <fieldset className="min-w-0 space-y-2 p-3 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] min-[700px]:col-span-2"><legend className="text-xs font-semibold text-[var(--text-primary)] px-1">{t("agentPolicy.fallbacks")}</legend><div className="grid grid-cols-1 sm:grid-cols-3 gap-3">{[0, 1, 2].map(index => <label key={index} className="block space-y-1 text-xs text-[var(--text-secondary)]"><span>{t("agentPolicy.fallback", index + 1)}</span><select className={inputClass} value={draft.fallback_model_ids[index] ?? ""} onChange={event => { const values = [...draft.fallback_model_ids]; values[index] = event.target.value; update("fallback_model_ids", values.filter(Boolean)); }}><option value="">{t("agentPolicy.none")}</option>{models.map(model => <option key={model.id} value={model.id} disabled={!model.enabled || model.id === draft.primary_model_id || (draft.fallback_model_ids.includes(model.id) && draft.fallback_model_ids[index] !== model.id)}>{model.title}</option>)}</select></label>)}</div></fieldset>
+                <label className="flex items-center gap-2 text-xs font-medium text-[var(--text-primary)] cursor-pointer"><input type="checkbox" className="rounded accent-[var(--action-primary)] h-4 w-4" checked={draft.enabled} onChange={event => update("enabled", event.target.checked)} /><span>{t("agentPolicy.enabled")}</span></label>
+              </fieldset>
+              {invalid && <p role="alert" className="text-xs font-medium text-[var(--status-danger)]">{t("agentPolicy.invalid")}</p>}
+              {unknown && <p role="status" className="text-xs font-medium text-[var(--status-warning)]">{t("agentQuestion.unknown")}</p>}
+            </div>
+            <div className="px-5 py-3.5 border-t border-[var(--border-subtle)] bg-[var(--bg-paper)] flex flex-wrap justify-end gap-2">
+              {!unknown && <Button type="button" size="sm" variant="outline" disabled={saving} onClick={() => setDraft(null)}>{t("common.cancel")}</Button>}
+              {selected && !unknown && <Button type="button" size="sm" variant="ghost" disabled={saving} onClick={() => void edit(selected.id)}>{t("agentPolicy.reload")}</Button>}
+              <Button type="submit" size="sm" variant="primary" loading={saving} disabled={!operator || denied}>{t(unknown ? "agentQuestion.retry" : "agentPolicy.publish")}</Button>
+            </div>
+          </form>
+        </Card>
+      )}
+    </div>
   </section>;
 }

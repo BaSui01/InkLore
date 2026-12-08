@@ -1,50 +1,66 @@
 @import "tailwindcss";
+@import "./features/agent-workbench/workbench.css";
 
 @layer base {
   :root {
-    --bg-canvas: #f6f3ed;
+    --bg-canvas: #faf9f6;
     --bg-surface: #ffffff;
-    --bg-paper: #fffcf5; /* 马良原版温暖纸张底色 */
-    --bg-subtle: #eeeae1;
-    --text-primary: #172033;
-    --text-secondary: #4b5563;
-    --text-muted: #526071;
-    --border-decorative: #d7d2c7;
-    --border-control: #6b7280;
-    --border-subtle: #efe8d8;
-    --action-primary: #1d4ed8;
+    --bg-paper: #fffdf7; /* 温暖宣纸底色 */
+    --bg-subtle: #f2efe6;
+    --accent-gold: #c6923a;
+    --accent-gold-subtle: #fbf4e4;
+    --accent-gold-text: #7a5212;
+    --text-primary: #1e2420;
+    --text-secondary: #4b554e;
+    --text-muted: #5f6a62;
+    --border-decorative: #dddad0;
+    --border-control: #7a8277;
+    --border-subtle: #ece8dc;
+    --action-primary: #2f5748;
     --action-on-primary: #ffffff;
-    --action-hover: #1e40af;
-    --focus-ring: #1d4ed8;
-    --status-success: #166534;
-    --status-warning: #92400e;
-    --status-danger: #b91c1c;
-    --status-info: #1e40af;
-    --diff-add-bg: #dcfce7;
-    --diff-remove-bg: #fee2e2;
+    --action-hover: #244539;
+    --focus-ring: #42715f;
+    --status-success: #246342;
+    --status-success-bg: #e6f2ea;
+    --status-warning: #8f571c;
+    --status-warning-bg: #fdf3e3;
+    --status-danger: #a63830;
+    --status-danger-bg: #f9e7e5;
+    --status-info: #2f5748;
+    --diff-add-bg: #e6f2ea;
+    --diff-remove-bg: #f9e7e5;
+    --overlay-backdrop: rgba(20, 25, 21, 0.54);
+    --font-serif-brand: "Noto Serif SC", "Source Han Serif SC", "Songti SC", Georgia, serif;
   }
 
   .dark {
-    --bg-canvas: #171a20;
-    --bg-surface: #1f2937;
-    --bg-paper: #20242c;
-    --bg-subtle: #2a303b;
-    --text-primary: #f3f4f6;
-    --text-secondary: #d1d5db;
-    --text-muted: #b5c0d0;
-    --border-decorative: #465061;
-    --border-control: #94a3b8;
-    --border-subtle: #292524;
-    --action-primary: #93c5fd;
-    --action-on-primary: #172033;
-    --action-hover: #bfdbfe;
-    --focus-ring: #93c5fd;
-    --status-success: #86efac;
-    --status-warning: #fde68a;
-    --status-danger: #fca5a5;
-    --status-info: #bfdbfe;
-    --diff-add-bg: #163628;
-    --diff-remove-bg: #45252d;
+    --bg-canvas: #171a18;
+    --bg-surface: #202521;
+    --bg-paper: #252b26;
+    --bg-subtle: #2d342e;
+    --text-primary: #eceee9;
+    --text-secondary: #c5ccc4;
+    --text-muted: #9ca69d;
+    --border-decorative: #3e473f;
+    --border-control: #8b988e;
+    --border-subtle: #303831;
+    --action-primary: #9bc2a2;
+    --action-on-primary: #152119;
+    --action-hover: #b2d4b8;
+    --focus-ring: #9bc2a2;
+    --status-success: #8cc999;
+    --status-success-bg: #1d3526;
+    --status-warning: #e5ba7e;
+    --status-warning-bg: #362a19;
+    --status-danger: #e8968e;
+    --status-danger-bg: #432826;
+    --status-info: #9bc2a2;
+    --accent-gold: #efce8f;
+    --accent-gold-subtle: #332b1d;
+    --accent-gold-text: #f3d9a4;
+    --diff-add-bg: #1d3526;
+    --diff-remove-bg: #432826;
+    --overlay-backdrop: rgba(10, 13, 11, 0.68);
   }
 
   body {
@@ -54,16 +70,24 @@
     overflow-x: hidden;
     margin: 0;
     padding: 0;
+    caret-color: var(--action-primary);
+    transition: background-color 180ms ease, color 180ms ease;
+  }
+
+  ::selection {
+    background-color: color-mix(in srgb, var(--action-primary) 22%, transparent);
+    color: var(--text-primary);
   }
 }
 
-/* 沉浸式网文正文排版（马良原版出版级排版） */
-.novel-paper-bg {
-  background-color: #faf7ee;
+.inklore-brand-serif {
+  font-family: var(--font-serif-brand);
 }
 
-.dark .novel-paper-bg {
-  background-color: #181613;
+@media (prefers-reduced-motion: reduce) {
+  body {
+    transition: none;
+  }
 }
 
 .novel-reading-font {
@@ -72,21 +96,36 @@
   letter-spacing: 0.02em;
 }
 
-/* TipTap 编辑器通用样式定制 */
 .tiptap {
   outline: none;
 }
 
 .tiptap p {
   margin-bottom: 1.25em;
-  text-indent: 2em; /* 首行缩进两字符标准网文习惯 */
+  text-indent: var(--editor-indent, 2em);
 }
 
 .tiptap p.is-editor-empty:first-child::before {
-  color: #a8a29e;
+  color: var(--text-muted);
+  opacity: 0.72;
   content: attr(data-placeholder);
   float: left;
   height: 0;
   pointer-events: none;
   text-indent: 0;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border-decorative);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--border-control);
 }

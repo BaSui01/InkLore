@@ -101,6 +101,7 @@ func NewWithConfig(cfg *config.Config) (*App, error) {
 		return nil, err
 	}
 	var limiter identity.LoginLimiter
+	var authCache redis.UniversalClient
 	redisAddress := os.Getenv("REDIS_ADDR")
 	if redisAddress == "" && cfg.Redis.Enabled {
 		redisAddress = cfg.Redis.GetRedisAddr()
@@ -108,13 +109,14 @@ func NewWithConfig(cfg *config.Config) (*App, error) {
 	if redisAddress != "" {
 		platform.Redis = redis.NewClient(&redis.Options{Addr: redisAddress, Password: os.Getenv("REDIS_PASSWORD"), DB: cfg.Redis.DB, DialTimeout: 500 * time.Millisecond, ReadTimeout: 500 * time.Millisecond, WriteTimeout: 500 * time.Millisecond, MaxRetries: -1})
 		limiter = identity.NewRedisLoginLimiter(platform.Redis)
+		authCache = platform.Redis
 		defer func() {
 			if !success {
 				_ = platform.Redis.Close()
 			}
 		}()
 	}
-	platform.Identity, err = identity.New(manager, identity.Options{JWTKey: []byte(os.Getenv("JWT_SIGNING_KEY")), CSRFKey: []byte(os.Getenv("CSRF_KEY")), Limiter: limiter, OnEvent: identityAudit(platform.Audit)})
+	platform.Identity, err = identity.New(manager, identity.Options{JWTKey: []byte(os.Getenv("JWT_SIGNING_KEY")), CSRFKey: []byte(os.Getenv("CSRF_KEY")), Limiter: limiter, Cache: authCache, OnEvent: identityAudit(platform.Audit)})
 	if err != nil {
 		return nil, err
 	}
@@ -165,6 +167,7 @@ func NewWithConfig(cfg *config.Config) (*App, error) {
 	})
 	application := &App{config: cfg, db: db, router: engine, platform: platform}
 	application.registerIdentityRoutes(engine)
+	application.registerProfileRoutes(engine)
 	application.registerMailRoutes(engine)
 	application.registerPasswordRoute(engine)
 	application.registerMembershipRoutes(engine)
@@ -175,6 +178,9 @@ func NewWithConfig(cfg *config.Config) (*App, error) {
 		return nil, err
 	}
 	if err = application.registerPlatformServices(engine); err != nil {
+		return nil, err
+	}
+	if err = application.registerMCPRoutes(engine); err != nil {
 		return nil, err
 	}
 	routes := make([]requestschema.Route, 0, len(engine.Routes()))

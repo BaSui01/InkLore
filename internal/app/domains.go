@@ -105,6 +105,7 @@ func (a *App) registerDomainRoutes(engine *gin.Engine) error {
 		Secrets:       secrets,
 		ValidateInput: validateLLM,
 		Upstream:      &llminfra.UpstreamModelService{},
+		ChannelTester: llminfra.NewChannelProbeService(p.UoW),
 		OnMutation: func(ctx context.Context, m llmapp.Mutation) error {
 			kind := string(m.Kind)
 			if m.Kind == llmdomain.Policies {
@@ -128,13 +129,8 @@ func (a *App) registerDomainRoutes(engine *gin.Engine) error {
 	if err != nil {
 		return err
 	}
-	llmHandler, err := llmhttp.NewHandler(llmhttp.HTTPOptions{Catalog: llmCatalog, Budget: llmBudget, Identity: p.Identity, Idempotency: p.Idempotency, Cursor: p.Cursor})
-	if err != nil {
-		return err
-	}
 	a.domains.LLM = llmCatalog
 	a.domains.Budget = llmBudget
-	llmHandler.Register(engine)
 	providerRouter := llminfra.NewProviderRouter()
 	runtimeRepo, err := llminfra.NewGatewayRuntimeRepository(p.UoW)
 	if err != nil {
@@ -156,6 +152,11 @@ func (a *App) registerDomainRoutes(engine *gin.Engine) error {
 		llmGateway.SetRuntime(runtime)
 	}
 	a.domains.Gateway = llmGateway
+	llmHandler, err := llmhttp.NewHandler(llmhttp.HTTPOptions{Catalog: llmCatalog, Budget: llmBudget, Gateway: llmGateway, Files: p.Files, Identity: p.Identity, Idempotency: p.Idempotency, Cursor: p.Cursor})
+	if err != nil {
+		return err
+	}
+	llmHandler.Register(engine)
 	contenthttp.New(content).RegisterRoutes(engine)
 	handler, err := outlinehttp.NewHandler(outlinehttp.Options{Service: outline, Identity: p.Identity, Idempotency: p.Idempotency, Cursor: p.Cursor})
 	if err != nil {

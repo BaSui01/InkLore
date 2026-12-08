@@ -29,43 +29,26 @@ func FetchUpstreamModels(ctx context.Context, q d.UpstreamModelsQuery) ([]d.Upst
 	apiKey := strings.TrimSpace(q.APIKey)
 
 	if baseURL == "" {
-		switch protocol {
-		case "anthropic":
-			baseURL = "https://api.anthropic.com/v1"
-		case "gemini", "gemini_interactions":
-			baseURL = "https://generativelanguage.googleapis.com/v1beta"
-		case "gemini_openai":
-			baseURL = "https://generativelanguage.googleapis.com/v1beta/openai"
-		case "ollama":
-			baseURL = "http://localhost:11434"
-		default: // openai, openai_responses, deepseek, etc.
-			baseURL = "https://api.openai.com/v1"
-		}
+		baseURL = defaultBaseURLForProtocol(protocol)
 	}
 
 	reqCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
-	// Local Ollama is the only intentional loopback exception and only when
-	// the operator omitted the URL; user-supplied endpoints never inherit it.
-	localOllama := protocol == "ollama" && strings.TrimSpace(q.BaseURL) == ""
-	client := &http.Client{Timeout: 10 * time.Second}
-	if !localOllama {
-		policy := httpguard.Policy{
-			Timeout:          10 * time.Second,
-			MaxResponseBytes: 1 << 20,
-			DisableProxy:     true,
-		}
-		validated, err := httpguard.ValidateURL(reqCtx, baseURL, policy)
-		if err != nil {
-			return nil, errors.New("unsafe upstream model endpoint")
-		}
-		if !strings.EqualFold(validated.Scheme, "https") || validated.RawQuery != "" || validated.Fragment != "" {
-			return nil, errors.New("upstream model endpoint requires HTTPS without query or fragment")
-		}
-		client = httpguard.NewClient(policy)
+	policy := httpguard.Policy{
+		Timeout:          10 * time.Second,
+		MaxResponseBytes: 1 << 20,
+		DisableProxy:     true,
 	}
-	// Never follow provider-controlled redirects, including from local Ollama.
+	validated, err := httpguard.ValidateURL(reqCtx, baseURL, policy)
+	if err != nil {
+		return nil, errors.New("unsafe upstream model endpoint")
+	}
+	if !strings.EqualFold(validated.Scheme, "https") || validated.RawQuery != "" || validated.Fragment != "" {
+		return nil, errors.New("upstream model endpoint requires HTTPS without query or fragment")
+	}
+	client := httpguard.NewClient(policy)
+	// Never follow provider-controlled redirects.
 	// A redirect could otherwise change the destination or forward credentials.
 	client.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
 		return http.ErrUseLastResponse
@@ -74,11 +57,9 @@ func FetchUpstreamModels(ctx context.Context, q d.UpstreamModelsQuery) ([]d.Upst
 	switch protocol {
 	case "anthropic":
 		return fetchAnthropicModels(reqCtx, client, baseURL, apiKey)
-	case "gemini", "gemini_interactions":
+	case "gemini", "interactions":
 		return fetchGeminiModels(reqCtx, client, baseURL, apiKey)
-	case "ollama":
-		return fetchOllamaModels(reqCtx, client, baseURL, apiKey)
-	default: // openai, openai_responses, 以及基于 openai 规范兼容的各类端点
+	default: // openai, responses, 以及基于 openai 规范兼容的各类端点
 		return fetchOpenAIModels(reqCtx, client, baseURL, apiKey)
 	}
 }
@@ -300,46 +281,4 @@ func fetchGeminiModels(ctx context.Context, client *http.Client, baseURL, apiKey
 		}
 	}
 	return items, nil
-}
-
-func fetchOllamaModels(ctx context.Context, client *http.Client, baseURL, apiKey string) ([]d.UpstreamModelItem, error) {
-	tagsURL := baseURL + "/api/tags"
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, tagsURL, nil)
-	if err == nil {
-		req.Header.Set("Accept", "application/json")
-		req.Header.Set("User-Agent", "InkLore-Gateway/1.0")
-		if resp, err := client.Do(req); err == nil {
-			defer resp.Body.Close()
-			if resp.StatusCode == http.StatusOK {
-				var parsed struct {
-					Models []struct {
-						Name  string `json:"name"`
-						Model string `json:"model"`
-					} `json:"models"`
-				}
-				if body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20)); err == nil {
-					if json.Unmarshal(body, &parsed) == nil && len(parsed.Models) > 0 {
-						seen := make(map[string]bool)
-						items := make([]d.UpstreamModelItem, 0, len(parsed.Models))
-						for _, m := range parsed.Models {
-							name := strings.TrimSpace(m.Name)
-							if name == "" {
-								name = strings.TrimSpace(m.Model)
-							}
-							if name != "" && !seen[name] {
-								seen[name] = true
-								items = append(items, d.UpstreamModelItem{ID: name, Name: name})
-							}
-						}
-						if len(items) > 0 {
-							return items, nil
-						}
-					}
-				}
-			}
-		}
-	}
-
-	// 回退到 /v1/models
-	return fetchOpenAIModels(ctx, client, baseURL, apiKey)
 }

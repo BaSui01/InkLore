@@ -217,6 +217,12 @@ export const adminZhCN: Record<string, string> = {
   "admin.users.success_pwd_reset": "成员密码重置成功",
   "admin.users.success_sessions_revoked": "成员会话已全部吊销",
   "admin.users.success_budget_saved": "日预算限额已成功更新",
+  "admin.users.err_role_required": "至少需要分配一个系统角色。",
+  "admin.users.err_fields_required": "请完整填写所有必填字段。",
+  "admin.users.err_last_role_required": "至少需要保留一个有效系统角色。",
+  "admin.users.err_cannot_disable": "无法停用该账号。",
+  "admin.users.err_pwd_min_length": "新密码长度必须至少为 8 位字符。",
+  "admin.users.form_display_name_ph": "例如: 签约作者-墨白",
 };
 
 export const adminEnUS: Record<string, string> = {
@@ -429,4 +435,10 @@ export const adminEnUS: Record<string, string> = {
   "admin.users.success_pwd_reset": "Password reset successfully",
   "admin.users.success_sessions_revoked": "All active sessions revoked",
   "admin.users.success_budget_saved": "Daily budget updated successfully",
+  "admin.users.err_role_required": "Assign at least one system role.",
+  "admin.users.err_fields_required": "Please complete all required fields.",
+  "admin.users.err_last_role_required": "At least one valid system role must remain.",
+  "admin.users.err_cannot_disable": "This account cannot be disabled.",
+  "admin.users.err_pwd_min_length": "New password must be at least 8 characters long.",
+  "admin.users.form_display_name_ph": "e.g. Senior Author - Mobai",
 };

@@ -31,6 +31,22 @@ type JobsPort interface {
 	CancelRunJobCommand(ctx context.Context, tenantID, jobID string, code string) error
 }
 
+// ModelToolCall represents a tool call recorded inside a multi-turn assistant message.
+type ModelToolCall struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Arguments string `json:"arguments"`
+}
+
+// ModelMessage represents a structured multi-turn conversation message (assistant/tool/user).
+type ModelMessage struct {
+	Role       string          `json:"role"`
+	Content    string          `json:"content,omitempty"`
+	ToolCallID string          `json:"tool_call_id,omitempty"`
+	ToolName   string          `json:"tool_name,omitempty"`
+	ToolCalls  []ModelToolCall `json:"tool_calls,omitempty"`
+}
+
 // ModelGenerateInput is the input for Think phase model generation.
 type ModelGenerateInput struct {
 	ExecutionKey      string
@@ -43,9 +59,14 @@ type ModelGenerateInput struct {
 	SystemInstruction string
 	UserInstruction   string
 	ContextText       string
+	Messages          []ModelMessage
 	Tools             []ToolView
 	ToolChoice        any
 	ParallelToolCalls *bool
+	ThinkingEnabled   *bool
+	ReasoningEffort   string
+	ServiceTier       string
+	FastMode          bool
 	MaxOutputTokens   int
 	Temperature       float64
 }

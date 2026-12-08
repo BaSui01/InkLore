@@ -371,8 +371,6 @@ func resolveRoutingStrategy(code RoutingStrategyCode) RoutingStrategy {
 	return slaFirstStrategy{}
 }
 
-type strategyScoreBase struct{}
-
 func scoreByCode(estimate CandidateEstimate, strategy RoutingStrategyCode, req GenerationRouteRequirement) float64 {
 	estimate = normalizeEstimate(estimate)
 	eta := float64(estimate.ETAP90Milliseconds)

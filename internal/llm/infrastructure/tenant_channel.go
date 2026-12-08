@@ -36,14 +36,14 @@ func NewTenantChannelResolver(manager *uow.Manager) (TenantChannelResolver, erro
 		}
 		var row tenantChannelRow
 		result := db.Raw(`SELECT c.base_url, c.provider_id, cm.upstream_model, m.upstream_name AS model_name,
-				pr.protocol, k.secret_kind, k.secret_locator, k.secret_version
+				COALESCE(NULLIF(c.protocol, ''), pr.protocol) AS protocol, k.secret_kind, k.secret_locator, k.secret_version, k.encrypted_secret
 			FROM llm_channel_models cm
 			JOIN llm_channels c ON c.tenant_id=cm.tenant_id AND c.id=cm.channel_id
 			JOIN llm_models m ON m.tenant_id=cm.tenant_id AND m.id=cm.model_id
 			JOIN llm_providers pr ON pr.tenant_id=c.tenant_id AND pr.id=c.provider_id
 			JOIN llm_keys k ON k.tenant_id=c.tenant_id AND k.channel_id=c.id
 			WHERE cm.tenant_id=? AND cm.model_id=?
-			  AND (m.provider_id=c.provider_id OR btrim(cm.upstream_model)<>'')
+			  AND (btrim(cm.upstream_model)<>'' OR btrim(m.upstream_name)<>'')
 			  AND cm.enabled=TRUE AND cm.deleted_at IS NULL
 			  AND c.enabled=TRUE AND c.deleted_at IS NULL
 			  AND m.enabled=TRUE AND m.deleted_at IS NULL
@@ -62,27 +62,28 @@ func NewTenantChannelResolver(manager *uow.Manager) (TenantChannelResolver, erro
 }
 
 type tenantChannelRow struct {
-	BaseURL       string
-	ProviderID    string
-	UpstreamModel string
-	ModelName     string
-	Protocol      string
-	SecretKind    string
-	SecretLocator string
-	SecretVersion string
+	BaseURL         string
+	ProviderID      string
+	UpstreamModel   string
+	ModelName       string
+	Protocol        string
+	SecretKind      string
+	SecretLocator   string
+	SecretVersion   string
+	EncryptedSecret string
 }
 
 func resolveTenantChannelRow(row tenantChannelRow) (TenantChannelTarget, error) {
 	protocol := strings.ToLower(strings.TrimSpace(row.Protocol))
 	switch protocol {
-	case "openai", "deepseek", "anthropic", "gemini", "ollama":
+	case "openai", "openai_image", "responses", "anthropic", "gemini", "interactions", "openai_decisions", "gemini_decisions", "typesafe":
 	default:
 		return TenantChannelTarget{}, d.ErrPolicy
 	}
 	endpoint := strings.TrimRight(strings.TrimSpace(row.BaseURL), "/")
 	parsed, err := url.Parse(endpoint)
 	if err != nil || parsed.Host == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" ||
-		(parsed.Scheme != "https" && !(protocol == "ollama" && parsed.Scheme == "http" && isLocalOrPrivateHost(parsed.Host))) {
+		parsed.Scheme != "https" {
 		return TenantChannelTarget{}, d.ErrPolicy
 	}
 	modelName := strings.TrimSpace(row.UpstreamModel)
@@ -92,7 +93,12 @@ func resolveTenantChannelRow(row tenantChannelRow) (TenantChannelTarget, error) 
 	if modelName == "" {
 		return TenantChannelTarget{}, d.ErrPolicy
 	}
-	secret, err := resolveDeploymentSecret(SecretBinding{ProviderID: row.ProviderID, Ref: d.SecretRef{Kind: row.SecretKind, Locator: row.SecretLocator, Version: row.SecretVersion}})
+	var secret []byte
+	if row.SecretKind == "secret_store" && strings.TrimSpace(row.EncryptedSecret) != "" {
+		secret, err = DecryptKeySecret(row.EncryptedSecret)
+	} else {
+		secret, err = resolveDeploymentSecret(SecretBinding{ProviderID: row.ProviderID, Ref: d.SecretRef{Kind: row.SecretKind, Locator: row.SecretLocator, Version: row.SecretVersion}})
+	}
 	if err != nil || len(secret) == 0 {
 		return TenantChannelTarget{}, d.ErrSecret
 	}

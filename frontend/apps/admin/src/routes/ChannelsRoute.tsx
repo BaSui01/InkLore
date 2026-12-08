@@ -14,24 +14,36 @@ import {
   KeyRound,
   LayoutGrid,
   List,
-  Copy,
-  Check,
   Activity,
   Cpu,
   Key,
+  Zap,
 } from "lucide-react";
-import { Button, ConfirmDialog } from "@inklore/ui";
+import {
+  Button,
+  ConfirmDialog,
+  CopyButton,
+  FilterToolbar,
+  ModelBrandIcon,
+  SegmentedControl,
+  SkeletonCard,
+  UnifiedPagination,
+  useToast,
+} from "@inklore/ui";
 import { safeErrorText } from "@inklore/transport";
 import { useTranslation } from "@inklore/i18n";
 import { AdminNotice } from "../components/AdminNotice";
 import { AdminHeader } from "../components/AdminHeader";
 import { useAdminSession } from "../context/AdminSessionContext";
-import { SearchFilterBar } from "../components/SearchFilterBar";
-import { AdminPagination } from "../components/AdminPagination";
 import { StatusBadge } from "../components/StatusBadge";
 import { EmptyState } from "../components/EmptyState";
 import { ChannelModal } from "./ChannelModal";
 import { ChannelKeysModal } from "./ChannelKeysModal";
+import {
+  getProtocolOption,
+  normalizeProtocolId,
+  resolveEndpointPreview,
+} from "../utils/protocolPresets";
 import {
   LlmChannel,
   LlmKey,
@@ -42,13 +54,16 @@ import {
   fetchLlmModels,
   fetchLlmProviders,
   deleteLlmChannel,
+  testLlmChannel,
 } from "../api/adminApi";
 
 export function ChannelsRoute() {
   const { t } = useTranslation();
+  const toast = useToast();
   const { isAuthenticated } = useAdminSession();
 
   const [loading, setLoading] = useState(true);
+  const [loadedOnce, setLoadedOnce] = useState(false);
   const [loadError, setLoadError] = useState<unknown>(null);
   const [actionError, setActionError] = useState<unknown>(null);
   const [noticeSuccess, setNoticeSuccess] = useState<string | null>(null);
@@ -71,14 +86,6 @@ export function ChannelsRoute() {
   const [viewMode, setViewMode] = useState<"grid" | "table">(() => {
     return (localStorage.getItem("inklore_admin_channels_view") as "grid" | "table") || "grid";
   });
-  const [copiedChannelId, setCopiedChannelId] = useState<string | null>(null);
-
-  const handleCopyEndpoint = (id: string, url: string) => {
-    navigator.clipboard.writeText(url).then(() => {
-      setCopiedChannelId(id);
-      setTimeout(() => setCopiedChannelId(null), 1500);
-    });
-  };
 
   const handleToggleViewMode = (mode: "grid" | "table") => {
     setViewMode(mode);
@@ -99,6 +106,34 @@ export function ChannelsRoute() {
   const [channelForKeys, setChannelForKeys] = useState<LlmChannel | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [probingId, setProbingId] = useState<string | null>(null);
+  const [probeLatencyMap, setProbeLatencyMap] = useState<Record<string, { ok: boolean; ms: number; message?: string }>>({});
+
+  const handleQuickTestChannel = async (ch: LlmChannel) => {
+    if (probingId) return;
+    setProbingId(ch.id);
+    try {
+      const res = await testLlmChannel({ channel_id: ch.id });
+      setProbeLatencyMap((prev) => ({
+        ...prev,
+        [ch.id]: { ok: res.ok, ms: res.latency_ms, message: res.message },
+      }));
+      if (res.ok) {
+        toast.success(`${ch.title} · HTTP ${res.status_code} · ${res.latency_ms}ms`);
+      } else {
+        toast.error(`${ch.title} · HTTP ${res.status_code} · ${res.message}`);
+      }
+    } catch (err) {
+      const msg = safeErrorText(err, t);
+      setProbeLatencyMap((prev) => ({
+        ...prev,
+        [ch.id]: { ok: false, ms: 0, message: msg },
+      }));
+      toast.error(msg);
+    } finally {
+      setProbingId(null);
+    }
+  };
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -113,6 +148,7 @@ export function ChannelsRoute() {
       setKeys(k);
       setProviders(p);
       setModels(m);
+      setLoadedOnce(true);
       setLoadError(null);
     } catch (err) {
       setNoticeSuccess(null);
@@ -174,19 +210,16 @@ export function ChannelsRoute() {
     return { total, enabled, mappedModels: allBoundModelNames.size, totalKeys };
   }, [channels, keys]);
 
-  // 打开创建弹窗
   const handleOpenCreateModal = () => {
     setEditingChannel(null);
     setModalOpen(true);
   };
 
-  // 打开编辑弹窗
   const handleOpenEditModal = (ch: LlmChannel) => {
     setEditingChannel(ch);
     setModalOpen(true);
   };
 
-  // 删除渠道
   const handleDeleteClick = (ch: LlmChannel) => {
     setChannelToDelete(ch);
     setDeleteError(null);
@@ -206,7 +239,7 @@ export function ChannelsRoute() {
       await deleteLlmChannel(channelToDelete.id, channelToDelete.revision);
       setDeleteConfirmOpen(false);
       setChannelToDelete(null);
-      setNoticeSuccess(t("common.success"));
+      toast.success(t("common.success"));
       window.dispatchEvent(new CustomEvent("inklore:llm_catalog_changed"));
       await loadData();
     } catch (err: any) {
@@ -217,7 +250,6 @@ export function ChannelsRoute() {
     }
   };
 
-  // 搜索与过滤
   const filteredChannels = useMemo(() => {
     return channels.filter((ch) => {
       if (searchQuery.trim()) {
@@ -251,13 +283,11 @@ export function ChannelsRoute() {
     });
   }, [channels, searchQuery, selectedProviderFilter, selectedStatusFilter, providerMap, modelMap]);
 
-  // 分页
   const paginatedChannels = useMemo(() => {
     const start = (page - 1) * pageSize;
     return filteredChannels.slice(start, start + pageSize);
   }, [filteredChannels, page, pageSize]);
 
-  // 筛选选项
   const providerFilterOptions = useMemo(() => {
     const opts = [{ label: t("admin.components.filter_provider"), value: "all" }];
     providers.forEach((p) => {
@@ -286,52 +316,275 @@ export function ChannelsRoute() {
     setPage(1);
   };
 
+  const renderChannelCard = (ch: LlmChannel) => {
+    const prov = providerMap.get(ch.provider_id);
+    const protoId = normalizeProtocolId(ch.protocol || prov?.protocol, prov?.code);
+    const protoOpt = getProtocolOption(protoId);
+    const resolvedUrl = resolveEndpointPreview(protoId, ch.base_url);
+    const boundKeys = keyMap.get(ch.id) || [];
+    const probeStatus = probeLatencyMap[ch.id];
+    const isCooling = ch.breaker_state === "open" || ch.breaker_state === "cooling";
+    const breakerKey = "admin.dashboard.breaker_" + (ch.breaker_state || "closed");
+
+    const modelBadges: { id: string; name: string; upstream?: string; vendor?: string }[] = [];
+    if (ch.models && ch.models.length > 0) {
+      ch.models.forEach((bm) => {
+        const m = modelMap.get(bm.model_id);
+        modelBadges.push({
+          id: bm.id || bm.model_id,
+          name: m?.title || bm.upstream_model || bm.model_id,
+          upstream: bm.upstream_model && m && bm.upstream_model !== m.upstream_name ? `${m.upstream_name} -> ${bm.upstream_model}` : bm.upstream_model || m?.upstream_name,
+          vendor: m?.vendor || prov?.code,
+        });
+      });
+    } else if (ch.model_ids && ch.model_ids.length > 0) {
+      ch.model_ids.forEach((mid) => {
+        const m = modelMap.get(mid);
+        modelBadges.push({ id: mid, name: m?.title || mid, upstream: m?.upstream_name, vendor: m?.vendor || prov?.code });
+      });
+    } else if (ch.upstream_model || ch.model_id) {
+      const m = ch.model_id ? modelMap.get(ch.model_id) : undefined;
+      modelBadges.push({
+        id: ch.model_id || "single",
+        name: m?.title || ch.upstream_model || "-",
+        upstream: ch.upstream_model || m?.upstream_name,
+        vendor: m?.vendor || prov?.code,
+      });
+    }
+
+    return (
+      <div
+        key={ch.id}
+        className="group rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-decorative)] hover:border-[var(--action-primary)]/45 shadow-[0_1px_2px_rgba(24,32,26,0.03)] hover:shadow-[0_8px_24px_-8px_rgba(24,32,26,0.1)] transition-all duration-150 flex flex-col justify-between overflow-hidden"
+      >
+        {/* 卡片头部 */}
+        <div className="px-4 py-3.5 border-b border-[var(--border-subtle)] bg-[var(--bg-paper)] flex items-start justify-between gap-3">
+          <div className="flex items-start gap-3 min-w-0">
+            <ModelBrandIcon
+              name={ch.title}
+              provider={protoOpt.providerCode}
+              protocol={protoId}
+              size={18}
+              withTile
+            />
+            <div className="min-w-0">
+              <h3 className="font-semibold text-sm text-[var(--text-primary)] truncate leading-snug" title={ch.title}>
+                {ch.title}
+              </h3>
+              <div className="flex items-center gap-1.5 mt-1 flex-wrap">
+                <span className="inline-flex items-center px-1.5 py-0.2 rounded text-[10px] font-mono font-medium bg-[var(--bg-subtle)] text-[var(--text-secondary)] border border-[var(--border-decorative)]">
+                  {t(protoOpt.labelKey)}
+                </span>
+                {probeStatus && (
+                  <span
+                    title={probeStatus.message}
+                    className={`inline-flex items-center px-1.5 py-0.2 rounded text-[10px] font-mono font-medium ${
+                      probeStatus.ok
+                        ? "bg-[var(--status-success)]/12 text-[var(--status-success)]"
+                        : "bg-[var(--status-danger)]/12 text-[var(--status-danger)]"
+                    }`}
+                  >
+                    {probeStatus.ok ? `${probeStatus.ms}ms` : "ERR"}
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+            <StatusBadge status={ch.enabled ? "enabled" : "disabled"} />
+            <StatusBadge status={isCooling ? "cooling" : "healthy"} label={t(breakerKey)} />
+          </div>
+        </div>
+
+        {/* 卡片主体 */}
+        <div className="p-4 space-y-3.5 flex-1 text-xs">
+          {/* 网关端点 */}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-medium text-[var(--text-muted)]">
+                {t("admin.channels.col_endpoint")}
+              </span>
+              <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-[var(--bg-subtle)] text-[var(--text-secondary)]">
+                {protoOpt.endpointPath}
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-1.5 pl-2.5 pr-1 py-1 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-decorative)] font-mono text-[11px] text-[var(--text-secondary)]">
+              <span className="truncate" title={resolvedUrl}>
+                {ch.base_url}
+              </span>
+              <CopyButton
+                text={ch.base_url}
+                size="icon"
+                variant="ghost"
+                className="h-7 w-7 shrink-0"
+                onCopied={() => toast.success(t("ui.copied"))}
+              />
+            </div>
+          </div>
+
+          {/* 绑定模型 */}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)] font-medium">
+              <span>{t("admin.channels.col_model")}</span>
+              <span className="font-mono tabular-nums text-[var(--text-secondary)]">
+                {t("admin.channels.models_bound_count", String(modelBadges.length))}
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-1.5 max-h-20 overflow-y-auto pr-1">
+              {modelBadges.length === 0 ? (
+                <span className="text-[11px] text-[var(--text-muted)] italic">
+                  {t("admin.models.no_channels")}
+                </span>
+              ) : (
+                modelBadges.slice(0, 4).map((b) => (
+                  <span
+                    key={b.id}
+                    title={b.upstream || b.name}
+                    className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[11px] font-medium bg-[var(--action-primary)]/10 text-[var(--action-primary)] border border-[var(--action-primary)]/20"
+                  >
+                    <ModelBrandIcon
+                      name={b.upstream || b.name}
+                      provider={b.vendor || protoOpt.providerCode}
+                      protocol={protoId}
+                      size={13}
+                    />
+                    <span>{b.name}</span>
+                    {b.upstream && b.upstream !== b.name && (
+                      <span className="font-mono text-[10px] opacity-75">{b.upstream}</span>
+                    )}
+                  </span>
+                ))
+              )}
+              {modelBadges.length > 4 && (
+                <span className="inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-mono bg-[var(--bg-subtle)] text-[var(--text-muted)] border border-[var(--border-decorative)]">
+                  +{modelBadges.length - 4}
+                </span>
+              )}
+            </div>
+          </div>
+
+          {/* 调度指标条（单层分割容器，避免嵌套卡片） */}
+          <div className="grid grid-cols-3 divide-x divide-[var(--border-subtle)] rounded-xl bg-[var(--bg-canvas)]/75 border border-[var(--border-subtle)] text-center tabular-nums">
+            <div className="py-2 px-2">
+              <span className="text-[10px] text-[var(--text-muted)] block">
+                {t("admin.channels.col_weight")}
+              </span>
+              <span className="font-mono font-semibold text-xs text-[var(--text-primary)] mt-0.5 block">
+                {ch.weight}
+              </span>
+            </div>
+            <div className="py-2 px-2">
+              <span className="text-[10px] text-[var(--text-muted)] block">
+                {t("admin.channels.col_rpm")}
+              </span>
+              <span className="font-mono font-semibold text-xs text-[var(--text-primary)] mt-0.5 block">
+                {ch.rpm}
+              </span>
+            </div>
+            <div className="py-2 px-2">
+              <span className="text-[10px] text-[var(--text-muted)] block">
+                {t("admin.channels.col_concurrency")}
+              </span>
+              <span className="font-mono font-semibold text-xs text-[var(--text-primary)] mt-0.5 block">
+                {ch.concurrency}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {/* 卡片底部操作栏 */}
+        <div className="px-4 py-2.5 bg-[var(--bg-paper)] border-t border-[var(--border-subtle)] flex items-center justify-between gap-2">
+          <Button
+            size="sm"
+            variant="outline"
+            icon={<KeyRound className="w-3.5 h-3.5 text-[var(--action-primary)]" />}
+            onClick={() => handleManageKeys(ch)}
+            className="text-xs"
+          >
+            <span>{t("admin.channels.keys_manage")}</span>
+            <span
+              className={`ml-1 px-1.5 py-0.2 rounded-full text-[10px] font-mono tabular-nums font-bold ${
+                boundKeys.length > 0
+                  ? "bg-[var(--action-primary)]/12 text-[var(--action-primary)]"
+                  : ch.enabled
+                  ? "bg-[var(--status-warning)]/14 text-[var(--status-warning)]"
+                  : "bg-[var(--bg-subtle)] text-[var(--text-muted)]"
+              }`}
+            >
+              {boundKeys.length > 0 ? boundKeys.length : t("admin.channels.no_keys_short")}
+            </span>
+          </Button>
+          <div className="flex items-center gap-1.5">
+            <Button
+              size="icon"
+              variant="outline"
+              loading={probingId === ch.id}
+              icon={<Zap className="w-3.5 h-3.5 text-[var(--action-primary)]" />}
+              onClick={() => handleQuickTestChannel(ch)}
+              title={t("admin.channels.test_channel_btn")}
+              aria-label={t("admin.channels.test_channel_btn")}
+              className="h-8 w-8"
+            />
+            <Button
+              size="sm"
+              variant="outline"
+              icon={<Edit3 className="w-3.5 h-3.5" />}
+              onClick={() => handleOpenEditModal(ch)}
+            >
+              {t("admin.channels.edit_btn")}
+            </Button>
+            <Button
+              size="icon"
+              variant="outline"
+              icon={<Trash2 className="w-3.5 h-3.5 text-[var(--status-danger)]" />}
+              onClick={() => handleDeleteClick(ch)}
+              title={t("admin.channels.delete_btn")}
+              aria-label={t("admin.channels.delete_btn")}
+              className="h-8 w-8 border-[var(--border-decorative)] hover:border-[var(--status-danger)]/40 hover:bg-[var(--status-danger)]/10 text-[var(--status-danger)]"
+            />
+          </div>
+        </div>
+      </div>
+    );
+  };
+
   return (
-    <div className="flex-1 flex flex-col h-full min-h-0 w-full overflow-hidden bg-[var(--bg-surface)] text-[var(--text-primary)]">
+    <div className="flex-1 flex flex-col min-h-0 w-full bg-[var(--bg-canvas)] text-[var(--text-primary)]">
       <AdminNotice
         error={actionError ?? loadError}
         success={noticeSuccess}
         onRetry={actionError == null && loadError != null ? () => void loadData() : undefined}
         onDismiss={dismissNotice}
       />
+
       {/* 顶部标题栏与全局操作 */}
       <AdminHeader
         title={t("admin.channels.title")}
         actions={
           <div className="flex items-center gap-2 flex-wrap">
-            {/* 视图模式切换 */}
-            <div className="flex items-center p-0.5 rounded-lg bg-[var(--bg-subtle)] border border-[var(--border-decorative)] mr-1">
-              <button
-                type="button"
-                onClick={() => handleToggleViewMode("grid")}
-                className={`p-1.5 rounded-md transition-colors cursor-pointer ${
-                  viewMode === "grid"
-                    ? "bg-[var(--bg-canvas)] text-[var(--action-primary)] shadow-xs font-semibold"
-                    : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                }`}
-                title="卡片视图"
-                aria-label="卡片视图"
-              >
-                <LayoutGrid className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => handleToggleViewMode("table")}
-                className={`p-1.5 rounded-md transition-colors cursor-pointer ${
-                  viewMode === "table"
-                    ? "bg-[var(--bg-canvas)] text-[var(--action-primary)] shadow-xs font-semibold"
-                    : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                }`}
-                title="表格视图"
-                aria-label="表格视图"
-              >
-                <List className="w-3.5 h-3.5" />
-              </button>
-            </div>
+            <SegmentedControl
+              size="sm"
+              value={viewMode}
+              onChange={handleToggleViewMode}
+              ariaLabel={t("admin.channels.title")}
+              options={[
+                {
+                  value: "grid",
+                  label: <span className="sr-only">{t("admin.channels.title")}</span>,
+                  icon: <LayoutGrid className="w-3.5 h-3.5" />,
+                },
+                {
+                  value: "table",
+                  label: <span className="sr-only">{t("admin.channels.col_title")}</span>,
+                  icon: <List className="w-3.5 h-3.5" />,
+                },
+              ]}
+            />
             <Button
               size="sm"
               variant="outline"
-              icon={<RefreshCw className={"w-3.5 h-3.5 " + (loading ? "animate-spin" : "")} />}
+              loading={loading}
+              icon={<RefreshCw className="w-3.5 h-3.5" />}
               onClick={loadData}
               title={t("common.refresh")}
             >
@@ -347,447 +600,386 @@ export function ChannelsRoute() {
             </Button>
           </div>
         }
-        className="px-6 py-3.5 bg-[var(--bg-surface)] border-b border-[var(--border-decorative)] shrink-0"
       />
 
-      {/* 渠道概览统计指标条 */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 px-6 py-3 bg-[var(--bg-canvas)]/60 border-b border-[var(--border-decorative)] shrink-0">
-        <div className="flex items-center gap-3 p-2.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-decorative)]/70">
-          <div className="w-8 h-8 rounded-lg bg-[var(--action-primary)]/10 text-[var(--action-primary)] flex items-center justify-center shrink-0">
-            <Layers className="w-4 h-4" />
-          </div>
-          <div>
-            <span className="text-[11px] text-[var(--text-muted)] block">接入渠道</span>
-            <span className="font-semibold text-sm text-[var(--text-primary)] font-mono">{channelStats.total}</span>
-          </div>
-        </div>
-        <div className="flex items-center gap-3 p-2.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-decorative)]/70">
-          <div className="w-8 h-8 rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
-            <Activity className="w-4 h-4" />
-          </div>
-          <div>
-            <span className="text-[11px] text-[var(--text-muted)] block">正常启用</span>
-            <span className="font-semibold text-sm text-[var(--text-primary)] font-mono">{channelStats.enabled}</span>
-          </div>
-        </div>
-        <div className="flex items-center gap-3 p-2.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-decorative)]/70">
-          <div className="w-8 h-8 rounded-lg bg-blue-500/10 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
-            <Cpu className="w-4 h-4" />
-          </div>
-          <div>
-            <span className="text-[11px] text-[var(--text-muted)] block">绑定模型</span>
-            <span className="font-semibold text-sm text-[var(--text-primary)] font-mono">{channelStats.mappedModels}</span>
-          </div>
-        </div>
-        <div className="flex items-center gap-3 p-2.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-decorative)]/70">
-          <div className="w-8 h-8 rounded-lg bg-amber-500/10 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
-            <Key className="w-4 h-4" />
-          </div>
-          <div>
-            <span className="text-[11px] text-[var(--text-muted)] block">配置密钥</span>
-            <span className="font-semibold text-sm text-[var(--text-primary)] font-mono">{channelStats.totalKeys}</span>
-          </div>
-        </div>
-      </div>
-
-      {/* 搜索与筛选控制栏 */}
-      <SearchFilterBar
-        searchQuery={searchQuery}
-        onSearchChange={(val) => {
-          setSearchQuery(val);
-          setPage(1);
-        }}
-        filters={[
-          {
-            id: "provider",
-            value: selectedProviderFilter,
-            options: providerFilterOptions,
-            onChange: (val) => {
-              setSelectedProviderFilter(val);
-              setPage(1);
-            },
-          },
-          {
-            id: "status",
-            value: selectedStatusFilter,
-            options: statusFilterOptions,
-            onChange: (val) => {
-              setSelectedStatusFilter(val);
-              setPage(1);
-            },
-          },
-        ]}
-        showReset={hasActiveFilters}
-        onReset={handleResetFilters}
-        className="shrink-0 px-6 py-2.5 border-b border-[var(--border-decorative)] bg-[var(--bg-subtle)]/40 rounded-none border-x-0 border-t-0 shadow-none"
-      />
-
-      {/* 渠道列表大盘 */}
-      <div className="flex-1 min-h-0 flex flex-col bg-[var(--bg-surface)] overflow-hidden">
-        {paginatedChannels.length === 0 ? (
-          <div className="flex-1 min-h-0 flex items-center justify-center p-8 sm:p-12">
-            <EmptyState
-              icon={<Layers className="w-6 h-6 text-[var(--action-primary)]" />}
-              action={
-                hasActiveFilters ? (
-                  <Button size="sm" variant="outline" onClick={handleResetFilters}>
-                    {t("admin.components.reset_filters")}
-                  </Button>
-                ) : (
-                  <Button size="sm" variant="primary" onClick={handleOpenCreateModal}>
-                    {t("admin.channels.add_btn")}
-                  </Button>
-                )
-              }
-            />
-          </div>
-        ) : viewMode === "grid" ? (
-          /* 卡片网格视图 */
-          <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6">
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-              {paginatedChannels.map((ch) => {
-                const prov = providerMap.get(ch.provider_id);
-                const boundKeys = keyMap.get(ch.id) || [];
-                const isCooling = ch.breaker_state === "open" || ch.breaker_state === "cooling";
-                const breakerKey = "admin.dashboard.breaker_" + (ch.breaker_state || "closed");
-                const isCopied = copiedChannelId === ch.id;
-
-                const modelBadges: { id: string; name: string }[] = [];
-                if (ch.models && ch.models.length > 0) {
-                  ch.models.forEach((bm) => {
-                    const m = modelMap.get(bm.model_id);
-                    modelBadges.push({
-                      id: bm.id || bm.model_id,
-                      name: m?.title || bm.upstream_model || bm.model_id,
-                    });
-                  });
-                } else if (ch.model_ids && ch.model_ids.length > 0) {
-                  ch.model_ids.forEach((mid) => {
-                    const m = modelMap.get(mid);
-                    modelBadges.push({ id: mid, name: m?.title || mid });
-                  });
-                } else if (ch.upstream_model || ch.model_id) {
-                  const m = ch.model_id ? modelMap.get(ch.model_id) : undefined;
-                  modelBadges.push({
-                    id: ch.model_id || "single",
-                    name: m?.title || ch.upstream_model || "-",
-                  });
-                }
-
-                return (
-                  <div
-                    key={ch.id}
-                    className="group rounded-2xl bg-[var(--bg-canvas)] border border-[var(--border-decorative)] hover:border-[var(--action-primary)]/50 shadow-xs hover:shadow-md transition-all duration-200 flex flex-col justify-between overflow-hidden"
-                  >
-                    {/* 卡片头部 */}
-                    <div className="p-4 sm:p-5 border-b border-[var(--border-decorative)]/60 bg-[var(--bg-surface)] flex items-start justify-between gap-3">
-                      <div className="flex items-start gap-3 min-w-0">
-                        <div className="w-10 h-10 rounded-xl bg-[var(--action-primary)]/10 text-[var(--action-primary)] flex items-center justify-center shrink-0">
-                          <Layers className="w-5 h-5" />
-                        </div>
-                        <div className="min-w-0">
-                          <h3 className="font-semibold text-sm text-[var(--text-primary)] truncate" title={ch.title}>
-                            {ch.title}
-                          </h3>
-                          <p className="text-[11px] text-[var(--text-muted)] truncate mt-0.5">
-                            {prov?.title || prov?.code || ch.provider_id}
-                          </p>
-                        </div>
-                      </div>
-                      <div className="flex flex-col items-end gap-1.5 shrink-0">
-                        <StatusBadge status={ch.enabled ? "enabled" : "disabled"} />
-                        <StatusBadge
-                          status={isCooling ? "cooling" : "healthy"}
-                          label={t(breakerKey)}
-                        />
-                      </div>
-                    </div>
-
-                    {/* 卡片主体 */}
-                    <div className="p-4 sm:p-5 space-y-3.5 flex-1 text-xs">
-                      {/* 网关端点 */}
-                      <div className="space-y-1">
-                        <span className="text-[11px] font-medium text-[var(--text-muted)] block">
-                          {t("admin.channels.col_endpoint")}
-                        </span>
-                        <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[var(--bg-subtle)] border border-[var(--border-decorative)] font-mono text-[11px] text-[var(--text-secondary)]">
-                          <span className="truncate" title={ch.base_url}>{ch.base_url}</span>
-                          <button
-                            type="button"
-                            onClick={() => handleCopyEndpoint(ch.id, ch.base_url)}
-                            className="p-1 hover:text-[var(--action-primary)] text-[var(--text-muted)] transition-colors cursor-pointer shrink-0"
-                            title={isCopied ? "已复制" : "复制端点"}
-                          >
-                            {isCopied ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
-                          </button>
-                        </div>
-                      </div>
-
-                      {/* 绑定模型 */}
-                      <div className="space-y-1.5">
-                        <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)] font-medium">
-                          <span>{t("admin.channels.col_model")}</span>
-                          <span className="font-mono">{modelBadges.length} 个模型</span>
-                        </div>
-                        <div className="flex flex-wrap gap-1.5 max-h-20 overflow-y-auto pr-1">
-                          {modelBadges.length === 0 ? (
-                            <span className="text-[11px] text-[var(--text-muted)] italic">未绑定模型</span>
-                          ) : (
-                            modelBadges.slice(0, 4).map((b) => (
-                              <span
-                                key={b.id}
-                                className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-mono bg-[var(--action-primary)]/10 text-[var(--action-primary)] border border-[var(--action-primary)]/20"
-                              >
-                                {b.name}
-                              </span>
-                            ))
-                          )}
-                          {modelBadges.length > 4 && (
-                            <span className="inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-mono bg-[var(--bg-subtle)] text-[var(--text-muted)] border border-[var(--border-decorative)]">
-                              +{modelBadges.length - 4}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-
-                      {/* 调度指标微仪表 */}
-                      <div className="grid grid-cols-3 gap-2 pt-2 border-t border-[var(--border-decorative)]/50 text-center">
-                        <div className="p-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-decorative)]/40">
-                          <span className="text-[10px] text-[var(--text-muted)] block">{t("admin.channels.col_weight")}</span>
-                          <span className="font-mono font-semibold text-xs text-[var(--text-primary)]">{ch.weight}</span>
-                        </div>
-                        <div className="p-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-decorative)]/40">
-                          <span className="text-[10px] text-[var(--text-muted)] block">{t("admin.channels.col_rpm")}</span>
-                          <span className="font-mono font-semibold text-xs text-[var(--text-primary)]">{ch.rpm}</span>
-                        </div>
-                        <div className="p-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-decorative)]/40">
-                          <span className="text-[10px] text-[var(--text-muted)] block">{t("admin.channels.col_concurrency")}</span>
-                          <span className="font-mono font-semibold text-xs text-[var(--text-primary)]">{ch.concurrency}</span>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* 卡片底部操作栏 */}
-                    <div className="p-3 px-4 bg-[var(--bg-subtle)]/40 border-t border-[var(--border-decorative)] flex items-center justify-between gap-2">
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        icon={<KeyRound className="w-3.5 h-3.5 text-[var(--action-primary)]" />}
-                        onClick={() => handleManageKeys(ch)}
-                        className="text-xs"
-                      >
-                        <span>{t("admin.channels.keys_manage")}</span>
-                        {boundKeys.length > 0 && (
-                          <span className="ml-1 px-1.5 py-0.2 rounded-full text-[10px] font-mono bg-[var(--action-primary)]/10 text-[var(--action-primary)] font-bold">
-                            {boundKeys.length}
-                          </span>
-                        )}
-                      </Button>
-                      <div className="flex items-center gap-1.5">
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          icon={<Edit3 className="w-3.5 h-3.5" />}
-                          onClick={() => handleOpenEditModal(ch)}
-                        >
-                          {t("admin.channels.edit_btn")}
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          icon={<Trash2 className="w-3.5 h-3.5 text-[var(--status-danger)]" />}
-                          onClick={() => handleDeleteClick(ch)}
-                          className="hover:bg-[var(--status-danger)]/10 text-[var(--status-danger)]"
-                        />
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
+      {/* 渠道工作区 */}
+      <div className="flex-1 min-h-0 flex flex-col">
+        <div className="flex-1 p-4 sm:p-6 space-y-4">
+          {/* 渠道概览统计指标条 */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+            <div className="flex items-center justify-between gap-3 px-4 py-3.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-decorative)] shadow-[0_1px_2px_rgba(24,32,26,0.03)]">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-[var(--action-primary)]/12 text-[var(--action-primary)] flex items-center justify-center shrink-0">
+                  <Layers className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <span className="text-xs font-medium text-[var(--text-muted)] block truncate">
+                    {t("admin.sidebar.nav_channels")}
+                  </span>
+                  <span className="font-bold text-xl leading-tight tracking-tight text-[var(--text-primary)] font-mono tabular-nums">
+                    {channelStats.total}
+                  </span>
+                </div>
+              </div>
+            </div>
+            <div className="flex items-center justify-between gap-3 px-4 py-3.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-decorative)] shadow-[0_1px_2px_rgba(24,32,26,0.03)]">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-[var(--status-success)]/12 text-[var(--status-success)] flex items-center justify-center shrink-0">
+                  <Activity className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <span className="text-xs font-medium text-[var(--text-muted)] block truncate">
+                    {t("admin.components.status_enabled")}
+                  </span>
+                  <span className="font-bold text-xl leading-tight tracking-tight text-[var(--text-primary)] font-mono tabular-nums">
+                    {channelStats.enabled}
+                  </span>
+                </div>
+              </div>
+              {channelStats.total > 0 && (
+                <span className="hidden sm:inline-flex px-2 py-0.5 rounded-full text-[11px] font-mono tabular-nums font-medium bg-[var(--status-success)]/10 text-[var(--status-success)] shrink-0">
+                  {t(
+                    "admin.channels.kpi_active_ratio",
+                    String(Math.round((channelStats.enabled / channelStats.total) * 100))
+                  )}
+                </span>
+              )}
+            </div>
+            <div className="flex items-center justify-between gap-3 px-4 py-3.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-decorative)] shadow-[0_1px_2px_rgba(24,32,26,0.03)]">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-[var(--status-info)]/12 text-[var(--status-info)] flex items-center justify-center shrink-0">
+                  <Cpu className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <span className="text-xs font-medium text-[var(--text-muted)] block truncate">
+                    {t("admin.channels.col_model")}
+                  </span>
+                  <span className="font-bold text-xl leading-tight tracking-tight text-[var(--text-primary)] font-mono tabular-nums">
+                    {channelStats.mappedModels}
+                  </span>
+                </div>
+              </div>
+            </div>
+            <div className="flex items-center justify-between gap-3 px-4 py-3.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-decorative)] shadow-[0_1px_2px_rgba(24,32,26,0.03)]">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-[var(--status-warning)]/12 text-[var(--status-warning)] flex items-center justify-center shrink-0">
+                  <Key className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <span className="text-xs font-medium text-[var(--text-muted)] block truncate">
+                    {t("admin.channel_keys.title")}
+                  </span>
+                  <span className="font-bold text-xl leading-tight tracking-tight text-[var(--text-primary)] font-mono tabular-nums">
+                    {channelStats.totalKeys}
+                  </span>
+                </div>
+              </div>
+              {channelStats.enabled > 0 && (
+                <span
+                  className={`hidden sm:inline-flex px-2 py-0.5 rounded-full text-[11px] font-medium shrink-0 ${
+                    channelStats.totalKeys > 0
+                      ? "bg-[var(--status-success)]/10 text-[var(--status-success)]"
+                      : "bg-[var(--status-warning)]/12 text-[var(--status-warning)]"
+                  }`}
+                >
+                  {channelStats.totalKeys > 0
+                    ? t("admin.channels.kpi_keys_ready")
+                    : t("admin.channels.kpi_keys_pending")}
+                </span>
+              )}
             </div>
           </div>
-        ) : (
-          /* 表格视图 */
-          <div className="flex-1 min-h-0 overflow-auto">
-            <table className="w-full min-w-[1080px] text-xs text-left">
-              <thead className="bg-[var(--bg-subtle)]/80 text-[var(--text-secondary)] border-b border-[var(--border-decorative)] font-mono uppercase tracking-wider sticky top-0 z-10">
-                <tr>
-                  <th className="px-4 py-3 whitespace-nowrap">{t("admin.channels.col_provider")}</th>
-                  <th className="px-4 py-3 whitespace-nowrap">{t("admin.channels.col_title")}</th>
-                  <th className="px-4 py-3 whitespace-nowrap">{t("admin.channels.col_model")}</th>
-                  <th className="px-4 py-3 whitespace-nowrap">{t("admin.channels.col_endpoint")}</th>
-                  <th className="px-4 py-3 whitespace-nowrap">{t("admin.channels.col_weight")}</th>
-                  <th className="px-4 py-3 whitespace-nowrap">{t("admin.channels.col_rpm")}</th>
-                  <th className="px-4 py-3 whitespace-nowrap">{t("admin.channels.col_concurrency")}</th>
-                  <th className="px-4 py-3 whitespace-nowrap">{t("admin.channels.col_breaker")}</th>
-                  <th className="px-4 py-3 whitespace-nowrap">{t("admin.channels.col_status")}</th>
-                  <th className="px-4 py-3 text-right whitespace-nowrap">{t("admin.channels.col_actions")}</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[var(--border-decorative)] text-[var(--text-secondary)]">
-                {paginatedChannels.map((ch) => {
-                  const prov = providerMap.get(ch.provider_id);
-                  const mdl = ch.model_id ? modelMap.get(ch.model_id) : undefined;
-                  const boundKeys = keyMap.get(ch.id) || [];
-                  const isCooling = ch.breaker_state === "open" || ch.breaker_state === "cooling";
-                  const breakerKey = "admin.dashboard.breaker_" + (ch.breaker_state || "closed");
-                  const isCopied = copiedChannelId === ch.id;
 
-                  return (
-                    <tr key={ch.id} className="hover:bg-[var(--bg-subtle)]/60 transition-colors">
-                      {/* 供应商 */}
-                      <td className="px-4 py-3.5 font-semibold text-[var(--text-primary)]">
-                        {prov?.title || prov?.code || ch.provider_id}
-                      </td>
+          {/* 搜索与筛选控制栏 */}
+          <FilterToolbar
+            searchQuery={searchQuery}
+            onSearchChange={(val) => {
+              setSearchQuery(val);
+              setPage(1);
+            }}
+            filters={[
+              {
+                id: "provider",
+                value: selectedProviderFilter,
+                options: providerFilterOptions,
+                onChange: (val) => {
+                  setSelectedProviderFilter(val);
+                  setPage(1);
+                },
+              },
+              {
+                id: "status",
+                value: selectedStatusFilter,
+                options: statusFilterOptions,
+                onChange: (val) => {
+                  setSelectedStatusFilter(val);
+                  setPage(1);
+                },
+              },
+            ]}
+            showReset={hasActiveFilters}
+            onReset={handleResetFilters}
+            className="p-3 bg-[var(--bg-surface)] border border-[var(--border-decorative)] rounded-xl shadow-[0_1px_2px_rgba(24,32,26,0.03)]"
+          />
 
-                      {/* 渠道名称与绑定的 Key 徽章 */}
-                      <td className="px-4 py-3.5">
-                        <div className="flex items-center gap-2">
-                          <span className="font-medium text-[var(--text-primary)]">{ch.title}</span>
-                          {boundKeys.length > 0 && (
-                            <span className="flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-mono bg-[var(--bg-canvas)] border border-[var(--border-decorative)] text-[var(--text-muted)]">
-                              <KeyRound className="w-2.5 h-2.5 text-[var(--action-primary)]" />
-                              {boundKeys.length}
-                            </span>
-                          )}
-                        </div>
-                      </td>
+          {!loadedOnce && loading ? (
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+              {Array.from({ length: 6 }).map((_, idx) => (
+                <SkeletonCard key={idx} lines={3} showFooter />
+              ))}
+            </div>
+          ) : paginatedChannels.length === 0 ? (
+            <div className="py-10">
+              <EmptyState
+                icon={<Layers className="w-5 h-5 text-[var(--action-primary)]" />}
+                action={
+                  hasActiveFilters ? (
+                    <Button size="sm" variant="outline" onClick={handleResetFilters}>
+                      {t("admin.components.reset_filters")}
+                    </Button>
+                  ) : (
+                    <Button size="sm" variant="primary" onClick={handleOpenCreateModal}>
+                      {t("admin.channels.add_btn")}
+                    </Button>
+                  )
+                }
+              />
+            </div>
+          ) : viewMode === "grid" ? (
+            /* 卡片网格视图 */
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+              {paginatedChannels.map(renderChannelCard)}
+            </div>
+          ) : (
+            <>
+              {/* Mobile Summary Cards (<640px) even in table mode */}
+              <div className="sm:hidden grid grid-cols-1 gap-4">
+                {paginatedChannels.map(renderChannelCard)}
+              </div>
 
-                      {/* 支持的模型列表 */}
-                      <td className="px-4 py-3.5">
-                        {ch.models && ch.models.length > 0 ? (
-                          <div className="flex flex-wrap gap-1 max-w-xs">
-                            {ch.models.slice(0, 3).map((bm) => {
-                              const m = modelMap.get(bm.model_id);
-                              return (
-                                <span
-                                  key={bm.id || bm.model_id}
-                                  className="px-1.5 py-0.5 rounded text-[11px] font-mono bg-[var(--action-primary)]/10 text-[var(--action-primary)] border border-[var(--action-primary)]/20"
-                                  title={bm.upstream_model ? `上游: ${bm.upstream_model}` : undefined}
-                                >
-                                  {m?.title || bm.upstream_model || bm.model_id}
+              {/* Desktop 表格视图 (>=640px) */}
+              <div className="hidden sm:block rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-surface)] overflow-hidden shadow-[0_1px_2px_rgba(24,32,26,0.03)]">
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[1080px] text-xs text-left">
+                    <thead className="bg-[var(--bg-subtle)]/80 text-[var(--text-secondary)] border-b border-[var(--border-decorative)] font-mono tracking-wider sticky top-0 z-10">
+                      <tr>
+                        <th className="px-4 py-3 whitespace-nowrap font-semibold">
+                          {t("admin.channels.col_provider")}
+                        </th>
+                        <th className="px-4 py-3 whitespace-nowrap font-semibold">
+                          {t("admin.channels.col_title")}
+                        </th>
+                        <th className="px-4 py-3 whitespace-nowrap font-semibold">
+                          {t("admin.channels.col_model")}
+                        </th>
+                        <th className="px-4 py-3 whitespace-nowrap font-semibold">
+                          {t("admin.channels.col_endpoint")}
+                        </th>
+                        <th className="px-4 py-3 whitespace-nowrap font-semibold">
+                          {t("admin.channels.col_weight")}
+                        </th>
+                        <th className="px-4 py-3 whitespace-nowrap font-semibold">
+                          {t("admin.channels.col_rpm")}
+                        </th>
+                        <th className="px-4 py-3 whitespace-nowrap font-semibold">
+                          {t("admin.channels.col_concurrency")}
+                        </th>
+                        <th className="px-4 py-3 whitespace-nowrap font-semibold">
+                          {t("admin.channels.col_breaker")}
+                        </th>
+                        <th className="px-4 py-3 whitespace-nowrap font-semibold">
+                          {t("admin.channels.col_status")}
+                        </th>
+                        <th className="px-4 py-3 text-right whitespace-nowrap font-semibold">
+                          {t("admin.channels.col_actions")}
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[var(--border-subtle)] text-[var(--text-secondary)]">
+                      {paginatedChannels.map((ch) => {
+                        const prov = providerMap.get(ch.provider_id);
+                        const protoId = normalizeProtocolId(ch.protocol || prov?.protocol, prov?.code);
+                        const protoOpt = getProtocolOption(protoId);
+                        const mdl = ch.model_id ? modelMap.get(ch.model_id) : undefined;
+                        const boundKeys = keyMap.get(ch.id) || [];
+                        const probeStatus = probeLatencyMap[ch.id];
+                        const isCooling = ch.breaker_state === "open" || ch.breaker_state === "cooling";
+                        const breakerKey = "admin.dashboard.breaker_" + (ch.breaker_state || "closed");
+
+                        return (
+                          <tr key={ch.id} className="hover:bg-[var(--bg-subtle)]/50 transition-colors">
+                            <td className="px-4 py-3.5">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <ModelBrandIcon
+                                  provider={protoOpt.providerCode}
+                                  protocol={protoId}
+                                  size={16}
+                                />
+                                <span className="px-1.5 py-0.5 rounded text-[11px] font-mono font-semibold bg-[var(--bg-subtle)] text-[var(--text-primary)] border border-[var(--border-decorative)]">
+                                  {t(protoOpt.labelKey)}
                                 </span>
-                              );
-                            })}
-                            {ch.models.length > 3 && (
-                              <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-[var(--bg-canvas)] border border-[var(--border-decorative)] text-[var(--text-muted)]">
-                                +{ch.models.length - 3}
-                              </span>
-                            )}
-                          </div>
-                        ) : ch.model_ids && ch.model_ids.length > 0 ? (
-                          <div className="flex flex-wrap gap-1 max-w-xs">
-                            {ch.model_ids.slice(0, 3).map((mid) => {
-                              const m = modelMap.get(mid);
-                              return (
-                                <span
-                                  key={mid}
-                                  className="px-1.5 py-0.5 rounded text-[11px] font-mono bg-[var(--action-primary)]/10 text-[var(--action-primary)] border border-[var(--action-primary)]/20"
-                                >
-                                  {m?.title || mid}
-                                </span>
-                              );
-                            })}
-                            {ch.model_ids.length > 3 && (
-                              <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-[var(--bg-canvas)] border border-[var(--border-decorative)] text-[var(--text-muted)]">
-                                +{ch.model_ids.length - 3}
-                              </span>
-                            )}
-                          </div>
-                        ) : (
-                          <div className="font-mono">
-                            <div className="text-[var(--text-primary)] font-medium">
-                              {mdl?.title || ch.upstream_model || "-"}
-                            </div>
-                            {ch.upstream_model && (
-                              <div className="text-[10px] text-[var(--text-muted)]">
-                                {ch.upstream_model}
+                                {probeStatus && (
+                                  <span
+                                    title={probeStatus.message}
+                                    className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-medium ${
+                                      probeStatus.ok
+                                        ? "bg-[var(--status-success)]/12 text-[var(--status-success)]"
+                                        : "bg-[var(--status-danger)]/12 text-[var(--status-danger)]"
+                                    }`}
+                                  >
+                                    {probeStatus.ok ? `${probeStatus.ms}ms` : "ERR"}
+                                  </span>
+                                )}
                               </div>
-                            )}
-                          </div>
-                        )}
-                      </td>
+                            </td>
+                            <td className="px-4 py-3.5">
+                              <div className="flex items-center gap-2">
+                                <span className="font-medium text-[var(--text-primary)]">{ch.title}</span>
+                                {boundKeys.length > 0 && (
+                                  <span className="flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-mono tabular-nums bg-[var(--bg-canvas)] border border-[var(--border-decorative)] text-[var(--text-muted)]">
+                                    <KeyRound className="w-2.5 h-2.5 text-[var(--action-primary)]" />
+                                    {boundKeys.length}
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+                            <td className="px-4 py-3.5">
+                              {ch.models && ch.models.length > 0 ? (
+                                <div className="flex flex-wrap gap-1 max-w-xs">
+                                  {ch.models.slice(0, 3).map((bm) => {
+                                    const m = modelMap.get(bm.model_id);
+                                    return (
+                                      <span
+                                        key={bm.id || bm.model_id}
+                                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-mono bg-[var(--action-primary)]/10 text-[var(--action-primary)] border border-[var(--action-primary)]/20"
+                                        title={bm.upstream_model || undefined}
+                                      >
+                                        <ModelBrandIcon
+                                          name={bm.upstream_model || m?.upstream_name}
+                                          provider={prov?.code}
+                                          protocol={prov?.protocol}
+                                          size={12}
+                                        />
+                                        <span>{m?.title || bm.upstream_model || bm.model_id}</span>
+                                      </span>
+                                    );
+                                  })}
+                                  {ch.models.length > 3 && (
+                                    <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-[var(--bg-canvas)] border border-[var(--border-decorative)] text-[var(--text-muted)]">
+                                      +{ch.models.length - 3}
+                                    </span>
+                                  )}
+                                </div>
+                              ) : ch.model_ids && ch.model_ids.length > 0 ? (
+                                <div className="flex flex-wrap gap-1 max-w-xs">
+                                  {ch.model_ids.slice(0, 3).map((mid) => {
+                                    const m = modelMap.get(mid);
+                                    return (
+                                      <span
+                                        key={mid}
+                                        className="px-1.5 py-0.5 rounded text-[11px] font-mono bg-[var(--action-primary)]/10 text-[var(--action-primary)] border border-[var(--action-primary)]/20"
+                                      >
+                                        {m?.title || mid}
+                                      </span>
+                                    );
+                                  })}
+                                  {ch.model_ids.length > 3 && (
+                                    <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-[var(--bg-canvas)] border border-[var(--border-decorative)] text-[var(--text-muted)]">
+                                      +{ch.model_ids.length - 3}
+                                    </span>
+                                  )}
+                                </div>
+                              ) : (
+                                <div className="font-mono">
+                                  <div className="text-[var(--text-primary)] font-medium">
+                                    {mdl?.title || ch.upstream_model || "-"}
+                                  </div>
+                                  {ch.upstream_model && (
+                                    <div className="text-[10px] text-[var(--text-muted)]">
+                                      {ch.upstream_model}
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+                            </td>
+                            <td className="px-4 py-3.5 font-mono text-[var(--text-muted)] max-w-xs" title={ch.base_url}>
+                              <div className="flex items-center gap-1.5">
+                                <span className="truncate">{ch.base_url}</span>
+                                <CopyButton
+                                  text={ch.base_url}
+                                  size="icon"
+                                  variant="ghost"
+                                  className="h-7 w-7 shrink-0"
+                                  onCopied={() => toast.success(t("ui.copied"))}
+                                />
+                              </div>
+                            </td>
+                            <td className="px-4 py-3.5 font-mono tabular-nums font-semibold text-[var(--text-primary)]">
+                              {ch.weight}
+                            </td>
+                            <td className="px-4 py-3.5 font-mono tabular-nums">{ch.rpm}</td>
+                            <td className="px-4 py-3.5 font-mono tabular-nums">{ch.concurrency}</td>
+                            <td className="px-4 py-3.5">
+                              <StatusBadge status={isCooling ? "cooling" : "healthy"} label={t(breakerKey)} />
+                            </td>
+                            <td className="px-4 py-3.5">
+                              <StatusBadge status={ch.enabled ? "enabled" : "disabled"} />
+                            </td>
+                            <td className="px-4 py-3.5 text-right">
+                              <div className="flex items-center justify-end gap-1">
+                                <Button
+                                  size="icon"
+                                  variant="ghost"
+                                  loading={probingId === ch.id}
+                                  onClick={() => handleQuickTestChannel(ch)}
+                                  title={t("admin.channels.test_channel_btn")}
+                                  aria-label={t("admin.channels.test_channel_btn")}
+                                >
+                                  <Zap className="w-3.5 h-3.5 text-[var(--action-primary)]" />
+                                </Button>
+                                <Button
+                                  size="icon"
+                                  variant="ghost"
+                                  onClick={() => handleManageKeys(ch)}
+                                  title={t("admin.channels.keys_manage")}
+                                  aria-label={t("admin.channels.keys_manage")}
+                                >
+                                  <KeyRound className="w-3.5 h-3.5" />
+                                </Button>
+                                <Button
+                                  size="icon"
+                                  variant="ghost"
+                                  onClick={() => handleOpenEditModal(ch)}
+                                  title={t("admin.channels.edit_btn")}
+                                  aria-label={t("admin.channels.edit_btn")}
+                                >
+                                  <Edit3 className="w-3.5 h-3.5" />
+                                </Button>
+                                <Button
+                                  size="icon"
+                                  variant="ghost"
+                                  onClick={() => handleDeleteClick(ch)}
+                                  title={t("admin.channels.delete_btn")}
+                                  aria-label={t("admin.channels.delete_btn")}
+                                  className="hover:text-[var(--status-danger)] hover:bg-[var(--status-danger)]/10"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </Button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </>
+          )}
+        </div>
 
-                      {/* Base URL */}
-                      <td
-                        className="px-4 py-3.5 font-mono text-[var(--text-muted)] max-w-xs"
-                        title={ch.base_url}
-                      >
-                        <div className="flex items-center gap-1.5">
-                          <span className="truncate">{ch.base_url}</span>
-                          <button
-                            type="button"
-                            onClick={() => handleCopyEndpoint(ch.id, ch.base_url)}
-                            className="p-1 hover:text-[var(--action-primary)] text-[var(--text-muted)] transition-colors cursor-pointer shrink-0"
-                            title={isCopied ? "已复制" : "复制端点"}
-                          >
-                            {isCopied ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
-                          </button>
-                        </div>
-                      </td>
-
-                      {/* 权重 */}
-                      <td className="px-4 py-3.5 font-mono font-semibold text-[var(--text-primary)]">
-                        {ch.weight}
-                      </td>
-
-                      {/* RPM 限流 */}
-                      <td className="px-4 py-3.5 font-mono">{ch.rpm}</td>
-
-                      {/* 最大并发数 */}
-                      <td className="px-4 py-3.5 font-mono">{ch.concurrency}</td>
-
-                      {/* 熔断状态 */}
-                      <td className="px-4 py-3.5">
-                        <StatusBadge
-                          status={isCooling ? "cooling" : "healthy"}
-                          label={t(breakerKey)}
-                        />
-                      </td>
-
-                      {/* 启停状态 */}
-                      <td className="px-4 py-3.5">
-                        <StatusBadge status={ch.enabled ? "enabled" : "disabled"} />
-                      </td>
-
-                      {/* 操作 */}
-                      <td className="px-4 py-3.5 text-right">
-                        <div className="flex items-center justify-end gap-1">
-                          <button
-                            onClick={() => handleManageKeys(ch)}
-                            className="p-1.5 rounded-lg text-[var(--text-muted)] hover:text-[var(--action-primary)] hover:bg-[var(--bg-subtle)] transition-colors cursor-pointer"
-                            title={t("admin.channels.keys_manage")}
-                            aria-label={t("admin.channels.keys_manage")}
-                          >
-                            <KeyRound className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            onClick={() => handleOpenEditModal(ch)}
-                            className="p-1.5 rounded-lg text-[var(--text-muted)] hover:text-[var(--action-primary)] hover:bg-[var(--bg-subtle)] transition-colors cursor-pointer"
-                            title={t("admin.channels.edit_btn")}
-                          >
-                            <Edit3 className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            onClick={() => handleDeleteClick(ch)}
-                            className="p-1.5 rounded-lg text-[var(--text-muted)] hover:text-[var(--status-danger)] hover:bg-[var(--bg-subtle)] transition-colors cursor-pointer"
-                            title={t("admin.channels.delete_btn")}
-                            aria-label={t("admin.channels.delete_btn")}
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-
-        {/* 分页组件 - 始终吸底沉在卡片底部 */}
-        <AdminPagination
+        {/* 分页组件 */}
+        <UnifiedPagination
           total={filteredChannels.length}
           page={page}
           pageSize={pageSize}
@@ -797,16 +989,18 @@ export function ChannelsRoute() {
             setPage(1);
           }}
           pageSizeOptions={[12, 24, 48, 96]}
+          className="px-4 sm:px-6 border-t border-[var(--border-decorative)] bg-[var(--bg-surface)]/95 shrink-0 mt-auto transition-colors"
         />
       </div>
 
-      {/* 现代模型渠道配置与批量注册弹窗 */}
+      {/* 现代模型渠道配置与批量注册模态框 */}
       <ChannelModal
         open={modalOpen}
         onClose={() => setModalOpen(false)}
         editingChannel={editingChannel}
         providers={providers}
         models={models}
+        keys={keys}
         onSuccess={loadData}
       />
 
@@ -822,12 +1016,47 @@ export function ChannelsRoute() {
       <ConfirmDialog
         open={deleteConfirmOpen}
         title={t("admin.channels.action_delete")}
-        description={<div className="space-y-2"><p>{t("admin.channels.confirm_delete", channelToDelete?.title || "")}</p>{channelToDelete && (keyMap.get(channelToDelete.id)?.length || 0) > 0 && <div role="alert" className="space-y-2 rounded-md border border-[var(--status-warning)]/30 bg-[var(--status-warning)]/10 p-3 text-left"><p>{t("admin.channels.keys_block_delete", String(keyMap.get(channelToDelete.id)?.length || 0))}</p><Button size="sm" variant="outline" onClick={() => { setDeleteConfirmOpen(false); setChannelForKeys(channelToDelete); }}>{t("admin.channels.keys_manage")}</Button></div>}{deleteError && <p role="alert" className="text-[var(--status-danger)]">{deleteError}</p>}</div>}
+        description={
+          <div className="space-y-2">
+            <p>{t("admin.channels.confirm_delete", channelToDelete?.title || "")}</p>
+            {channelToDelete && (keyMap.get(channelToDelete.id)?.length || 0) > 0 && (
+              <div
+                role="alert"
+                className="space-y-2 rounded-md border border-[var(--status-warning)]/30 bg-[var(--status-warning)]/10 p-3 text-left"
+              >
+                <p>
+                  {t(
+                    "admin.channels.keys_block_delete",
+                    String(keyMap.get(channelToDelete.id)?.length || 0)
+                  )}
+                </p>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    setDeleteConfirmOpen(false);
+                    setChannelForKeys(channelToDelete);
+                  }}
+                >
+                  {t("admin.channels.keys_manage")}
+                </Button>
+              </div>
+            )}
+            {deleteError && (
+              <p role="alert" className="text-[var(--status-danger)]">
+                {deleteError}
+              </p>
+            )}
+          </div>
+        }
         confirmText={t("admin.channels.action_delete")}
         cancelText={t("admin.channels.modal_cancel")}
         variant="danger"
         onConfirm={handleExecuteDelete}
-        onClose={() => { setDeleteConfirmOpen(false); setDeleteError(null); }}
+        onClose={() => {
+          setDeleteConfirmOpen(false);
+          setDeleteError(null);
+        }}
         loading={deleting}
         confirmDisabled={channelToDelete !== null && (keyMap.get(channelToDelete.id)?.length || 0) > 0}
       />

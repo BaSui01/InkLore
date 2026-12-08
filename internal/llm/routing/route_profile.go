@@ -116,7 +116,7 @@ func RouteProtocolFingerprint(raw string) string {
 		return strings.TrimSpace(explicit)
 	}
 	protocol := make(map[string]any)
-	for _, key := range []string{"image_protocol", "gemini_interactions", "stream", "streaming", "response_modalities", "supports_streaming"} {
+	for _, key := range []string{"image_protocol", "interactions", "stream", "streaming", "response_modalities", "supports_streaming"} {
 		if value, exists := payload[key]; exists {
 			protocol[key] = value
 		}
@@ -412,10 +412,6 @@ func inputSingleBytesKnown(req GenerationRouteRequirement) bool {
 	return req.InputImageCount+req.InputAudioCount == 0 || req.MaxSingleInputBytesKnown || req.MaxSingleInputBytes > 0
 }
 
-func inputPixelsKnown(req GenerationRouteRequirement) bool {
-	return req.InputImageCount == 0 || req.MaxInputPixelsKnown || req.MaxInputPixels > 0
-}
-
 func requiresCapabilityDeclaration(req GenerationRouteRequirement) bool {
 	return req.InputImageCount > 0 || req.InputAudioCount > 0 ||
 		req.Resolution != "" || req.AspectRatio != "" || req.Quality != "" || req.DurationSeconds > 0 ||
@@ -441,15 +437,6 @@ func incompatibleUnknown(code string) RouteProfileEvaluation {
 		Known:      false,
 		Reasons:    []CapabilityViolation{{ReasonCode: code}},
 	}
-}
-
-func lookupFoldedDurations(values map[string][]string, wanted string) ([]string, bool) {
-	for key, durations := range values {
-		if strings.EqualFold(strings.TrimSpace(key), strings.TrimSpace(wanted)) {
-			return durations, true
-		}
-	}
-	return nil, false
 }
 
 func containsFold(values []string, wanted string) bool {
@@ -518,11 +505,6 @@ func IsImageResolutionCompatible(supportedResolutions []string, requested string
 	return false
 }
 
-// isImageResolutionCompatible 保持包内兼容别名。
-func isImageResolutionCompatible(supportedResolutions []string, requested string) bool {
-	return IsImageResolutionCompatible(supportedResolutions, requested)
-}
-
 // NormalizeResolutionTier 将尺寸字符串或档位名称归一化为标准的 512, 1K, 2K, 4K 档位。
 func NormalizeResolutionTier(res string) string {
 	res = strings.TrimSpace(strings.ToUpper(res))
@@ -559,10 +541,6 @@ func NormalizeResolutionTier(res string) string {
 		}
 	}
 	return ""
-}
-
-func normalizeResolutionTier(res string) string {
-	return NormalizeResolutionTier(res)
 }
 
 // ImageCapabilities 公开既有图片能力结构，不另建按供应商或模型名推断的能力字典。

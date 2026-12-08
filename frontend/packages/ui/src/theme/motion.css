@@ -1,0 +1,292 @@
+/* @inklore/ui — Shared Fluid Motion, Reduced Motion & Transparency Rules */
+
+:root {
+  --ease-fluid: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-snap: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-exit: cubic-bezier(0.4, 0, 1, 1);
+  --dur-press: 120ms;
+  --dur-snap: 180ms;
+  --dur-surface: 260ms;
+  --dur-exit: 190ms;
+}
+
+.inklore-fluid-surface {
+  transition-timing-function: var(--ease-fluid);
+}
+
+/* Safe card hover: outer wrapper keeps hit area still, inner .card-surface moves */
+.inklore-card:hover .inklore-card-surface {
+  transform: translateY(-2px);
+  border-color: var(--border-control);
+  box-shadow: 0 10px 24px -10px color-mix(in srgb, var(--text-primary) 12%, transparent);
+}
+
+.inklore-card:active .inklore-card-surface {
+  transform: translateY(0) scale(0.992);
+}
+
+/* Modal & Drawer presence transitions */
+@keyframes inkloreBackdropIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes inkloreBackdropOut {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+@keyframes inkloreModalIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes inkloreDrawerRightIn {
+  from {
+    opacity: 0.7;
+    transform: translateX(100%);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes inkloreDrawerRightOut {
+  from {
+    opacity: 1;
+    transform: translateX(0);
+  }
+  to {
+    opacity: 0.4;
+    transform: translateX(100%);
+  }
+}
+
+@keyframes inkloreSheetUpIn {
+  from {
+    opacity: 0.7;
+    transform: translateY(100%);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes inkloreSheetUpOut {
+  from {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  to {
+    opacity: 0.5;
+    transform: translateY(100%);
+  }
+}
+
+@keyframes inkloreToastIn {
+  from {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes inkloreShake {
+  0%, 100% { transform: translateX(0); }
+  22% { transform: translateX(-6px); }
+  45% { transform: translateX(5px); }
+  70% { transform: translateX(-3px); }
+  88% { transform: translateX(2px); }
+}
+
+@keyframes inkloreStaggerIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes inkloreShimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+.inklore-backdrop-enter {
+  animation: inkloreBackdropIn var(--dur-surface) var(--ease-fluid) both;
+}
+
+.inklore-backdrop-exit {
+  animation: inkloreBackdropOut var(--dur-exit) var(--ease-exit) both;
+}
+
+.inklore-modal-surface {
+  animation: inkloreModalIn 220ms var(--ease-snap) both;
+}
+
+.inklore-drawer-enter {
+  animation: inkloreDrawerRightIn var(--dur-surface) var(--ease-fluid) both;
+}
+
+.inklore-drawer-exit {
+  animation: inkloreDrawerRightOut var(--dur-exit) var(--ease-exit) both;
+}
+
+.inklore-sheet-enter {
+  animation: inkloreSheetUpIn var(--dur-surface) var(--ease-fluid) both;
+}
+
+.inklore-sheet-exit {
+  animation: inkloreSheetUpOut var(--dur-exit) var(--ease-exit) both;
+}
+
+.inklore-toast-enter {
+  animation: inkloreToastIn 210ms var(--ease-snap) both;
+}
+
+.inklore-shake {
+  animation: inkloreShake 240ms var(--ease-snap) both;
+}
+
+.inklore-stagger-item {
+  animation: inkloreStaggerIn 200ms var(--ease-fluid) both;
+  animation-delay: calc(min(var(--stagger-index, 0), 6) * 24ms);
+}
+
+.inklore-skeleton {
+  background: linear-gradient(
+    90deg,
+    var(--bg-subtle) 25%,
+    color-mix(in srgb, var(--bg-paper) 82%, var(--border-decorative)) 50%,
+    var(--bg-subtle) 75%
+  );
+  background-size: 200% 100%;
+  animation: inkloreShimmer 1.6s linear infinite;
+}
+
+@keyframes inkloreRouteIn {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes inklorePulseGold {
+  0%, 100% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent-gold, #c6923a) 42%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent-gold, #c6923a) 0%, transparent);
+  }
+}
+
+@keyframes inklorePulsePrimary {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.86);
+  }
+}
+
+.inklore-route-enter {
+  animation: inkloreRouteIn 180ms var(--ease-fluid) both;
+}
+
+.inklore-pulse-gold {
+  animation: inklorePulseGold 2s var(--ease-fluid) infinite;
+}
+
+.inklore-pulse-dot {
+  animation: inklorePulsePrimary 1.5s ease-in-out infinite;
+}
+
+.inklore-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  line-height: 1;
+  color: var(--text-muted);
+  background-color: var(--bg-subtle);
+  border: 1px solid var(--border-decorative);
+  box-shadow: inset 0 -1px 0 var(--border-decorative);
+}
+
+.inklore-scroll-x {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-gutter: stable;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .inklore-card:hover .inklore-card-surface,
+  .inklore-card:active .inklore-card-surface {
+    transform: none;
+  }
+
+  .inklore-route-enter {
+    animation: inkloreBackdropIn 100ms ease-out both;
+  }
+
+  .inklore-pulse-gold,
+  .inklore-pulse-dot {
+    animation: none;
+  }
+
+  .inklore-modal-surface,
+  .inklore-drawer-enter,
+  .inklore-sheet-enter,
+  .inklore-toast-enter,
+  .inklore-stagger-item {
+    animation: inkloreBackdropIn 120ms ease-out both;
+    animation-delay: 0ms;
+  }
+
+  .inklore-drawer-exit,
+  .inklore-sheet-exit,
+  .inklore-backdrop-exit {
+    animation: inkloreBackdropOut 100ms ease-in both;
+  }
+
+  .inklore-shake {
+    animation: none;
+  }
+
+  .inklore-skeleton {
+    animation: none;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .inklore-glass {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    background-color: var(--bg-surface) !important;
+  }
+}

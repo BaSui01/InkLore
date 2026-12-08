@@ -250,9 +250,12 @@ type ProviderInfo struct {
 
 // EmbeddingRequest 是一次批量向量化请求。
 type EmbeddingRequest struct {
-	Model      string
-	Inputs     []string
-	Dimensions int
+	TenantID        string   `json:"tenant_id,omitempty"`
+	ModelID         string   `json:"model_id,omitempty"`
+	PolicyVersionID string   `json:"policy_version_id,omitempty"`
+	Model           string   `json:"model,omitempty"`
+	Inputs          []string `json:"inputs"`
+	Dimensions      int      `json:"dimensions,omitempty"`
 }
 
 // EmbeddingResult 是批量向量化结果，维度与输入一一对应。
@@ -271,6 +274,9 @@ var ErrEmbeddingsUnavailable = errors.New("embeddings are not available on the c
 
 // ImageGenerationRequest 定义文生图与图生图通用请求契约。
 type ImageGenerationRequest struct {
+	TenantID          string   `json:"tenant_id,omitempty"`
+	ModelID           string   `json:"model_id,omitempty"`
+	PolicyVersionID   string   `json:"policy_version_id,omitempty"`
 	Model             string   `json:"model,omitempty"`
 	Prompt            string   `json:"prompt"`
 	NegativePrompt    string   `json:"negative_prompt,omitempty"`
@@ -279,8 +285,16 @@ type ImageGenerationRequest struct {
 	Mode              string   `json:"mode,omitempty"`
 	Size              string   `json:"size,omitempty"`
 	AspectRatio       string   `json:"aspect_ratio,omitempty"`
+	ImageSize         string   `json:"image_size,omitempty"`
 	Quality           string   `json:"quality,omitempty"`
+	Complexity        string   `json:"complexity,omitempty"`
 	Style             string   `json:"style,omitempty"`
+	Background        string   `json:"background,omitempty"`
+	Moderation        string   `json:"moderation,omitempty"`
+	InputFidelity     string   `json:"input_fidelity,omitempty"`
+	OutputCompression *int     `json:"output_compression,omitempty"`
+	FrameCount        *int     `json:"frame_count,omitempty"`
+	FrameDurationMS   *int     `json:"frame_duration_ms,omitempty"`
 	N                 int      `json:"n,omitempty"`
 	OutputFormat      string   `json:"output_format,omitempty"`
 	RequestID         string   `json:"request_id,omitempty"`
@@ -289,6 +303,7 @@ type ImageGenerationRequest struct {
 
 // GeneratedImage 单张生成图片的产物。
 type GeneratedImage struct {
+	FileID        string `json:"file_id,omitempty"`
 	B64JSON       string `json:"b64_json,omitempty"`
 	URL           string `json:"url,omitempty"`
 	RevisedPrompt string `json:"revised_prompt,omitempty"`
@@ -306,9 +321,68 @@ type ImageGateway interface {
 	GenerateImage(ctx context.Context, req ImageGenerationRequest) (ImageGenerationResponse, error)
 }
 
-// CallMetric 是一次上游调用的指标样本（模型 / 渠道维度）。
+// RerankRequest 是检索重排模型请求契约。
+type RerankRequest struct {
+	Model           string   `json:"model"`
+	Query           string   `json:"query"`
+	Documents       []string `json:"documents"`
+	TopN            int      `json:"top_n,omitempty"`
+	ReturnDocuments bool     `json:"return_documents,omitempty"`
+	RequestID       string   `json:"request_id,omitempty"`
+	TaskKey         string   `json:"task_key,omitempty"`
+}
+
+// RerankDocumentResult 是单条文档的重排打分结果。
+type RerankDocumentResult struct {
+	Index          int     `json:"index"`
+	RelevanceScore float64 `json:"relevance_score"`
+	Document       string  `json:"document,omitempty"`
+}
+
+// RerankResult 是重排模型的批量返回。
+type RerankResult struct {
+	Model   string                 `json:"model"`
+	Results []RerankDocumentResult `json:"results"`
+	Usage   *TokenUsage            `json:"usage,omitempty"`
+}
+
+// RerankGateway 是可选的检索重排能力接口。
+type RerankGateway interface {
+	Rerank(ctx context.Context, req RerankRequest) (RerankResult, error)
+}
+
+var ErrRerankUnavailable = errors.New("rerank is not available on the current gateway")
+
+// DecisionRequest 是轻量决策/路由/分类模型请求契约。
+type DecisionRequest struct {
+	Model      string   `json:"model"`
+	Prompt     string   `json:"prompt"`
+	Context    string   `json:"context,omitempty"`
+	Candidates []string `json:"candidates"`
+	RequestID  string   `json:"request_id,omitempty"`
+	TaskKey    string   `json:"task_key,omitempty"`
+}
+
+// DecisionResult 是决策模型的结构化判定结果。
+type DecisionResult struct {
+	Model      string      `json:"model"`
+	Selected   string      `json:"selected"`
+	Confidence float64     `json:"confidence"`
+	Reason     string      `json:"reason,omitempty"`
+	Usage      *TokenUsage `json:"usage,omitempty"`
+}
+
+// DecisionGateway 是可选的决策路由能力接口。
+type DecisionGateway interface {
+	Decide(ctx context.Context, req DecisionRequest) (DecisionResult, error)
+}
+
+var ErrDecisionUnavailable = errors.New("decision gateway is not available on the current gateway")
+
+// CallMetric 是一次上游调用的指标样本（模型 / 渠道 / 模型类型维度）。
 type CallMetric struct {
 	Model        string
+	ModelType    string
 	Channel      string
 	ChannelID    int64
 	Status       string

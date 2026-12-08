@@ -19,15 +19,15 @@ import (
 )
 
 func PrepareUpload(r io.Reader, filename, mediaType, purpose string, novelID *string) (Prepared, error) {
-	if purpose != "import" && purpose != "inspiration_source" {
+	if purpose != "import" && purpose != "inspiration_source" && purpose != "avatar" {
 		return Prepared{}, invalid()
 	}
 	return prepare(r, filename, mediaType, purpose, novelID, false)
 }
 
-// PrepareOutput is for trusted export applications, never multipart upload handlers.
+// PrepareOutput is for trusted export and generated-asset applications, never multipart upload handlers.
 func PrepareOutput(r io.Reader, filename, mediaType, purpose string, novelID *string) (Prepared, error) {
-	if purpose != "export" && purpose != "audit_export" {
+	if purpose != "export" && purpose != "audit_export" && purpose != "llm_image" {
 		return Prepared{}, invalid()
 	}
 	return prepare(r, filename, mediaType, purpose, novelID, true)
@@ -99,6 +99,14 @@ func prepare(r io.Reader, filename, mediaType, purpose string, novelID *string, 
 		if !output || purpose != "audit_export" || mt != "application/x-ndjson" || !validNDJSON(b) {
 			return Prepared{}, badType()
 		}
+	case ".png", ".jpg", ".jpeg", ".webp", ".gif":
+		if (purpose != "avatar" && purpose != "llm_image") || !validImageBytes(ext, mt, b) {
+			return Prepared{}, badType()
+		}
+	case ".svg":
+		if !output || purpose != "llm_image" || mt != "image/svg+xml" || !utf8.Valid(b) || !bytes.Contains(b, []byte("<svg")) {
+			return Prepared{}, badType()
+		}
 	default:
 		return Prepared{}, badType()
 	}
@@ -110,6 +118,24 @@ func prepare(r io.Reader, filename, mediaType, purpose string, novelID *string, 
 	}
 	return Prepared{descriptor: Descriptor{Filename: filename, MediaType: mt, Purpose: purpose, SizeBytes: int64(len(b)), SHA256: hex.EncodeToString(sum[:])}, payload: b, novelID: novel, output: output}, nil
 }
+func validImageBytes(ext, mt string, b []byte) bool {
+	if len(b) < 8 || len(b) > 10<<20 {
+		return false
+	}
+	switch ext {
+	case ".png":
+		return mt == "image/png" && bytes.HasPrefix(b, []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'})
+	case ".jpg", ".jpeg":
+		return (mt == "image/jpeg" || mt == "image/jpg") && b[0] == 0xff && b[1] == 0xd8 && b[2] == 0xff
+	case ".gif":
+		return mt == "image/gif" && (bytes.HasPrefix(b, []byte("GIF87a")) || bytes.HasPrefix(b, []byte("GIF89a")))
+	case ".webp":
+		return mt == "image/webp" && len(b) >= 12 && bytes.Equal(b[0:4], []byte("RIFF")) && bytes.Equal(b[8:12], []byte("WEBP"))
+	default:
+		return false
+	}
+}
+
 func validText(b []byte) bool {
 	if len(b) >= 2 && ((b[0] == 255 && b[1] == 254) || (b[0] == 254 && b[1] == 255)) {
 		var order binary.ByteOrder = binary.LittleEndian

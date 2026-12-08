@@ -24,10 +24,10 @@ func TestChatTokenLimitWireContract(t *testing.T) {
 		{protocolOpenAI, "gpt-4o", "max_tokens"},
 		{protocolOpenAI, "o3-mini", "max_completion_tokens"},
 		{protocolOpenAI, "gpt-5", "max_completion_tokens"},
-		{protocolDeepSeek, "deepseek-reasoner", "max_tokens"},
+		{protocolOpenAI, "deepseek-reasoner", "max_tokens"},
 		{protocolOpenAI, "deepseek-r1", "max_tokens"},
-		{protocolOllama, "qwen3-max", "max_tokens"},
-		{protocolGeminiOpenAI, "gemini-2.5-pro", "max_tokens"},
+		{protocolOpenAI, "qwen3-max", "max_tokens"},
+		{protocolOpenAI, "gemini-2.5-pro", "max_tokens"},
 	}
 	for _, tc := range cases {
 		for _, stream := range []bool{false, true} {

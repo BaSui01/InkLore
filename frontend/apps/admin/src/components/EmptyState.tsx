@@ -18,9 +18,9 @@ export function EmptyState({ icon, title, description, action }: EmptyStateProps
   const { t } = useTranslation();
 
   return (
-    <div className="flex flex-col items-center justify-center p-12 text-center space-y-3 bg-[var(--bg-surface)] border border-[var(--border-decorative)] rounded-2xl">
-      <div className="w-12 h-12 rounded-2xl bg-[var(--bg-subtle)] border border-[var(--border-decorative)] flex items-center justify-center text-[var(--text-muted)] shadow-xs">
-        {icon || <FolderOpen className="w-6 h-6" />}
+    <div className="w-full max-w-lg mx-auto flex flex-col items-center justify-center px-8 py-12 text-center space-y-3 bg-[var(--bg-surface)] border border-dashed border-[var(--border-decorative)] rounded-2xl">
+      <div className="w-12 h-12 rounded-2xl bg-[var(--bg-subtle)] border border-[var(--border-subtle)] flex items-center justify-center text-[var(--action-primary)]">
+        {icon || <FolderOpen className="w-5 h-5" />}
       </div>
       <div className="space-y-1 max-w-sm">
         <h3 className="text-sm font-semibold text-[var(--text-primary)]">

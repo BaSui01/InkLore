@@ -6,6 +6,8 @@
 import React, { createContext, useContext, useState, useEffect, useMemo } from "react";
 import { Audience } from "@inklore/contracts";
 import { THEME_TOKENS, ThemeMode, ColorTokens } from "./tokens";
+import { ToastProvider } from "../components/Toast";
+import "./motion.css";
 
 interface ThemeContextValue {
   mode: ThemeMode;
@@ -56,6 +58,7 @@ export function ThemeProvider({ children, audience, defaultMode = "light" }: The
     root.style.setProperty("--text-muted", tokens.textMuted);
     root.style.setProperty("--border-decorative", tokens.borderDecorative);
     root.style.setProperty("--border-control", tokens.borderControl);
+    root.style.setProperty("--border-subtle", tokens.borderSubtle);
     root.style.setProperty("--action-primary", tokens.actionPrimary);
     root.style.setProperty("--action-on-primary", tokens.actionOnPrimary);
     root.style.setProperty("--action-hover", tokens.actionHover);
@@ -64,8 +67,12 @@ export function ThemeProvider({ children, audience, defaultMode = "light" }: The
     root.style.setProperty("--status-warning", tokens.statusWarning);
     root.style.setProperty("--status-danger", tokens.statusDanger);
     root.style.setProperty("--status-info", tokens.statusInfo);
+    root.style.setProperty("--accent-gold", tokens.accentGold);
+    root.style.setProperty("--accent-gold-subtle", tokens.accentGoldSubtle);
+    root.style.setProperty("--accent-gold-text", tokens.accentGoldText);
     root.style.setProperty("--diff-add-bg", tokens.diffAddBg);
     root.style.setProperty("--diff-remove-bg", tokens.diffRemoveBg);
+    root.style.setProperty("--overlay-backdrop", tokens.overlayBackdrop);
 
     if (mode === "dark") {
       root.classList.add("dark");
@@ -83,7 +90,9 @@ export function ThemeProvider({ children, audience, defaultMode = "light" }: The
 
   return (
     <ThemeContext.Provider value={contextValue}>
-      {children}
+      <ToastProvider>
+        {children}
+      </ToastProvider>
     </ThemeContext.Provider>
   );
 }

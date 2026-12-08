@@ -114,9 +114,11 @@ func (a *App) registerMembershipRoutes(engine *gin.Engine) {
 			response.Fail(c, err)
 			return
 		}
-		a.memberCommand(c, input, 200, func(ctx context.Context, p identity.Principal) (any, error) {
+		if p, committed := a.memberCommand(c, input, 200, func(ctx context.Context, p identity.Principal) (any, error) {
 			return service.Update(ctx, p, c.Param("member_id"), input)
-		})
+		}); committed {
+			a.invalidateMemberAuthCache(c.Request.Context(), p.TenantID, c.Param("member_id"), false)
+		}
 	})
 	engine.POST("/v1/platform/members/:member_id/reset-password", func(c *gin.Context) {
 		var input membership.ResetPassword
@@ -124,9 +126,11 @@ func (a *App) registerMembershipRoutes(engine *gin.Engine) {
 			response.Fail(c, err)
 			return
 		}
-		a.memberCommand(c, input, 200, func(ctx context.Context, p identity.Principal) (any, error) {
+		if p, committed := a.memberCommand(c, input, 200, func(ctx context.Context, p identity.Principal) (any, error) {
 			return service.ResetPassword(ctx, p, c.Param("member_id"), input)
-		})
+		}); committed {
+			a.invalidateMemberAuthCache(c.Request.Context(), p.TenantID, c.Param("member_id"), true)
+		}
 	})
 	engine.POST("/v1/platform/members/:member_id/revoke-sessions", func(c *gin.Context) {
 		var input membership.RevisionCommand
@@ -134,9 +138,11 @@ func (a *App) registerMembershipRoutes(engine *gin.Engine) {
 			response.Fail(c, err)
 			return
 		}
-		a.memberCommand(c, input, 200, func(ctx context.Context, p identity.Principal) (any, error) {
+		if p, committed := a.memberCommand(c, input, 200, func(ctx context.Context, p identity.Principal) (any, error) {
 			return service.RevokeSessions(ctx, p, c.Param("member_id"), input)
-		})
+		}); committed {
+			a.invalidateMemberAuthCache(c.Request.Context(), p.TenantID, c.Param("member_id"), false)
+		}
 	})
 	engine.DELETE("/v1/platform/members/:member_id", func(c *gin.Context) {
 		p, ok := a.authenticate(c, "admin")
@@ -148,26 +154,31 @@ func (a *App) registerMembershipRoutes(engine *gin.Engine) {
 			response.Fail(c, platformerr.Contract(400, "platform.validation_failed", nil))
 			return
 		}
+		userID, sessionIDs := a.snapshotMemberAuthSessions(c.Request.Context(), p.TenantID, id)
 		if err := service.Delete(c.Request.Context(), p, id); err != nil {
 			response.Fail(c, err)
 			return
 		}
+		if a.platform != nil && a.platform.Identity != nil {
+			a.platform.Identity.InvalidateSessions(c.Request.Context(), sessionIDs)
+			a.platform.Identity.InvalidateUser(c.Request.Context(), p.TenantID, userID)
+		}
 		response.OK(c, 200, gin.H{"deleted": true})
 	})
 }
-func (a *App) memberCommand(c *gin.Context, input any, status int, command func(context.Context, identity.Principal) (any, error)) {
+func (a *App) memberCommand(c *gin.Context, input any, status int, command func(context.Context, identity.Principal) (any, error)) (identity.Principal, bool) {
 	p, ok := a.authenticate(c, "admin")
 	if !ok {
-		return
+		return identity.Principal{}, false
 	}
 	if id := c.Param("member_id"); id != "" && !httpguard.UUIDv4(id) {
 		response.Fail(c, platformerr.Contract(400, "platform.validation_failed", nil))
-		return
+		return identity.Principal{}, false
 	}
 	raw, err := json.Marshal(input)
 	if err != nil {
 		response.Fail(c, err)
-		return
+		return identity.Principal{}, false
 	}
 	requestID, traceID := response.IDs(c)
 	request := idempotency.Request{TenantID: p.TenantID, ActorID: p.UserID, Method: c.Request.Method, Path: c.Request.URL.Path, Key: c.GetHeader("Idempotency-Key"), Body: raw, RequestID: requestID, TraceID: traceID}
@@ -189,10 +200,44 @@ func (a *App) memberCommand(c *gin.Context, input any, status int, command func(
 	})
 	if err != nil {
 		response.Fail(c, err)
-		return
+		return identity.Principal{}, false
 	}
 	for name, value := range result.Headers() {
 		c.Header(name, value)
 	}
 	c.Data(result.Status, "application/json; charset=utf-8", result.Body)
+	return p, result.Status >= 200 && result.Status < 300 && !result.Replay
+}
+
+func (a *App) snapshotMemberAuthSessions(ctx context.Context, tenantID, memberID string) (string, []string) {
+	if a.db == nil || memberID == "" {
+		return "", nil
+	}
+	var userID string
+	if err := a.db.WithContext(ctx).Raw("SELECT user_id::text FROM platform_memberships WHERE tenant_id=? AND id=?", tenantID, memberID).Scan(&userID).Error; err != nil || userID == "" {
+		return "", nil
+	}
+	var sessionIDs []string
+	_ = a.db.WithContext(ctx).Raw("SELECT id::text FROM platform_sessions WHERE tenant_id=? AND user_id=?", tenantID, userID).Scan(&sessionIDs).Error
+	return userID, sessionIDs
+}
+
+func (a *App) invalidateMemberAuthCache(ctx context.Context, tenantID, memberID string, global bool) {
+	if a.platform == nil || a.platform.Identity == nil || a.db == nil || memberID == "" {
+		return
+	}
+	var userID string
+	if err := a.db.WithContext(ctx).Raw("SELECT user_id::text FROM platform_memberships WHERE tenant_id=? AND id=?", tenantID, memberID).Scan(&userID).Error; err != nil || userID == "" {
+		return
+	}
+	var sessionIDs []string
+	if global {
+		_ = a.db.WithContext(ctx).Raw("SELECT id::text FROM platform_sessions WHERE user_id=? AND revoked_at IS NOT NULL AND updated_at >= clock_timestamp() - interval '5 minutes'", userID).Scan(&sessionIDs).Error
+		a.platform.Identity.InvalidateSessions(ctx, sessionIDs)
+		a.platform.Identity.InvalidateUser(ctx, "", userID)
+		return
+	}
+	_ = a.db.WithContext(ctx).Raw("SELECT id::text FROM platform_sessions WHERE tenant_id=? AND user_id=? AND revoked_at IS NOT NULL AND updated_at >= clock_timestamp() - interval '5 minutes'", tenantID, userID).Scan(&sessionIDs).Error
+	a.platform.Identity.InvalidateSessions(ctx, sessionIDs)
+	a.platform.Identity.InvalidateUser(ctx, tenantID, userID)
 }

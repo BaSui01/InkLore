@@ -1,40 +1,408 @@
-import React, { useState, useEffect, useCallback } from "react";
-import { ThemeProvider } from "@inklore/ui";
-import { I18nProvider } from "@inklore/i18n";
-import { NavigationRail, NavView } from "./components/NavigationRail";
-import { TopNavbar } from "./components/TopNavbar";
+import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { BarChart3, BookOpen, Check, ChevronDown, Compass, Feather, Globe, Languages, LogOut, Moon, Search, Sparkles, Sun, User, X } from "lucide-react";
+import { AppShell, type AppNavItem, Button, CommandPalette, type CommandPaletteItem, SegmentedControl, ThemeProvider, cn, isImeComposing, useAppShell, useImeComposition, useTheme } from "@inklore/ui";
+import { I18nProvider, useI18n } from "@inklore/i18n";
+import { type Novel } from "@inklore/contracts";
+import { getApiSDK, reportSafeDiagnostic } from "@inklore/transport";
 import { HomeRoute } from "./routes/HomeRoute";
 import { EditorRoute } from "./routes/EditorRoute";
 import { OutlineRoute } from "./routes/OutlineRoute";
 import { WorldviewRoute } from "./routes/WorldviewRoute";
 import { AnalysisRoute } from "./routes/AnalysisRoute";
-import { AgentNovelGuideRoute } from "./routes/AgentNovelGuideRoute";
 import { CreatorLoginRoute } from "./routes/CreatorLoginRoute";
 import { CreatorSessionProvider, useCreatorSession } from "./context/CreatorSessionContext";
+import type { CreateNovelAgentRole } from "./components/home/CreateNovelDialog";
 
-import { AUTH_VIEWS, type CreatorView, authPath, creatorPath, navigateCreator, normalizeCreatorLocation, readCreatorLocation, subscribeCreatorLocation } from "./navigation";
-export type { CreatorView } from "./navigation";
+import { AUTH_VIEWS, type CreatorView, type NavView, authPath, creatorPath, isHomeShellView, isPublicHomeView, navigateCreator, normalizeCreatorLocation, readCreatorLocation, subscribeCreatorLocation } from "./navigation";
+export type { CreatorView, NavView } from "./navigation";
+
+function CreatorSidebarFooter() {
+  const { collapsed, mobileNavOpen } = useAppShell();
+  const isCompact = collapsed && !mobileNavOpen;
+  const { mode, setMode } = useTheme();
+  const { t, locale, setLocale } = useI18n();
+  const { isAuthenticated, principal, logout, openAuthPage } = useCreatorSession();
+
+  return (
+    <div className="space-y-1.5">
+      {isAuthenticated ? (
+        <div
+          className={
+            isCompact
+              ? "flex items-center justify-center py-1.5"
+              : "flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-decorative)] text-xs"
+          }
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <div
+              className="w-6 h-6 rounded-full bg-[var(--action-primary)]/15 text-[var(--action-primary)] flex items-center justify-center shrink-0 font-semibold"
+              title={principal?.display_name || t("home.author")}
+            >
+              <User className="w-3.5 h-3.5" />
+            </div>
+            {!isCompact && (
+              <span className="font-medium text-[var(--text-primary)] truncate">
+                {principal?.display_name || t("home.author")}
+              </span>
+            )}
+          </div>
+          {!isCompact && (
+            <button
+              type="button"
+              onClick={() => void logout()}
+              className="text-[var(--text-muted)] hover:text-[var(--status-danger)] transition-colors p-1 rounded-md hover:bg-[var(--bg-subtle)] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+              title={t("home.logout")}
+              aria-label={t("home.logout")}
+            >
+              <LogOut className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+      ) : (
+        <button
+          type="button"
+          onClick={() => openAuthPage("login")}
+          className={
+            isCompact
+              ? "w-full p-2 rounded-xl flex items-center justify-center text-[var(--action-primary)] hover:bg-[var(--action-primary)]/10 transition-colors cursor-pointer"
+              : "w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-[var(--action-primary)] hover:bg-[var(--action-primary)]/10 transition-colors cursor-pointer"
+          }
+          title={t("home.login")}
+          aria-label={t("home.login")}
+        >
+          <User className="w-4 h-4 shrink-0" />
+          {!isCompact && <span className="truncate">{t("home.login")}</span>}
+        </button>
+      )}
+
+      <div className={isCompact ? "flex flex-col gap-1" : "grid grid-cols-2 gap-1.5"}>
+        <button
+          type="button"
+          onClick={() => setMode(mode === "dark" ? "light" : "dark")}
+          className={
+            isCompact
+              ? "w-full p-2 rounded-xl flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+              : "flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg text-xs text-[var(--text-secondary)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+          }
+          title={t(mode === "dark" ? "home.light" : "home.dark")}
+          aria-label={t(mode === "dark" ? "home.light" : "home.dark")}
+        >
+          {mode === "dark" ? (
+            <Sun className="w-3.5 h-3.5 text-[var(--status-warning)] shrink-0" />
+          ) : (
+            <Moon className="w-3.5 h-3.5 shrink-0" />
+          )}
+          {!isCompact && (
+            <span className="truncate">{mode === "dark" ? t("theme.lightShort") : t("theme.darkShort")}</span>
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setLocale(locale === "zh-CN" ? "en-US" : "zh-CN")}
+          className={
+            isCompact
+              ? "w-full p-2 rounded-xl flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+              : "flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg text-xs text-[var(--text-secondary)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+          }
+          title={t("home.language")}
+          aria-label={t("home.language")}
+        >
+          <Languages className="w-3.5 h-3.5 shrink-0" />
+          {!isCompact && (
+            <span className="truncate font-mono text-[11px]">
+              {locale === "zh-CN" ? "EN" : "中"}
+            </span>
+          )}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+interface NovelSwitcherProps {
+  novels: Novel[];
+  loading: boolean;
+  activeNovelId: string;
+  onSelectNovel: (novelId: string) => void;
+}
+
+function NovelSwitcher({ novels, loading, activeNovelId, onSelectNovel }: NovelSwitcherProps) {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const ime = useImeComposition();
+
+  const activeNovel = useMemo(
+    () => novels.find((item) => item.id === activeNovelId) ?? null,
+    [novels, activeNovelId]
+  );
+
+  const filteredNovels = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return novels;
+    return novels.filter(
+      (item) =>
+        item.title.toLowerCase().includes(q) ||
+        (item.category && item.category.toLowerCase().includes(q))
+    );
+  }, [novels, query]);
+
+  useEffect(() => {
+    if (!open) {
+      setQuery("");
+      return;
+    }
+    const handlePointerDown = (e: PointerEvent) => {
+      if (!containerRef.current?.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", handlePointerDown);
+    window.addEventListener("keydown", handleKeyDown);
+    if (novels.length > 6) {
+      window.requestAnimationFrame(() => searchInputRef.current?.focus());
+    }
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [open, novels.length]);
+
+  const triggerLabel = activeNovel
+    ? activeNovel.title
+    : loading
+      ? t("novel.switcher.loading")
+      : novels.length === 0
+        ? t("novel.switcher.empty")
+        : t("novel.switcher.select");
+
+  return (
+    <div ref={containerRef} className="relative shrink-0">
+      <button
+        type="button"
+        onClick={() => setOpen((prev) => !prev)}
+        disabled={novels.length === 0 && !loading}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-label={t("novel.switcher.label")}
+        className={cn(
+          "h-8 px-2.5 rounded-lg border text-xs inline-flex items-center gap-1.5 transition-colors cursor-pointer select-none disabled:opacity-55 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]",
+          open
+            ? "bg-[var(--action-primary)]/10 border-[var(--action-primary)]/40 text-[var(--action-primary)] font-medium"
+            : "bg-[var(--bg-paper)] border-[var(--border-decorative)] text-[var(--text-primary)] hover:border-[var(--border-control)] hover:bg-[var(--bg-subtle)]"
+        )}
+      >
+        <BookOpen
+          className={cn(
+            "w-3.5 h-3.5 shrink-0",
+            open ? "text-[var(--action-primary)]" : "text-[var(--action-primary)]"
+          )}
+          aria-hidden="true"
+        />
+        <span className="text-[11px] text-[var(--text-muted)] shrink-0">{t("novel.switcher.badge")}</span>
+        <span className="truncate max-w-[140px] font-medium">{triggerLabel}</span>
+        <ChevronDown
+          className={cn(
+            "w-3.5 h-3.5 shrink-0 text-[var(--text-muted)] transition-transform duration-150",
+            open && "rotate-180 text-[var(--action-primary)]"
+          )}
+          aria-hidden="true"
+        />
+      </button>
+
+      {open && (
+        <div
+          role="listbox"
+          aria-label={t("novel.switcher.label")}
+          className="absolute left-0 top-full mt-1.5 z-50 w-72 max-h-80 bg-[var(--bg-surface)] border border-[var(--border-decorative)] rounded-xl shadow-[0_16px_40px_-10px_rgba(20,25,21,0.22)] flex flex-col overflow-hidden text-[var(--text-primary)]"
+        >
+          {novels.length > 6 && (
+            <div className="p-2 border-b border-[var(--border-subtle)] shrink-0">
+              <div className="relative">
+                <Search
+                  className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                  aria-hidden="true"
+                />
+                <input
+                  ref={searchInputRef}
+                  type="text"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  onCompositionStart={ime.handleCompositionStart}
+                  onCompositionEnd={ime.handleCompositionEnd}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape" && !ime.shouldBlockKeyAction(e)) {
+                      e.stopPropagation();
+                      setOpen(false);
+                    }
+                  }}
+                  placeholder={t("novel.switcher.filterPlaceholder")}
+                  aria-label={t("novel.switcher.filterPlaceholder")}
+                  className="w-full h-8 pl-8 pr-7 rounded-lg bg-[var(--bg-paper)] border border-[var(--border-decorative)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--focus-ring)]/25 focus:border-[var(--action-primary)]"
+                />
+                {query && (
+                  <button
+                    type="button"
+                    onClick={() => setQuery("")}
+                    aria-label={t("novel.switcher.clearFilter")}
+                    className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          <div className="p-1.5 overflow-y-auto flex-1 space-y-0.5">
+            {loading && novels.length === 0 ? (
+              <div className="px-3 py-6 text-center text-xs text-[var(--text-muted)]">
+                {t("novel.switcher.loading")}
+              </div>
+            ) : filteredNovels.length === 0 ? (
+              <div className="px-3 py-6 text-center text-xs text-[var(--text-muted)]">
+                {t("novel.switcher.noMatch")}
+              </div>
+            ) : (
+              filteredNovels.map((novel) => {
+                const selected = novel.id === activeNovelId;
+                return (
+                  <button
+                    key={novel.id}
+                    type="button"
+                    role="option"
+                    aria-selected={selected}
+                    onClick={() => {
+                      onSelectNovel(novel.id);
+                      setOpen(false);
+                    }}
+                    className={cn(
+                      "w-full min-h-[36px] px-2.5 py-1.5 rounded-lg text-xs flex items-center justify-between gap-2 text-left transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]",
+                      selected
+                        ? "bg-[var(--action-primary)]/10 text-[var(--action-primary)] font-semibold"
+                        : "text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
+                    )}
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <span
+                        className={cn(
+                          "w-4 h-4 rounded-sm flex items-center justify-center shrink-0",
+                          selected ? "text-[var(--action-primary)]" : "text-transparent"
+                        )}
+                      >
+                        <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                      </span>
+                      <span className="truncate">{novel.title}</span>
+                    </span>
+                    <span className="text-[11px] font-mono tabular-nums text-[var(--text-muted)] shrink-0">
+                      {t("home.words", novel.word_count.toLocaleString())}
+                    </span>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
 
 function CreatorContent() {
   const { isAuthenticated, snapshot } = useCreatorSession();
+  const { t, locale, setLocale } = useI18n();
+  const { mode, setMode } = useTheme();
+  const api = useMemo(() => getApiSDK(), []);
   const [route, setRoute] = useState(() => { normalizeCreatorLocation(); return readCreatorLocation(); });
   const { view: currentView, returnTo, novelId: activeNovelId } = route;
   const [homeIdea, setHomeIdea] = useState("");
-  const [navCollapsed, setNavCollapsed] = useState(false);
-  const [activeMode, setActiveMode] = useState<"outline" | "writing" | "zen">("writing");
+  const [pendingAgentLaunch, setPendingAgentLaunch] = useState<{
+    novelId: string;
+    role: CreateNovelAgentRole;
+    instruction?: string;
+    definitionId?: string;
+  } | null>(null);
+  const [novels, setNovels] = useState<Novel[]>([]);
+  const [novelsLoading, setNovelsLoading] = useState(false);
+  const [cmdOpen, setCmdOpen] = useState(false);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (isImeComposing(e)) return;
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setCmdOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   useEffect(() => subscribeCreatorLocation(() => setRoute(readCreatorLocation())), []);
 
+  const isWorkspaceView =
+    currentView === "outline" || currentView === "worldview" || currentView === "analysis";
+
+  useEffect(() => {
+    if (!isAuthenticated || snapshot.status === "bootstrapping") {
+      setNovels([]);
+      return;
+    }
+    if (!isWorkspaceView) return;
+
+    let active = true;
+    setNovelsLoading(true);
+    api.content
+      .listNovels({ limit: 50 })
+      .then((items) => {
+        if (!active) return;
+        setNovels(items || []);
+      })
+      .catch((err) => {
+        if (!active) return;
+        reportSafeDiagnostic("creator.workspace_fetch_novels_failed", err);
+      })
+      .finally(() => {
+        if (active) setNovelsLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [api, isAuthenticated, snapshot.status, snapshot.sessionEpoch, isWorkspaceView]);
+
+  const resolvedNovelId = activeNovelId || novels[0]?.id || "";
+
+  useEffect(() => {
+    if (!isAuthenticated || snapshot.status === "bootstrapping") return;
+    if (isWorkspaceView && !activeNovelId && novels[0]?.id) {
+      navigateCreator(creatorPath(currentView, novels[0].id), true);
+    }
+  }, [isAuthenticated, snapshot.status, isWorkspaceView, activeNovelId, novels, currentView]);
+
   const navigateTo = useCallback((view: CreatorView, target?: string, replace = false) => {
-    navigateCreator(AUTH_VIEWS.includes(view) ? authPath(view, target) : creatorPath(view), replace);
-  }, []);
+    if (AUTH_VIEWS.includes(view)) {
+      navigateCreator(authPath(view, target), replace);
+      return;
+    }
+    const nextNovelId = target !== undefined ? target : activeNovelId || resolvedNovelId;
+    navigateCreator(creatorPath(view, nextNovelId || undefined), replace);
+  }, [activeNovelId, resolvedNovelId]);
 
   // 核心鉴权守卫：当未登录且尝试访问受保护页面时，强重定向至登录页并保留 returnTo 目标
   useEffect(() => {
     if (snapshot.status === "bootstrapping") return;
 
     if (!isAuthenticated) {
-      if (currentView !== "home" && !AUTH_VIEWS.includes(currentView)) {
+      if (!isPublicHomeView(currentView) && !AUTH_VIEWS.includes(currentView)) {
         navigateTo("login", window.location.pathname + window.location.search, true);
       }
     } else {
@@ -46,21 +414,58 @@ function CreatorContent() {
     }
   }, [isAuthenticated, snapshot.status, currentView, returnTo, activeNovelId, navigateTo]);
 
-  const handleOpenNovel = (novelId: string) => {
-    navigateCreator(`/editor?${new URLSearchParams({ novelId })}`);
-  };
+  const handleOpenNovel = useCallback(
+    (
+      novelId: string,
+      agentLaunch?: { role: CreateNovelAgentRole; instruction?: string; definitionId?: string }
+    ) => {
+      if (agentLaunch) {
+        setPendingAgentLaunch({ novelId, ...agentLaunch });
+        const query = new URLSearchParams({
+          novelId,
+          agentOpen: "1",
+          agentRole: agentLaunch.role,
+        });
+        navigateCreator(`/editor?${query.toString()}`);
+        return;
+      }
+      setPendingAgentLaunch(null);
+      navigateCreator(creatorPath("editor", novelId));
+    },
+    []
+  );
 
-  // 首页公开可见；个人数据由首页内部按当前会话加载。
-  if (currentView === "home") {
-    return <HomeRoute onOpenNovel={handleOpenNovel} onNavigate={navigateTo} idea={homeIdea} onIdeaChange={setHomeIdea} />;
+  const navItems: AppNavItem[] = useMemo(
+    () => [
+      { id: "home", label: t("home.nav.home"), icon: <Compass className="w-4 h-4" /> },
+      { id: "editor", label: t("nav.writingStudio"), icon: <Feather className="w-4 h-4" /> },
+      { id: "outline", label: t("nav.threeLevelOutline"), icon: <BookOpen className="w-4 h-4" /> },
+      { id: "worldview", label: t("nav.worldSettingAndKG"), icon: <Globe className="w-4 h-4" /> },
+      { id: "analysis", label: t("nav.pacingAnalysis"), icon: <BarChart3 className="w-4 h-4" /> },
+    ],
+    [t]
+  );
+
+  // 首页与公开导览页无需阻塞会话校验；个人数据由内部按会话加载。
+  if (isHomeShellView(currentView)) {
+    return (
+      <HomeRoute
+        activePage={currentView}
+        onSelectPage={(page) => navigateTo(page)}
+        onOpenNovel={handleOpenNovel}
+        onNavigate={navigateTo}
+        idea={homeIdea}
+        onIdeaChange={setHomeIdea}
+      />
+    );
   }
 
   // 会话初始化引导中：展示居中优雅加载指示器，避免未鉴权闪烁
   if (snapshot.status === "bootstrapping") {
     return (
-      <div className="h-screen w-screen flex flex-col items-center justify-center bg-neutral-50 dark:bg-neutral-950 text-neutral-600 dark:text-neutral-400">
-        <div className="w-8 h-8 border-2 border-amber-500 border-t-transparent rounded-full animate-spin" />
-        <p className="mt-4 text-xs font-mono tracking-wider">Loading...</p>
+      <div className="h-screen w-screen flex flex-col items-center justify-center bg-[var(--bg-canvas)] text-[var(--text-secondary)]">
+        <div className="w-8 h-8 border-2 border-[var(--action-primary)] border-t-transparent rounded-full animate-spin" />
+        <p className="mt-4 text-xs font-mono tracking-wider">{t("common.loading")}</p>
       </div>
     );
   }
@@ -76,56 +481,207 @@ function CreatorContent() {
     );
   }
 
-  if (currentView === "agent-guide") {
-    return <AgentNovelGuideRoute initialIdea={homeIdea} onBack={() => navigateTo("home")} onCreated={novel => handleOpenNovel(novel.id)} />;
-  }
-
   // 当处于编辑器视图时，彻底独立全屏，绝不渲染外层导航侧栏与外层顶栏！
   if (currentView === "editor" && activeNovelId) {
     return (
       <EditorRoute
         key={`${snapshot.sessionEpoch}:${activeNovelId}`}
         novelId={activeNovelId}
+        initialAgentLaunch={
+          pendingAgentLaunch?.novelId === activeNovelId ? pendingAgentLaunch : null
+        }
+        onConsumeAgentLaunch={() => setPendingAgentLaunch(null)}
         onBack={() => navigateTo("home")}
       />
     );
   }
 
+  const workspaceView = (
+    currentView === "outline" || currentView === "worldview" || currentView === "analysis"
+      ? currentView
+      : "outline"
+  ) as "outline" | "worldview" | "analysis";
+
+  const headerTitle =
+    workspaceView === "outline"
+      ? t("nav.threeLevelOutline")
+      : workspaceView === "worldview"
+        ? t("nav.worldSettingAndKG")
+        : t("nav.pacingAnalysisTitle");
+
+  const headerSubtitle =
+    workspaceView === "outline"
+      ? t("nav.threeLevelOutlineDesc")
+      : workspaceView === "worldview"
+        ? t("nav.worldSettingAndKGDesc")
+        : t("nav.pacingAnalysisDesc");
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-neutral-50 dark:bg-neutral-950 select-none">
-      {/* Left Navigation Rail */}
-      <NavigationRail
-        currentView={currentView as NavView}
-        onSelectView={(v) => {
-          navigateTo(v);
-          if (v === "outline") setActiveMode("outline");
-        }}
-        collapsed={navCollapsed}
-        onToggleCollapse={() => setNavCollapsed(!navCollapsed)}
-      />
-
-      {/* Main Content Pane */}
-      <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden">
-        <TopNavbar
-          novelTitle="墨境创作者工作台"
-          chapterTitle="书架总览"
-          wordCount={0}
-          isSaved={true}
-          activeMode={activeMode}
-          onChangeMode={(m) => {
-            setActiveMode(m);
-            if (m === "outline") navigateTo("outline");
-          }}
-        />
-
-        <div className="flex-1 flex overflow-hidden">
-          {currentView === "outline" && <OutlineRoute novelId={activeNovelId} onOpenChapter={(chapterId) => navigateCreator(`/editor?${new URLSearchParams({ novelId: activeNovelId || "", chapterId })}`)} />}
-          {currentView === "worldview" && <WorldviewRoute novelId={activeNovelId} />}
-          {currentView === "analysis" && <AnalysisRoute novelId={activeNovelId} />}
+    <AppShell
+      audience="creator"
+      storageKeyPrefix="inklore_creator"
+      reorderable={true}
+      navItems={navItems}
+      activeNavId={workspaceView}
+      onSelectNav={(id) => {
+        if (id === "editor") {
+          if (resolvedNovelId) {
+            handleOpenNovel(resolvedNovelId);
+          } else {
+            navigateTo("home");
+          }
+          return;
+        }
+        navigateTo(id as NavView);
+      }}
+      brandTitle={<span className="inklore-brand-serif tracking-[0.06em]">{t("home.brand")}</span>}
+      brandSubtitle={t("brand.creatorBadge")}
+      brandIcon={
+        <div className="w-8 h-8 rounded-[4px_12px_4px_12px] bg-[var(--action-primary)] flex items-center justify-center text-[var(--action-on-primary)] shrink-0 shadow-xs">
+          <Feather className="w-4 h-4" strokeWidth={1.6} />
         </div>
+      }
+      onBrandClick={() => navigateTo("home")}
+      navSectionTitle={t("brand.creatorNavGroup")}
+      headerTitle={headerTitle}
+      headerSubtitle={headerSubtitle}
+      headerCenter={
+        <div className="flex items-center gap-2.5 min-w-0">
+          <NovelSwitcher
+            novels={novels}
+            loading={novelsLoading}
+            activeNovelId={resolvedNovelId}
+            onSelectNovel={(nextNovelId) => navigateTo(workspaceView, nextNovelId)}
+          />
+          <SegmentedControl
+            size="sm"
+            ariaLabel={t("brand.creatorNavGroup")}
+            value={workspaceView}
+            onChange={(nextView) => navigateTo(nextView)}
+            options={[
+              { value: "outline", label: t("nav.threeLevelOutline"), icon: <BookOpen className="w-3.5 h-3.5" /> },
+              { value: "worldview", label: t("nav.worldSettingAndKG"), icon: <Globe className="w-3.5 h-3.5" /> },
+              { value: "analysis", label: t("nav.pacingAnalysis"), icon: <BarChart3 className="w-3.5 h-3.5" /> },
+            ]}
+          />
+        </div>
+      }
+      headerActions={
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setCmdOpen(true)}
+            className="hidden sm:inline-flex items-center gap-2 h-8 px-2.5 rounded-lg bg-[var(--bg-paper)] border border-[var(--border-decorative)] text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:border-[var(--border-control)] transition-colors cursor-pointer"
+            aria-label="Command Palette"
+          >
+            <Search className="w-3.5 h-3.5" />
+            <span>快捷指令</span>
+            <kbd className="inklore-kbd">Ctrl K</kbd>
+          </button>
+          <Button
+            size="sm"
+            variant="ghost"
+            icon={<Compass className="w-3.5 h-3.5" />}
+            onClick={() => navigateTo("home")}
+          >
+            {t("home.myBooks")}
+          </Button>
+        </div>
+      }
+      sidebarFooter={<CreatorSidebarFooter />}
+      mainClassName="min-h-0 overflow-hidden"
+    >
+      <div key={workspaceView} className="inklore-route-enter h-full">
+        {workspaceView === "outline" && (
+          <OutlineRoute
+            key={`${snapshot.sessionEpoch}:${resolvedNovelId || "empty"}`}
+            novelId={resolvedNovelId || undefined}
+            onOpenChapter={(chapterId) =>
+              navigateCreator(`/editor?${new URLSearchParams({ novelId: resolvedNovelId || "", chapterId })}`)
+            }
+          />
+        )}
+        {workspaceView === "worldview" && (
+          <WorldviewRoute
+            key={`${snapshot.sessionEpoch}:${resolvedNovelId || "empty"}`}
+            novelId={resolvedNovelId || undefined}
+          />
+        )}
+        {workspaceView === "analysis" && (
+          <AnalysisRoute
+            key={`${snapshot.sessionEpoch}:${resolvedNovelId || "empty"}`}
+            novelId={resolvedNovelId || undefined}
+          />
+        )}
       </div>
-    </div>
+      <CommandPalette
+        open={cmdOpen}
+        onClose={() => setCmdOpen(false)}
+        items={[
+          {
+            id: "nav-home",
+            group: "导航",
+            label: t("home.nav.home"),
+            icon: <Compass className="w-4 h-4" />,
+            onSelect: () => navigateTo("home"),
+          },
+          {
+            id: "nav-editor",
+            group: "导航",
+            label: t("nav.writingStudio"),
+            icon: <Feather className="w-4 h-4" />,
+            onSelect: () => (resolvedNovelId ? handleOpenNovel(resolvedNovelId) : navigateTo("home")),
+          },
+          {
+            id: "nav-outline",
+            group: "导航",
+            label: t("nav.threeLevelOutline"),
+            icon: <BookOpen className="w-4 h-4" />,
+            onSelect: () => navigateTo("outline"),
+          },
+          {
+            id: "nav-worldview",
+            group: "导航",
+            label: t("nav.worldSettingAndKG"),
+            icon: <Globe className="w-4 h-4" />,
+            onSelect: () => navigateTo("worldview"),
+          },
+          {
+            id: "nav-analysis",
+            group: "导航",
+            label: t("nav.pacingAnalysis"),
+            icon: <BarChart3 className="w-4 h-4" />,
+            onSelect: () => navigateTo("analysis"),
+          },
+          {
+            id: "nav-agent-workbench",
+            group: "AI 创作",
+            label: t("home.newBook"),
+            description: t("home.newBookTip"),
+            accent: "gold",
+            icon: <Sparkles className="w-4 h-4" />,
+            onSelect: () =>
+              resolvedNovelId
+                ? handleOpenNovel(resolvedNovelId, { role: "writer" })
+                : navigateTo("home"),
+          },
+          {
+            id: "toggle-theme",
+            group: "外观与偏好",
+            label: mode === "dark" ? "切换为浅色宣纸主题" : "切换为深色护眼主题",
+            icon: mode === "dark" ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />,
+            onSelect: () => setMode(mode === "dark" ? "light" : "dark"),
+          },
+          {
+            id: "toggle-lang",
+            group: "外观与偏好",
+            label: locale === "zh-CN" ? "Switch to English" : "切换为简体中文",
+            icon: <Languages className="w-4 h-4" />,
+            onSelect: () => setLocale(locale === "zh-CN" ? "en-US" : "zh-CN"),
+          },
+        ] as CommandPaletteItem[]}
+      />
+    </AppShell>
   );
 }
 export function CreatorApp() {

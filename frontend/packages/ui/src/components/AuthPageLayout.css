@@ -1,59 +1,59 @@
 .auth-shell {
-  --bg-canvas: #f1f3ef;
+  --bg-canvas: #faf9f6;
   --bg-surface: #ffffff;
-  --bg-paper: #ffffff;
-  --bg-subtle: #edf0ec;
-  --text-primary: #202923;
-  --text-secondary: #536057;
-  --text-muted: #6b766e;
-  --border-decorative: #d9dfda;
-  --border-control: #98a69b;
-  --border-subtle: #e6eae6;
-  --action-primary: #386252;
+  --bg-paper: #fffdf7;
+  --bg-subtle: #f2efe6;
+  --text-primary: #1e2420;
+  --text-secondary: #4b554e;
+  --text-muted: #5f6a62;
+  --border-decorative: #dddad0;
+  --border-control: #7a8277;
+  --border-subtle: #ece8dc;
+  --action-primary: #2f5748;
   --action-on-primary: #ffffff;
-  --action-hover: #2e5143;
-  --focus-ring: #547866;
-  --status-success: #34704c;
-  --status-warning: #97613b;
-  --status-danger: #a8443b;
-  --status-info: #496c61;
-  --diff-add-bg: #e8f1e9;
-  --diff-remove-bg: #f7e9e6;
-  --auth-captcha-a: #386252;
-  --auth-captcha-b: #687354;
-  --auth-captcha-c: #9a6544;
-  --auth-captcha-d: #914d43;
-  --auth-captcha-e: #3f5549;
+  --action-hover: #244539;
+  --focus-ring: #42715f;
+  --status-success: #246342;
+  --status-warning: #8f571c;
+  --status-danger: #a63830;
+  --status-info: #2f5748;
+  --diff-add-bg: #e6f2ea;
+  --diff-remove-bg: #f9e7e5;
+  --auth-captcha-a: #2f5748;
+  --auth-captcha-b: #5c6c4e;
+  --auth-captcha-c: #8f571c;
+  --auth-captcha-d: #a63830;
+  --auth-captcha-e: #3d5649;
   background: var(--bg-canvas);
   color: var(--text-primary);
   transition: background-color 160ms ease, color 160ms ease;
 }
 
 .dark .auth-shell {
-  --bg-canvas: #1e2420;
-  --bg-surface: #252d28;
-  --bg-paper: #252d28;
-  --bg-subtle: #303a33;
-  --text-primary: #edf1ec;
-  --text-secondary: #c3cec4;
-  --text-muted: #a4b0a6;
-  --border-decorative: #445149;
-  --border-control: #718076;
-  --border-subtle: #39443c;
-  --action-primary: #9abb9f;
-  --action-on-primary: #1c2820;
-  --action-hover: #b0ccb3;
-  --focus-ring: #a2c0a6;
-  --status-success: #9ac6a2;
-  --status-warning: #ddb184;
-  --status-danger: #e2a19a;
-  --status-info: #abc4b4;
-  --diff-add-bg: #293e31;
-  --diff-remove-bg: #442e2b;
-  --auth-captcha-a: #a8c6ad;
+  --bg-canvas: #171a18;
+  --bg-surface: #202521;
+  --bg-paper: #252b26;
+  --bg-subtle: #2d342e;
+  --text-primary: #eceee9;
+  --text-secondary: #c5ccc4;
+  --text-muted: #9ca69d;
+  --border-decorative: #3e473f;
+  --border-control: #8b988e;
+  --border-subtle: #303831;
+  --action-primary: #9bc2a2;
+  --action-on-primary: #152119;
+  --action-hover: #b2d4b8;
+  --focus-ring: #9bc2a2;
+  --status-success: #8cc999;
+  --status-warning: #e5ba7e;
+  --status-danger: #e8968e;
+  --status-info: #9bc2a2;
+  --diff-add-bg: #1d3526;
+  --diff-remove-bg: #432826;
+  --auth-captcha-a: #9bc2a2;
   --auth-captcha-b: #c1c997;
-  --auth-captcha-c: #d5a57e;
-  --auth-captcha-d: #d49288;
+  --auth-captcha-c: #e5ba7e;
+  --auth-captcha-d: #e8968e;
   --auth-captcha-e: #a9c0b0;
 }
 
@@ -64,8 +64,22 @@
   align-items: center;
   justify-content: space-between;
   padding: 0 24px;
-  background: #263b32;
-  color: #f2f4ee;
+  background-color: #1e352b;
+  background-image: linear-gradient(
+    155deg,
+    #1e352b 0%,
+    color-mix(in srgb, #1e352b 76%, var(--action-primary)) 100%
+  );
+  color: #eceee9;
+}
+
+.dark .auth-brand {
+  background-color: #1a2c24;
+  background-image: linear-gradient(
+    155deg,
+    #17261f 0%,
+    color-mix(in srgb, #1e352b 84%, var(--action-primary)) 100%
+  );
 }
 
 .auth-brand-top,
@@ -83,9 +97,10 @@
   width: 34px;
   height: 34px;
   place-items: center;
-  border: 1px solid rgb(221 229 213 / 38%);
+  border: 1px solid color-mix(in srgb, var(--action-primary) 38%, rgb(236 238 233 / 28%));
   border-radius: 8px;
-  color: #d2dda9;
+  background: rgb(255 255 255 / 4%);
+  color: #cfe0c3;
 }
 
 .auth-brand-mark svg {
@@ -103,14 +118,14 @@
 
 .auth-brand-bottom {
   gap: 9px;
-  color: #d0d8cf;
+  color: #c5ccc4;
   font-size: 12px;
 }
 
 .auth-brand-rule {
   width: 18px;
   height: 1px;
-  background: #aab88b;
+  background: color-mix(in srgb, #eceee9 44%, var(--action-primary));
 }
 
 .auth-main {

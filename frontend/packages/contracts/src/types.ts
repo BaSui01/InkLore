@@ -109,12 +109,27 @@ export interface UserPrincipal {
   user_id: string;
   tenant_id: string;
   display_name: string;
+  avatar_url?: string;
   roles: string[];
   global_roles: string[];
   audience: Audience;
   session_id: string;
   user_revision: number;
   membership_revision?: number;
+}
+
+export interface UserProfile {
+  user_id: string;
+  email: string;
+  display_name: string;
+  avatar_url: string;
+  revision: number;
+}
+
+export interface UpdateProfileInput {
+  display_name: string;
+  avatar_url: string;
+  expected_revision: number;
 }
 
 export interface PlatformTenantSummary {

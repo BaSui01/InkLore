@@ -4,7 +4,7 @@ import tailwindcss from "@tailwindcss/vite"
 import { resolve } from "path"
 
 export default defineConfig(({ mode }) => {
-  const rootDir = resolve(__dirname, "..")
+  const rootDir = resolve(import.meta.dirname, "..")
   const env = loadEnv(mode, rootDir, "")
   const adminPort = parseInt(env.VITE_ADMIN_PORT || "3001", 10)
   const backendUrl = env.VITE_BACKEND_URL || "http://127.0.0.1:8080"
@@ -60,7 +60,7 @@ export default defineConfig(({ mode }) => {
 
   return {
     envDir: rootDir,
-    cacheDir: resolve(__dirname, "node_modules/.vite-admin"),
+    cacheDir: resolve(import.meta.dirname, "node_modules/.vite-admin"),
     optimizeDeps: {
       include: [
         "react",
@@ -118,12 +118,12 @@ export default defineConfig(({ mode }) => {
     ],
     resolve: {
       alias: {
-        "@inklore/contracts": resolve(__dirname, "packages/contracts/src"),
-        "@inklore/transport": resolve(__dirname, "packages/transport/src"),
-        "@inklore/recovery": resolve(__dirname, "packages/recovery/src"),
-        "@inklore/i18n": resolve(__dirname, "packages/i18n/src"),
-        "@inklore/ui": resolve(__dirname, "packages/ui/src"),
-        "@inklore/run-ui": resolve(__dirname, "packages/run-ui/src"),
+        "@inklore/contracts": resolve(import.meta.dirname, "packages/contracts/src"),
+        "@inklore/transport": resolve(import.meta.dirname, "packages/transport/src"),
+        "@inklore/recovery": resolve(import.meta.dirname, "packages/recovery/src"),
+        "@inklore/i18n": resolve(import.meta.dirname, "packages/i18n/src"),
+        "@inklore/ui": resolve(import.meta.dirname, "packages/ui/src"),
+        "@inklore/run-ui": resolve(import.meta.dirname, "packages/run-ui/src"),
       },
     },
     server: {
@@ -162,7 +162,7 @@ export default defineConfig(({ mode }) => {
       chunkSizeWarningLimit: 1200,
       rollupOptions: {
         input: {
-          admin: resolve(__dirname, "admin.html"),
+          admin: resolve(import.meta.dirname, "admin.html"),
         },
         output: {
           manualChunks(id) {

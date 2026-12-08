@@ -11,6 +11,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 )
 
 type UnitOfWork interface {
@@ -36,6 +37,7 @@ type CatalogOptions struct {
 	ValidateInput func(d.Kind, []byte) error
 	OnMutation    func(context.Context, Mutation) error
 	Upstream      UpstreamModelFetcher
+	ChannelTester d.ChannelTester
 }
 type Catalog struct{ opts CatalogOptions }
 
@@ -400,12 +402,48 @@ func (s *Catalog) validate(ctx context.Context, tenant string, kind d.Kind, old 
 		if _, err := get(d.Providers, str("provider_id")); err != nil {
 			return err
 		}
-		window, _ := data["context_window"].(float64)
-		output, _ := data["max_output_tokens"].(float64)
-		if output < 1 || output > 16384 || window < 1 || window > 2000000 || output >= window {
+		modelType := str("model_type")
+		if modelType == "" {
+			modelType = d.ModelTypeLLM
+			data["model_type"] = modelType
+		}
+		if !d.IsValidModelType(modelType) {
 			return d.ErrCapability
 		}
-		embedding := false
+		window, _ := data["context_window"].(float64)
+		output, _ := data["max_output_tokens"].(float64)
+		if output < 1 || output > 400000 || window < 1 || window > 2000000 || output > window {
+			return d.ErrCapability
+		}
+		if efforts, ok := data["supported_thinking_efforts"].([]any); ok && len(efforts) > 0 {
+			for _, item := range efforts {
+				s, ok := item.(string)
+				if !ok || !d.IsValidThinkingEffort(s) {
+					return d.ErrCapability
+				}
+			}
+			if str("default_thinking_effort") == "" {
+				data["default_thinking_effort"] = efforts[0]
+			}
+		} else {
+			data["supported_thinking_efforts"] = []string{"off"}
+			data["default_thinking_effort"] = "off"
+		}
+		if tiers, ok := data["supported_service_tiers"].([]any); ok && len(tiers) > 0 {
+			for _, item := range tiers {
+				s, ok := item.(string)
+				if !ok || !d.IsValidServiceTier(s) {
+					return d.ErrCapability
+				}
+			}
+			if str("default_service_tier") == "" {
+				data["default_service_tier"] = tiers[0]
+			}
+		} else {
+			data["supported_service_tiers"] = []string{"standard"}
+			data["default_service_tier"] = "standard"
+		}
+		embedding := modelType == d.ModelTypeEmbedding
 		caps, _ := data["capabilities"].([]any)
 		for _, c := range caps {
 			if c == "embedding" {
@@ -414,6 +452,17 @@ func (s *Catalog) validate(ctx context.Context, tenant string, kind d.Kind, old 
 		}
 		if embedding != (data["embedding_dimensions"] != nil) {
 			return d.ErrCapability
+		}
+		if str("vendor") == "" {
+			if prov, err := get(d.Providers, str("provider_id")); err == nil {
+				data["vendor"] = inferVendorCode(str("upstream_name"), strFrom(prov, "code"), strFrom(prov, "protocol"))
+			}
+		}
+		if _, ok := data["tags"]; !ok || data["tags"] == nil {
+			data["tags"] = []string{}
+		}
+		if _, ok := data["metadata"]; !ok || data["metadata"] == nil {
+			data["metadata"] = map[string]any{}
 		}
 		if len(old) > 0 {
 			if strFrom(previous, "provider_id") != strFrom(data, "provider_id") {
@@ -431,6 +480,17 @@ func (s *Catalog) validate(ctx context.Context, tenant string, kind d.Kind, old 
 		if err != nil {
 			return err
 		}
+		chProtocol := strings.ToLower(strings.TrimSpace(str("protocol")))
+		if chProtocol == "" {
+			chProtocol = strings.ToLower(strings.TrimSpace(strFrom(provider, "protocol")))
+		}
+		if chProtocol == "openai_responses" {
+			chProtocol = "responses"
+		}
+		if chProtocol == "gemini_interactions" {
+			chProtocol = "interactions"
+		}
+		data["protocol"] = chProtocol
 		if mid := str("model_id"); mid != "" {
 			if _, err := get(d.Models, mid); err != nil {
 				return err
@@ -456,26 +516,79 @@ func (s *Catalog) validate(ctx context.Context, tenant string, kind d.Kind, old 
 				}
 			}
 		}
-		if err = s.opts.Secrets.ValidateEndpoint(strFrom(provider, "protocol"), str("base_url")); err != nil {
+		if err = s.opts.Secrets.ValidateEndpoint(chProtocol, str("base_url")); err != nil {
 			return err
-		}
-		if len(old) > 0 && previous["provider_id"] != data["provider_id"] {
-			return d.ErrCapability
 		}
 	case d.Keys:
 		channel, err := get(d.Channels, str("channel_id"))
 		if err != nil {
 			return err
 		}
+		providerID := strFrom(channel, "provider_id")
+		if rawKey := str("api_key"); rawKey != "" {
+			sealer, ok := s.opts.Secrets.(d.SecretSealer)
+			if !ok {
+				return d.ErrSecret
+			}
+			ciphertext, fingerprint, err := sealer.SealSecret(ctx, providerID, rawKey)
+			if err != nil {
+				return d.ErrSecret
+			}
+			ver := "v1"
+			if len(old) > 0 {
+				prev := mapObject(previous["secret_ref"])
+				if pv, ok := prev["version"].(string); ok && pv != "" {
+					ver = pv + "_1"
+					if len(ver) > 64 {
+						ver = "v" + fingerprint[:8]
+					}
+				}
+			}
+			data["encrypted_secret"] = ciphertext
+			data["fingerprint"] = fingerprint
+			data["health"] = "unknown"
+			data["secret_ref"] = map[string]any{
+				"kind":    "secret_store",
+				"locator": "secret://db/encrypted",
+				"version": ver,
+			}
+			delete(data, "api_key")
+			break
+		}
 		var ref d.SecretRef
 		b, _ := json.Marshal(data["secret_ref"])
 		if json.Unmarshal(b, &ref) != nil {
 			return d.ErrInvalid
 		}
+		if ref.Kind != "secret_store" {
+			return d.ErrInvalid
+		}
+		if len(old) > 0 && ref.Kind == "secret_store" {
+			prevRef := mapObject(previous["secret_ref"])
+			if prevRef["kind"] == "secret_store" {
+				if ref.Locator == "" || ref.Locator == "****" || ref.Locator == "db:encrypted" {
+					ref.Locator = "secret://db/encrypted"
+				}
+				if ref.Version == "" {
+					if pv, ok := prevRef["version"].(string); ok && pv != "" {
+						ref.Version = pv
+					} else {
+						ref.Version = "v1"
+					}
+				}
+				data["secret_ref"] = ref
+				data["fingerprint"] = previous["fingerprint"]
+				data["health"] = previous["health"]
+				if previous["health"] == "invalid" && data["enabled"] == true {
+					return d.ErrSecret
+				}
+				break
+			}
+		}
 		if err := d.ValidateSecretRef(ref); err != nil {
 			return err
 		}
-		fingerprint, err := s.opts.Secrets.Fingerprint(ctx, strFrom(channel, "provider_id"), ref)
+		fingerprint, err := s.opts.Secrets.Fingerprint(ctx, providerID, ref)
 		if err != nil {
 			return d.ErrSecret
 		}
@@ -557,6 +670,34 @@ func (s *Catalog) validate(ctx context.Context, tenant string, kind d.Kind, old 
 func strFrom(m map[string]any, k string) string { v, _ := m[k].(string); return v }
 func mapObject(v any) map[string]any            { m, _ := v.(map[string]any); return m }
 
+func inferVendorCode(upstreamName, providerCode, protocol string) string {
+	u := strings.ToLower(strings.TrimSpace(upstreamName))
+	c := strings.ToLower(strings.TrimSpace(providerCode))
+	p := strings.ToLower(strings.TrimSpace(protocol))
+	switch {
+	case strings.Contains(u, "jev") || p == "typesafe":
+		return "typesafe"
+	case strings.Contains(u, "gemini") || strings.Contains(u, "gemma") || p == "gemini" || p == "interactions" || p == "gemini_decisions":
+		return "google"
+	case strings.Contains(u, "claude") || p == "anthropic":
+		return "anthropic"
+	case strings.Contains(u, "deepseek"):
+		return "deepseek"
+	case strings.Contains(u, "qwen"):
+		return "qwen"
+	case strings.Contains(u, "gpt") || strings.HasPrefix(u, "o1") || strings.HasPrefix(u, "o3") || strings.HasPrefix(u, "o4") || p == "openai" || p == "responses" || p == "openai_decisions" || p == "openai_image":
+		return "openai"
+	case c != "":
+		return c
+	default:
+		return "custom"
+	}
+}
+
+func (s *Catalog) ValidateChannelEndpoint(protocol, endpoint string) error {
+	return s.opts.Secrets.ValidateEndpoint(protocol, endpoint)
+}
+
 func (s *Catalog) FetchUpstreamModels(ctx context.Context, p identity.Principal, q d.UpstreamModelsQuery) ([]d.UpstreamModelItem, error) {
 	// Discovery performs outbound requests and must never be available to
 	// creator or auditor read roles.
@@ -567,4 +708,19 @@ func (s *Catalog) FetchUpstreamModels(ctx context.Context, p identity.Principal,
 		return nil, errors.New("llm: upstream model fetcher unavailable")
 	}
 	return s.opts.Upstream.FetchUpstreamModels(ctx, q)
+}
+
+func (s *Catalog) TestChannel(ctx context.Context, p identity.Principal, q d.ChannelTestInput) (d.ChannelTestResult, error) {
+	if _, err := s.Authorize(ctx, p, true); err != nil {
+		return d.ChannelTestResult{}, err
+	}
+	if s.opts.ChannelTester == nil {
+		return d.ChannelTestResult{}, errors.New("llm: channel tester unavailable")
+	}
+	if q.Protocol != "" && q.BaseURL != "" {
+		if err := s.opts.Secrets.ValidateEndpoint(q.Protocol, q.BaseURL); err != nil {
+			return d.ChannelTestResult{}, public(err)
+		}
+	}
+	return s.opts.ChannelTester.TestChannel(ctx, p.TenantID, q)
 }

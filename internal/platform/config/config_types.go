@@ -67,8 +67,6 @@ type AppConfig struct {
 	HTTPWriteTimeoutSeconds int    `yaml:"http_write_timeout_seconds"`
 	HTTPIdleTimeoutSeconds  int    `yaml:"http_idle_timeout_seconds"`
 	Debug                   bool   `yaml:"debug"`
-	// AllowStressBypass 仅保留旧配置结构兼容；认证中间件不再读取或允许该旁路。
-	AllowStressBypass bool `yaml:"allow_stress_bypass"`
 }
 
 // DatabaseConfig 数据库配置

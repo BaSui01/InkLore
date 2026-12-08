@@ -37,13 +37,24 @@ export interface LlmModel {
   id: string;
   revision: number;
   provider_id: string;
+  vendor?: string;
   upstream_name: string;
   title: string;
+  description?: string;
+  tags?: string[];
+  metadata?: Record<string, unknown>;
+  model_type?: string;
   capabilities: string[];
+  supported_thinking_efforts?: string[];
+  supported_service_tiers?: string[];
+  default_thinking_effort?: string;
+  default_service_tier?: string;
   context_window: number;
   max_output_tokens: number;
   embedding_dimensions?: number | null;
   enabled: boolean;
+  channel_count?: number;
+  latest_pricing?: LlmPricing | null;
   created_at: string;
   updated_at: string;
 }
@@ -70,6 +81,7 @@ export interface LlmChannel {
   id: string;
   revision: number;
   provider_id: string;
+  protocol?: string;
   model_id?: string;
   model_ids?: string[];
   models?: ChannelModelBinding[];
@@ -291,6 +303,7 @@ export async function fetchLlmUsage(limit = 20): Promise<LlmUsage[]> {
 
 export interface CreateChannelPayload {
   provider_id: string;
+  protocol?: string;
   model_id?: string;
   model_ids?: string[];
   models?: ChannelModelBindingInput[];
@@ -358,10 +371,39 @@ export async function fetchUpstreamModels(payload: FetchUpstreamModelsPayload): 
   return res.data.items || [];
 }
 
+export interface ChannelTestInput {
+  channel_id?: string;
+  protocol?: string;
+  base_url?: string;
+  api_key?: string;
+  test_model?: string;
+}
+
+export interface ChannelTestResult {
+  ok: boolean;
+  status_code: number;
+  latency_ms: number;
+  endpoint: string;
+  model?: string;
+  protocol?: string;
+  message: string;
+}
+
+export async function testLlmChannel(payload: ChannelTestInput): Promise<ChannelTestResult> {
+  const res = await adminClient.request<ChannelTestInput, ChannelTestResult>({
+    operationId: "admin.llm.testChannel",
+    method: "POST",
+    path: "/v1/llm/channels/test",
+    body: payload,
+  });
+  return res.data;
+}
+
 export interface CreateKeyPayload {
   channel_id: string;
   title: string;
-  secret_ref: Omit<SecretRef, "kind"> & { kind: "env" | "secret_store" };
+  secret_ref?: Omit<SecretRef, "kind"> & { kind: "secret_store" };
+  api_key?: string;
   weight: number;
   rpm: number;
   concurrency: number;
@@ -445,9 +487,18 @@ export async function deleteLlmProvider(providerId: string, expectedRevision: nu
 
 export interface CreateModelPayload {
   provider_id: string;
+  vendor?: string;
   upstream_name: string;
   title: string;
+  description?: string;
+  tags?: string[];
+  metadata?: Record<string, unknown>;
+  model_type?: string;
   capabilities: string[];
+  supported_thinking_efforts?: string[];
+  supported_service_tiers?: string[];
+  default_thinking_effort?: string;
+  default_service_tier?: string;
   context_window: number;
   max_output_tokens: number;
   embedding_dimensions?: number | null;

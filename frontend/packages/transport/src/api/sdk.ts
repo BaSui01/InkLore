@@ -50,7 +50,10 @@ import {
   CreateScanInput,
   PagedList,
   ContentAPI,
+  OutlineAPI,
   DownloadResult,
+  UserProfile,
+  UpdateProfileInput,
 } from "@inklore/contracts";
 
 function requireNovel(value: Novel, novelId: string): Novel {
@@ -115,6 +118,30 @@ export class ApiSDK {
   }
 
 
+
+  // ==========================================
+  // 0. 用户个人资料 (Profile)
+  // ==========================================
+  readonly profile = {
+    get: async (): Promise<UserProfile> => {
+      const res = await this.client.request<unknown, UserProfile>({
+        operationId: "auth_getProfile",
+        method: "GET",
+        path: "/v1/auth/profile",
+      });
+      return res.data;
+    },
+
+    update: async (input: UpdateProfileInput): Promise<UserProfile> => {
+      const res = await this.client.request<UpdateProfileInput, UserProfile>({
+        operationId: "auth_updateProfile",
+        method: "PUT",
+        path: "/v1/auth/profile",
+        body: input,
+      });
+      return res.data;
+    },
+  };
 
   // ==========================================
   // 1. 内容域 (Content Domain)
@@ -314,6 +341,68 @@ export class ApiSDK {
       return res.data;
     },
 
+    /** 更新大纲节点 (PUT /v1/outline/nodes/:node_id) */
+    updateNode: async (
+      nodeId: string,
+      input: OutlineAPI.components["schemas"]["UpdateNode"],
+      idempotencyKey?: string
+    ): Promise<OutlineAPI.components["schemas"]["Node"]> => {
+      const res = await this.client.request<
+        OutlineAPI.components["schemas"]["UpdateNode"],
+        OutlineAPI.components["schemas"]["Node"]
+      >({
+        operationId: "outline_updateNode",
+        method: "PUT",
+        path: "/v1/outline/nodes/:node_id",
+        pathParams: { node_id: nodeId },
+        body: input,
+        expectedRevision: input.expected_revision,
+        idempotencyKey,
+      });
+      return res.data;
+    },
+
+    /** 删除大纲节点 (DELETE /v1/outline/nodes/:node_id?expected_revision=...) */
+    deleteNode: async (
+      nodeId: string,
+      expectedRevision: number,
+      idempotencyKey?: string
+    ): Promise<OutlineAPI.components["schemas"]["Node"]> => {
+      const res = await this.client.request<
+        never,
+        OutlineAPI.components["schemas"]["Node"]
+      >({
+        operationId: "outline_deleteNode",
+        method: "DELETE",
+        path: "/v1/outline/nodes/:node_id",
+        pathParams: { node_id: nodeId },
+        expectedRevision,
+        idempotencyKey,
+      });
+      return res.data;
+    },
+
+    /** 重排大纲节点/节拍/场景顺序 (POST /v1/outline/nodes/:node_id/reorder) */
+    reorder: async (
+      nodeId: string,
+      input: OutlineAPI.components["schemas"]["Reorder"],
+      idempotencyKey?: string
+    ): Promise<OutlineAPI.components["schemas"]["OrderResult"]> => {
+      const res = await this.client.request<
+        OutlineAPI.components["schemas"]["Reorder"],
+        OutlineAPI.components["schemas"]["OrderResult"]
+      >({
+        operationId: "outline_reorder",
+        method: "POST",
+        path: "/v1/outline/nodes/:node_id/reorder",
+        pathParams: { node_id: nodeId },
+        body: input,
+        expectedRevision: input.expected_revision,
+        idempotencyKey,
+      });
+      return res.data;
+    },
+
     /** 获取作品所有场景规划 (GET /v1/outline/novels/:novel_id/scenes) */
     listScenes: async (novelId: string): Promise<Scene[]> => {
       const res = await this.client.request<unknown, PagedList<Scene>>({
@@ -333,6 +422,47 @@ export class ApiSDK {
         path: "/v1/outline/novels/:novel_id/scenes",
         pathParams: { novel_id: novelId },
         body: input,
+      });
+      return res.data;
+    },
+
+    /** 更新场景 (PUT /v1/outline/scenes/:scene_id) */
+    updateScene: async (
+      sceneId: string,
+      input: OutlineAPI.components["schemas"]["UpdateScene"],
+      idempotencyKey?: string
+    ): Promise<OutlineAPI.components["schemas"]["Scene"]> => {
+      const res = await this.client.request<
+        OutlineAPI.components["schemas"]["UpdateScene"],
+        OutlineAPI.components["schemas"]["Scene"]
+      >({
+        operationId: "outline_updateScene",
+        method: "PUT",
+        path: "/v1/outline/scenes/:scene_id",
+        pathParams: { scene_id: sceneId },
+        body: input,
+        expectedRevision: input.expected_revision,
+        idempotencyKey,
+      });
+      return res.data;
+    },
+
+    /** 删除场景 (DELETE /v1/outline/scenes/:scene_id?expected_revision=...) */
+    deleteScene: async (
+      sceneId: string,
+      expectedRevision: number,
+      idempotencyKey?: string
+    ): Promise<OutlineAPI.components["schemas"]["Scene"]> => {
+      const res = await this.client.request<
+        never,
+        OutlineAPI.components["schemas"]["Scene"]
+      >({
+        operationId: "outline_deleteScene",
+        method: "DELETE",
+        path: "/v1/outline/scenes/:scene_id",
+        pathParams: { scene_id: sceneId },
+        expectedRevision,
+        idempotencyKey,
       });
       return res.data;
     },

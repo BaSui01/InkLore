@@ -1,112 +1,111 @@
 /**
- * @inklore/admin-console - 渠道创建与编辑弹窗组件 (ChannelModal)
- * 严格遵循 Zero Hardcoding Contract、No Emoji Policy 与零硬编码色彩主题
- * 协议自适应 (OpenAI Chat, OpenAI Responses, Anthropic, Gemini, Ollama)
- * 页面集成 API Key 输入并支持从上游真实接口动态拉取与导入模型列表
- * 精简界面：移除供应商选择与调度策略配置，删除说明小字，保留渠道名称与协议等必要核心项
+ * @inklore/admin-console - 渠道接入与路由配置模态框 (ChannelModal)
+ * 参考 New-API 架构：协议(Channel Protocol) 与 品牌(Model Vendor) 解耦，
+ * 支持全量协议端点、加密 API Key / Env 凭据闭环、跨品牌模型多选、单渠道上游别名映射与后端真实连通探测。
  */
 
-import { useState, useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
-  Layers,
-  Globe,
-  CheckCircle2,
   AlertCircle,
-  Wrench,
-  Plus,
-  X,
+  ArrowRight,
+  CheckCircle2,
+  CloudDownload,
   Cpu,
-  Search,
-  KeyRound,
   Eye,
   EyeOff,
-  CloudDownload,
-  RefreshCw,
+  KeyRound,
+  Layers,
+  Lock,
+  Plus,
+  Search,
+  Wrench,
+  X,
 } from "lucide-react";
-import { Button, Modal, Input, isImeComposing } from "@inklore/ui";
+import { Button, Input, Modal, ModelBrandIcon, isImeComposing, useToast } from "@inklore/ui";
 import { safeErrorText } from "@inklore/transport";
 import { useTranslation } from "@inklore/i18n";
 import {
   LlmChannel,
+  LlmKey,
   LlmModel,
   LlmProvider,
+  UpstreamModelItem,
   createLlmChannel,
-  updateLlmChannel,
-  createLlmProvider,
+  createLlmKey,
   createLlmModel,
-  fetchUpstreamModels,
   fetchLlmModels,
   fetchLlmProviders,
-  UpstreamModelItem,
+  fetchUpstreamModels,
+  testLlmChannel,
+  updateLlmChannel,
 } from "../api/adminApi";
 import { UpstreamModelPicker } from "./UpstreamModelPicker";
+import { MODEL_TYPE_OPTIONS, resolveModelClassification } from "../utils/modelCapabilities";
 import {
-  resolveModelClassification,
-  MODEL_TYPE_OPTIONS,
-} from "../utils/modelCapabilities";
+  PROTOCOL_OPTIONS,
+  ensureVendorProvider,
+  getDefaultBaseUrl,
+  getProtocolOption,
+  inferVendorFromModelName,
+  isKnownDefaultBaseUrl,
+  normalizeProtocolId,
+  resolveEndpointPreview,
+  type ProtocolOption,
+} from "../utils/protocolPresets";
 
-// 预设接口协议选项
-export interface ProtocolOption {
-  id: string;
-  labelKey: string;
-  defaultUrl: string;
+export { PROTOCOL_OPTIONS, getDefaultBaseUrl, type ProtocolOption };
+
+type CreateCredentialMode = "api_key" | "skip";
+
+interface SelectedBinding {
+  canonicalName: string;
+  title: string;
+  vendor: string;
+  upstreamAlias: string;
 }
 
-export const PROTOCOL_OPTIONS: ProtocolOption[] = [
-  {
-    id: "openai",
-    labelKey: "admin.protocols.openai_chat",
-    defaultUrl: "https://api.openai.com/v1",
-  },
-  {
-    id: "openai_responses",
-    labelKey: "admin.protocols.openai_responses",
-    defaultUrl: "https://api.openai.com/v1",
-  },
-  {
-    id: "anthropic",
-    labelKey: "admin.protocols.anthropic",
-    defaultUrl: "https://api.anthropic.com/v1",
-  },
-  {
-    id: "gemini",
-    labelKey: "admin.protocols.gemini",
-    defaultUrl: "https://generativelanguage.googleapis.com/v1beta",
-  },
-  {
-    id: "ollama",
-    labelKey: "admin.protocols.ollama",
-    defaultUrl: "http://localhost:11434",
-  },
-];
-
-// 协议默认端点映射辅助函数
-export function getDefaultBaseUrl(protocol?: string): string {
-  switch (protocol?.toLowerCase()) {
-    case "gemini":
-    case "gemini_interactions":
-      return "https://generativelanguage.googleapis.com/v1beta";
-    case "gemini_openai":
-      return "https://generativelanguage.googleapis.com/v1beta/openai";
-    case "anthropic":
-      return "https://api.anthropic.com/v1";
-    case "ollama":
-      return "http://localhost:11434";
-    default:
-      return "https://api.openai.com/v1";
-  }
+interface ChannelFormSnapshot {
+  protocol: string;
+  title: string;
+  baseUrl: string;
+  priority: string;
+  weight: string;
+  rpm: string;
+  concurrency: string;
+  enabled: boolean;
+  credentialMode: CreateCredentialMode;
+  credentialTitle: string;
+  bindingsKey: string;
 }
 
-// 模型能力与窗口参数智能推导辅助函数
-export function inferModelRegistration(modelName: string): {
+export function inferModelRegistration(
+  modelName: string,
+  protocol?: string
+): {
+  model_type: string;
   capabilities: string[];
   context_window: number;
   max_output_tokens: number;
   embedding_dimensions: number | null;
 } {
   const lower = modelName.toLowerCase();
+  if (
+    getProtocolOption(protocol).isDecisionEndpoint ||
+    lower === "jev" ||
+    lower.includes("decision") ||
+    lower.includes("gpt-6-luna")
+  ) {
+    return {
+      model_type: "decision",
+      capabilities: ["text", "structured", "decision"],
+      context_window: 128000,
+      max_output_tokens: 16384,
+      embedding_dimensions: null,
+    };
+  }
   if (lower.includes("embedding")) {
     return {
+      model_type: "embedding",
       capabilities: ["embedding"],
       context_window: 8192,
       max_output_tokens: 2048,
@@ -115,6 +114,7 @@ export function inferModelRegistration(modelName: string): {
   }
   if (lower.includes("rerank")) {
     return {
+      model_type: "rerank",
       capabilities: ["rerank"],
       context_window: 8192,
       max_output_tokens: 2048,
@@ -122,13 +122,16 @@ export function inferModelRegistration(modelName: string): {
     };
   }
   if (
+    protocol === "openai_image" ||
     lower.includes("dall-e") ||
+    lower.includes("gpt-image") ||
     lower.includes("imagen") ||
     lower.includes("image") ||
     lower.includes("flux") ||
     lower.includes("midjourney")
   ) {
     return {
+      model_type: "image",
       capabilities: ["image"],
       context_window: 8192,
       max_output_tokens: 2048,
@@ -142,6 +145,7 @@ export function inferModelRegistration(modelName: string): {
     lower.includes("kling")
   ) {
     return {
+      model_type: "video",
       capabilities: ["video"],
       context_window: 8192,
       max_output_tokens: 2048,
@@ -156,6 +160,7 @@ export function inferModelRegistration(modelName: string): {
     lower.includes("voice")
   ) {
     return {
+      model_type: "audio",
       capabilities: ["audio"],
       context_window: 8192,
       max_output_tokens: 2048,
@@ -169,7 +174,9 @@ export function inferModelRegistration(modelName: string): {
     lower.includes("vl") ||
     lower.includes("gemini") ||
     lower.includes("gpt-4o") ||
-    lower.includes("claude-3")
+    lower.includes("gpt-5") ||
+    lower.includes("claude-3") ||
+    lower.includes("claude-4")
   ) {
     caps.push("vision");
   }
@@ -177,13 +184,15 @@ export function inferModelRegistration(modelName: string): {
     lower.includes("reasoner") ||
     lower.includes("deepseek-r1") ||
     lower.includes("o1") ||
-    lower.includes("o3")
+    lower.includes("o3") ||
+    lower.includes("o4")
   ) {
     caps.push("reasoning");
   }
   caps.push("tools", "structured");
 
   return {
+    model_type: "llm",
     capabilities: caps,
     context_window: 128000,
     max_output_tokens: 8192,
@@ -191,22 +200,24 @@ export function inferModelRegistration(modelName: string): {
   };
 }
 
-/**
- * 根据协议标识查找最匹配的已在册供应商
- * 1. 优先按 code 匹配（如 openai_responses、openai、deepseek 等）
- * 2. 其次按 protocol 通信协议匹配
- */
 export function findProviderForProtocol(
   proto: string,
   providersList: LlmProvider[]
 ): LlmProvider | undefined {
-  const code = proto.replace(/[^a-z0-9_]/g, "_");
-  const protocol = proto === "openai_responses" ? "openai" : proto;
-  const byCode = providersList.find((p) => p.code === code || p.code === proto);
+  const opt = getProtocolOption(proto);
+  const byExactProtocol = providersList.find(
+    (p) => p.protocol.toLowerCase() === opt.providerProtocol.toLowerCase()
+  );
+  if (byExactProtocol) return byExactProtocol;
+  const byCode = providersList.find(
+    (p) =>
+      p.code.toLowerCase() === opt.providerCode.toLowerCase() ||
+      p.code.toLowerCase() === opt.id.toLowerCase()
+  );
   if (byCode) return byCode;
-  const byProtocol = providersList.find((p) => p.protocol === protocol);
-  if (byProtocol) return byProtocol;
-  return undefined;
+  return providersList.find(
+    (p) => normalizeProtocolId(p.protocol, p.code) === opt.id
+  );
 }
 
 interface ChannelModalProps {
@@ -215,6 +226,7 @@ interface ChannelModalProps {
   editingChannel: LlmChannel | null;
   providers: LlmProvider[];
   models: LlmModel[];
+  keys?: LlmKey[];
   onSuccess: () => Promise<void>;
 }
 
@@ -224,57 +236,93 @@ export function ChannelModal({
   editingChannel,
   providers,
   models,
+  keys = [],
   onSuccess,
 }: ChannelModalProps) {
   const { t } = useTranslation();
+  const toast = useToast();
 
-  // 基础字段与协议状态
+  // 基础字段与协议
   const [formProtocol, setFormProtocol] = useState("openai");
   const [formProviderId, setFormProviderId] = useState("");
   const [formTitle, setFormTitle] = useState("");
   const [formBaseUrl, setFormBaseUrl] = useState("");
-  const [formApiKey, setFormApiKey] = useState("");
-  const [showApiKey, setShowApiKey] = useState(false);
+  const [formPriority, setFormPriority] = useState("0");
+  const [formWeight, setFormWeight] = useState("50");
+  const [formRpm, setFormRpm] = useState("600");
+  const [formConcurrency, setFormConcurrency] = useState("20");
   const [formEnabled, setFormEnabled] = useState(true);
 
-  // 多选模型状态
-  const [selectedModelNames, setSelectedModelNames] = useState<string[]>([]);
+  // 凭据（仅支持数据库 AES-256-GCM 加密入库；编辑时可用作探测临时密钥）
+  const [credentialMode, setCredentialMode] = useState<CreateCredentialMode>("api_key");
+  const [credentialTitle, setCredentialTitle] = useState("");
+  const [formApiKey, setFormApiKey] = useState("");
+  const [showApiKey, setShowApiKey] = useState(false);
+
+  // 跨品牌模型多选与单渠道上游别名
+  const [selectedBindings, setSelectedBindings] = useState<SelectedBinding[]>([]);
   const [customModelInput, setCustomModelInput] = useState("");
   const [modelSearchQuery, setModelSearchQuery] = useState("");
   const [modelCapabilityFilter, setModelCapabilityFilter] = useState("all");
+  const [selectedTestModel, setSelectedTestModel] = useState("");
 
-  // 从上游获取模型状态
+  // 上游获取模型
   const [fetchingUpstream, setFetchingUpstream] = useState(false);
   const [upstreamModels, setUpstreamModels] = useState<UpstreamModelItem[]>([]);
   const [selectedUpstreamIds, setSelectedUpstreamIds] = useState<string[]>([]);
   const [showUpstreamPanel, setShowUpstreamPanel] = useState(false);
   const [upstreamNotice, setUpstreamNotice] = useState<string | null>(null);
 
-  // 状态反馈
+  // 反馈状态
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
-  const [testResult, setTestResult] = useState<{ success: boolean; message: string } | null>(null);
   const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState<{ success: boolean; message: string } | null>(null);
 
-  // 映射字典
+  const [initialSnapshot, setInitialSnapshot] = useState<ChannelFormSnapshot>({
+    protocol: "openai",
+    title: "",
+    baseUrl: "",
+    priority: "0",
+    weight: "50",
+    rpm: "600",
+    concurrency: "20",
+    enabled: true,
+    credentialMode: "api_key",
+    credentialTitle: "",
+    bindingsKey: "[]",
+  });
+
   const providerMap = useMemo(() => {
     const map = new Map<string, LlmProvider>();
     providers.forEach((p) => map.set(p.id, p));
     return map;
   }, [providers]);
 
-  // 当前协议/供应商下的在册模型
-  const currentProviderModels = useMemo(() => {
-    let effectiveId = formProviderId;
-    if (!effectiveId) {
-      const p = findProviderForProtocol(formProtocol, providers);
-      if (p) effectiveId = p.id;
-    }
-    if (!effectiveId) return models;
-    return models.filter((m) => m.provider_id === effectiveId);
-  }, [models, formProviderId, formProtocol, providers]);
+  const modelByUpstream = useMemo(() => {
+    const map = new Map<string, LlmModel>();
+    models.forEach((m) => map.set(m.upstream_name, m));
+    return map;
+  }, [models]);
 
-  // 初始化表单
+  const channelKeysCount = useMemo(() => {
+    if (!editingChannel) return 0;
+    return keys.filter((k) => k.channel_id === editingChannel.id && k.enabled).length;
+  }, [keys, editingChannel]);
+
+  const currentProtocolOption = useMemo(
+    () => getProtocolOption(formProtocol),
+    [formProtocol]
+  );
+
+  const resolvedEndpointUrl = useMemo(
+    () => resolveEndpointPreview(formProtocol, formBaseUrl),
+    [formProtocol, formBaseUrl]
+  );
+
+  const serializeBindings = (list: SelectedBinding[]) =>
+    JSON.stringify(list.map((b) => [b.canonicalName, b.upstreamAlias]));
+
   useEffect(() => {
     if (!open) return;
 
@@ -290,108 +338,236 @@ export function ChannelModal({
     setShowApiKey(false);
 
     if (editingChannel) {
-      // 编辑已有渠道
       const p = providerMap.get(editingChannel.provider_id);
-      const proto = p?.protocol || "openai";
-      setFormProtocol(proto);
-      setFormProviderId(editingChannel.provider_id);
-      setFormTitle(editingChannel.title);
-      setFormBaseUrl(editingChannel.base_url);
-      setFormApiKey("");
-      setFormEnabled(editingChannel.enabled);
+      const proto = normalizeProtocolId(editingChannel.protocol || p?.protocol, p?.code);
+      const nextBindings: SelectedBinding[] = [];
+      const seen = new Set<string>();
 
-      // 真实多模型回显：优先提取关联的映射列表与模型名称
-      const names: string[] = [];
+      const pushBinding = (canonicalName: string, title: string, vendor: string, alias: string) => {
+        if (!canonicalName || seen.has(canonicalName)) return;
+        seen.add(canonicalName);
+        nextBindings.push({
+          canonicalName,
+          title: title || canonicalName,
+          vendor: vendor || inferVendorFromModelName(canonicalName),
+          upstreamAlias: alias !== canonicalName ? alias : "",
+        });
+      };
+
       if (editingChannel.models && editingChannel.models.length > 0) {
         editingChannel.models.forEach((b) => {
           const m = models.find((mod) => mod.id === b.model_id);
-          if (b.upstream_model) {
-            names.push(b.upstream_model);
-          } else if (m) {
-            names.push(m.upstream_name);
-          }
+          const canonical = m?.upstream_name || b.upstream_model || b.model_id;
+          const vendor = m?.vendor || providerMap.get(m?.provider_id || "")?.code || inferVendorFromModelName(canonical);
+          pushBinding(canonical, m?.title || canonical, vendor, b.upstream_model || canonical);
         });
       } else if (editingChannel.model_ids && editingChannel.model_ids.length > 0) {
         editingChannel.model_ids.forEach((mid) => {
           const m = models.find((mod) => mod.id === mid);
-          if (m) names.push(m.upstream_name);
+          if (m) {
+            const vendor = m.vendor || providerMap.get(m.provider_id)?.code || inferVendorFromModelName(m.upstream_name);
+            pushBinding(m.upstream_name, m.title, vendor, m.upstream_name);
+          }
         });
       } else if (editingChannel.upstream_model) {
-        names.push(editingChannel.upstream_model);
+        const m = editingChannel.model_id ? models.find((mod) => mod.id === editingChannel.model_id) : undefined;
+        const canonical = m?.upstream_name || editingChannel.upstream_model;
+        pushBinding(canonical, m?.title || canonical, m?.vendor || inferVendorFromModelName(canonical), editingChannel.upstream_model);
       }
-      setSelectedModelNames(Array.from(new Set(names)));
-    } else {
-      // 新建渠道
-      const defaultProto = "openai";
-      const matchedProv = findProviderForProtocol(defaultProto, providers) || providers[0];
-      const provId = matchedProv?.id || "";
 
-      setFormProtocol(matchedProv?.code === "openai_responses" ? "openai_responses" : (matchedProv?.protocol || defaultProto));
-      setFormProviderId(provId);
-      setFormTitle(matchedProv ? matchedProv.title || matchedProv.code : t("admin.protocols.openai_chat"));
-      setFormBaseUrl(getDefaultBaseUrl(matchedProv?.protocol || defaultProto));
+      setFormProtocol(proto);
+      setFormProviderId(editingChannel.provider_id);
+      setFormTitle(editingChannel.title);
+      setFormBaseUrl(editingChannel.base_url);
+      setFormPriority(String(editingChannel.priority ?? 0));
+      setFormWeight(String(editingChannel.weight ?? 50));
+      setFormRpm(String(editingChannel.rpm ?? 600));
+      setFormConcurrency(String(editingChannel.concurrency ?? 20));
+      setFormEnabled(editingChannel.enabled);
       setFormApiKey("");
+      setCredentialMode("skip");
+      setCredentialTitle("");
+      setSelectedBindings(nextBindings);
+      setSelectedTestModel(nextBindings[0]?.upstreamAlias || nextBindings[0]?.canonicalName || "");
+
+      setInitialSnapshot({
+        protocol: proto,
+        title: editingChannel.title,
+        baseUrl: editingChannel.base_url,
+        priority: String(editingChannel.priority ?? 0),
+        weight: String(editingChannel.weight ?? 50),
+        rpm: String(editingChannel.rpm ?? 600),
+        concurrency: String(editingChannel.concurrency ?? 20),
+        enabled: editingChannel.enabled,
+        credentialMode: "skip",
+        credentialTitle: "",
+        bindingsKey: serializeBindings(nextBindings),
+      });
+    } else {
+      const defaultProto = "openai";
+      const initOpt = getProtocolOption(defaultProto);
+      const matchedProv = findProviderForProtocol(defaultProto, providers) || providers[0];
+      const initTitle = t(initOpt.labelKey);
+      const initBaseUrl = getDefaultBaseUrl(defaultProto);
+      const initBindings: SelectedBinding[] = initOpt.isDecisionEndpoint
+        ? initOpt.presetModels.map((m) => ({
+            canonicalName: m.upstreamName,
+            title: m.title,
+            vendor: inferVendorFromModelName(m.upstreamName),
+            upstreamAlias: "",
+          }))
+        : [];
+
+      setFormProtocol(defaultProto);
+      setFormProviderId(matchedProv?.id || "");
+      setFormTitle(initTitle);
+      setFormBaseUrl(initBaseUrl);
+      setFormPriority("0");
+      setFormWeight("50");
+      setFormRpm("600");
+      setFormConcurrency("20");
       setFormEnabled(true);
+      setCredentialMode("api_key");
+      setCredentialTitle(`${initTitle}-key`);
+      setFormApiKey("");
+      setSelectedBindings(initBindings);
+      setSelectedTestModel(initBindings[0]?.canonicalName || "");
 
-      setSelectedModelNames([]);
+      setInitialSnapshot({
+        protocol: defaultProto,
+        title: initTitle,
+        baseUrl: initBaseUrl,
+        priority: "0",
+        weight: "50",
+        rpm: "600",
+        concurrency: "20",
+        enabled: true,
+        credentialMode: "api_key",
+        credentialTitle: `${initTitle}-key`,
+        bindingsKey: serializeBindings(initBindings),
+      });
     }
-  }, [open, editingChannel, providers, providerMap, t]);
+  }, [open, editingChannel, providers, providerMap, models, t]);
 
-  // 切换接口协议下拉
+  const isDirty = useMemo(() => {
+    if (!open) return false;
+    return (
+      formProtocol !== initialSnapshot.protocol ||
+      formTitle !== initialSnapshot.title ||
+      formBaseUrl !== initialSnapshot.baseUrl ||
+      formPriority !== initialSnapshot.priority ||
+      formWeight !== initialSnapshot.weight ||
+      formRpm !== initialSnapshot.rpm ||
+      formConcurrency !== initialSnapshot.concurrency ||
+      formEnabled !== initialSnapshot.enabled ||
+      credentialMode !== initialSnapshot.credentialMode ||
+      credentialTitle !== initialSnapshot.credentialTitle ||
+      formApiKey.trim() !== "" ||
+      customModelInput.trim() !== "" ||
+      serializeBindings(selectedBindings) !== initialSnapshot.bindingsKey
+    );
+  }, [
+    open,
+    formProtocol,
+    formTitle,
+    formBaseUrl,
+    formPriority,
+    formWeight,
+    formRpm,
+    formConcurrency,
+    formEnabled,
+    credentialMode,
+    credentialTitle,
+    formApiKey,
+    customModelInput,
+    selectedBindings,
+    initialSnapshot,
+  ]);
+
   const handleProtocolChange = (nextProto: string) => {
-    setFormProtocol(nextProto);
+    const prevOpt = getProtocolOption(formProtocol);
+    const nextOpt = getProtocolOption(nextProto);
+    setFormProtocol(nextOpt.id);
     setTestResult(null);
     setFormError(null);
     setUpstreamNotice(null);
     setShowUpstreamPanel(false);
 
-    const matchedProv = findProviderForProtocol(nextProto, providers);
-    if (matchedProv) {
-      setFormProviderId(matchedProv.id);
-      setFormTitle(matchedProv.title || matchedProv.code);
-    } else {
-      setFormProviderId("");
-      const protoOpt = PROTOCOL_OPTIONS.find((p) => p.id === nextProto);
-      setFormTitle(protoOpt ? t(protoOpt.labelKey) : nextProto);
+    const matchedProv = findProviderForProtocol(nextOpt.id, providers);
+    setFormProviderId(matchedProv?.id || "");
+
+    if (!editingChannel) {
+      const nextDefaultTitle = t(nextOpt.labelKey);
+      const prevDefaultTitle = t(prevOpt.labelKey);
+      if (!formTitle || formTitle === prevDefaultTitle || formTitle === prevOpt.providerTitle) {
+        setFormTitle(nextDefaultTitle);
+        setCredentialTitle(`${nextDefaultTitle}-key`);
+      }
     }
 
-    const prevDefaults = [
-      "https://api.openai.com/v1",
-      "https://api.anthropic.com/v1",
-      "https://generativelanguage.googleapis.com/v1beta",
-      "https://generativelanguage.googleapis.com/v1beta/openai",
-      "http://localhost:11434",
-    ];
-    if (!formBaseUrl || prevDefaults.includes(formBaseUrl)) {
-      setFormBaseUrl(getDefaultBaseUrl(nextProto));
+    if (!formBaseUrl || isKnownDefaultBaseUrl(formBaseUrl)) {
+      setFormBaseUrl(getDefaultBaseUrl(nextOpt.id));
+    }
+
+    if (!editingChannel) {
+      const prevPresetNames = new Set(prevOpt.presetModels.map((m) => m.upstreamName));
+      const onlyHadPrevPreset =
+        selectedBindings.length > 0 &&
+        selectedBindings.every((b) => prevPresetNames.has(b.canonicalName));
+      if (nextOpt.presetModels.length > 0 && (selectedBindings.length === 0 || onlyHadPrevPreset)) {
+        const presets = nextOpt.presetModels.map((m) => ({
+          canonicalName: m.upstreamName,
+          title: m.title,
+          vendor: inferVendorFromModelName(m.upstreamName),
+          upstreamAlias: "",
+        }));
+        setSelectedBindings(presets);
+        setSelectedTestModel(presets[0]?.canonicalName || "");
+      } else if (onlyHadPrevPreset && !nextOpt.isDecisionEndpoint) {
+        setSelectedBindings([]);
+        setSelectedTestModel("");
+      }
     }
   };
 
-  // The backend reserves the omitted-URL exception for the built-in local
-  // Ollama endpoint; explicitly sending that loopback URL would be rejected
-  // by the unsafe-endpoint guard, so the default travels as an empty value.
-  const upstreamBaseUrl = (): string => {
-    const baseUrl = formBaseUrl.trim();
-    if (formProtocol === "ollama" && (!baseUrl || baseUrl === "http://localhost:11434")) {
-      return "";
-    }
-    return baseUrl;
+  const addBindingByName = (name: string) => {
+    const clean = name.trim();
+    if (!clean) return;
+    if (selectedBindings.some((b) => b.canonicalName === clean)) return;
+    const reg = modelByUpstream.get(clean);
+    const presetMeta = currentProtocolOption.presetModels.find((pm) => pm.upstreamName === clean);
+    const next: SelectedBinding = {
+      canonicalName: clean,
+      title: reg?.title || presetMeta?.title || clean,
+      vendor: reg?.vendor || providerMap.get(reg?.provider_id || "")?.code || inferVendorFromModelName(clean),
+      upstreamAlias: "",
+    };
+    setSelectedBindings((prev) => {
+      const updated = [...prev, next];
+      if (!selectedTestModel) setSelectedTestModel(clean);
+      return updated;
+    });
   };
 
-  // 从上游获取模型列表
+  const handleApplyPresetModels = () => {
+    if (currentProtocolOption.presetModels.length === 0) return;
+    currentProtocolOption.presetModels.forEach((m) => addBindingByName(m.upstreamName));
+    setFormError(null);
+  };
+
   const handleFetchUpstreamModels = async () => {
     setFormError(null);
     setTestResult(null);
     setUpstreamNotice(null);
 
     const apiKey = formApiKey.trim();
-    const baseUrl = upstreamBaseUrl();
+    const baseUrl = formBaseUrl.trim();
 
-    if (!baseUrl && formProtocol !== "ollama") {
+    if (!baseUrl) {
       setFormError(t("admin.channels.err_base_url_required"));
       return;
     }
-    if (!apiKey && formProtocol !== "ollama") {
+    if (!apiKey) {
       setFormError(t("admin.channels.fetch_models_need_key"));
       return;
     }
@@ -400,7 +576,7 @@ export function ChannelModal({
     try {
       const result = await fetchUpstreamModels({
         protocol: formProtocol,
-        base_url: upstreamBaseUrl(),
+        base_url: baseUrl,
         api_key: apiKey,
       });
 
@@ -419,16 +595,31 @@ export function ChannelModal({
     }
   };
 
-  // 导入上游勾选的模型
   const handleImportSelectedUpstream = () => {
     if (selectedUpstreamIds.length === 0) return;
-    const combined = Array.from(new Set([...selectedModelNames, ...selectedUpstreamIds]));
-    setSelectedModelNames(combined);
+    setSelectedBindings((prev) => {
+      const existing = new Set(prev.map((b) => b.canonicalName));
+      const added: SelectedBinding[] = [];
+      for (const id of selectedUpstreamIds) {
+        if (existing.has(id)) continue;
+        const reg = modelByUpstream.get(id);
+        added.push({
+          canonicalName: id,
+          title: reg?.title || id,
+          vendor: reg?.vendor || providerMap.get(reg?.provider_id || "")?.code || inferVendorFromModelName(id),
+          upstreamAlias: "",
+        });
+      }
+      const combined = [...prev, ...added];
+      if (!selectedTestModel && combined.length > 0) {
+        setSelectedTestModel(combined[0].canonicalName);
+      }
+      return combined;
+    });
     setShowUpstreamPanel(false);
     setFormError(null);
   };
 
-  // 添加自定义模型
   const handleAddCustomModel = () => {
     const raw = customModelInput.trim();
     if (!raw) return;
@@ -438,49 +629,42 @@ export function ChannelModal({
       .map((p) => p.trim())
       .filter(Boolean);
 
-    const next = [...selectedModelNames];
-    parts.forEach((part) => {
-      if (!next.includes(part)) {
-        next.push(part);
-      }
-    });
-
-    setSelectedModelNames(next);
+    parts.forEach((part) => addBindingByName(part));
     setCustomModelInput("");
     setTestResult(null);
     setFormError(null);
   };
 
-  // 移除已选模型
-  const handleRemoveModel = (name: string) => {
+  const handleRemoveModel = (canonicalName: string) => {
     setFormError(null);
-    setSelectedModelNames(selectedModelNames.filter((m) => m !== name));
+    setSelectedBindings((prev) => prev.filter((b) => b.canonicalName !== canonicalName));
   };
 
-  // 勾选/反选在册模型
-  const handleToggleRegisteredModel = (upstreamName: string) => {
-    if (selectedModelNames.includes(upstreamName)) {
-      handleRemoveModel(upstreamName);
+  const handleUpdateUpstreamAlias = (canonicalName: string, alias: string) => {
+    setSelectedBindings((prev) =>
+      prev.map((b) => (b.canonicalName === canonicalName ? { ...b, upstreamAlias: alias } : b))
+    );
+  };
+
+  const handleToggleRegisteredModel = (m: LlmModel) => {
+    if (selectedBindings.some((b) => b.canonicalName === m.upstream_name)) {
+      handleRemoveModel(m.upstream_name);
     } else {
-      setSelectedModelNames([...selectedModelNames, upstreamName]);
+      addBindingByName(m.upstream_name);
       setFormError(null);
     }
   };
 
-  // 全选在册模型
   const handleSelectAllRegistered = () => {
-    const allNames = currentProviderModels.map((m) => m.upstream_name);
-    const combined = Array.from(new Set([...selectedModelNames, ...allNames]));
-    setSelectedModelNames(combined);
+    filteredCatalogModels.forEach((m) => addBindingByName(m.upstream_name));
     setFormError(null);
   };
 
-  // 清空已选
   const handleClearSelected = () => {
-    setSelectedModelNames([]);
+    setSelectedBindings([]);
+    setSelectedTestModel("");
   };
 
-  // 测试配置校验与网络探测
   const handleTestConfiguration = async () => {
     setFormError(null);
     setTestResult(null);
@@ -500,62 +684,52 @@ export function ChannelModal({
       return;
     }
 
+    const activeBinding = selectedBindings[0];
+    const probeModel =
+      selectedTestModel.trim() ||
+      activeBinding?.upstreamAlias.trim() ||
+      activeBinding?.canonicalName ||
+      currentProtocolOption.presetModels[0]?.upstreamName ||
+      "";
+
     setTesting(true);
-    const startMs = performance.now();
     try {
-      if (formApiKey.trim() || formProtocol === "ollama") {
-        const models = await fetchUpstreamModels({
-          protocol: formProtocol,
-          base_url: upstreamBaseUrl(),
-          api_key: formApiKey.trim(),
-        });
-        if (!models || models.length === 0) {
-          setTestResult({
-            success: false,
-            message: t("admin.channels.fetch_models_empty"),
-          });
-          return;
-        }
-        const rtt = Math.max(1, Math.round(performance.now() - startMs));
+      const res = await testLlmChannel({
+        channel_id: editingChannel?.id,
+        protocol: formProtocol,
+        base_url: baseUrl,
+        api_key: formApiKey.trim() || undefined,
+        test_model: probeModel || undefined,
+      });
+
+      if (res.ok) {
         setTestResult({
           success: true,
-          message: t("admin.channels.test_rtt_success", String(rtt)),
+          message: `${t("admin.channels.test_result_ok", String(res.status_code), String(res.latency_ms))} · ${res.endpoint}`,
         });
       } else {
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 4000);
-        await fetch(baseUrl, {
-          method: "HEAD",
-          mode: "no-cors",
-          signal: controller.signal,
-        });
-        clearTimeout(timeoutId);
-        const rtt = Math.max(1, Math.round(performance.now() - startMs));
         setTestResult({
-          success: true,
-          message: t("admin.channels.test_rtt_success", String(rtt)),
+          success: false,
+          message: `${t("admin.channels.test_result_fail", String(res.status_code), res.message || res.endpoint)}`,
         });
       }
     } catch (err: unknown) {
-      const errMsg = err instanceof Error ? err.message : String(err);
       setTestResult({
         success: false,
-        message: t("admin.channels.test_probe_failed", errMsg),
+        message: safeErrorText(err, t),
       });
     } finally {
       setTesting(false);
     }
   };
 
-  // 提交表单
   const handleSubmit = async () => {
     const title = formTitle.trim();
     const baseUrl = formBaseUrl.trim();
-    // 调度参数沿用渠道既有值或推荐默认值（UI不再向用户暴露调度策略）
-    const priority = editingChannel?.priority ?? 0;
-    const weight = editingChannel?.weight ?? 50;
-    const rpm = editingChannel?.rpm ?? 600;
-    const concurrency = editingChannel?.concurrency ?? 20;
+    const priority = Math.max(0, Math.min(1000, Number(formPriority) || 0));
+    const weight = Math.max(1, Math.min(1000, Number(formWeight) || 50));
+    const rpm = Math.max(1, Math.min(100000, Number(formRpm) || 600));
+    const concurrency = Math.max(1, Math.min(1000, Number(formConcurrency) || 20));
 
     if (!title) {
       setFormError(t("admin.channels.err_title_required"));
@@ -565,86 +739,89 @@ export function ChannelModal({
       setFormError(t("admin.channels.err_base_url_required"));
       return;
     }
-    if (selectedModelNames.length === 0) {
+    if (selectedBindings.length === 0) {
       setFormError(t("admin.channels.models_empty_warning"));
       return;
     }
+
     setFormError(null);
     setUpstreamNotice(null);
     setSubmitting(true);
 
     try {
+      let workingProviders = [...providers];
+      // 解析渠道归属 Provider（仅用于兼容 FK，真实协议由 ch.protocol 携带）
       let providerId = formProviderId;
       if (!providerId) {
-        const matched = findProviderForProtocol(formProtocol, providers);
-        if (matched) {
-          providerId = matched.id;
-        } else {
-          const expectedCode = formProtocol.replace(/[^a-z0-9_]/g, "_");
-          const expectedProto = formProtocol === "openai_responses" ? "openai" : formProtocol;
-          try {
-            const protoOpt = PROTOCOL_OPTIONS.find((p) => p.id === formProtocol);
-            const newProv = await createLlmProvider({
-              code: expectedCode,
-              title: protoOpt ? t(protoOpt.labelKey) : formProtocol,
-              protocol: expectedProto,
-              enabled: true,
-            });
-            providerId = newProv.id;
-          } catch {
-            const fresh = await fetchLlmProviders().catch(() => []);
-            const found = findProviderForProtocol(formProtocol, fresh);
-            if (found) {
-              providerId = found.id;
-            } else {
-              throw new Error(`Failed to resolve provider for protocol: ${formProtocol}`);
-            }
-          }
+        const prov = await ensureVendorProvider(currentProtocolOption.providerCode, workingProviders);
+        providerId = prov.id;
+        if (!workingProviders.some((p) => p.id === prov.id)) {
+          workingProviders = [...workingProviders, prov];
         }
       }
 
-      // 批量确保所选模型均在系统中登记注册
-      const resolvedModels: LlmModel[] = [];
-      for (const modelName of selectedModelNames) {
-        let model = models.find(
-          (m) => m.upstream_name === modelName && (m.provider_id === providerId || !m.provider_id)
-        );
+      // 逐一解析已选模型（按真实品牌自动关联或注册）
+      const workingModels = [...models];
+      const channelModels: Array<{
+        model_id: string;
+        upstream_model: string;
+        priority: number;
+        weight: number;
+        enabled: boolean;
+      }> = [];
+
+      for (const binding of selectedBindings) {
+        let model = workingModels.find((m) => m.upstream_name === binding.canonicalName);
         if (!model) {
           try {
-            const inferred = inferModelRegistration(modelName);
+            const vendorCode = binding.vendor || inferVendorFromModelName(binding.canonicalName);
+            const vendorProvider = await ensureVendorProvider(vendorCode, workingProviders);
+            if (!workingProviders.some((p) => p.id === vendorProvider.id)) {
+              workingProviders = [...workingProviders, vendorProvider];
+            }
+            const inferred = inferModelRegistration(binding.canonicalName, formProtocol);
             model = await createLlmModel({
-              provider_id: providerId,
-              upstream_name: modelName,
-              title: modelName,
+              provider_id: vendorProvider.id,
+              vendor: vendorCode,
+              upstream_name: binding.canonicalName,
+              title: binding.title || binding.canonicalName,
+              model_type: inferred.model_type,
               capabilities: inferred.capabilities,
               context_window: inferred.context_window,
               max_output_tokens: inferred.max_output_tokens,
               embedding_dimensions: inferred.embedding_dimensions ?? null,
               enabled: true,
             });
+            workingModels.push(model);
           } catch {
-            const freshModels: LlmModel[] = await fetchLlmModels().catch(() => []);
-            model = freshModels.find((m: LlmModel) => m.upstream_name === modelName);
+            const freshModels = await fetchLlmModels().catch(() => []);
+            model = freshModels.find((m) => m.upstream_name === binding.canonicalName);
+            if (!workingModels.length && freshModels.length) {
+              workingModels.push(...freshModels);
+            }
           }
         }
         if (model) {
-          resolvedModels.push(model);
+          channelModels.push({
+            model_id: model.id,
+            upstream_model: binding.upstreamAlias.trim() || model.upstream_name,
+            priority,
+            weight,
+            enabled: true,
+          });
         }
       }
 
-      const channelModels = resolvedModels.map((m) => ({
-        model_id: m.id,
-        upstream_model: m.upstream_name,
-        priority,
-        weight,
-        enabled: true,
-      }));
+      if (channelModels.length === 0) {
+        throw new Error(t("admin.channels.models_empty_warning"));
+      }
 
+      let savedChannel: LlmChannel;
       if (editingChannel) {
-        // 编辑模式：一次性原子更新渠道与全部模型映射
-        await updateLlmChannel(editingChannel.id, {
+        savedChannel = await updateLlmChannel(editingChannel.id, {
           expected_revision: editingChannel.revision,
           provider_id: providerId || editingChannel.provider_id,
+          protocol: formProtocol,
           title,
           base_url: baseUrl,
           priority,
@@ -655,9 +832,9 @@ export function ChannelModal({
           models: channelModels,
         });
       } else {
-        // 新建模式：单次请求创建渠道实体并绑定多个模型
-        await createLlmChannel({
+        savedChannel = await createLlmChannel({
           provider_id: providerId,
+          protocol: formProtocol,
           title,
           base_url: baseUrl,
           priority,
@@ -667,8 +844,27 @@ export function ChannelModal({
           enabled: formEnabled,
           models: channelModels,
         });
+
+        // 创建渠道时同步将 API Key 经 AES-256-GCM 加密存入数据库（禁止环境变量）
+        const trimmedApiKey = formApiKey.trim();
+        const keyTitle = credentialTitle.trim() || `${title}-key`;
+        if (credentialMode === "api_key" && trimmedApiKey) {
+          await createLlmKey({
+            channel_id: savedChannel.id,
+            title: keyTitle,
+            api_key: trimmedApiKey,
+            weight,
+            rpm,
+            concurrency,
+            enabled: true,
+          });
+        }
       }
 
+      // 保持 providers 最新缓存一致
+      void fetchLlmProviders().catch(() => undefined);
+
+      toast.success(t("common.success"));
       onClose();
       await onSuccess();
     } catch (err: unknown) {
@@ -678,10 +874,10 @@ export function ChannelModal({
     }
   };
 
-  // 过滤在册模型 (支持主分类与视觉识别能力过滤)
-  const filteredProviderModels = useMemo(() => {
-    return currentProviderModels.filter((m) => {
-      const parsed = resolveModelClassification(m.capabilities);
+  // 全品牌已注册模型过滤（不再按单一 provider_id 锁死）
+  const filteredCatalogModels = useMemo(() => {
+    return models.filter((m) => {
+      const parsed = resolveModelClassification(m.capabilities, m.upstream_name, m.model_type);
       if (modelCapabilityFilter !== "all") {
         if (modelCapabilityFilter === "text_vision") {
           if (parsed.primaryType !== "text" || !parsed.supportsVision) return false;
@@ -695,35 +891,93 @@ export function ChannelModal({
       const q = modelSearchQuery.toLowerCase();
       return (
         m.title.toLowerCase().includes(q) ||
-        m.upstream_name.toLowerCase().includes(q)
+        m.upstream_name.toLowerCase().includes(q) ||
+        (m.vendor || "").toLowerCase().includes(q) ||
+        (m.tags || []).some((tag) => tag.toLowerCase().includes(q))
       );
     });
-  }, [currentProviderModels, modelSearchQuery, modelCapabilityFilter]);
+  }, [models, modelSearchQuery, modelCapabilityFilter]);
 
   return (
     <Modal
       open={open}
       onClose={() => !submitting && onClose()}
+      maxWidth="4xl"
+      dirty={isDirty}
       title={
-        <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-xl bg-[var(--action-primary)]/10 flex items-center justify-center text-[var(--action-primary)]">
+        <span className="inline-flex items-center gap-2.5">
+          <span className="w-7 h-7 rounded-lg bg-[var(--action-primary)]/10 flex items-center justify-center text-[var(--action-primary)] shrink-0">
             <Layers className="w-4 h-4" />
+          </span>
+          <span>
+            {editingChannel
+              ? t("admin.channels.modal_edit_title")
+              : t("admin.channels.modal_create_title")}
+          </span>
+        </span>
+      }
+      footer={
+        <div className="w-full flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2 flex-wrap">
+            {selectedBindings.length > 0 && (
+              <select
+                value={selectedTestModel}
+                onChange={(e) => setSelectedTestModel(e.target.value)}
+                aria-label={t("admin.channels.test_model_label")}
+                className="h-8 max-w-[200px] px-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-decorative)] text-[11px] font-mono text-[var(--text-primary)] focus:outline-none focus:border-[var(--action-primary)]"
+              >
+                {selectedBindings.map((b) => {
+                  const targetName = b.upstreamAlias.trim() || b.canonicalName;
+                  return (
+                    <option key={b.canonicalName} value={targetName}>
+                      {targetName}
+                    </option>
+                  );
+                })}
+              </select>
+            )}
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              loading={testing}
+              icon={<Wrench className="w-3.5 h-3.5" />}
+              onClick={handleTestConfiguration}
+              disabled={submitting}
+            >
+              {testing ? t("admin.channels.testing_channel") : t("admin.channels.test_channel_btn")}
+            </Button>
           </div>
-          <div>
-            <h2 className="font-semibold text-sm md:text-base text-[var(--text-primary)] leading-tight">
-              {editingChannel
-                ? t("admin.channels.modal_edit_title")
-                : t("admin.channels.modal_create_title")}
-            </h2>
+
+          <div className="flex items-center gap-2 justify-end">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={onClose}
+              disabled={submitting}
+            >
+              {t("admin.channels.modal_cancel")}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="primary"
+              loading={submitting}
+              onClick={handleSubmit}
+            >
+              {!editingChannel && selectedBindings.length > 1
+                ? t("admin.channels.submit_batch", String(selectedBindings.length))
+                : t("admin.channels.modal_submit")}
+            </Button>
           </div>
         </div>
       }
-      maxWidth="2xl"
     >
-      <div className="space-y-4 text-xs text-[var(--text-primary)] max-h-[75vh] overflow-y-auto pr-1">
+      <div className="space-y-4 text-xs text-[var(--text-primary)]">
         {/* 错误提示 */}
         {formError && (
-          <div className="p-3 rounded-xl bg-[var(--status-danger)]/10 border border-[var(--status-danger)]/30 text-[var(--status-danger)] font-medium flex items-center justify-between gap-2 animate-in fade-in duration-200">
+          <div className="p-3 rounded-xl bg-[var(--status-danger)]/10 border border-[var(--status-danger)]/30 text-[var(--status-danger)] font-medium flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <AlertCircle className="w-4 h-4 shrink-0" />
               <span>{formError}</span>
@@ -731,6 +985,7 @@ export function ChannelModal({
             <button
               type="button"
               onClick={() => setFormError(null)}
+              aria-label={t("common.close")}
               className="text-[var(--status-danger)] hover:opacity-75 cursor-pointer p-0.5"
             >
               <X className="w-3.5 h-3.5" />
@@ -738,9 +993,9 @@ export function ChannelModal({
           </div>
         )}
 
-        {/* 上游模型获取成功提示 */}
+        {/* 上游模型拉取提示 */}
         {upstreamNotice && (
-          <div className="p-3 rounded-xl bg-[var(--action-primary)]/10 border border-[var(--action-primary)]/30 text-[var(--action-primary)] font-medium flex items-center justify-between gap-2 animate-in fade-in duration-200">
+          <div className="p-3 rounded-xl bg-[var(--action-primary)]/10 border border-[var(--action-primary)]/30 text-[var(--action-primary)] font-medium flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <CheckCircle2 className="w-4 h-4 shrink-0" />
               <span>{upstreamNotice}</span>
@@ -748,6 +1003,7 @@ export function ChannelModal({
             <button
               type="button"
               onClick={() => setUpstreamNotice(null)}
+              aria-label={t("common.close")}
               className="text-[var(--action-primary)] hover:opacity-75 cursor-pointer p-0.5"
             >
               <X className="w-3.5 h-3.5" />
@@ -755,66 +1011,62 @@ export function ChannelModal({
           </div>
         )}
 
-        {/* 测试连通性结果反馈 */}
+        {/* 后端探测结果 */}
         {testResult && (
           <div
-            className={`p-3 rounded-xl font-medium flex items-center justify-between gap-2 animate-in fade-in duration-200 ${
+            className={`p-3 rounded-xl font-medium flex items-center justify-between gap-2 ${
               testResult.success
                 ? "bg-[var(--status-success)]/10 border border-[var(--status-success)]/30 text-[var(--status-success)]"
                 : "bg-[var(--status-danger)]/10 border border-[var(--status-danger)]/30 text-[var(--status-danger)]"
             }`}
           >
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 min-w-0">
               {testResult.success ? (
                 <CheckCircle2 className="w-4 h-4 shrink-0" />
               ) : (
                 <AlertCircle className="w-4 h-4 shrink-0" />
               )}
-              <span>{testResult.message}</span>
+              <span className="break-all">{testResult.message}</span>
             </div>
             <button
               type="button"
               onClick={() => setTestResult(null)}
-              className="hover:opacity-75 cursor-pointer p-0.5"
+              aria-label={t("common.close")}
+              className="hover:opacity-75 cursor-pointer p-0.5 shrink-0"
             >
               <X className="w-3.5 h-3.5" />
             </button>
           </div>
         )}
 
-        {/* 模块 1：网关与基础配置（精简为渠道名称、接口协议、端点及密钥） */}
-        <div className="space-y-4 p-4 sm:p-5 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-decorative)]/80 shadow-sm transition-all">
+        {/* 模块 1：协议与网关端点 + 限流调度 */}
+        <div className="space-y-4 p-4 sm:p-5 rounded-2xl bg-[var(--bg-paper)] border border-[var(--border-decorative)] shadow-xs">
           <div className="flex items-center justify-between pb-3 border-b border-[var(--border-decorative)]">
             <div className="flex items-center gap-2">
-              <div className="w-6 h-6 rounded-lg bg-[var(--action-primary)]/10 flex items-center justify-center text-[var(--action-primary)]">
-                <Globe className="w-3.5 h-3.5" />
-              </div>
+              <ModelBrandIcon
+                provider={currentProtocolOption.providerCode}
+                protocol={formProtocol}
+                size={15}
+                withTile
+                tileClassName="w-6 h-6 rounded-lg"
+              />
               <span className="font-semibold text-xs text-[var(--text-primary)]">
-                {t("admin.channels.section_gw_config") || "网关与协议配置"}
+                {t("admin.channels.section_gw_config")}
               </span>
             </div>
 
-            {/* 启用渠道切换开关 */}
-            <div className="flex items-center gap-2">
+            <label className="flex items-center gap-2 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer font-medium select-none">
               <input
                 type="checkbox"
-                id="modal_channel_enabled"
                 checked={formEnabled}
                 onChange={(e) => setFormEnabled(e.target.checked)}
                 className="rounded accent-[var(--action-primary)] cursor-pointer h-3.5 w-3.5"
               />
-              <label
-                htmlFor="modal_channel_enabled"
-                className="text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer font-medium select-none"
-              >
-                {t("admin.channels.modal_enabled")}
-              </label>
-            </div>
+              <span>{t("admin.channels.modal_enabled")}</span>
+            </label>
           </div>
 
-          {/* 接口协议 与 渠道名称（用户明确要求：渠道名称和接口协议就好了） */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {/* 接口协议 */}
             <div className="space-y-1.5">
               <label className="font-medium text-xs text-[var(--text-secondary)] block">
                 {t("admin.channels.protocol_label")}
@@ -822,6 +1074,7 @@ export function ChannelModal({
               <select
                 value={formProtocol}
                 onChange={(e) => handleProtocolChange(e.target.value)}
+                disabled={submitting}
                 className="w-full h-9 px-3 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-decorative)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--action-primary)] focus:ring-1 focus:ring-[var(--action-primary)] transition-all cursor-pointer text-xs"
               >
                 {PROTOCOL_OPTIONS.map((opt) => (
@@ -832,10 +1085,9 @@ export function ChannelModal({
               </select>
             </div>
 
-            {/* 渠道名称 */}
             <div className="space-y-1.5">
               <label className="font-medium text-xs text-[var(--text-secondary)] block">
-                {t("admin.channels.col_title") || t("admin.channels.modal_title_label")}
+                {t("admin.channels.col_title")}
               </label>
               <Input
                 value={formTitle}
@@ -848,62 +1100,196 @@ export function ChannelModal({
             </div>
           </div>
 
-          {/* 网关 Base URL 与 API Key 输入 */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {/* 网关 Base URL */}
-            <div className="space-y-1.5">
-              <label className="font-medium text-xs text-[var(--text-secondary)] block">
-                {t("admin.channels.modal_base_url")}
-              </label>
-              <Input
-                value={formBaseUrl}
-                onChange={(e) => {
-                  setFormBaseUrl(e.target.value);
-                  setTestResult(null);
-                }}
-                placeholder={t("admin.channels.modal_base_url_ph")}
-              />
-            </div>
+          <div className="space-y-1.5">
+            <label className="font-medium text-xs text-[var(--text-secondary)] block">
+              {currentProtocolOption.isDecisionEndpoint
+                ? t("admin.channels.endpoint_label")
+                : t("admin.channels.modal_base_url")}
+            </label>
+            <Input
+              value={formBaseUrl}
+              onChange={(e) => {
+                setFormBaseUrl(e.target.value);
+                setTestResult(null);
+              }}
+              placeholder={
+                currentProtocolOption.isDecisionEndpoint
+                  ? t("admin.channels.endpoint_ph")
+                  : t("admin.channels.modal_base_url_ph")
+              }
+            />
+            <p className="text-[11px] font-mono text-[var(--text-muted)] truncate" title={resolvedEndpointUrl}>
+              {t("admin.channels.endpoint_preview", `POST ${resolvedEndpointUrl}`)}
+            </p>
+          </div>
 
-            {/* API Key 输入框 */}
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
-                <label className="font-medium text-xs text-[var(--text-secondary)] flex items-center gap-1.5">
-                  <KeyRound className="w-3.5 h-3.5 text-[var(--action-primary)]" />
-                  <span>{t("admin.channels.secret_api_key_label")}</span>
-                </label>
-                <button
-                  type="button"
-                  onClick={() => setShowApiKey(!showApiKey)}
-                  className="text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)] flex items-center gap-1 cursor-pointer transition-colors"
-                >
-                  {showApiKey ? (
-                    <EyeOff className="w-3 h-3" />
-                  ) : (
-                    <Eye className="w-3 h-3" />
-                  )}
-                  <span>{showApiKey ? t("admin.channels.hide_key") : t("admin.channels.show_key")}</span>
-                </button>
-              </div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
+            <label className="space-y-1 text-[11px] text-[var(--text-secondary)]">
+              <span>{t("admin.channels.modal_priority")}</span>
               <Input
-                type={showApiKey ? "text" : "password"}
-                value={formApiKey}
-                onChange={(e) => {
-                  setFormApiKey(e.target.value);
-                  setTestResult(null);
-                  setUpstreamNotice(null);
-                }}
-                placeholder={t("admin.channels.secret_api_key_ph")}
-                autoComplete="off"
+                type="number"
+                min="0"
+                max="1000"
+                value={formPriority}
+                onChange={(e) => setFormPriority(e.target.value)}
+                className="font-mono h-8"
               />
-            </div>
+            </label>
+            <label className="space-y-1 text-[11px] text-[var(--text-secondary)]">
+              <span>{t("admin.channels.modal_weight")}</span>
+              <Input
+                type="number"
+                min="1"
+                max="1000"
+                value={formWeight}
+                onChange={(e) => setFormWeight(e.target.value)}
+                className="font-mono h-8"
+              />
+            </label>
+            <label className="space-y-1 text-[11px] text-[var(--text-secondary)]">
+              <span>{t("admin.channels.modal_rpm")}</span>
+              <Input
+                type="number"
+                min="1"
+                max="100000"
+                value={formRpm}
+                onChange={(e) => setFormRpm(e.target.value)}
+                className="font-mono h-8"
+              />
+            </label>
+            <label className="space-y-1 text-[11px] text-[var(--text-secondary)]">
+              <span>{t("admin.channels.modal_concurrency")}</span>
+              <Input
+                type="number"
+                min="1"
+                max="1000"
+                value={formConcurrency}
+                onChange={(e) => setFormConcurrency(e.target.value)}
+                className="font-mono h-8"
+              />
+            </label>
           </div>
         </div>
 
-        <p className="text-xs text-[var(--text-muted)]">{t("admin.channels.keys_after_create")}</p>
+        {/* 模块 2：密钥凭据与探测认证 */}
+        <div className="space-y-3 p-4 sm:p-5 rounded-2xl bg-[var(--bg-paper)] border border-[var(--border-decorative)] shadow-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-[var(--border-decorative)]">
+            <div className="flex items-center gap-2">
+              <div className="w-6 h-6 rounded-lg bg-[var(--action-primary)]/10 flex items-center justify-center text-[var(--action-primary)]">
+                <KeyRound className="w-3.5 h-3.5" />
+              </div>
+              <span className="font-semibold text-xs text-[var(--text-primary)]">
+                {t("admin.channels.section_secret")}
+              </span>
+            </div>
 
-        {/* 模块 2：支持模型与路由映射 */}
-        <div className="space-y-4 p-4 sm:p-5 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-decorative)]/80 shadow-sm transition-all">
+            {editingChannel && (
+              <span
+                className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${
+                  channelKeysCount > 0
+                    ? "bg-[var(--status-success)]/12 text-[var(--status-success)]"
+                    : "bg-[var(--status-warning)]/12 text-[var(--status-warning)]"
+                }`}
+              >
+                {channelKeysCount > 0
+                  ? t("admin.channels.edit_keys_count", String(channelKeysCount))
+                  : t("admin.channels.no_keys_short")}
+              </span>
+            )}
+          </div>
+
+          {!editingChannel && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setCredentialMode("api_key")}
+                className={`flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition-colors cursor-pointer ${
+                  credentialMode === "api_key"
+                    ? "border-[var(--action-primary)] bg-[var(--action-primary)]/10 text-[var(--action-primary)]"
+                    : "border-[var(--border-decorative)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]"
+                }`}
+              >
+                <Lock className="w-3.5 h-3.5" />
+                <span className="truncate">{t("admin.channels.secret_mode_api_key")}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setCredentialMode("skip")}
+                className={`flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition-colors cursor-pointer ${
+                  credentialMode === "skip"
+                    ? "border-[var(--action-primary)] bg-[var(--action-primary)]/10 text-[var(--action-primary)]"
+                    : "border-[var(--border-decorative)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]"
+                }`}
+              >
+                <span className="truncate">{t("admin.channels.secret_mode_skip")}</span>
+              </button>
+            </div>
+          )}
+
+          {(editingChannel || credentialMode === "api_key") && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {!editingChannel && (
+                <label className="space-y-1 text-xs">
+                  <span className="text-[var(--text-secondary)] font-medium">
+                    {t("admin.channel_keys.name")}
+                  </span>
+                  <Input
+                    value={credentialTitle}
+                    onChange={(e) => setCredentialTitle(e.target.value)}
+                    placeholder={t("admin.channels.secret_label_ph")}
+                  />
+                </label>
+              )}
+
+              <div className={`space-y-1 text-xs ${editingChannel ? "md:col-span-2" : ""}`}>
+                <div className="flex items-center justify-between">
+                  <span className="text-[var(--text-secondary)] font-medium">
+                    {editingChannel
+                      ? t("admin.channels.secret_api_key_label")
+                      : t("admin.channels.secret_api_key_save_label")}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowApiKey((prev) => !prev)}
+                    className="text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)] flex items-center gap-1 cursor-pointer"
+                  >
+                    {showApiKey ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
+                    <span>{showApiKey ? t("admin.channels.hide_key") : t("admin.channels.show_key")}</span>
+                  </button>
+                </div>
+                <Input
+                  type={showApiKey ? "text" : "password"}
+                  value={formApiKey}
+                  onChange={(e) => {
+                    setFormApiKey(e.target.value);
+                    setTestResult(null);
+                    setUpstreamNotice(null);
+                  }}
+                  placeholder={
+                    !editingChannel
+                      ? t("admin.channels.secret_api_key_save_ph")
+                      : t("admin.channels.secret_api_key_ph")
+                  }
+                  autoComplete="off"
+                  className="font-mono"
+                />
+              </div>
+            </div>
+          )}
+
+          <p className="text-[11px] text-[var(--text-muted)]">
+            {editingChannel
+              ? channelKeysCount > 0
+                ? t("admin.channels.secret_key_hint")
+                : t("admin.channels.no_keys_warn")
+              : credentialMode === "api_key"
+              ? t("admin.channels.secret_api_key_save_hint")
+              : t("admin.channels.secret_security_hint")}
+          </p>
+        </div>
+
+        {/* 模块 3：跨品牌支持模型与单渠道上游别名映射 */}
+        <div className="space-y-4 p-4 sm:p-5 rounded-2xl bg-[var(--bg-paper)] border border-[var(--border-decorative)] shadow-xs">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-3 border-b border-[var(--border-decorative)] gap-2">
             <div className="flex items-center gap-2">
               <div className="w-6 h-6 rounded-lg bg-[var(--action-primary)]/10 flex items-center justify-center text-[var(--action-primary)]">
@@ -912,35 +1298,47 @@ export function ChannelModal({
               <span className="font-semibold text-xs text-[var(--text-primary)]">
                 {t("admin.channels.section_models")}
               </span>
-              <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-[var(--action-primary)]/10 text-[var(--action-primary)]">
-                {t("admin.channels.models_selected", String(selectedModelNames.length))}
+              <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-[var(--action-primary)]/10 text-[var(--action-primary)] tabular-nums">
+                {t("admin.channels.models_selected", String(selectedBindings.length))}
               </span>
             </div>
 
             <div className="flex items-center gap-2">
-              {/* 从上游获取模型按钮 */}
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                loading={fetchingUpstream}
-                icon={
-                  fetchingUpstream ? (
-                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <CloudDownload className="w-3.5 h-3.5 text-[var(--action-primary)]" />
-                  )
-                }
-                onClick={handleFetchUpstreamModels}
-              >
-                {fetchingUpstream
-                  ? t("admin.channels.fetching_upstream_models")
-                  : t("admin.channels.fetch_upstream_models_btn")}
-              </Button>
+              {currentProtocolOption.presetModels.length > 0 && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  icon={<Plus className="w-3.5 h-3.5 text-[var(--action-primary)]" />}
+                  onClick={handleApplyPresetModels}
+                >
+                  {t(
+                    "admin.channels.decision_preset_btn",
+                    currentProtocolOption.presetModels.map((m) => m.upstreamName).join(", ")
+                  )}
+                </Button>
+              )}
+              {currentProtocolOption.supportsUpstreamModels && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  loading={fetchingUpstream}
+                  icon={<CloudDownload className="w-3.5 h-3.5 text-[var(--action-primary)]" />}
+                  onClick={handleFetchUpstreamModels}
+                >
+                  {t("admin.channels.fetch_upstream_models_btn")}
+                </Button>
+              )}
             </div>
           </div>
 
-          {/* 上游拉取模型选择面板 */}
+          {currentProtocolOption.isDecisionEndpoint && (
+            <div className="px-3 py-2 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-decorative)] text-[11px] text-[var(--text-secondary)]">
+              {t("admin.channels.decision_endpoint_hint")}
+            </div>
+          )}
+
           <UpstreamModelPicker
             open={showUpstreamPanel}
             upstreamModels={upstreamModels}
@@ -958,11 +1356,11 @@ export function ChannelModal({
             onClose={() => setShowUpstreamPanel(false)}
           />
 
-          {/* 已选模型徽章区域 */}
+          {/* 已绑定模型及上游模型别名编辑器 */}
           <div className="space-y-2">
             <div className="flex items-center justify-between">
-              <span className="text-[11px] text-[var(--text-secondary)] font-medium">
-                {t("admin.channels.modal_model")} ({selectedModelNames.length})
+              <span className="text-[11px] text-[var(--text-secondary)] font-medium tabular-nums">
+                {t("admin.channels.modal_model")} ({selectedBindings.length}) · {t("admin.channels.upstream_alias_label")}
               </span>
               <div className="flex items-center gap-2 text-[11px]">
                 <button
@@ -983,33 +1381,55 @@ export function ChannelModal({
               </div>
             </div>
 
-            {/* 已选标签列表 */}
-            <div className="min-h-[44px] p-2.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-decorative)] flex flex-wrap gap-1.5 items-center">
-              {selectedModelNames.length === 0 ? (
-                <span className="text-[var(--text-muted)] text-[11px] px-1">
+            <div className="min-h-[48px] max-h-48 overflow-y-auto p-2 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-decorative)] space-y-1.5">
+              {selectedBindings.length === 0 ? (
+                <span className="text-[var(--text-muted)] text-[11px] px-1 py-2 block">
                   {t("admin.channels.models_empty_warning")}
                 </span>
               ) : (
-                selectedModelNames.map((name) => (
-                  <span
-                    key={name}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-mono font-medium bg-[var(--action-primary)]/10 text-[var(--action-primary)] border border-[var(--action-primary)]/20 transition-all hover:bg-[var(--action-primary)]/15"
+                selectedBindings.map((b) => (
+                  <div
+                    key={b.canonicalName}
+                    className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[var(--bg-paper)] border border-[var(--border-decorative)]"
                   >
-                    <span>{name}</span>
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveModel(name)}
-                      className="hover:opacity-75 cursor-pointer"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  </span>
+                    <div className="flex items-center gap-2 min-w-0">
+                      <ModelBrandIcon
+                        name={b.canonicalName}
+                        provider={b.vendor}
+                        protocol={formProtocol}
+                        size={14}
+                      />
+                      <span className="font-mono font-medium text-xs text-[var(--text-primary)] truncate">
+                        {b.canonicalName}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 flex-1 sm:flex-initial justify-end">
+                      <ArrowRight className="w-3 h-3 text-[var(--text-muted)] shrink-0" />
+                      <input
+                        type="text"
+                        value={b.upstreamAlias}
+                        onChange={(e) => handleUpdateUpstreamAlias(b.canonicalName, e.target.value)}
+                        placeholder={b.canonicalName}
+                        title={t("admin.channels.upstream_alias_hint")}
+                        className="h-7 w-40 sm:w-48 px-2 rounded-md bg-[var(--bg-canvas)] border border-[var(--border-decorative)] font-mono text-[11px] text-[var(--text-primary)] focus:outline-none focus:border-[var(--action-primary)]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveModel(b.canonicalName)}
+                        aria-label={t("common.delete")}
+                        className="p-1 text-[var(--text-muted)] hover:text-[var(--status-danger)] cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
                 ))
               )}
             </div>
           </div>
 
-          {/* 自定义模型手动追加输入框 */}
+          {/* 手动追加模型输入框 */}
           <div className="flex items-center gap-2 pt-1">
             <Input
               value={customModelInput}
@@ -1039,26 +1459,32 @@ export function ChannelModal({
             </Button>
           </div>
 
-          {/* 在册模型列表快速搜索与勾选 */}
-          {currentProviderModels.length > 0 && (
+          {/* 全品牌在册模型多选清单 */}
+          {models.length > 0 && (
             <div className="space-y-2 pt-2 border-t border-[var(--border-decorative)]">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-medium text-[var(--text-secondary)]">
-                  {t("admin.models.tab_models")} ({filteredProviderModels.length})
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] font-medium text-[var(--text-secondary)] tabular-nums">
+                  {t("admin.models.tab_models")} ({filteredCatalogModels.length})
                 </span>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
                   <select
                     value={modelCapabilityFilter}
                     onChange={(e) => setModelCapabilityFilter(e.target.value)}
+                    aria-label={t("admin.models.filter_type")}
                     className="px-2 py-1 text-[11px] rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-decorative)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--action-primary)] cursor-pointer"
                   >
-                    <option value="all">{t("admin.models.filter_type")} (全部)</option>
+                    <option value="all">{t("admin.models.filter_type")}</option>
                     <option value="text">{t("admin.models.type_text")}</option>
-                    <option value="text_vision">{t("admin.models.type_text")} - {t("admin.models.vision_supported")}</option>
-                    <option value="text_only">{t("admin.models.type_text")} - {t("admin.models.vision_unsupported")}</option>
+                    <option value="text_vision">
+                      {t("admin.models.type_text")} - {t("admin.models.vision_supported")}
+                    </option>
+                    <option value="text_only">
+                      {t("admin.models.type_text")} - {t("admin.models.vision_unsupported")}
+                    </option>
                     <option value="image">{t("admin.models.type_image")}</option>
                     <option value="embedding">{t("admin.models.type_embedding")}</option>
                     <option value="rerank">{t("admin.models.type_rerank")}</option>
+                    <option value="decision">{t("admin.models.type_decision")}</option>
                     <option value="video">{t("admin.models.type_video")}</option>
                     <option value="audio">{t("admin.models.type_audio")}</option>
                   </select>
@@ -1076,45 +1502,40 @@ export function ChannelModal({
               </div>
 
               <div className="max-h-36 overflow-y-auto space-y-1 p-2 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-decorative)]">
-                {filteredProviderModels.map((m) => {
-                  const isChecked = selectedModelNames.includes(m.upstream_name);
-                  const parsed = resolveModelClassification(m.capabilities);
+                {filteredCatalogModels.map((m) => {
+                  const isChecked = selectedBindings.some((b) => b.canonicalName === m.upstream_name);
+                  const parsed = resolveModelClassification(m.capabilities, m.upstream_name, m.model_type);
                   const typeOpt = MODEL_TYPE_OPTIONS.find((tp) => tp.id === parsed.primaryType);
+                  const vendorCode = m.vendor || providerMap.get(m.provider_id)?.code;
 
                   return (
                     <label
                       key={m.id}
-                      className="flex items-center justify-between px-2.5 py-1.5 rounded-lg hover:bg-[var(--bg-subtle)] cursor-pointer text-xs transition-colors"
+                      className="flex items-center justify-between px-2.5 py-1.5 rounded-lg hover:bg-[var(--bg-subtle)] cursor-pointer text-xs transition-colors gap-2"
                     >
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
                         <input
                           type="checkbox"
                           checked={isChecked}
-                          onChange={() => handleToggleRegisteredModel(m.upstream_name)}
-                          className="rounded accent-[var(--action-primary)] cursor-pointer h-3.5 w-3.5"
+                          onChange={() => handleToggleRegisteredModel(m)}
+                          className="rounded accent-[var(--action-primary)] cursor-pointer h-3.5 w-3.5 shrink-0"
                         />
-                        <span className="font-medium text-[var(--text-primary)]">{m.title}</span>
+                        <ModelBrandIcon
+                          name={m.upstream_name}
+                          provider={vendorCode}
+                          size={15}
+                        />
+                        <span className="font-medium text-[var(--text-primary)] truncate">
+                          {m.title}
+                        </span>
                       </div>
-                      <div className="flex items-center gap-1.5 flex-wrap">
+                      <div className="flex items-center gap-1.5 flex-wrap shrink-0">
                         <span className="font-mono text-[10px] text-[var(--text-muted)] mr-1">
                           {m.upstream_name}
                         </span>
                         <span className="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-[var(--action-primary)]/10 text-[var(--action-primary)]">
                           {typeOpt ? t(typeOpt.labelKey) : parsed.primaryType}
                         </span>
-                        {parsed.primaryType === "text" && (
-                          <span
-                            className={`px-1.5 py-0.5 rounded text-[9px] font-medium border ${
-                              parsed.supportsVision
-                                ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20"
-                                : "bg-[var(--bg-subtle)] text-[var(--text-muted)] border-[var(--border-decorative)]"
-                            }`}
-                          >
-                            {parsed.supportsVision
-                              ? t("admin.models.vision_supported")
-                              : t("admin.models.vision_unsupported")}
-                          </span>
-                        )}
                       </div>
                     </label>
                   );
@@ -1122,45 +1543,6 @@ export function ChannelModal({
               </div>
             </div>
           )}
-        </div>
-
-        {/* 底部操作工具栏 */}
-        <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-3 border-t border-[var(--border-decorative)]">
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            icon={<Wrench className={testing ? "w-3.5 h-3.5 animate-spin" : "w-3.5 h-3.5"} />}
-            onClick={handleTestConfiguration}
-            disabled={testing || submitting}
-          >
-            {testing
-              ? t("admin.channels.modal_testing") || "..."
-              : t("admin.channels.test_btn")}
-          </Button>
-
-          <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={onClose}
-              disabled={submitting}
-            >
-              {t("admin.channels.modal_cancel")}
-            </Button>
-            <Button
-              size="sm"
-              variant="primary"
-              onClick={handleSubmit}
-              disabled={submitting}
-            >
-              {submitting
-                ? t("common.saving")
-                : !editingChannel && selectedModelNames.length > 1
-                ? t("admin.channels.submit_batch", String(selectedModelNames.length))
-                : t("admin.channels.modal_submit")}
-            </Button>
-          </div>
         </div>
       </div>
     </Modal>

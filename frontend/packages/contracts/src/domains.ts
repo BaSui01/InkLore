@@ -301,6 +301,10 @@ export interface CreateRunInput {
   workflow_id?: string;
   model_id?: string;
   model_key?: string;
+  thinking_enabled?: boolean;
+  reasoning_effort?: "off" | "low" | "medium" | "high" | "xhigh";
+  service_tier?: "standard" | "fast" | "ultrafast";
+  fast_mode?: boolean;
 }
 
 export type QuestionResponseSchema =
@@ -404,13 +408,25 @@ export interface AgentStreamEvent {
 // ==========================================
 // 5. 模型网关域 (LLM Domain)
 // ==========================================
+export type LlmModelType = "llm" | "image" | "embedding" | "rerank" | "decision" | "audio" | "video";
+
 export interface LlmModel {
   id: string;
   name: string;
+  title?: string;
+  upstream_name?: string;
   provider: string;
+  model_type?: LlmModelType;
+  capabilities?: string[];
+  supported_thinking_efforts?: Array<"off" | "low" | "medium" | "high" | "xhigh">;
+  supported_service_tiers?: Array<"standard" | "fast" | "ultrafast">;
+  default_thinking_effort?: string;
+  default_service_tier?: string;
   context_window: number;
+  max_output_tokens?: number;
   pricing_input_per_m: number;
   pricing_output_per_m: number;
+  enabled?: boolean;
   status: "healthy" | "degraded" | "offline";
 }
 

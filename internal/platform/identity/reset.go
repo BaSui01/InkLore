@@ -38,6 +38,8 @@ func (s *Service) ResetPassword(ctx context.Context, input ResetPasswordInput) e
 		return err
 	}
 	accepted := false
+	var targetUserID string
+	var revokedSessionIDs []string
 	err = s.manager.Within(ctx, func(txctx context.Context) error {
 		row, valid, err := s.verifyEmailChallenge(txctx, input.EmailLoginInput, "reset")
 		if err != nil || !valid {
@@ -65,12 +67,13 @@ func (s *Service) ResetPassword(ctx context.Context, input ResetPasswordInput) e
 		if q.RowsAffected != 1 {
 			return passwordConflict(p.UserRevision)
 		}
-		if err = db.Exec("UPDATE platform_sessions SET revoked_at=clock_timestamp(),updated_at=clock_timestamp(),revision=revision+1 WHERE user_id=? AND revoked_at IS NULL", p.UserID).Error; err != nil {
+		if err = db.Raw("UPDATE platform_sessions SET revoked_at=clock_timestamp(),updated_at=clock_timestamp(),revision=revision+1 WHERE user_id=? AND revoked_at IS NULL RETURNING id::text", p.UserID).Scan(&revokedSessionIDs).Error; err != nil {
 			return err
 		}
 		if err = s.event(txctx, p, "auth.password_reset", "succeeded"); err != nil {
 			return err
 		}
+		targetUserID = p.UserID
 		accepted = true
 		return nil
 	})
@@ -80,5 +83,7 @@ func (s *Service) ResetPassword(ctx context.Context, input ResetPasswordInput) e
 	if !accepted {
 		return credentials()
 	}
+	s.invalidateSessions(ctx, revokedSessionIDs)
+	s.invalidateUser(ctx, "", targetUserID)
 	return nil
 }
