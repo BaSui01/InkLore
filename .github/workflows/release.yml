@@ -19,7 +19,7 @@ jobs:
     name: 构建并推送发布镜像
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: 解析版本 / 提交 / 镜像名
         id: meta

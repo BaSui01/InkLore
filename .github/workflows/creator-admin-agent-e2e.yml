@@ -58,7 +58,7 @@ jobs:
       GOTOOLCHAIN: auto
     steps:
       - name: Checkout unprivileged source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: actions/setup-go@v5

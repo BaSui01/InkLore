@@ -18,7 +18,7 @@ jobs:
     environment: supabase-staging
     steps:
       - name: Checkout trusted repository scripts
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Confirm credentials exist
