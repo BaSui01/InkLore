@@ -24,7 +24,25 @@ func WithVerifiedTenant(ctx context.Context, tenantID string) context.Context {
 
 var errorCodeToken = regexp.MustCompile(`^(?:none|[a-z][a-z0-9_]{0,39}\.[a-z][a-z0-9_]{0,39})$`)
 var routeToken = regexp.MustCompile(`^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) /(v1/[a-z0-9-]+(?:/(?:[a-z0-9-]+|:[a-z_]+))*)$`)
+var machineOperationToken = regexp.MustCompile(`^[a-z][a-z0-9_.-]{1,120}$`)
 var traceToken = regexp.MustCompile(`^[0-9a-fA-F]{32}$`)
+
+func isProjectedEvent(msg string) bool {
+	switch msg {
+	case "http_request",
+		"worker_job_failed",
+		"worker_job_completed",
+		"outbox_dead_letter",
+		"outbox_failed",
+		"llm_upstream_failed",
+		"llm_breaker_tripped",
+		"mcp_call_failed",
+		"agent_node_failed":
+		return true
+	default:
+		return false
+	}
+}
 
 type ProjectLog struct {
 	ID         string    `json:"id"`
@@ -46,13 +64,13 @@ type projectLogRow struct {
 }
 
 func projectRecord(ctx context.Context, r slog.Record, bound []slog.Attr) projectLogRow {
-	// Persist only the fixed HTTP completion event. Free-form slog messages and
+	// Persist only allowlisted operational events. Free-form slog messages and
 	// their attributes may contain user content even when their shape looks like
 	// a machine token; stdout/file remain the diagnostic channel for those.
-	if r.Message != "http_request" {
+	if !isProjectedEvent(r.Message) {
 		return projectLogRow{}
 	}
-	row := projectLogRow{ProjectLog: ProjectLog{ID: uuid.NewString(), CreatedAt: r.Time.UTC(), Event: "http_request"}}
+	row := projectLogRow{ProjectLog: ProjectLog{ID: uuid.NewString(), CreatedAt: r.Time.UTC(), Event: r.Message}}
 	if r.Time.IsZero() {
 		row.CreatedAt = time.Now().UTC()
 	}
@@ -86,12 +104,12 @@ func projectRecord(ctx context.Context, r slog.Record, bound []slog.Attr) projec
 		case "domain":
 			if value.Kind() == slog.KindString {
 				switch value.String() {
-				case "platform", "auth", "content", "outline", "worldview", "inspiration", "compliance", "agents", "llm":
+				case "platform", "auth", "content", "outline", "worldview", "inspiration", "compliance", "agent", "agents", "llm", "worker":
 					row.Domain = value.String()
 				}
 			}
 		case "operation":
-			if value.Kind() == slog.KindString && routeToken.MatchString(value.String()) {
+			if value.Kind() == slog.KindString && (routeToken.MatchString(value.String()) || machineOperationToken.MatchString(value.String())) {
 				row.Operation = value.String()
 			}
 		case "error_code":
@@ -153,7 +171,7 @@ func (h *projectHandler) Enabled(ctx context.Context, level slog.Level) bool {
 }
 func (h *projectHandler) Handle(ctx context.Context, r slog.Record) error {
 	err := h.inner.Handle(ctx, r)
-	if h.sink != nil && r.Message == "http_request" {
+	if h.sink != nil && isProjectedEvent(r.Message) {
 		if h.grouped {
 			clean := slog.NewRecord(r.Time, r.Level, r.Message, r.PC)
 			h.sink.enqueue(projectRecord(ctx, clean, h.attrs))

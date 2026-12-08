@@ -27,8 +27,10 @@ import (
 	outlineinfra "InkLore/internal/outline/infrastructure"
 	outlinehttp "InkLore/internal/outline/transport/http"
 	"InkLore/internal/platform/audit"
+	"InkLore/internal/platform/metrics"
 	"InkLore/internal/platform/outbox"
 	"InkLore/internal/platform/scope"
+	"InkLore/internal/platform/version"
 	worldviewapp "InkLore/internal/worldview/application"
 	worldviewdomain "InkLore/internal/worldview/domain"
 	worldviewinfra "InkLore/internal/worldview/infrastructure"
@@ -102,14 +104,23 @@ func (a *App) registerDomainRoutes(engine *gin.Engine) error {
 	if err != nil {
 		return err
 	}
+	providerRouter := llminfra.NewProviderRouter()
+	metricsRegistry := metrics.NewRegistry()
+	adapters.RegisterRuntimeGauges(metricsRegistry, version.Version, "", true, p.Redis != nil)
+	llmMetrics := adapters.NewLLMMetrics(metricsRegistry)
+	llmMetrics.SetBreakerSource(providerRouter.BreakerSnapshot)
+	providerRouter.SetMetricsRecorder(llmMetrics)
+	p.Metrics = metricsRegistry
 	llmCatalog, err := llmapp.NewCatalog(llmapp.CatalogOptions{
-		Repository:    llmStore,
-		UoW:           p.UoW,
-		Identity:      adapters.LLMAuthorizer{Service: p.Identity},
-		Secrets:       secrets,
-		ValidateInput: validateLLM,
-		Upstream:      &llminfra.UpstreamModelService{},
-		ChannelTester: llminfra.NewChannelProbeService(p.UoW),
+		Repository:     llmStore,
+		UoW:            p.UoW,
+		Identity:       adapters.LLMAuthorizer{Service: p.Identity},
+		Secrets:        secrets,
+		ValidateInput:  validateLLM,
+		Upstream:       &llminfra.UpstreamModelService{},
+		ChannelTester:  llminfra.NewChannelProbeService(p.UoW),
+		RouteSimulator: llminfra.NewRouteSimulator(p.UoW, providerRouter.BreakerSnapshot),
+		BreakerSource:  providerRouter.BreakerSnapshot,
 		OnMutation: func(ctx context.Context, m llmapp.Mutation) error {
 			kind := string(m.Kind)
 			if m.Kind == llmdomain.Policies {
@@ -135,7 +146,6 @@ func (a *App) registerDomainRoutes(engine *gin.Engine) error {
 	}
 	a.domains.LLM = llmCatalog
 	a.domains.Budget = llmBudget
-	providerRouter := llminfra.NewProviderRouter()
 	runtimeRepo, err := llminfra.NewGatewayRuntimeRepository(p.UoW)
 	if err != nil {
 		return err
@@ -231,6 +241,8 @@ func (a *App) registerDomainRoutes(engine *gin.Engine) error {
 	if err != nil {
 		return err
 	}
+	agentGovService.SetMCPSecretSealer(agentinfra.MCPSecretSealer{})
+	agentGovService.SetMCPInspector(agentinfra.NewMCPServerInspector(agentAllowlist))
 	a.domains.Agent = agentGovService
 
 	agentRunRepo, err := agentinfra.NewRunRepository(p.UoW)
@@ -259,6 +271,7 @@ func (a *App) registerDomainRoutes(engine *gin.Engine) error {
 		return err
 	}
 	agentToolExecutor := agentinfra.NewToolExecutor(agentRepo)
+	agentToolExecutor.SetMCPAllowlist(agentAllowlist)
 	agentGovService.SetBuiltinToolCatalog(agentToolExecutor)
 	agentScheduler, err := agentapp.NewScheduler(agentRunRepo, agentRepo, agentJobs, agentModelGateway, agentToolExecutor, agentRunService, p.UoW)
 	if err != nil {

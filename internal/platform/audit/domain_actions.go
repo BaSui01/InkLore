@@ -56,6 +56,7 @@ func domainAction(action string) bool {
 		"worldview.facts_cleared",
 		"worldview.snapshot_cloned",
 		"worldview.heads_rebuilt", "platform.outbox_replayed", "platform.outbox_dead_letter",
+		"platform.opsmcp_tool_called",
 		"worldview.entities_purged", "worldview.novel_purged":
 		return true
 	}

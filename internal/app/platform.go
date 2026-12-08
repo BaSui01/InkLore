@@ -21,6 +21,7 @@ import (
 	"InkLore/internal/platform/logger"
 	"InkLore/internal/platform/mail"
 	"InkLore/internal/platform/membership"
+	"InkLore/internal/platform/metrics"
 	"InkLore/internal/platform/middleware"
 	"InkLore/internal/platform/notifications"
 	"InkLore/internal/platform/observability"
@@ -49,6 +50,7 @@ type Platform struct {
 	Members                    *membership.Service
 	Audit                      *audit.Store
 	ProjectLogs                *logger.ProjectLogStore
+	Metrics                    *metrics.Registry
 	Cursor                     *cursor.Codec
 	Redis                      *redis.Client
 	CreatorOrigin, AdminOrigin string
@@ -171,9 +173,7 @@ func NewWithConfig(cfg *config.Config) (*App, error) {
 	application.registerMailRoutes(engine)
 	application.registerPasswordRoute(engine)
 	application.registerMembershipRoutes(engine)
-	application.registerAuditRoutes(engine)
-	application.registerProjectLogRoutes(engine)
-	application.registerAuditExportRoute(engine)
+	application.registerUnifiedLogRoutes(engine)
 	if err = application.registerDomainRoutes(engine); err != nil {
 		return nil, err
 	}
