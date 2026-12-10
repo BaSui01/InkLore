@@ -19,6 +19,7 @@ import {
   ToolGuardDecidedPayload,
   ApprovalRequiredPayload,
   ToolStartedPayload,
+  WorkspaceChangedPayload,
 } from "@inklore/contracts";
 
 export const MAX_BUFFER_EVENTS = 2000;
@@ -49,6 +50,7 @@ export interface AggregatedRunState {
   pendingQuestionId: string | null;
   nodeStates: Map<string, NodeUpdatedPayload>;
   usage: UsageUpdatedPayload | null;
+  workspaceChanges: WorkspaceChangedPayload[];
   streamStartedAt: number | null;
   lastEventAt: number | null;
   isCompleted: boolean;
@@ -85,6 +87,7 @@ export class RunEventBuffer {
   private pendingQuestionId: string | null = null;
   private nodeStates = new Map<string, NodeUpdatedPayload>();
   private usage: UsageUpdatedPayload | null = null;
+  private workspaceChanges: WorkspaceChangedPayload[] = [];
   private streamStartedAt: number | null = null;
   private lastEventAt: number | null = null;
   private isCompleted = false;
@@ -219,6 +222,16 @@ export class RunEventBuffer {
         } : { ...update };
         break;
       }
+      case "workspace.changed": {
+        const change = payload as WorkspaceChangedPayload;
+        if (change?.resource_type) {
+          this.workspaceChanges.push(change);
+          if (this.workspaceChanges.length > 50) {
+            this.workspaceChanges.shift();
+          }
+        }
+        break;
+      }
       case "run.succeeded":
       case "run.failed":
       case "run.cancelled": {
@@ -244,7 +257,7 @@ export class RunEventBuffer {
       // its aggregate would leave unbounded text/tool memory behind.
       this.textAccumulator = ""; this.reasoningSummary = "";
       this.activeTools.clear(); this.completedTools = []; this.guardDecisions = []; this.nodeStates.clear();
-      this.usage = null; this.activeApproval = null; this.pendingQuestionId = null;
+      this.usage = null; this.workspaceChanges = []; this.activeApproval = null; this.pendingQuestionId = null;
       for (const event of this.events) this.aggregate(event);
     }
   }
@@ -280,6 +293,7 @@ export class RunEventBuffer {
       pendingQuestionId: this.pendingQuestionId,
       nodeStates: new Map(this.nodeStates),
       usage: this.usage ? { ...this.usage } : null,
+      workspaceChanges: [...this.workspaceChanges],
       streamStartedAt: this.streamStartedAt,
       lastEventAt: this.lastEventAt,
       isCompleted: this.isCompleted,
@@ -301,6 +315,7 @@ export class RunEventBuffer {
     this.activeApproval = null;
     this.pendingQuestionId = null;
     this.nodeStates.clear();
+    this.workspaceChanges = [];
     this.usage = null;
     this.streamStartedAt = null;
     this.lastEventAt = null;

@@ -26,10 +26,12 @@ import {
   type LlmModel,
   type AgentRunSummary,
   type ToolCompletedPayload,
+  type WorkspaceChangedPayload,
   NetworkError,
   isApiError,
   isNetworkError,
 } from '@inklore/contracts';
+import { useWorkspaceSync } from '../context/WorkspaceSyncContext';
 import { useTranslation } from '@inklore/i18n';
 import {
   AgentAvatarIcon,
@@ -90,6 +92,7 @@ export interface AgentWorkbenchProps {
   onConsumeLaunch?: () => void;
   onNovelBound?: (novelId: string) => void;
   onRefreshWorkspace?: () => void;
+  onNavigateSyncedResource?: (change: WorkspaceChangedPayload) => void;
   onOpenChapterDiff?: () => void;
   onRollbackChapter?: () => void;
   onClose: () => void;
@@ -344,7 +347,8 @@ interface SheetDragSession {
 export function AgentWorkbench(props: AgentWorkbenchProps) {
   const { t } = useTranslation();
   const api = getApiSDK();
-  const state = useAgentRun(props.open, props.novelId, props.chapterId, props.onNovelBound);
+  const { publishChange } = useWorkspaceSync();
+  const state = useAgentRun(props.open, props.novelId, props.chapterId, props.onNovelBound, publishChange);
   const { run, status, snapshot, artifacts } = state;
   const {
     prefs,
@@ -1929,6 +1933,39 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                           );
                         })}
                       </div>
+                    </div>
+                  ) : null}
+
+                  {snapshot?.workspaceChanges && snapshot.workspaceChanges.length > 0 ? (
+                    <div className='flex flex-wrap items-center gap-1.5 pt-0.5'>
+                      {snapshot.workspaceChanges.slice(-8).map((chg, idx) => {
+                        const actionLabel =
+                          chg.action === 'created'
+                            ? 'AI 新建'
+                            : chg.action === 'deleted'
+                              ? 'AI 删除'
+                              : chg.action === 'renamed'
+                                ? 'AI 重命名'
+                                : 'AI 更新';
+                        const targetLabel = chg.title || chg.resource_type;
+                        const canNavigate = chg.action !== 'deleted' && Boolean(props.onNavigateSyncedResource);
+                        return (
+                          <button
+                            key={`${chg.resource_type}-${chg.resource_id ?? idx}-${idx}`}
+                            type='button'
+                            disabled={!canNavigate}
+                            onClick={() => props.onNavigateSyncedResource?.(chg)}
+                            className={cn(
+                              'inline-flex items-center gap-1.5 rounded-full border border-[var(--action-primary)]/30 bg-[var(--action-primary)]/8 px-2.5 py-0.5 text-[11px] font-medium text-[var(--action-primary)] transition-colors',
+                              canNavigate ? 'hover:bg-[var(--action-primary)]/15 cursor-pointer' : 'opacity-75 cursor-default'
+                            )}
+                          >
+                            <span className='h-1.5 w-1.5 rounded-full bg-[var(--action-primary)]' />
+                            <span>{actionLabel}</span>
+                            <span className='max-w-[140px] truncate text-[var(--text-primary)]'>{targetLabel}</span>
+                          </button>
+                        );
+                      })}
                     </div>
                   ) : null}
 

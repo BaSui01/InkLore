@@ -30,6 +30,7 @@ import {
 import { getApiSDK, reportSafeDiagnostic, safeErrorText } from "@inklore/transport";
 import { useTranslation } from "@inklore/i18n";
 import { Chapter, Novel, Scene, Volume, OutlineNode } from "@inklore/contracts";
+import { useWorkspaceSync } from "../context/WorkspaceSyncContext";
 
 type OutlineNodeRecord = Omit<OutlineNode, "level"> & {
   level: "novel" | "master" | "volume" | "chapter";
@@ -183,6 +184,7 @@ export function OutlineRoute({
   const [editNodeStatus, setEditNodeStatus] = useState<"draft" | "ready" | "archived">("draft");
   const [savingNodeEdit, setSavingNodeEdit] = useState(false);
   const [editNodeError, setEditNodeError] = useState<unknown>(null);
+  const { versions: syncVersions } = useWorkspaceSync();
 
   // 1. 如果没有传入 novelId，先从书架读取最近一部作品
   useEffect(() => {
@@ -246,7 +248,7 @@ export function OutlineRoute({
     if (currentNovelId) {
       void loadOutlineData();
     }
-  }, [currentNovelId]);
+  }, [currentNovelId, syncVersions.outline, syncVersions.catalog, syncVersions.all]);
 
   const closeChapterModal = () => {
     setCreateChapterModalOpen(false);

@@ -12,6 +12,7 @@ import {
 } from "@inklore/ui";
 import { getApiSDK, reportSafeDiagnostic, safeErrorText } from "@inklore/transport";
 import { useTranslation } from "@inklore/i18n";
+import { useWorkspaceSync } from "../../context/WorkspaceSyncContext";
 import { Character, CharacterProfile, LoreCategory, LoreEntry, Novel, WorldRelation } from "@inklore/contracts";
 
 export type WorldviewSubTab = "book" | "characters" | "lore" | "relations";
@@ -139,6 +140,7 @@ export function SidebarWorldviewTab({
   const { t } = useTranslation();
   const toast = useToast();
   const api = getApiSDK();
+  const { highlightedIds } = useWorkspaceSync();
 
   const [subTab, setSubTab] = useState<WorldviewSubTab>("book");
 
@@ -679,6 +681,11 @@ export function SidebarWorldviewTab({
                   <div className="flex items-center justify-between gap-1.5">
                     <div className="flex items-center gap-1.5 min-w-0">
                       <span className="font-semibold text-[var(--text-primary)] truncate">{c.name}</span>
+                      {highlightedIds[c.id] && (
+                        <span className="shrink-0 rounded-full bg-[var(--action-primary)]/15 px-1.5 py-0.5 text-[10px] font-medium text-[var(--action-primary)]">
+                          {highlightedIds[c.id].action === "created" ? "AI 新建" : "AI 更新"}
+                        </span>
+                      )}
                       <Badge size="sm" variant={c.role_type === "protagonist" ? "success" : "secondary"}>
                         {roleLabel(c.role_type)}
                       </Badge>

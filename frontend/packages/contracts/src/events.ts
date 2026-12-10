@@ -20,6 +20,8 @@ export type RunEventType =
   | "question.answered"
   | "node.updated"
   | "usage.updated"
+  | "workspace.changed"
+  | "rsi.evaluated"
   | "run.succeeded"
   | "run.failed"
   | "run.cancelled";
@@ -111,6 +113,27 @@ export interface UsageUpdatedPayload {
   estimated: boolean;
 }
 
+export interface WorkspaceChangedPayload {
+  novel_id?: string;
+  resource_type: string;
+  resource_id?: string;
+  action: string;
+  revision?: number;
+  title?: string;
+  summary?: string;
+  tool_key?: string;
+  node_id?: string;
+}
+
+export interface RSIEvaluatedPayload {
+  node_id: string;
+  round: number;
+  score: number;
+  passed: boolean;
+  issues?: string[];
+  refined?: boolean;
+}
+
 /** 智能体运行成功终态载荷 */
 export interface RunSucceededPayload {
   final_output_summary?: string;
@@ -144,6 +167,8 @@ export interface RunEventPayloadMap {
   "question.answered": { question_id: string; question_version: 1; answer_hash: string; actor_id: string; answered_at: string };
   "node.updated": NodeUpdatedPayload;
   "usage.updated": UsageUpdatedPayload;
+  "workspace.changed": WorkspaceChangedPayload;
+  "rsi.evaluated": RSIEvaluatedPayload;
   "run.succeeded": RunSucceededPayload;
   "run.failed": RunFailedPayload;
   "run.cancelled": RunCancelledPayload;
@@ -170,4 +195,7 @@ export interface PlatformNotificationMessage {
   resource_id: string;
   revision: number;
   occurred_at: string;
+  novel_id?: string;
+  resource_type?: string;
+  action?: string;
 }

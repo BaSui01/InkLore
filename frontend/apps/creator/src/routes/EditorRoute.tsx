@@ -45,9 +45,11 @@ import {
   LoreEntry,
   Novel,
   LlmModel,
+  type WorkspaceChangedPayload,
   isApiError,
   isValidRevision,
 } from "@inklore/contracts";
+import { useWorkspaceSync } from "../context/WorkspaceSyncContext";
 import { useCreatorSession } from "../context/CreatorSessionContext";
 import { countCodePoints, normalizeLf, downloadEditorDraft } from "./editorText";
 import { useWorkbenchPrefs } from "../features/agent-workbench";
@@ -211,6 +213,11 @@ export function EditorRoute({
   const [modelsLoaded, setModelsLoaded] = useState(false);
   const [modelsError, setModelsError] = useState<unknown>(null);
   const [agentModelSettingsOpen, setAgentModelSettingsOpen] = useState(false);
+  const [remoteChapterUpdateBanner, setRemoteChapterUpdateBanner] = useState<{
+    title: string;
+    action: string;
+  } | null>(null);
+  const { versions: syncVersions, subscribeChange } = useWorkspaceSync();
   const { prefs: workbenchPrefs, updatePrefs: updateWorkbenchPrefs } = useWorkbenchPrefs();
 
   // 纯文本正文内容（遵循 00基线§2 与 03分册§2）
@@ -1372,6 +1379,106 @@ export function EditorRoute({
     }
   }, [effectiveNovelId, refreshChapterVersions]);
 
+  const liveSyncCallbacksRef = useRef({
+    loadNovelData,
+    loadChapterBody,
+    refreshChapterVersions,
+    selectChapter,
+    setSidebarRefreshSeq,
+    toast,
+  });
+  liveSyncCallbacksRef.current = {
+    loadNovelData,
+    loadChapterBody,
+    refreshChapterVersions,
+    selectChapter,
+    setSidebarRefreshSeq,
+    toast,
+  };
+
+  useEffect(() => {
+    return subscribeChange((change) => {
+      if (change.novel_id && effectiveNovelId && change.novel_id !== effectiveNovelId) {
+        return;
+      }
+      const rt = change.resource_type;
+      const cbs = liveSyncCallbacksRef.current;
+      if (rt === "chapter" && change.resource_id && change.resource_id === activeChapterRef.current?.id) {
+        if (dirtyRef.current || saveInFlightRef.current || saveIntentRef.current) {
+          setRemoteChapterUpdateBanner({
+            title: change.title || activeChapterRef.current?.title || "",
+            action: change.action,
+          });
+        } else if (change.action === "deleted") {
+          cbs.toast.info("Agent 已删除当前章节，正在同步最新目录");
+          void cbs.loadNovelData(effectiveNovelId);
+        } else {
+          setRemoteChapterUpdateBanner(null);
+          void cbs.loadNovelData(effectiveNovelId);
+          void cbs.loadChapterBody(change.resource_id);
+          void cbs.refreshChapterVersions(change.resource_id);
+          cbs.setSidebarRefreshSeq((prev) => prev + 1);
+        }
+        return;
+      }
+
+      if (rt === "novel" || rt === "volume" || rt === "chapter") {
+        if (effectiveNovelId) {
+          void cbs.loadNovelData(effectiveNovelId);
+        }
+      }
+      if (
+        rt === "outline_node" ||
+        rt === "outline_beat" ||
+        rt === "outline_scene" ||
+        rt === "outline_clue" ||
+        rt === "character" ||
+        rt === "lore" ||
+        rt === "relation" ||
+        rt === "worldview_fact" ||
+        rt === "knowledge_doc" ||
+        rt === "media_asset"
+      ) {
+        cbs.setSidebarRefreshSeq((prev) => prev + 1);
+      }
+    });
+  }, [subscribeChange, effectiveNovelId]);
+
+  const prevSyncAllRef = useRef(syncVersions.all);
+  useEffect(() => {
+    if (syncVersions.all === prevSyncAllRef.current) return;
+    prevSyncAllRef.current = syncVersions.all;
+    if (effectiveNovelId && document.visibilityState === "visible") {
+      handleRefreshWorkspace();
+    }
+  }, [syncVersions.all, effectiveNovelId, handleRefreshWorkspace]);
+
+  const handleNavigateSyncedResource = useCallback(
+    (change: WorkspaceChangedPayload) => {
+      if (!change) return;
+      const rt = change.resource_type;
+      if (rt === "chapter" && change.resource_id) {
+        setActiveTab("catalog");
+        const matched = chapters.find((c) => c.id === change.resource_id);
+        if (matched) {
+          selectChapter(matched);
+          return;
+        }
+      }
+      if (rt === "volume") {
+        setActiveTab("catalog");
+      } else if (rt.startsWith("outline")) {
+        setActiveTab("outline");
+      } else if (rt === "character" || rt === "lore" || rt === "relation" || rt === "worldview_fact") {
+        setActiveTab("settings");
+      } else if (rt === "knowledge_doc" || rt === "media_asset") {
+        setActiveTab("docs");
+      }
+      setSidebarOpen(true);
+    },
+    [chapters]
+  );
+
   const hasPrevVersion = Boolean(activeChapter && isChapterLoaded && chapterVersions.length >= 2);
   const rollbackBlocked =
     !hasPrevVersion || dirtyRef.current || saveStatus === "saving" || rollingBack;
@@ -1701,6 +1808,38 @@ export function EditorRoute({
         {showMainWritingPanel && (
           <main className="min-w-0 flex-1 flex flex-col overflow-y-auto bg-[var(--bg-canvas)]">
             <div className="w-full max-w-4xl mx-auto px-3 sm:px-8 py-4 sm:py-6 space-y-4">
+              {/* Non-blocking Dirty-Editor Non-Overwrite Guard Banner */}
+              {remoteChapterUpdateBanner && activeChapter && (
+                <StatusBanner
+                  tone="warning"
+                  action={
+                    <div className="flex items-center gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="primary"
+                        onClick={() => {
+                          setRemoteChapterUpdateBanner(null);
+                          setConflictModalOpen(true);
+                        }}
+                      >
+                        查看对比并合并
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => setRemoteChapterUpdateBanner(null)}
+                      >
+                        保留本地修改
+                      </Button>
+                    </div>
+                  }
+                >
+                  Agent 已更新章节「{remoteChapterUpdateBanner.title || activeChapter.title}」的云端版本，为防止覆盖您的未保存内容已保留本地草稿
+                </StatusBanner>
+              )}
+
               {/* Offline IndexedDB Draft Recovery Banner */}
               {recoveryDraft && isChapterLoaded && activeChapter?.id === recoveryDraft.snapshot.chapter_id && (
                 <StatusBanner
@@ -1817,6 +1956,7 @@ export function EditorRoute({
           onConsumeLaunch={onConsumeAgentLaunch}
           onNovelBound={handleNovelBound}
           onRefreshWorkspace={handleRefreshWorkspace}
+          onNavigateSyncedResource={handleNavigateSyncedResource}
           onOpenChapterDiff={activeChapter ? () => void handleOpenVersionDiff() : undefined}
           onRollbackChapter={activeChapter && hasPrevVersion ? () => setRollbackConfirmOpen(true) : undefined}
           onClose={() => {

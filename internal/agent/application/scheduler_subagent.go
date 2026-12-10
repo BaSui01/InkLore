@@ -663,6 +663,7 @@ func (s *Scheduler) executeSubagentDelegation(
 				subStepObs = append(subStepObs, "Tool ("+subTC.ToolKey+") returned failure")
 				continue
 			}
+			s.emitWorkspaceChangedAfterTool(ctx, lease.TenantID, run.ID, subNodeID, subTC.ToolKey, novelID, subTC.Arguments, subOut)
 			subStepObs = append(subStepObs, "Untrusted tool result ("+subTC.ToolKey+"): "+subOut.ResultText)
 		}
 		if len(subStepObs) > 0 {

@@ -13,6 +13,7 @@ import {
 } from "@inklore/ui";
 import { getApiSDK, reportSafeDiagnostic, safeErrorText } from "@inklore/transport";
 import { useTranslation } from "@inklore/i18n";
+import { useWorkspaceSync } from "../../context/WorkspaceSyncContext";
 import { KnowledgeCategory, KnowledgeDoc, MediaAsset } from "@inklore/contracts";
 
 export type DocsSubTab = "knowledge" | "media";
@@ -91,6 +92,7 @@ export function SidebarDocsTab({
   const { t } = useTranslation();
   const toast = useToast();
   const api = getApiSDK();
+  const { highlightedIds } = useWorkspaceSync();
 
   const [subTab, setSubTab] = useState<DocsSubTab>("knowledge");
 
@@ -301,6 +303,11 @@ export function SidebarDocsTab({
                         <span className="font-semibold text-[var(--text-primary)] truncate">
                           {doc.title}
                         </span>
+                        {highlightedIds[doc.id] && (
+                          <span className="shrink-0 rounded-full bg-[var(--action-primary)]/15 px-1.5 py-0.5 text-[10px] font-medium text-[var(--action-primary)]">
+                            {highlightedIds[doc.id].action === "created" ? "AI 新建" : "AI 更新"}
+                          </span>
+                        )}
                       </div>
                       <div className="flex items-center gap-1 flex-wrap">
                         <Badge size="sm" variant="secondary">

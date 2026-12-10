@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ApiError, type AgentRun, type ArtifactView, isApiError } from "@inklore/contracts";
+import { ApiError, type AgentRun, type ArtifactView, type WorkspaceChangedPayload, isApiError } from "@inklore/contracts";
 import { getApiSDK, StreamClient, RunEventBuffer, type AggregatedRunState, type ConnectionState, type StreamSubscription } from "@inklore/transport";
 import { getCreatorWalletSummary, type CreatorWalletSummary } from "../api/llm";
 
@@ -16,7 +16,8 @@ export function useAgentRun(
   open: boolean,
   novelId: string,
   chapterId: string,
-  onNovelBound?: (novelId: string) => void
+  onNovelBound?: (novelId: string) => void,
+  onWorkspaceChanged?: (change: WorkspaceChangedPayload) => void
 ) {
   const api = getApiSDK();
   const [run, setRun] = useState<AgentRun | null>(null);
@@ -43,6 +44,9 @@ export function useAgentRun(
   const walletAbort = useRef<AbortController | null>(null);
   const settledWalletRunId = useRef<string | null>(null);
   const onNovelBoundRef = useRef(onNovelBound);
+  onNovelBoundRef.current = onNovelBound;
+  const onWorkspaceChangedRef = useRef(onWorkspaceChanged);
+  onWorkspaceChangedRef.current = onWorkspaceChanged;
   onNovelBoundRef.current = onNovelBound;
   const boundNovelRef = useRef<string | null>(null);
 
@@ -178,6 +182,9 @@ export function useAgentRun(
         if (event.event === "run.started") setStatus("running");
         if (event.event === "approval.required") setStatus("waiting_approval");
         if (event.event === "question.required") setStatus("waiting_clarification");
+        if (event.event === "workspace.changed" && event.payload) {
+          onWorkspaceChangedRef.current?.(event.payload as WorkspaceChangedPayload);
+        }
         const nodePayload = event.payload as { parent_node_id?: string; agent_key?: string } | undefined;
         if (
           ["question.required", "question.answered", "approval.required"].includes(event.event) ||

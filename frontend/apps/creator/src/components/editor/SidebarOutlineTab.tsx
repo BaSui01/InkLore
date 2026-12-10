@@ -22,6 +22,7 @@ import {
 } from "@inklore/ui";
 import { getApiSDK, reportSafeDiagnostic, safeErrorText } from "@inklore/transport";
 import { useTranslation } from "@inklore/i18n";
+import { useWorkspaceSync } from "../../context/WorkspaceSyncContext";
 import {
   Chapter,
   Character,
@@ -138,6 +139,7 @@ export function SidebarOutlineTab({
   const { t } = useTranslation();
   const toast = useToast();
   const api = getApiSDK();
+  const { highlightedIds } = useWorkspaceSync();
 
   const [subTab, setSubTab] = useState<OutlineSubTab>("nodes");
 
@@ -797,6 +799,11 @@ export function SidebarOutlineTab({
                       <span className="font-semibold text-[var(--text-primary)] truncate">
                         {node.title}
                       </span>
+                      {highlightedIds[node.id] && (
+                        <span className="shrink-0 rounded-full bg-[var(--action-primary)]/15 px-1.5 py-0.5 text-[10px] font-medium text-[var(--action-primary)]">
+                          {highlightedIds[node.id].action === "created" ? "AI 新建" : "AI 更新"}
+                        </span>
+                      )}
                     </div>
                     <div className="flex items-center gap-0.5 shrink-0">
                       <button

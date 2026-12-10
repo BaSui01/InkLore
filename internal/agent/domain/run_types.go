@@ -417,6 +417,18 @@ type UsageUpdatedPayload struct {
 	Estimated    bool   `json:"estimated"`
 }
 
+type WorkspaceChangedPayload struct {
+	NovelID      string `json:"novel_id,omitempty"`
+	ResourceType string `json:"resource_type"`
+	ResourceID   string `json:"resource_id,omitempty"`
+	Action       string `json:"action"`
+	Revision     int64  `json:"revision,omitempty"`
+	Title        string `json:"title,omitempty"`
+	Summary      string `json:"summary,omitempty"`
+	ToolKey      string `json:"tool_key,omitempty"`
+	NodeID       string `json:"node_id,omitempty"`
+}
+
 type RunSucceededPayload struct {
 	ArtifactIDs []string `json:"artifact_ids"`
 	Revision    int64    `json:"revision"`

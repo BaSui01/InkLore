@@ -1062,6 +1062,7 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 					novelID = runNovelID(refreshed)
 				}
 			}
+			s.emitWorkspaceChangedAfterTool(ctx, tenantID, runID, node.ID, tc.ToolKey, novelID, tc.Arguments, toolOutput)
 		}
 		if len(batchObservations) > 0 {
 			stepMessages = appendStepMessages(stepMessages, node.Iteration+1, batchToolKeys, batchObservations)
@@ -1527,6 +1528,11 @@ func (s *Scheduler) executeApprovedTool(ctx context.Context, lease *d.RunJobLeas
 		return s.failNodeWithEvent(ctx, tenantID, runID, *node, lease.LeaseEpoch, failCode)
 	}
 	_ = s.repo.UpdateExecution(ctx, tenantID, exec.ID, d.ExecutionStatusSucceeded, toolOutput.ResultFileID, &toolOutput.ResultHash, toolOutput.UpstreamReceipt, nil)
+	var approvedNovelID string
+	if curRun, rErr := s.repo.GetRunOnly(ctx, tenantID, runID); rErr == nil && curRun != nil {
+		approvedNovelID = runNovelID(curRun)
+	}
+	s.emitWorkspaceChangedAfterTool(ctx, tenantID, runID, node.ID, toolKey, approvedNovelID, exec.FrozenArguments, toolOutput)
 
 	approvedObs := "Untrusted tool result (" + checkpoint.PendingToolKey + "): " + toolOutput.ResultText
 	*stepMessages = appendStepMessages(*stepMessages, node.Iteration+1, []string{checkpoint.PendingToolKey}, []string{approvedObs})

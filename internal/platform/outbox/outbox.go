@@ -23,6 +23,7 @@ type Payload struct {
 	OwnerID      string `json:"owner_id,omitempty"`
 	NovelID      string `json:"novel_id,omitempty"`
 	ResourceKind string `json:"resource_kind,omitempty"`
+	Action       string `json:"action,omitempty"`
 	Topic        string `json:"topic,omitempty"`
 	RequestID    string `json:"request_id,omitempty"`
 	TraceID      string `json:"trace_id,omitempty"`
@@ -79,6 +80,16 @@ func safePayload(p Payload) bool {
 			}
 		}
 		if len(p.ResourceKind) > 100 {
+			return false
+		}
+	}
+	if p.Action != "" {
+		for _, c := range p.Action {
+			if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_') {
+				return false
+			}
+		}
+		if len(p.Action) > 40 {
 			return false
 		}
 	}

@@ -31,6 +31,7 @@ import {
 } from "@inklore/ui";
 import { getApiSDK, reportSafeDiagnostic, safeErrorText } from "@inklore/transport";
 import { useTranslation } from "@inklore/i18n";
+import { useWorkspaceSync } from "../context/WorkspaceSyncContext";
 import {
   Character,
   CharacterProfile,
@@ -330,6 +331,8 @@ export function WorldviewRoute({ novelId: initialNovelId, onOpenAgentAssist }: W
     return !isSameDraft(charDraft, buildCharacterDraft(editingChar));
   }, [editingChar, charDraft]);
 
+  const { versions: syncVersions } = useWorkspaceSync();
+
   // 1. 初始化 novelId
   useEffect(() => {
     if (initialNovelId) {
@@ -406,7 +409,7 @@ export function WorldviewRoute({ novelId: initialNovelId, onOpenAgentAssist }: W
     if (currentNovelId) {
       void loadWorldviewData();
     }
-  }, [currentNovelId, loadWorldviewData]);
+  }, [currentNovelId, loadWorldviewData, syncVersions.worldview, syncVersions.media, syncVersions.all]);
 
   // 同步当前打开抽屉中关系边的权重输入值
   useEffect(() => {

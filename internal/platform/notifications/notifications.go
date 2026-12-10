@@ -48,11 +48,14 @@ type Service struct {
 	origins map[string]string
 }
 type Notification struct {
-	EventID    string    `json:"event_id"`
-	Topic      string    `json:"topic"`
-	ResourceID string    `json:"resource_id"`
-	Revision   int64     `json:"revision"`
-	OccurredAt time.Time `json:"occurred_at"`
+	EventID      string    `json:"event_id"`
+	Topic        string    `json:"topic"`
+	ResourceID   string    `json:"resource_id"`
+	Revision     int64     `json:"revision"`
+	OccurredAt   time.Time `json:"occurred_at"`
+	NovelID      string    `json:"novel_id,omitempty"`
+	ResourceType string    `json:"resource_type,omitempty"`
+	Action       string    `json:"action,omitempty"`
 }
 
 func New(m *uow.Manager, o Options) (*Service, error) {
@@ -154,7 +157,16 @@ func (s *Service) Filter(ctx context.Context, p identity.Principal, event outbox
 	if !allowed {
 		return Notification{}, false, nil
 	}
-	return Notification{event.ID, event.Payload.Topic, event.AggregateID, event.AggregateRevision, event.CreatedAt.UTC()}, true, nil
+	return Notification{
+		EventID:      event.ID,
+		Topic:        event.Payload.Topic,
+		ResourceID:   event.AggregateID,
+		Revision:     event.AggregateRevision,
+		OccurredAt:   event.CreatedAt.UTC(),
+		NovelID:      event.Payload.NovelID,
+		ResourceType: event.Payload.ResourceKind,
+		Action:       event.Payload.Action,
+	}, true, nil
 }
 func (s *Service) RegisterRoutes(r gin.IRoutes) { r.GET("/v1/platform/events", s.Handler) }
 func (s *Service) Handler(c *gin.Context) {

@@ -25,6 +25,7 @@ import {
   type UpdateKnowledgeDocInput,
 } from "@inklore/contracts";
 import { getApiSDK } from "@inklore/transport";
+import { useWorkspaceSync } from "../context/WorkspaceSyncContext";
 import {
   Badge,
   Button,
@@ -187,6 +188,7 @@ export function KnowledgeRoute({ novelId }: KnowledgeRouteProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const fetchSeqRef = useRef(0);
 
+  const { versions: syncVersions } = useWorkspaceSync();
   const [scope, setScope] = useState<KnowledgeScope>(() => (novelId ? "novel" : "global"));
   const [sectionTab, setSectionTab] = useState<"docs" | "inspiration">("docs");
   const [keywordInput, setKeywordInput] = useState("");
@@ -312,7 +314,7 @@ export function KnowledgeRoute({ novelId }: KnowledgeRouteProps) {
 
   useEffect(() => {
     void loadDocs();
-  }, [loadDocs]);
+  }, [loadDocs, syncVersions.knowledge, syncVersions.all]);
 
   const isDirty = useMemo(() => {
     if (creatingNew) {

@@ -12,6 +12,7 @@ import { AnalysisRoute } from "./routes/AnalysisRoute";
 import { KnowledgeRoute } from "./routes/KnowledgeRoute";
 import { CreatorLoginRoute } from "./routes/CreatorLoginRoute";
 import { CreatorSessionProvider, useCreatorSession } from "./context/CreatorSessionContext";
+import { WorkspaceSyncProvider, useWorkspaceSync } from "./context/WorkspaceSyncContext";
 import type { CreateNovelAgentRole } from "./components/home/CreateNovelDialog";
 import { CreatorAgentSettingsModal } from "./components/CreatorAgentSettingsModal";
 
@@ -337,6 +338,7 @@ function NovelSwitcher({ novels, loading, activeNovelId, onSelectNovel }: NovelS
 
 function CreatorContent() {
   const { isAuthenticated, snapshot } = useCreatorSession();
+  const { versions: syncVersions } = useWorkspaceSync();
   const { t } = useI18n();
   const api = useMemo(() => getApiSDK(), []);
   const [route, setRoute] = useState(() => { normalizeCreatorLocation(); return readCreatorLocation(); });
@@ -409,7 +411,7 @@ function CreatorContent() {
     return () => {
       active = false;
     };
-  }, [api, isAuthenticated, snapshot.status, snapshot.sessionEpoch, isWorkspaceView]);
+  }, [api, isAuthenticated, snapshot.status, snapshot.sessionEpoch, isWorkspaceView, syncVersions.novel]);
 
   const resolvedNovelId = activeNovelId || novels[0]?.id || "";
 
@@ -712,7 +714,9 @@ export function CreatorApp() {
     <I18nProvider>
     <ThemeProvider audience="creator" defaultMode="light">
       <CreatorSessionProvider>
-        <CreatorContent />
+        <WorkspaceSyncProvider>
+          <CreatorContent />
+        </WorkspaceSyncProvider>
       </CreatorSessionProvider>
     </ThemeProvider>
     </I18nProvider>

@@ -14,6 +14,7 @@ import { Button, ConfirmDialog, Input, Modal, Textarea, cn, useToast } from "@in
 import { getApiSDK, reportSafeDiagnostic, safeErrorText } from "@inklore/transport";
 import { useTranslation } from "@inklore/i18n";
 import { Chapter, Volume, isValidRevision } from "@inklore/contracts";
+import { useWorkspaceSync } from "../../context/WorkspaceSyncContext";
 
 export interface SidebarCatalogTabProps {
   effectiveNovelId: string;
@@ -53,6 +54,7 @@ export function SidebarCatalogTab({
   const { t } = useTranslation();
   const toast = useToast();
   const api = getApiSDK();
+  const { highlightedIds } = useWorkspaceSync();
 
   const [collapsedVolIds, setCollapsedVolIds] = useState<Record<string, boolean>>({});
 
@@ -325,6 +327,11 @@ export function SidebarCatalogTab({
             <div className="flex-1 font-medium text-[var(--text-primary)] line-clamp-1 leading-snug">
               {chap.title}
             </div>
+            {highlightedIds[chap.id] && (
+              <span className="shrink-0 rounded-full bg-[var(--action-primary)]/15 px-1.5 py-0.5 text-[10px] font-medium text-[var(--action-primary)]">
+                {highlightedIds[chap.id].action === "created" ? "AI 新建" : "AI 更新"}
+              </span>
+            )}
             {chap.status === "confirmed" && (
               <CheckCircle2
                 className="w-3.5 h-3.5 shrink-0 text-[var(--status-success)]"
