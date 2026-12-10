@@ -273,15 +273,16 @@ type RunTelemetryRepository interface {
 
 // ContextCompileInput carries scope and token budget for layered workspace context assembly.
 type ContextCompileInput struct {
-	TenantID    string
-	OwnerUserID string
-	RunID       string
-	NovelID     string
-	ChapterID   string
-	Selection   *Selection
-	TaskKind    string
-	Instruction string
-	MaxChars    int
+	TenantID       string
+	OwnerUserID    string
+	OwnerSessionID string
+	RunID          string
+	NovelID        string
+	ChapterID      string
+	Selection      *Selection
+	TaskKind       string
+	Instruction    string
+	MaxChars       int
 }
 
 // ContextCompileResult contains the compiled multi-layer prompt context and redacted metadata breakdown.

@@ -660,9 +660,11 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
         props.initialAgentRole === 'architect'
           ? [...NOVEL_TASK_KINDS]
           : [...CHAPTER_TASK_KINDS];
-      const preferred = policies.find((p) =>
-        preferredKinds.some((k) => p.task_kinds.includes(k))
-      );
+      let preferred: (typeof policies)[number] | undefined;
+      for (const kind of preferredKinds) {
+        preferred = policies.find((p) => p.task_kinds.includes(kind));
+        if (preferred) break;
+      }
       setPolicyVersionId((preferred ?? policies[0]).policy_version_id);
     }
   }, [policies, policyVersionId, props.initialAgentRole]);
@@ -735,9 +737,12 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
           nextDef?.task_kinds.includes(kind)
       )
     );
-    const preferredPolicy =
-      matchingPolicies.find((p) => preferredKinds.some((k) => p.task_kinds.includes(k))) ??
-      matchingPolicies[0];
+    let preferredPolicy: (typeof matchingPolicies)[number] | undefined;
+    for (const kind of preferredKinds) {
+      preferredPolicy = matchingPolicies.find((p) => p.task_kinds.includes(kind));
+      if (preferredPolicy) break;
+    }
+    preferredPolicy = preferredPolicy ?? matchingPolicies[0];
     if (preferredPolicy && preferredPolicy.policy_version_id !== policyVersionId) {
       setPolicyVersionId(preferredPolicy.policy_version_id);
     }
@@ -882,6 +887,10 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
       setUncertain(false);
     }
   }, [state.denied]);
+
+  useEffect(() => {
+    createIntent.current = null;
+  }, [props.chapterId, props.chapterRevision, props.novelRevision]);
 
   useEffect(() => {
     if (!props.open || isDesktop) return;
@@ -1499,6 +1508,17 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
   const nodes = useMemo<WorkbenchNodeItem[]>(() => {
     const baseNodes = run?.nodes ?? [];
     const liveMap = snapshot?.nodeStates;
+    const isRunTerminal = Boolean(activeRunStatus && terminalRun(activeRunStatus));
+    const normalizeStatus = (raw: string) => {
+      if (isRunTerminal && (raw === 'running' || raw === 'pending' || raw === 'ready')) {
+        return activeRunStatus === 'succeeded'
+          ? 'succeeded'
+          : activeRunStatus === 'cancelled'
+            ? 'cancelled'
+            : 'failed';
+      }
+      return raw;
+    };
     const inferPhase = (nodeStatus: string) =>
       nodeStatus === 'running'
         ? activeToolCount > 0
@@ -1510,43 +1530,51 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
 
     const merged: WorkbenchNodeItem[] = baseNodes.map((n) => {
       const live = liveMap?.get(n.id);
-      const nextStatus = live?.status ?? n.status;
+      const nextStatus = normalizeStatus(live?.status ?? n.status);
       return {
         id: n.id,
         node_key: n.node_key,
         role: n.role,
         definition_key: n.definition_key,
         model_id: n.model_id,
+        model_used: n.model_used,
         reasoning_effort: n.reasoning_effort,
         service_tier: n.service_tier,
+        input_tokens: n.input_tokens,
+        output_tokens: n.output_tokens,
+        cost_micros: n.cost_micros,
+        rsi_rounds: n.rsi_rounds,
+        rsi_scores: n.rsi_scores,
         status: nextStatus,
         phase: inferPhase(nextStatus),
       };
     });
-    if (liveMap) {
+    if (liveMap && merged.length === 0) {
       for (const live of liveMap.values()) {
         if (!merged.some((item) => item.id === live.node_id)) {
+          const nextStatus = normalizeStatus(live.status);
           merged.push({
             id: live.node_id,
+            node_key: merged.length === 0 ? 'root' : undefined,
             role: 'supervisor',
             definition_key: definition?.definition_key,
             model_id: selectedModel?.id ?? null,
             reasoning_effort: activeThinking,
-            status: live.status,
-            phase: inferPhase(live.status),
+            status: nextStatus,
+            phase: inferPhase(nextStatus),
           });
         }
       }
     }
     return merged;
-  }, [run?.nodes, snapshot?.nodeStates, activeToolCount, hasReasoningSummary, definition?.definition_key, selectedModel?.id, activeThinking]);
+  }, [run?.nodes, snapshot?.nodeStates, activeRunStatus, activeToolCount, hasReasoningSummary, definition?.definition_key, selectedModel?.id, activeThinking]);
 
   const leadNode = useMemo(
-    () => nodes.find((n) => n.role === 'supervisor') ?? nodes[0] ?? null,
+    () => nodes.find((n) => n.node_key === 'root' || n.role === 'supervisor') ?? nodes[0] ?? null,
     [nodes]
   );
   const subagentNodes = useMemo(
-    () => (leadNode ? nodes.filter((n) => n.id !== leadNode.id) : []),
+    () => (leadNode ? nodes.filter((n) => n.id !== leadNode.id && n.node_key !== 'root') : []),
     [nodes, leadNode]
   );
 

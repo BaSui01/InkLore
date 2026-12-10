@@ -67,13 +67,17 @@ func (c *AgentContextCompiler) CompileRunContext(ctx context.Context, input agen
 	}
 
 	p := identity.Principal{
-		TenantID: input.TenantID,
-		UserID:   input.OwnerUserID,
-		Audience: "creator",
+		TenantID:  input.TenantID,
+		UserID:    input.OwnerUserID,
+		SessionID: input.OwnerSessionID,
+		Audience:  "creator",
+		Roles:     []string{"creator"},
 	}
 	sp := scope.Principal{
-		TenantID: input.TenantID,
-		ActorID:  input.OwnerUserID,
+		TenantID:  input.TenantID,
+		ActorID:   input.OwnerUserID,
+		SessionID: input.OwnerSessionID,
+		Audience:  "creator",
 	}
 
 	var sections []string

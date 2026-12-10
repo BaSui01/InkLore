@@ -462,14 +462,15 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 	compiledContext := ""
 	if s.contextCompiler != nil && runNovelID(run) != "" {
 		compileRes, cErr := s.contextCompiler.CompileRunContext(ctx, d.ContextCompileInput{
-			TenantID:    tenantID,
-			OwnerUserID: run.OwnerUserID,
-			RunID:       runID,
-			NovelID:     runNovelID(run),
-			ChapterID:   runChapterID(run),
-			Selection:   run.Selection,
-			TaskKind:    run.TaskKind,
-			Instruction: run.Instruction,
+			TenantID:       tenantID,
+			OwnerUserID:    run.OwnerUserID,
+			OwnerSessionID: run.OwnerSessionID,
+			RunID:          runID,
+			NovelID:        runNovelID(run),
+			ChapterID:      runChapterID(run),
+			Selection:      run.Selection,
+			TaskKind:       run.TaskKind,
+			Instruction:    run.Instruction,
 		})
 		if cErr == nil && compileRes != nil {
 			compiledContext = compileRes.ContextText
