@@ -204,9 +204,9 @@ export function SidebarCatalogTab({
     const perVolumeCounter: Record<string, number> = {};
     const optimisticChapters = ordered.map((c) => {
       const vid = c.volume_id || sortedVolumes[0]?.id || "";
-      const pos = (perVolumeCounter[vid] ?? 0) + 1;
-      perVolumeCounter[vid] = pos;
-      return { ...c, volume_id: vid, position: pos, order_index: pos };
+      const pos = perVolumeCounter[vid] ?? 0;
+      perVolumeCounter[vid] = pos + 1;
+      return { ...c, volume_id: vid, position: pos, order_index: pos + 1 };
     });
 
     const snapshot = chapters;
@@ -216,10 +216,10 @@ export function SidebarCatalogTab({
       const res = await api.content.reorderOrganization(effectiveNovelId, {
         expected_revision: org.novel_revision,
         volume_ids: sortedVolumes.map((v) => v.id),
-        chapters: optimisticChapters.map((c, idx) => ({
+        chapters: optimisticChapters.map((c) => ({
           chapter_id: c.id,
           volume_id: c.volume_id || sortedVolumes[0]?.id || "",
-          position: idx + 1,
+          position: c.position,
         })),
       });
       onVolumesChange(res.volumes);
