@@ -216,6 +216,9 @@ func TestGatewayRuntimeAnthropicLocalRejectionDoesNotCharge(t *testing.T) {
 	if err := f.db.Exec("UPDATE llm_channels SET protocol='anthropic' WHERE tenant_id=?", f.tenant).Error; err != nil {
 		t.Fatal(err)
 	}
+	if err := f.db.Exec("UPDATE llm_key_protocols SET protocol='anthropic' WHERE tenant_id=?", f.tenant).Error; err != nil {
+		t.Fatal(err)
+	}
 	if err := f.db.Exec("UPDATE llm_models SET vendor='anthropic', supported_thinking_efforts=ARRAY['off','medium'] WHERE tenant_id=?", f.tenant).Error; err != nil {
 		t.Fatal(err)
 	}

@@ -106,7 +106,7 @@ func TestLLMSecretReferencesHTTPPG(t *testing.T) {
 		return server
 	}
 	f.server = newServer()
-	sealedIn := llmd.KeyInput{ChannelID: channel, Title: "Encrypted secret store key", APIKey: credential, Weight: 1, RPM: 10, Concurrency: 1, Enabled: true}
+	sealedIn := llmd.KeyInput{ChannelID: channel, Title: "Encrypted secret store key", Protocols: []string{"openai"}, APIKey: credential, Weight: 1, RPM: 10, Concurrency: 1, Enabled: true}
 	status, raw, _, err := f.request("POST", "/v1/llm/keys", uuid.NewString(), sealedIn)
 	if err != nil || status != 503 || bytes.Contains(raw, []byte(credential)) {
 		t.Fatalf("missing pepper did not safely reject key write: %d %s %v", status, raw, err)
@@ -115,7 +115,7 @@ func TestLLMSecretReferencesHTTPPG(t *testing.T) {
 	t.Setenv("LLM_SECRET_PEPPER", strings.Repeat("p", 32))
 	f.server = newServer()
 	t.Setenv("JWT_SIGNING_KEY", "isolated-jwt-key-not-authorized-for-llm")
-	envRejected := llmd.KeyInput{ChannelID: channel, Title: "Environment reference", SecretRef: llmd.SecretRef{Kind: "env", Locator: envName, Version: "v1"}, Weight: 1, RPM: 10, Concurrency: 1, Enabled: true}
+	envRejected := llmd.KeyInput{ChannelID: channel, Title: "Environment reference", Protocols: []string{"openai"}, SecretRef: llmd.SecretRef{Kind: "env", Locator: envName, Version: "v1"}, Weight: 1, RPM: 10, Concurrency: 1, Enabled: true}
 	status, raw, _, err = f.request("POST", "/v1/llm/keys", uuid.NewString(), envRejected)
 	if err != nil || status != 422 || bytes.Contains(raw, []byte(credential)) {
 		t.Fatalf("env secret_ref over HTTP was not rejected with 422: %d %s %v", status, raw, err)
@@ -126,7 +126,7 @@ func TestLLMSecretReferencesHTTPPG(t *testing.T) {
 		{Kind: "env", Locator: "enc:v1:legacy", Version: "v1"},
 		{Kind: "secret_store", Locator: credential, Version: "v1"},
 	} {
-		invalid := llmd.KeyInput{ChannelID: channel, Title: "Invalid ref", SecretRef: ref, Weight: 1, RPM: 10, Concurrency: 1, Enabled: true}
+		invalid := llmd.KeyInput{ChannelID: channel, Title: "Invalid ref", Protocols: []string{"openai"}, SecretRef: ref, Weight: 1, RPM: 10, Concurrency: 1, Enabled: true}
 		status, raw, _, err = f.request("POST", "/v1/llm/keys", uuid.NewString(), invalid)
 		if err != nil || status != 422 || bytes.Contains(raw, []byte(ref.Locator)) {
 			t.Fatalf("raw reference validation: status=%d error=%v", status, err)
@@ -167,7 +167,7 @@ func TestLLMSecretReferencesHTTPPG(t *testing.T) {
 		t.Fatal("key readback was not masked")
 	}
 	rotatedSecret := "rotated-isolated-credential-never-stored-in-plaintext"
-	update := map[string]any{"channel_id": channel, "title": sealedIn.Title, "api_key": rotatedSecret, "weight": 1, "rpm": 10, "concurrency": 1, "enabled": true, "expected_revision": response.Data.Revision}
+	update := map[string]any{"channel_id": channel, "title": sealedIn.Title, "protocols": []string{"openai"}, "api_key": rotatedSecret, "weight": 1, "rpm": 10, "concurrency": 1, "enabled": true, "expected_revision": response.Data.Revision}
 	key := uuid.NewString()
 	for i := 0; i < 2; i++ {
 		status, raw, _, err = f.request("PUT", path, key, update)

@@ -1,10 +1,12 @@
 package app_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -52,11 +54,22 @@ func newAgentUsageFixture(t *testing.T, status int, estimated bool, responseCont
 		t.Fatal(err)
 	}
 	tenant := f.principal.TenantID
-	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.calls.Add(1)
+		rawBody, _ := io.ReadAll(r.Body)
+		isStream := bytes.Contains(rawBody, []byte(`"stream":true`))
 		if status != 200 {
 			w.WriteHeader(status)
 			fmt.Fprint(w, `{"error":{"message":"upstream failure"}}`)
+			return
+		}
+		if isStream {
+			w.Header().Set("Content-Type", "text/event-stream")
+			if estimated {
+				fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"Author review suggestion\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+				return
+			}
+			fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"content\":%s},\"finish_reason\":\"stop\"}]}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5,\"total_tokens\":15}}\n\ndata: [DONE]\n\n", encodedContent)
 			return
 		}
 		if estimated {
@@ -96,6 +109,7 @@ func newAgentUsageFixture(t *testing.T, status int, estimated bool, responseCont
 	exec(`INSERT INTO llm_channels(id,tenant_id,provider_id,title,protocol,base_url,weight,rpm,concurrency,enabled) VALUES(?,?,?,'Usage fixture','openai',?,100,1000,10,true)`, channel, tenant, model.ProviderID, server.URL)
 	exec(`INSERT INTO llm_channel_models(tenant_id,channel_id,model_id,upstream_model) VALUES(?,?,?,'test')`, tenant, channel, model.ID)
 	exec(`INSERT INTO llm_keys(id,tenant_id,channel_id,title,secret_kind,secret_locator,secret_version,fingerprint,weight,rpm,concurrency,enabled) VALUES(?,?,?,'Usage fixture','env',?,'v1',repeat('a',64),100,1000,10,true)`, key, tenant, channel, keyEnv)
+	exec(`INSERT INTO llm_key_protocols(tenant_id,key_id,protocol) VALUES(?,?,'openai')`, tenant, key)
 	exec(`INSERT INTO llm_pricing_revisions(tenant_id,model_id,version,input_micros_per_million,output_micros_per_million,cache_micros_per_million,expr_source,compiled_ast_hash,effective_at) VALUES(?,?,1,1000000,2000000,500000,?,?,clock_timestamp()-interval '1 minute')`, tenant, model.ID, compiledPricing.Source(), compiledPricing.Hash())
 	exec(`INSERT INTO llm_budgets(tenant_id,daily_limit_micros,usd_to_cny_rate) VALUES(?,1000000,1.000000)`, tenant)
 	exec(`INSERT INTO llm_billing_groups(tenant_id,code,name,group_ratio,pre_consume_multiplier,is_default) VALUES(?,'default','默认分组',1.0,1.0,true) ON CONFLICT (tenant_id, code) DO NOTHING`, tenant)
@@ -181,7 +195,11 @@ func (f *agentUsageFixture) assertUsage(t *testing.T, runID string, estimated bo
 	f.assertScalar(t, 1, `SELECT count(*) FROM agent_run_events WHERE tenant_id=? AND run_id=? AND event_name='usage.updated' AND (payload->>'estimated')::boolean=? AND (payload->>'cost_micros')::bigint=?`, f.principal.TenantID, runID, estimated, cost)
 	f.assertScalar(t, 1, `SELECT count(*) FROM llm_usage_records WHERE tenant_id=? AND actor_user_id=?`, f.principal.TenantID, f.principal.UserID)
 	f.assertScalar(t, 1, `SELECT count(*) FROM llm_user_wallets WHERE tenant_id=? AND user_id=? AND total_consumed_nano_usd>0`, f.principal.TenantID, f.principal.UserID)
-	f.assertScalar(t, 2, `SELECT count(*) FROM llm_wallet_transactions WHERE tenant_id=? AND user_id=?`, f.principal.TenantID, f.principal.UserID)
+	expectedTx := int64(2)
+	if estimated {
+		expectedTx = 1
+	}
+	f.assertScalar(t, expectedTx, `SELECT count(*) FROM llm_wallet_transactions WHERE tenant_id=? AND user_id=?`, f.principal.TenantID, f.principal.UserID)
 	if f.calls.Load() != 1 {
 		t.Fatalf("model dispatched %d times", f.calls.Load())
 	}
@@ -198,18 +216,25 @@ func TestAgentGatewayUsageAndTerminationPG(t *testing.T) {
 			run := f.create(t)
 			processed, err := f.scheduler.ClaimAndExecute(context.Background(), uuid.NewString())
 			expectFailure := test.status != 200 || test.estimated
-			if !processed || (!expectFailure && err != nil) || (expectFailure && err == nil) {
+			if !processed || err != nil {
 				t.Fatalf("worker processed=%v error=%v", processed, err)
 			}
-			if expectFailure {
-				if err := f.db.Exec(`UPDATE platform_jobs SET lease_until=clock_timestamp()-interval '1 second' WHERE resource_id=?`, run.ID).Error; err != nil {
-					t.Fatal(err)
+			if test.name == "failed_unknown" {
+				// Upstream 500 without output refunds 100% of the reserved wallet hold in Phase 1A.
+				run, err := f.repo.GetRunOnly(context.Background(), f.principal.TenantID, run.ID)
+				if err != nil || len(run.UsageReceiptIDs) != 1 {
+					t.Fatalf("failed_unknown Run receipt=%+v error=%v", run, err)
 				}
-				if processed, err = f.scheduler.ClaimAndExecute(context.Background(), uuid.NewString()); !processed || err != nil {
-					t.Fatalf("failed completion processed=%v error=%v", processed, err)
+				cost, err := f.catalog.SumReceiptCostMicros(context.Background(), f.principal.TenantID, run.UsageReceiptIDs)
+				if err != nil || cost != 0 {
+					t.Fatalf("expected 0 cost after 500 refund, got %d error=%v", cost, err)
 				}
+				f.assertScalar(t, 1, `SELECT count(*) FROM agent_run_events WHERE tenant_id=? AND run_id=? AND event_name='usage.updated' AND (payload->>'cost_micros')::bigint=0`, f.principal.TenantID, run.ID)
+				f.assertScalar(t, 1, `SELECT count(*) FROM llm_user_wallets WHERE tenant_id=? AND user_id=? AND total_consumed_nano_usd=0 AND balance_nano_usd=10000000000`, f.principal.TenantID, f.principal.UserID)
+				f.assertScalar(t, 2, `SELECT count(*) FROM llm_wallet_transactions WHERE tenant_id=? AND user_id=?`, f.principal.TenantID, f.principal.UserID)
+			} else {
+				f.assertUsage(t, run.ID, test.estimated)
 			}
-			f.assertUsage(t, run.ID, test.estimated)
 			want := "succeeded"
 			if expectFailure {
 				want = "failed"

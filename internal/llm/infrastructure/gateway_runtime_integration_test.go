@@ -361,12 +361,11 @@ func TestGatewayRuntimePostgresFailureAccounting(t *testing.T) {
 			if err = f.db.Raw(`SELECT u.status,u.cost_micros,r.reserved_micros,u.estimated FROM llm_usage_records u JOIN llm_reservations r ON r.tenant_id=u.tenant_id AND r.id=u.reservation_id WHERE u.tenant_id=?`, f.tenant).Scan(&row).Error; err != nil {
 				t.Fatal(err)
 			}
-			if status == 500 {
-				if row.Status != "unknown" || !row.Estimated || row.CostMicros != row.ReservedMicros || row.CostMicros == 0 {
-					t.Fatalf("unknown call undercharged: %+v", row)
+			if status == 500 || status == 401 || status == 429 {
+				// Phase 1A refunds 100% of reserved holds on 4xx/5xx upstream failures before output.
+				if row.Status != "failed" || row.CostMicros != 0 || row.Estimated {
+					t.Fatalf("failed pre-output call was not refunded: %+v", row)
 				}
-			} else if row.Status != "failed" || row.CostMicros != 0 || row.Estimated {
-				t.Fatalf("definitive rejection charged: %+v", row)
 			}
 			replayed, err := f.gateway.GenerateChat(context.Background(), f.request("failure"))
 			if err == nil || f.calls.Load() != 1 || replayed.Receipt == nil || replayed.Receipt.ID != response.Receipt.ID {
@@ -445,8 +444,8 @@ func TestGatewayRuntimePostgresCancellationAndRecovery(t *testing.T) {
 		Estimated  bool
 	}
 	f.db.Raw("SELECT status,cost_micros,estimated FROM llm_usage_records WHERE tenant_id=?", f.tenant).Scan(&row)
-	if row.Status != "cancelled" || row.CostMicros == 0 || !row.Estimated {
-		t.Fatalf("cancelled call accounting: %+v", row)
+	if row.Status != "cancelled" || row.CostMicros != 0 || row.Estimated {
+		t.Fatalf("cancelled pre-output call accounting: %+v", row)
 	}
 	reserved, err := f.budget.Reserve(context.Background(), d.ReserveInput{TenantID: f.tenant, InvocationID: uuid.NewString(), PolicyVersionID: f.policy, ModelID: f.model, Attempt: 1, InputTokens: 10, MaxOutputTokens: 20})
 	if err != nil {
@@ -842,8 +841,12 @@ func TestGatewayRuntimePostgresPolicyTimeoutAndLeaseLoss(t *testing.T) {
 			if err := f.db.Raw("SELECT status,cost_micros,estimated FROM llm_usage_records WHERE tenant_id=?", f.tenant).Scan(&receipt).Error; err != nil {
 				t.Fatal(err)
 			}
-			if receipt.Status != "unknown" || receipt.CostMicros == 0 || !receipt.Estimated {
-				t.Fatalf("uncertain call misclassified: %+v", receipt)
+			if loseLease {
+				if receipt.Status != "unknown" || receipt.CostMicros == 0 || !receipt.Estimated {
+					t.Fatalf("uncertain lease-loss call misclassified: %+v", receipt)
+				}
+			} else if receipt.Status != "failed" || receipt.CostMicros != 0 || receipt.Estimated {
+				t.Fatalf("pre-output timeout call was not refunded: %+v", receipt)
 			}
 			_, err := f.gateway.GenerateChat(context.Background(), f.request("timeout-or-lease-loss"))
 			assertRuntimeCode(t, err, "llm.upstream_outcome_unknown")

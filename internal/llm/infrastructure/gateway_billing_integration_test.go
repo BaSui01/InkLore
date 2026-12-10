@@ -61,6 +61,7 @@ func TestGatewayBillingAnthropicExclusiveCacheASTPG(t *testing.T) {
 	}{
 		{`UPDATE llm_providers SET protocol='anthropic' WHERE tenant_id=?`, []any{f.tenant}},
 		{`UPDATE llm_channels SET protocol='anthropic' WHERE tenant_id=?`, []any{f.tenant}},
+		{`UPDATE llm_key_protocols SET protocol='anthropic' WHERE tenant_id=?`, []any{f.tenant}},
 		{`UPDATE llm_models SET vendor='anthropic' WHERE tenant_id=?`, []any{f.tenant}},
 		{`UPDATE llm_budgets SET usd_to_cny_rate=7.200000 WHERE tenant_id=?`, []any{f.tenant}},
 		{`UPDATE llm_pricing_revisions SET expr_source=?, compiled_ast_hash=? WHERE tenant_id=? AND model_id=?`, []any{compiled.Source(), compiled.Hash(), f.tenant, f.model}},
@@ -741,6 +742,14 @@ func TestGatewayBillingZeroTenantLimitWalletGatedPG(t *testing.T) {
 
 	// 3. Unfunded user wallet with daily_limit_micros == 0 fails with llm.wallet_insufficient (429).
 	poorUserID := uuid.NewString()
+	if err := f.db.Exec(`INSERT INTO platform_users(id,email,display_name,password_hash) VALUES(?,?,?,?)`,
+		poorUserID, poorUserID+"@example.invalid", "Unfunded Tester", passwordHash).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.Exec(`INSERT INTO platform_memberships(tenant_id,user_id,roles) VALUES(?,?,ARRAY['creator'])`,
+		f.tenant, poorUserID).Error; err != nil {
+		t.Fatal(err)
+	}
 	_, err = f.gateway.GenerateChat(d.WithGatewayActorUserID(context.Background(), poorUserID), f.request("zero-limit-no-wallet"))
 	assertRuntimeHTTPStatus(t, err, "llm.wallet_insufficient", 429)
 }
