@@ -351,13 +351,17 @@ type openAIDecisionAnswer struct {
 	Probabilities map[string]float64 `json:"probabilities,omitempty"`
 	Distribution  map[string]float64 `json:"distribution,omitempty"`
 	Confidence    float64            `json:"confidence,omitempty"`
+	Reason        string             `json:"reason,omitempty"`
+	Explanation   string             `json:"explanation,omitempty"`
 }
 
 type openAIDecisionResponse struct {
-	Model   string                 `json:"model"`
-	Answers []openAIDecisionAnswer `json:"answers"`
-	Usage   *decisionUsagePayload  `json:"usage,omitempty"`
-	Error   *struct {
+	Model       string                 `json:"model"`
+	Reason      string                 `json:"reason,omitempty"`
+	Explanation string                 `json:"explanation,omitempty"`
+	Answers     []openAIDecisionAnswer `json:"answers"`
+	Usage       *decisionUsagePayload  `json:"usage,omitempty"`
+	Error       *struct {
 		Message string `json:"message"`
 	} `json:"error,omitempty"`
 }
@@ -500,14 +504,25 @@ func (r *ProviderRouter) decideOpenAI(ctx context.Context, target upstreamTarget
 		answers[q.Name] = da
 	}
 
+	// OpenAI decision result assembly
 	res := domain.DecisionResult{
 		Model:   model,
+		Reason:  firstNonEmptyDecisionStr(decoded.Reason, decoded.Explanation),
 		Answers: answers,
 		Usage:   usage,
 	}
 	if primary, ok := answers[questions[0].Name]; ok {
 		res.Selected = primary.SelectedKey
 		res.Confidence = primary.Confidence
+		if primaryAns, exists := answerByName[questions[0].Name]; exists {
+			if r := firstNonEmptyDecisionStr(primaryAns.Reason, primaryAns.Explanation); r != "" {
+				res.Reason = r
+			}
+		} else if len(decoded.Answers) > 0 {
+			if r := firstNonEmptyDecisionStr(decoded.Answers[0].Reason, decoded.Answers[0].Explanation); r != "" {
+				res.Reason = r
+			}
+		}
 	}
 	return res, nil
 }
@@ -521,14 +536,18 @@ type geminiDecisionRequest struct {
 }
 
 type geminiDecisionResponse struct {
-	Model   string `json:"model,omitempty"`
-	Answers map[string]struct {
+	Model       string `json:"model,omitempty"`
+	Reason      string `json:"reason,omitempty"`
+	Explanation string `json:"explanation,omitempty"`
+	Answers     map[string]struct {
 		Type          string             `json:"type"`
 		Choice        string             `json:"choice,omitempty"`
 		Noul          float64            `json:"noul,omitempty"`
 		ExpectedScore float64            `json:"expected_score,omitempty"`
 		Probabilities map[string]float64 `json:"probabilities,omitempty"`
 		Confidence    float64            `json:"confidence,omitempty"`
+		Reason        string             `json:"reason,omitempty"`
+		Explanation   string             `json:"explanation,omitempty"`
 	} `json:"answers"`
 	Usage         *decisionUsagePayload     `json:"usage,omitempty"`
 	UsageMetadata *geminiImageUsageMetadata `json:"usageMetadata,omitempty"`
@@ -667,14 +686,21 @@ func (r *ProviderRouter) decideGemini(ctx context.Context, target upstreamTarget
 		answers[q.Name] = da
 	}
 
+	// Gemini decision result assembly
 	res := domain.DecisionResult{
 		Model:   model,
+		Reason:  firstNonEmptyDecisionStr(decoded.Reason, decoded.Explanation),
 		Answers: answers,
 		Usage:   usage,
 	}
 	if primary, ok := answers[questions[0].Name]; ok {
 		res.Selected = primary.SelectedKey
 		res.Confidence = primary.Confidence
+		if primaryRaw, exists := decoded.Answers[questions[0].Name]; exists {
+			if r := firstNonEmptyDecisionStr(primaryRaw.Reason, primaryRaw.Explanation); r != "" {
+				res.Reason = r
+			}
+		}
 	}
 	return res, nil
 }
@@ -688,14 +714,18 @@ type typeSafeDecisionRequest struct {
 }
 
 type typeSafeDecisionResponse struct {
-	Model   string `json:"model"`
-	Answers map[string]struct {
+	Model       string `json:"model"`
+	Reason      string `json:"reason,omitempty"`
+	Explanation string `json:"explanation,omitempty"`
+	Answers     map[string]struct {
 		Type          string             `json:"type"`
 		Choice        string             `json:"choice"`
 		Noul          float64            `json:"noul"`
 		ExpectedScore float64            `json:"expected_score,omitempty"`
 		Confidence    float64            `json:"confidence,omitempty"`
 		Probabilities map[string]float64 `json:"probabilities"`
+		Reason        string             `json:"reason,omitempty"`
+		Explanation   string             `json:"explanation,omitempty"`
 	} `json:"answers"`
 	Usage *decisionUsagePayload `json:"usage,omitempty"`
 	Error *struct {
@@ -784,14 +814,29 @@ func (r *ProviderRouter) decideTypeSafe(ctx context.Context, target upstreamTarg
 
 	res := domain.DecisionResult{
 		Model:   model,
+		Reason:  firstNonEmptyDecisionStr(decoded.Reason, decoded.Explanation),
 		Answers: answers,
 		Usage:   usage,
 	}
 	if primary, ok := answers[questions[0].Name]; ok {
 		res.Selected = primary.SelectedKey
 		res.Confidence = primary.Confidence
+		if primaryRaw, exists := decoded.Answers[questions[0].Name]; exists {
+			if r := firstNonEmptyDecisionStr(primaryRaw.Reason, primaryRaw.Explanation); r != "" {
+				res.Reason = r
+			}
+		}
 	}
 	return res, nil
+}
+
+func firstNonEmptyDecisionStr(values ...string) string {
+	for _, v := range values {
+		if t := strings.TrimSpace(v); t != "" {
+			return t
+		}
+	}
+	return ""
 }
 
 func maxDistributionKey(dist map[string]float64) string {

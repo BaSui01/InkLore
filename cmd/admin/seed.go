@@ -123,7 +123,7 @@ type seedNode struct {
 var seedKeyPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
 var safeTaskKinds = map[string]bool{"chapter_draft": true, "chapter_rewrite": true, "outline_suggest": true, "worldview_suggest": true, "inspiration_analyze": true, "compliance_audit": true, "compliance_rewrite": true}
 var safeCapabilities = map[string]bool{"text": true, "tools": true, "structured": true}
-var safeProtocols = map[string]bool{"openai": true, "deepseek": true, "anthropic": true, "gemini": true, "ollama": true}
+var safeProtocols = map[string]bool{"openai": true, "anthropic": true, "gemini": true, "typesafe": true}
 var safeRoles = map[string]bool{"supervisor": true, "structure": true, "writer": true, "polisher": true, "reviewer": true}
 
 func loadSeedManifest(path string) (seedManifest, error) {

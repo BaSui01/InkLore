@@ -135,37 +135,38 @@ func EstimateTextTokens(text, model string) int {
 }
 
 type TextGenerationRequest struct {
-	Model             string                   `json:"model"`
-	SystemPrompt      string                   `json:"system_prompt,omitempty"`
-	Messages          []ChatMessage            `json:"messages"`
-	Tools             []Tool                   `json:"tools,omitempty"`
-	ToolChoice        any                      `json:"tool_choice,omitempty"`
-	ResponseFormat    *ResponseFormat          `json:"response_format,omitempty"`
-	ReasoningEffort   string                   `json:"reasoning_effort,omitempty"`
-	ThinkingEnabled   *bool                    `json:"thinking_enabled,omitempty"`
-	ServiceTier       string                   `json:"service_tier,omitempty"`
-	FastMode          bool                     `json:"fast_mode,omitempty"`
-	Stop              []string                 `json:"stop,omitempty"`
-	Temperature       float64                  `json:"temperature,omitempty"`
-	TopP              float64                  `json:"top_p,omitempty"`
-	PresencePenalty   float64                  `json:"presence_penalty,omitempty"`
-	FrequencyPenalty  float64                  `json:"frequency_penalty,omitempty"`
-	Seed              *int                     `json:"seed,omitempty"`
-	ParallelToolCalls *bool                    `json:"parallel_tool_calls,omitempty"`
-	MaxTokens         int                      `json:"max_tokens,omitempty"`
-	Options           map[string]interface{}   `json:"options,omitempty"`
-	TaskKey           string                   `json:"task_key,omitempty"`
-	TenantID          string                   `json:"-"`
-	PolicyVersionID   string                   `json:"-"`
-	ModelID           string                   `json:"-"`
-	ExecutionKey      string                   `json:"-"`
-	Dispatch          *GatewayDispatch         `json:"-"`
-	RequestID         string                   `json:"request_id,omitempty"`
-	OnReasoningChunk  func(chunk string) error `json:"-"`
-	OnTextChunk       func(chunk string) error `json:"-"`
-	OnToolCalls       func(calls []ToolCall)   `json:"-"`
-	OnUsage           func(usage *TokenUsage)  `json:"-"`
-	OnReceipt         func(receipt *Usage)     `json:"-"`
+	Model               string                   `json:"model"`
+	SystemPrompt        string                   `json:"system_prompt,omitempty"`
+	Messages            []ChatMessage            `json:"messages"`
+	Tools               []Tool                   `json:"tools,omitempty"`
+	ToolChoice          any                      `json:"tool_choice,omitempty"`
+	ResponseFormat      *ResponseFormat          `json:"response_format,omitempty"`
+	ReasoningEffort     string                   `json:"reasoning_effort,omitempty"`
+	ThinkingEnabled     *bool                    `json:"thinking_enabled,omitempty"`
+	ServiceTier         string                   `json:"service_tier,omitempty"`
+	FastMode            bool                     `json:"fast_mode,omitempty"`
+	Stop                []string                 `json:"stop,omitempty"`
+	Temperature         float64                  `json:"temperature,omitempty"`
+	ExplicitTemperature *float64                 `json:"-"`
+	TopP                float64                  `json:"top_p,omitempty"`
+	PresencePenalty     float64                  `json:"presence_penalty,omitempty"`
+	FrequencyPenalty    float64                  `json:"frequency_penalty,omitempty"`
+	Seed                *int                     `json:"seed,omitempty"`
+	ParallelToolCalls   *bool                    `json:"parallel_tool_calls,omitempty"`
+	MaxTokens           int                      `json:"max_tokens,omitempty"`
+	Options             map[string]interface{}   `json:"options,omitempty"`
+	TaskKey             string                   `json:"task_key,omitempty"`
+	TenantID            string                   `json:"-"`
+	PolicyVersionID     string                   `json:"-"`
+	ModelID             string                   `json:"-"`
+	ExecutionKey        string                   `json:"-"`
+	Dispatch            *GatewayDispatch         `json:"-"`
+	RequestID           string                   `json:"request_id,omitempty"`
+	OnReasoningChunk    func(chunk string) error `json:"-"`
+	OnTextChunk         func(chunk string) error `json:"-"`
+	OnToolCalls         func(calls []ToolCall)   `json:"-"`
+	OnUsage             func(usage *TokenUsage)  `json:"-"`
+	OnReceipt           func(receipt *Usage)     `json:"-"`
 }
 
 func (r TextGenerationRequest) HasVisionInput() bool {

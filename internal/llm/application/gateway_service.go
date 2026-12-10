@@ -75,6 +75,9 @@ func (s *GatewayService) Generate(ctx context.Context, request domain.GenerateRe
 	if s == nil || s.gateway == nil {
 		return domain.GenerateResult{}, providerNotConfiguredError()
 	}
+	if s.runtime != nil || strings.TrimSpace(request.TaskKey) != "" {
+		return domain.GenerateResult{}, budgetPublic(domain.ErrCapacityUnavailable)
+	}
 	result, err := s.gateway.Generate(ctx, request)
 	if err != nil {
 		return domain.GenerateResult{}, normalizeProviderError(err)
@@ -86,12 +89,18 @@ func (s *GatewayService) GenerateStream(ctx context.Context, request domain.Gene
 	if s == nil || s.gateway == nil {
 		return providerNotConfiguredError()
 	}
+	if s.runtime != nil || strings.TrimSpace(request.TaskKey) != "" {
+		return budgetPublic(domain.ErrCapacityUnavailable)
+	}
 	return normalizeProviderError(s.gateway.GenerateStream(ctx, request, onChunk))
 }
 
 func (s *GatewayService) GenerateEventsStream(ctx context.Context, request domain.GenerateRequest, onEvent domain.StreamEventHandler) error {
 	if s == nil || s.gateway == nil {
 		return providerNotConfiguredError()
+	}
+	if s.runtime != nil || strings.TrimSpace(request.TaskKey) != "" {
+		return budgetPublic(domain.ErrCapacityUnavailable)
 	}
 	return normalizeProviderError(s.gateway.GenerateEventsStream(ctx, request, onEvent))
 }
@@ -330,7 +339,7 @@ func (s *GatewayService) GetRuntimeConfig(ctx context.Context) domain.RuntimeCon
 			ActiveModel:        "",
 			DefaultTemperature: 0.7,
 			BaseURL:            "",
-			ProviderType:       "smart_builtin",
+			ProviderType:       "none",
 			StreamEnabled:      false,
 		}
 	}

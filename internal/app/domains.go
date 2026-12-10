@@ -108,15 +108,35 @@ func (a *App) registerDomainRoutes(engine *gin.Engine) error {
 		return err
 	}
 	providerRouter := llminfra.NewProviderRouter()
+	runtimeRepo, err := llminfra.NewGatewayRuntimeRepository(p.UoW)
+	if err != nil {
+		return err
+	}
+	providerRouter.SetTenantDispatchResolver(runtimeRepo.ResolveDispatch)
+	var redisAdmission *llminfra.RedisAdmission
+	breakerSource := providerRouter.BreakerSnapshot
+	if p.Redis != nil {
+		redisAdmission, err = llminfra.NewRedisAdmission(llminfra.GatewayRedisOptions{Client: p.Redis, Recovery: runtimeRepo, KeyHealth: runtimeRepo})
+		if err != nil {
+			return err
+		}
+		breakerSource = func() []llmdomain.ChannelBreakerSnapshot {
+			return redisAdmission.SnapshotBreakers(context.Background())
+		}
+	}
 	metricsRegistry := metrics.NewRegistry()
 	adapters.RegisterRuntimeGauges(metricsRegistry, version.Version, "", true, p.Redis != nil)
 	llmMetrics := adapters.NewLLMMetrics(metricsRegistry)
-	llmMetrics.SetBreakerSource(providerRouter.BreakerSnapshot)
+	llmMetrics.SetBreakerSource(breakerSource)
 	providerRouter.SetMetricsRecorder(llmMetrics)
 	p.Metrics = metricsRegistry
-	routeSimulator := llminfra.NewRouteSimulator(p.UoW, providerRouter.BreakerSnapshot)
-	routeSimulator.SetScopedBreakerChecker(providerRouter.IsCandidateBreakerOpen)
-	routeSimulator.SetTenantScopedBreakerChecker(providerRouter.IsCandidateBreakerOpenForTenant)
+	routeSimulator := llminfra.NewRouteSimulator(p.UoW, breakerSource)
+	if redisAdmission != nil {
+		routeSimulator.SetTenantScopedBreakerChecker(redisAdmission.IsCandidateBreakerOpenForTenant)
+	} else {
+		routeSimulator.SetScopedBreakerChecker(providerRouter.IsCandidateBreakerOpen)
+		routeSimulator.SetTenantScopedBreakerChecker(providerRouter.IsCandidateBreakerOpenForTenant)
+	}
 	llmCatalog, err := llmapp.NewCatalog(llmapp.CatalogOptions{
 		Repository:     llmStore,
 		UoW:            p.UoW,
@@ -126,7 +146,7 @@ func (a *App) registerDomainRoutes(engine *gin.Engine) error {
 		Upstream:       &llminfra.UpstreamModelService{},
 		ChannelTester:  llminfra.NewChannelProbeService(p.UoW),
 		RouteSimulator: routeSimulator,
-		BreakerSource:  providerRouter.BreakerSnapshot,
+		BreakerSource:  breakerSource,
 		OnMutation: func(ctx context.Context, m llmapp.Mutation) error {
 			kind := string(m.Kind)
 			if m.Kind == llmdomain.Policies {
@@ -152,20 +172,11 @@ func (a *App) registerDomainRoutes(engine *gin.Engine) error {
 	}
 	a.domains.LLM = llmCatalog
 	a.domains.Budget = llmBudget
-	runtimeRepo, err := llminfra.NewGatewayRuntimeRepository(p.UoW)
-	if err != nil {
-		return err
-	}
-	providerRouter.SetTenantDispatchResolver(runtimeRepo.ResolveDispatch)
 	llmGateway := llmapp.NewGatewayService(providerRouter)
 	// Without Redis, tenant generation remains unavailable rather than bypassing
 	// the durable capacity and budget admission boundary.
-	if p.Redis != nil {
-		admission, err := llminfra.NewRedisAdmission(llminfra.GatewayRedisOptions{Client: p.Redis, Recovery: runtimeRepo, KeyHealth: runtimeRepo})
-		if err != nil {
-			return err
-		}
-		runtime, err := llmapp.NewGatewayRuntime(llmapp.GatewayRuntimeOptions{Budget: llmBudget, Admission: admission, Repository: runtimeRepo, UoW: p.UoW})
+	if redisAdmission != nil {
+		runtime, err := llmapp.NewGatewayRuntime(llmapp.GatewayRuntimeOptions{Budget: llmBudget, Admission: redisAdmission, Repository: runtimeRepo, UoW: p.UoW})
 		if err != nil {
 			return err
 		}

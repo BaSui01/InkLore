@@ -104,7 +104,10 @@ type GatewayPlan struct {
 	SupportsVision           bool
 	PerImageFixedPricing     bool
 	TimeoutSeconds           int
+	MaxRetries               int
 	Temperature              float64
+	PolicyPrimaryModelID     string
+	FallbackModelIDs         []string
 	Candidates               []Selection
 	KeyVersions              map[string]string
 	KeyProtocols             map[string]string

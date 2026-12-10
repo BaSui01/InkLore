@@ -49,6 +49,7 @@ type activeInvocation struct {
 	tenantID           string
 	modelID            string
 	policyVersion      string
+	taskKey            string
 	plan               d.GatewayPlan
 	dispatchedProtocol string
 	invocation         d.GatewayInvocation
@@ -58,10 +59,39 @@ type activeInvocation struct {
 	stopHeartbeat      func() error
 	started            time.Time
 	inputTokens        int64
+	requestedOutput    int64
+	estImages          int64
 	requestParams      map[string]any
 }
 
 func (s *GatewayRuntime) prepareInvocation(
+	ctx context.Context,
+	kind d.InvocationKind,
+	tenantID, modelID, policyVersionID, taskKey, executionKey string,
+	hasVisionInput bool,
+	estimatedImageCount int64,
+	requestParams map[string]any,
+	resolveOutput func(d.GatewayPlan) (int64, error),
+	estimateInput func(d.GatewayPlan) (int64, error),
+	bind func(d.GatewayPlan) (d.GatewayInvocation, error),
+) (*activeInvocation, error) {
+	active, err := s.planAndBindInvocation(
+		ctx, kind, tenantID, modelID, policyVersionID, taskKey, executionKey,
+		hasVisionInput, estimatedImageCount, requestParams, resolveOutput, estimateInput, bind,
+	)
+	if err != nil {
+		return nil, err
+	}
+	if len(active.invocation.RawResponse) > 0 || active.invocation.Response != nil || active.invocation.Receipt != nil {
+		return active, nil
+	}
+	if err := s.startAttempt(ctx, active, 1, active.plan.Candidates); err != nil {
+		return nil, err
+	}
+	return active, nil
+}
+
+func (s *GatewayRuntime) planAndBindInvocation(
 	ctx context.Context,
 	kind d.InvocationKind,
 	tenantID, modelID, policyVersionID, taskKey, executionKey string,
@@ -113,94 +143,156 @@ func (s *GatewayRuntime) prepareInvocation(
 		return nil, err
 	}
 	active := &activeInvocation{
-		kind:          kind,
-		tenantID:      tenantID,
-		modelID:       modelID,
-		policyVersion: policyVersionID,
-		plan:          plan,
-		invocation:    invocation,
-		started:       time.Now(),
-		inputTokens:   estimatedInput,
-		requestParams: requestParams,
+		kind:            kind,
+		tenantID:        tenantID,
+		modelID:         modelID,
+		policyVersion:   policyVersionID,
+		taskKey:         taskKey,
+		plan:            plan,
+		invocation:      invocation,
+		started:         time.Now(),
+		inputTokens:     estimatedInput,
+		requestedOutput: requestedOutput,
+		estImages:       estimatedImageCount,
+		requestParams:   requestParams,
 	}
-	if len(invocation.RawResponse) > 0 || invocation.Response != nil || invocation.Receipt != nil {
-		return active, nil
-	}
-	if len(plan.Candidates) == 0 {
-		return nil, d.ErrPolicy
-	}
+	return active, nil
+}
 
-	timeoutSeconds := plan.TimeoutSeconds
+func (s *GatewayRuntime) startAttempt(ctx context.Context, active *activeInvocation, attempt int, candidates []d.Selection) error {
+	if len(candidates) == 0 {
+		return d.ErrPolicy
+	}
+	timeoutSeconds := active.plan.TimeoutSeconds
 	if timeoutSeconds <= 0 {
 		timeoutSeconds = 180
 	}
+	active.started = time.Now()
 	active.ctx, active.cancel = context.WithTimeout(ctx, time.Duration(timeoutSeconds)*time.Second)
 	budget := d.ReserveInput{
-		TenantID:            tenantID,
-		InvocationID:        invocation.ID,
-		PolicyVersionID:     policyVersionID,
-		ModelID:             modelID,
+		TenantID:            active.tenantID,
+		InvocationID:        active.invocation.ID,
+		PolicyVersionID:     active.policyVersion,
+		ModelID:             active.modelID,
 		ActorUserID:         d.GatewayActorUserIDFromContext(ctx),
-		Attempt:             1,
-		InputTokens:         estimatedInput,
-		MaxOutputTokens:     requestedOutput,
-		EstimatedImageCount: estimatedImageCount,
-		Protocol:            plan.Protocol,
-		RequestParams:       requestParams,
+		Attempt:             attempt,
+		InputTokens:         active.inputTokens,
+		MaxOutputTokens:     active.requestedOutput,
+		EstimatedImageCount: active.estImages,
+		Protocol:            active.plan.Protocol,
+		RequestParams:       active.requestParams,
 	}
 	in := d.AdmissionRequest{
-		TenantID:     tenantID,
-		InvocationID: invocation.ID,
-		ModelID:      modelID,
-		Attempt:      1,
-		Candidates:   plan.Candidates,
-		KeyVersions:  plan.KeyVersions,
+		TenantID:     active.tenantID,
+		InvocationID: active.invocation.ID,
+		ModelID:      active.modelID,
+		Attempt:      attempt,
+		Candidates:   candidates,
+		KeyVersions:  active.plan.KeyVersions,
 	}
+	var err error
 	active.pending, err = s.admission.Prepare(active.ctx, budget, in)
 	if err != nil {
 		active.cancel()
-		return nil, err
+		return err
 	}
 	deadline, _ := active.ctx.Deadline()
 	l := active.pending.Lease
 	dispatched, err := s.opts.Budget.MarkDispatch(active.ctx, d.DispatchInput{
-		TenantID:            tenantID,
+		TenantID:            active.tenantID,
 		ReservationID:       active.pending.Reservation.ID,
 		ChannelID:           l.ChannelID,
 		KeyID:               l.KeyID,
 		Protocol:            l.Protocol,
 		SecretVersion:       l.KeyVersion,
 		Deadline:            deadline,
-		InputTokens:         estimatedInput,
-		MaxOutputTokens:     requestedOutput,
-		EstimatedImageCount: estimatedImageCount,
-		RequestParams:       requestParams,
+		InputTokens:         active.inputTokens,
+		MaxOutputTokens:     active.requestedOutput,
+		EstimatedImageCount: active.estImages,
+		RequestParams:       active.requestParams,
 	})
 	if err != nil {
 		cleanupErr := s.admission.Abort(active.ctx, active.pending)
 		active.cancel()
-		return nil, errors.Join(err, cleanupErr)
+		return errors.Join(err, cleanupErr)
 	}
 	active.pending.Reservation = dispatched
 	if dispatched.Protocol != "" {
 		active.dispatchedProtocol = dispatched.Protocol
-	} else if kp := plan.KeyProtocols[l.KeyID]; kp != "" {
+	} else if kp := active.plan.KeyProtocols[l.KeyID]; kp != "" {
 		active.dispatchedProtocol = kp
 	} else {
-		active.dispatchedProtocol = plan.Protocol
+		active.dispatchedProtocol = active.plan.Protocol
 	}
 	dispatch := d.GatewayDispatch{ReservationID: active.pending.Reservation.ID, Lease: l}
 	active.ctx = d.WithGatewayDispatch(active.ctx, dispatch)
 	active.stopHeartbeat = s.heartbeat(active, deadline)
-	return active, nil
+	return nil
 }
 
-func (s *GatewayRuntime) startChat(ctx context.Context, kind d.InvocationKind, req d.TextGenerationRequest) (*activeInvocation, d.TextGenerationRequest, error) {
+func excludeCandidatePair(candidates []d.Selection, excluded map[string]bool) []d.Selection {
+	if len(excluded) == 0 {
+		return candidates
+	}
+	out := make([]d.Selection, 0, len(candidates))
+	for _, c := range candidates {
+		if excluded[c.ChannelID+"|"+c.KeyID] {
+			continue
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+func maxFailoverAttempts(plan d.GatewayPlan) int {
+	maxAttempts := 3
+	if plan.MaxRetries >= 0 {
+		if plan.MaxRetries+1 < maxAttempts {
+			maxAttempts = plan.MaxRetries + 1
+		}
+	}
+	if maxAttempts < 1 {
+		maxAttempts = 1
+	}
+	if maxAttempts > 4 {
+		maxAttempts = 4
+	}
+	return maxAttempts
+}
+
+func isRetryableFailoverError(err error) bool {
+	if err == nil || errors.Is(err, context.Canceled) {
+		return false
+	}
+	if errors.Is(err, d.ErrOutcomeUnknown) || errors.Is(err, d.ErrUsageMissing) ||
+		errors.Is(err, d.ErrSecret) || errors.Is(err, d.ErrPolicy) || errors.Is(err, d.ErrCapability) ||
+		errors.Is(err, d.ErrVisionNotSupported) || errors.Is(err, d.ErrOutputTokensExceeded) ||
+		errors.Is(err, d.ErrInputTokensExceeded) || errors.Is(err, d.ErrInvalid) ||
+		errors.Is(err, d.ErrWalletInsufficient) || errors.Is(err, d.ErrBudget) {
+		return false
+	}
+	decision := d.ClassifyUpstreamBreakerError(err)
+	if decision.OutcomeKind == d.OutcomeRateLimited ||
+		decision.OutcomeKind == d.OutcomeServiceFailure ||
+		decision.OutcomeKind == d.OutcomeKeyUnavailable ||
+		decision.OutcomeKind == d.OutcomeCredentialInvalid ||
+		decision.OutcomeKind == d.OutcomeBaseURLUnavailable {
+		return true
+	}
+	var upstream d.HTTPStatusError
+	if errors.As(err, &upstream) {
+		code := upstream.ProviderHTTPStatus()
+		return code == 429 || code >= 500
+	}
+	return false
+}
+
+func (s *GatewayRuntime) prepareChatPlanAndBind(ctx context.Context, kind d.InvocationKind, req d.TextGenerationRequest) (*activeInvocation, d.TextGenerationRequest, error) {
 	if req.Dispatch != nil {
 		return nil, d.TextGenerationRequest{}, d.ErrInvalid
 	}
 	preparedReq := req
-	active, err := s.prepareInvocation(
+	active, err := s.planAndBindInvocation(
 		ctx,
 		kind,
 		req.TenantID,
@@ -226,7 +318,11 @@ func (s *GatewayRuntime) startChat(ctx context.Context, kind d.InvocationKind, r
 				return 0, d.ErrOutputTokensExceeded
 			}
 			preparedReq.MaxTokens = int(maxOut)
-			preparedReq.Temperature = plan.Temperature
+			if req.ExplicitTemperature != nil {
+				preparedReq.Temperature = *req.ExplicitTemperature
+			} else if req.Temperature <= 0 {
+				preparedReq.Temperature = plan.Temperature
+			}
 			return maxOut, nil
 		},
 		func(plan d.GatewayPlan) (int64, error) {
@@ -238,9 +334,6 @@ func (s *GatewayRuntime) startChat(ctx context.Context, kind d.InvocationKind, r
 	)
 	if err != nil {
 		return nil, d.TextGenerationRequest{}, err
-	}
-	if active.ctx != nil {
-		preparedReq.Dispatch = d.GatewayDispatchFromContext(active.ctx)
 	}
 	return active, preparedReq, nil
 }
@@ -288,7 +381,7 @@ func (s *GatewayRuntime) heartbeat(a *activeInvocation, deadline time.Time) func
 }
 
 func (s *GatewayRuntime) generate(ctx context.Context, driver d.Gateway, req d.TextGenerationRequest) (d.TextGenerationResponse, error) {
-	a, activeReq, err := s.startChat(ctx, d.InvocationChat, req)
+	a, activeReq, err := s.prepareChatPlanAndBind(ctx, d.InvocationChat, req)
 	if err != nil {
 		return d.TextGenerationResponse{}, err
 	}
@@ -298,24 +391,52 @@ func (s *GatewayRuntime) generate(ctx context.Context, driver d.Gateway, req d.T
 	if a.invocation.Receipt != nil {
 		return d.TextGenerationResponse{Receipt: a.invocation.Receipt}, d.ErrOutcomeUnknown
 	}
-	defer a.cancel()
-	response, callErr := driver.GenerateChat(a.ctx, activeReq)
-	callErr = combineHeartbeatError(ctx, a, callErr)
-	err = s.finishInvocation(ctx, a, response.Usage, 0, true, false, callErr, func(receipt *d.Usage) {
-		response.Receipt = receipt
-	}, func(tx context.Context, _ *d.Usage) error {
-		return s.opts.Repository.SaveResult(tx, a.tenantID, a.invocation.ID, response)
-	})
-	if err != nil {
-		// Accounting survives failed calls; generated content and tool calls
-		// remain unavailable whenever execution did not complete successfully.
-		return d.TextGenerationResponse{Receipt: response.Receipt}, err
+	excluded := map[string]bool{}
+	maxAttempts := maxFailoverAttempts(a.plan)
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		remaining := excludeCandidatePair(a.plan.Candidates, excluded)
+		if len(remaining) == 0 {
+			if err == nil {
+				err = d.ErrPolicy
+			}
+			return d.TextGenerationResponse{}, err
+		}
+		if err = s.startAttempt(ctx, a, attempt, remaining); err != nil {
+			return d.TextGenerationResponse{}, err
+		}
+		attemptReq := activeReq
+		attemptReq.Dispatch = d.GatewayDispatchFromContext(a.ctx)
+		response, callErr := driver.GenerateChat(a.ctx, attemptReq)
+		callErr = combineHeartbeatError(ctx, a, callErr)
+		a.cancel()
+
+		hadOutput := callErr == nil || strings.TrimSpace(response.Content) != "" || len(response.ToolCalls) > 0
+		nextExcluded := a.pending.Lease.ChannelID + "|" + a.pending.Lease.KeyID
+		excluded[nextExcluded] = true
+		moreCandidates := len(excludeCandidatePair(a.plan.Candidates, excluded)) > 0
+		if callErr != nil && !hadOutput && attempt < maxAttempts && moreCandidates && ctx.Err() == nil && isRetryableFailoverError(callErr) {
+			_ = s.finishInvocation(ctx, a, response.Usage, 0, true, false, false, callErr, nil, nil)
+			err = callErr
+			continue
+		}
+
+		err = s.finishInvocation(ctx, a, response.Usage, 0, true, false, hadOutput, callErr, func(receipt *d.Usage) {
+			response.Receipt = receipt
+		}, func(tx context.Context, _ *d.Usage) error {
+			return s.opts.Repository.SaveResult(tx, a.tenantID, a.invocation.ID, response)
+		})
+		if err != nil {
+			// Accounting survives failed calls; generated content and tool calls
+			// remain unavailable whenever execution did not complete successfully.
+			return d.TextGenerationResponse{Receipt: response.Receipt}, err
+		}
+		return response, nil
 	}
-	return response, nil
+	return d.TextGenerationResponse{}, err
 }
 
 func (s *GatewayRuntime) generateStream(ctx context.Context, driver d.Gateway, req d.TextGenerationRequest) error {
-	a, activeReq, err := s.startChat(ctx, d.InvocationStream, req)
+	a, activeReq, err := s.prepareChatPlanAndBind(ctx, d.InvocationStream, req)
 	if err != nil {
 		return err
 	}
@@ -328,48 +449,83 @@ func (s *GatewayRuntime) generateStream(ctx context.Context, driver d.Gateway, r
 		}
 		return d.ErrOutcomeUnknown
 	}
-	defer a.cancel()
-	var text, thinking strings.Builder
-	response := d.TextGenerationResponse{Model: activeReq.Model}
-	activeReq.OnTextChunk = func(chunk string) error {
-		text.WriteString(chunk)
-		if req.OnTextChunk != nil {
-			return req.OnTextChunk(chunk)
+	excluded := map[string]bool{}
+	maxAttempts := maxFailoverAttempts(a.plan)
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		remaining := excludeCandidatePair(a.plan.Candidates, excluded)
+		if len(remaining) == 0 {
+			if err == nil {
+				err = d.ErrPolicy
+			}
+			return err
 		}
+		if err = s.startAttempt(ctx, a, attempt, remaining); err != nil {
+			return err
+		}
+		var text, thinking strings.Builder
+		var emittedToCaller bool
+		response := d.TextGenerationResponse{Model: activeReq.Model}
+		attemptReq := activeReq
+		attemptReq.Dispatch = d.GatewayDispatchFromContext(a.ctx)
+		attemptReq.OnTextChunk = func(chunk string) error {
+			text.WriteString(chunk)
+			if chunk != "" {
+				emittedToCaller = true
+			}
+			if req.OnTextChunk != nil {
+				return req.OnTextChunk(chunk)
+			}
+			return nil
+		}
+		attemptReq.OnReasoningChunk = func(chunk string) error {
+			thinking.WriteString(chunk)
+			if chunk != "" {
+				emittedToCaller = true
+			}
+			if req.OnReasoningChunk != nil {
+				return req.OnReasoningChunk(chunk)
+			}
+			return nil
+		}
+		// Tool execution and receipt callbacks happen only after durable settlement.
+		attemptReq.OnToolCalls = func(calls []d.ToolCall) { response.ToolCalls = calls }
+		attemptReq.OnUsage = func(usage *d.TokenUsage) { response.Usage = d.CloneTokenUsage(usage) }
+		attemptReq.OnReceipt = nil
+		callErr := driver.GenerateChatStream(a.ctx, attemptReq)
+		callErr = combineHeartbeatError(ctx, a, callErr)
+		a.cancel()
+
+		hadOutput := callErr == nil || emittedToCaller || len(response.ToolCalls) > 0
+		nextExcluded := a.pending.Lease.ChannelID + "|" + a.pending.Lease.KeyID
+		excluded[nextExcluded] = true
+		moreCandidates := len(excludeCandidatePair(a.plan.Candidates, excluded)) > 0
+		if callErr != nil && !hadOutput && attempt < maxAttempts && moreCandidates && ctx.Err() == nil && isRetryableFailoverError(callErr) {
+			_ = s.finishInvocation(ctx, a, response.Usage, 0, true, false, false, callErr, nil, nil)
+			err = callErr
+			continue
+		}
+
+		response.Content, response.Thinking = text.String(), thinking.String()
+		err = s.finishInvocation(ctx, a, response.Usage, 0, true, false, hadOutput, callErr, func(receipt *d.Usage) {
+			response.Receipt = receipt
+		}, func(tx context.Context, _ *d.Usage) error {
+			return s.opts.Repository.SaveResult(tx, a.tenantID, a.invocation.ID, response)
+		})
+		if err != nil {
+			if response.Receipt != nil && req.OnReceipt != nil {
+				req.OnReceipt(response.Receipt)
+			}
+			return err
+		}
+		publishReceipt(req, response)
 		return nil
 	}
-	activeReq.OnReasoningChunk = func(chunk string) error {
-		thinking.WriteString(chunk)
-		if req.OnReasoningChunk != nil {
-			return req.OnReasoningChunk(chunk)
-		}
-		return nil
-	}
-	// Tool execution and receipt callbacks happen only after durable settlement.
-	activeReq.OnToolCalls = func(calls []d.ToolCall) { response.ToolCalls = calls }
-	activeReq.OnUsage = func(usage *d.TokenUsage) { response.Usage = d.CloneTokenUsage(usage) }
-	activeReq.OnReceipt = nil
-	callErr := driver.GenerateChatStream(a.ctx, activeReq)
-	callErr = combineHeartbeatError(ctx, a, callErr)
-	response.Content, response.Thinking = text.String(), thinking.String()
-	err = s.finishInvocation(ctx, a, response.Usage, 0, true, false, callErr, func(receipt *d.Usage) {
-		response.Receipt = receipt
-	}, func(tx context.Context, _ *d.Usage) error {
-		return s.opts.Repository.SaveResult(tx, a.tenantID, a.invocation.ID, response)
-	})
-	if err != nil {
-		if response.Receipt != nil && req.OnReceipt != nil {
-			req.OnReceipt(response.Receipt)
-		}
-		return err
-	}
-	publishReceipt(req, response)
-	return nil
+	return err
 }
 
 func (s *GatewayRuntime) generateImage(ctx context.Context, driver d.ImageGateway, req d.ImageGenerationRequest) (d.ImageGenerationResponse, error) {
 	estImages := imageEstimatedCount(req)
-	a, err := s.prepareInvocation(
+	a, err := s.planAndBindInvocation(
 		ctx,
 		d.InvocationImage,
 		req.TenantID,
@@ -404,25 +560,50 @@ func (s *GatewayRuntime) generateImage(ctx context.Context, driver d.ImageGatewa
 	if a.invocation.Receipt != nil {
 		return d.ImageGenerationResponse{}, d.ErrOutcomeUnknown
 	}
-	defer a.cancel()
-	response, callErr := driver.GenerateImage(a.ctx, req)
-	callErr = combineHeartbeatError(ctx, a, callErr)
-	imageCount := int64(len(response.Images))
-	if imageCount <= 0 {
-		imageCount = estImages
+	excluded := map[string]bool{}
+	maxAttempts := maxFailoverAttempts(a.plan)
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		remaining := excludeCandidatePair(a.plan.Candidates, excluded)
+		if len(remaining) == 0 {
+			if err == nil {
+				err = d.ErrPolicy
+			}
+			return d.ImageGenerationResponse{}, err
+		}
+		if err = s.startAttempt(ctx, a, attempt, remaining); err != nil {
+			return d.ImageGenerationResponse{}, err
+		}
+		response, callErr := driver.GenerateImage(a.ctx, req)
+		callErr = combineHeartbeatError(ctx, a, callErr)
+		a.cancel()
+
+		hadOutput := callErr == nil || len(response.Images) > 0
+		excluded[a.pending.Lease.ChannelID+"|"+a.pending.Lease.KeyID] = true
+		moreCandidates := len(excludeCandidatePair(a.plan.Candidates, excluded)) > 0
+		if callErr != nil && !hadOutput && attempt < maxAttempts && moreCandidates && ctx.Err() == nil && isRetryableFailoverError(callErr) {
+			_ = s.finishInvocation(ctx, a, response.Usage, 0, false, false, false, callErr, nil, nil)
+			err = callErr
+			continue
+		}
+
+		imageCount := int64(len(response.Images))
+		if imageCount <= 0 {
+			imageCount = estImages
+		}
+		perImageFixed := isPerImageFixedExpr(a.pending.Reservation.FrozenExprSource)
+		err = s.finishInvocation(ctx, a, response.Usage, imageCount, !perImageFixed, false, hadOutput, callErr, nil, func(tx context.Context, receipt *d.Usage) error {
+			return s.saveRawOperationResult(tx, a, receipt, response)
+		})
+		if err != nil {
+			return d.ImageGenerationResponse{}, err
+		}
+		return response, nil
 	}
-	perImageFixed := isPerImageFixedExpr(a.pending.Reservation.FrozenExprSource)
-	err = s.finishInvocation(ctx, a, response.Usage, imageCount, !perImageFixed, false, callErr, nil, func(tx context.Context, receipt *d.Usage) error {
-		return s.saveRawOperationResult(tx, a, receipt, response)
-	})
-	if err != nil {
-		return d.ImageGenerationResponse{}, err
-	}
-	return response, nil
+	return d.ImageGenerationResponse{}, err
 }
 
 func (s *GatewayRuntime) decide(ctx context.Context, driver d.DecisionGateway, req d.DecisionRequest) (d.DecisionResult, error) {
-	a, err := s.prepareInvocation(
+	a, err := s.planAndBindInvocation(
 		ctx,
 		d.InvocationDecision,
 		req.TenantID,
@@ -457,20 +638,45 @@ func (s *GatewayRuntime) decide(ctx context.Context, driver d.DecisionGateway, r
 	if a.invocation.Receipt != nil {
 		return d.DecisionResult{}, d.ErrOutcomeUnknown
 	}
-	defer a.cancel()
-	response, callErr := driver.Decide(a.ctx, req)
-	callErr = combineHeartbeatError(ctx, a, callErr)
-	err = s.finishInvocation(ctx, a, response.Usage, 0, true, false, callErr, nil, func(tx context.Context, receipt *d.Usage) error {
-		return s.saveRawOperationResult(tx, a, receipt, response)
-	})
-	if err != nil {
-		return d.DecisionResult{}, err
+	excluded := map[string]bool{}
+	maxAttempts := maxFailoverAttempts(a.plan)
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		remaining := excludeCandidatePair(a.plan.Candidates, excluded)
+		if len(remaining) == 0 {
+			if err == nil {
+				err = d.ErrPolicy
+			}
+			return d.DecisionResult{}, err
+		}
+		if err = s.startAttempt(ctx, a, attempt, remaining); err != nil {
+			return d.DecisionResult{}, err
+		}
+		response, callErr := driver.Decide(a.ctx, req)
+		callErr = combineHeartbeatError(ctx, a, callErr)
+		a.cancel()
+
+		hadOutput := callErr == nil || strings.TrimSpace(response.Selected) != "" || len(response.Answers) > 0
+		excluded[a.pending.Lease.ChannelID+"|"+a.pending.Lease.KeyID] = true
+		moreCandidates := len(excludeCandidatePair(a.plan.Candidates, excluded)) > 0
+		if callErr != nil && !hadOutput && attempt < maxAttempts && moreCandidates && ctx.Err() == nil && isRetryableFailoverError(callErr) {
+			_ = s.finishInvocation(ctx, a, response.Usage, 0, true, false, false, callErr, nil, nil)
+			err = callErr
+			continue
+		}
+
+		err = s.finishInvocation(ctx, a, response.Usage, 0, true, false, hadOutput, callErr, nil, func(tx context.Context, receipt *d.Usage) error {
+			return s.saveRawOperationResult(tx, a, receipt, response)
+		})
+		if err != nil {
+			return d.DecisionResult{}, err
+		}
+		return response, nil
 	}
-	return response, nil
+	return d.DecisionResult{}, err
 }
 
 func (s *GatewayRuntime) embed(ctx context.Context, driver d.EmbeddingGateway, req d.EmbeddingRequest) (d.EmbeddingResult, error) {
-	a, err := s.prepareInvocation(
+	a, err := s.planAndBindInvocation(
 		ctx,
 		d.InvocationEmbedding,
 		req.TenantID,
@@ -510,20 +716,45 @@ func (s *GatewayRuntime) embed(ctx context.Context, driver d.EmbeddingGateway, r
 	if a.invocation.Receipt != nil {
 		return d.EmbeddingResult{}, d.ErrOutcomeUnknown
 	}
-	defer a.cancel()
-	response, callErr := driver.Embeddings(a.ctx, req)
-	callErr = combineHeartbeatError(ctx, a, callErr)
-	err = s.finishInvocation(ctx, a, response.Usage, 0, true, false, callErr, nil, func(tx context.Context, receipt *d.Usage) error {
-		return s.saveRawOperationResult(tx, a, receipt, response)
-	})
-	if err != nil {
-		return d.EmbeddingResult{}, err
+	excluded := map[string]bool{}
+	maxAttempts := maxFailoverAttempts(a.plan)
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		remaining := excludeCandidatePair(a.plan.Candidates, excluded)
+		if len(remaining) == 0 {
+			if err == nil {
+				err = d.ErrPolicy
+			}
+			return d.EmbeddingResult{}, err
+		}
+		if err = s.startAttempt(ctx, a, attempt, remaining); err != nil {
+			return d.EmbeddingResult{}, err
+		}
+		response, callErr := driver.Embeddings(a.ctx, req)
+		callErr = combineHeartbeatError(ctx, a, callErr)
+		a.cancel()
+
+		hadOutput := callErr == nil || len(response.Vectors) > 0
+		excluded[a.pending.Lease.ChannelID+"|"+a.pending.Lease.KeyID] = true
+		moreCandidates := len(excludeCandidatePair(a.plan.Candidates, excluded)) > 0
+		if callErr != nil && !hadOutput && attempt < maxAttempts && moreCandidates && ctx.Err() == nil && isRetryableFailoverError(callErr) {
+			_ = s.finishInvocation(ctx, a, response.Usage, 0, true, false, false, callErr, nil, nil)
+			err = callErr
+			continue
+		}
+
+		err = s.finishInvocation(ctx, a, response.Usage, 0, true, false, hadOutput, callErr, nil, func(tx context.Context, receipt *d.Usage) error {
+			return s.saveRawOperationResult(tx, a, receipt, response)
+		})
+		if err != nil {
+			return d.EmbeddingResult{}, err
+		}
+		return response, nil
 	}
-	return response, nil
+	return d.EmbeddingResult{}, err
 }
 
 func (s *GatewayRuntime) rerank(ctx context.Context, driver d.RerankGateway, req d.RerankRequest) (d.RerankResult, error) {
-	a, err := s.prepareInvocation(
+	a, err := s.planAndBindInvocation(
 		ctx,
 		d.InvocationRerank,
 		req.TenantID,
@@ -558,16 +789,41 @@ func (s *GatewayRuntime) rerank(ctx context.Context, driver d.RerankGateway, req
 	if a.invocation.Receipt != nil {
 		return d.RerankResult{}, d.ErrOutcomeUnknown
 	}
-	defer a.cancel()
-	response, callErr := driver.Rerank(a.ctx, req)
-	callErr = combineHeartbeatError(ctx, a, callErr)
-	err = s.finishInvocation(ctx, a, response.Usage, 0, true, false, callErr, nil, func(tx context.Context, receipt *d.Usage) error {
-		return s.saveRawOperationResult(tx, a, receipt, response)
-	})
-	if err != nil {
-		return d.RerankResult{}, err
+	excluded := map[string]bool{}
+	maxAttempts := maxFailoverAttempts(a.plan)
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		remaining := excludeCandidatePair(a.plan.Candidates, excluded)
+		if len(remaining) == 0 {
+			if err == nil {
+				err = d.ErrPolicy
+			}
+			return d.RerankResult{}, err
+		}
+		if err = s.startAttempt(ctx, a, attempt, remaining); err != nil {
+			return d.RerankResult{}, err
+		}
+		response, callErr := driver.Rerank(a.ctx, req)
+		callErr = combineHeartbeatError(ctx, a, callErr)
+		a.cancel()
+
+		hadOutput := callErr == nil || len(response.Results) > 0
+		excluded[a.pending.Lease.ChannelID+"|"+a.pending.Lease.KeyID] = true
+		moreCandidates := len(excludeCandidatePair(a.plan.Candidates, excluded)) > 0
+		if callErr != nil && !hadOutput && attempt < maxAttempts && moreCandidates && ctx.Err() == nil && isRetryableFailoverError(callErr) {
+			_ = s.finishInvocation(ctx, a, response.Usage, 0, true, false, false, callErr, nil, nil)
+			err = callErr
+			continue
+		}
+
+		err = s.finishInvocation(ctx, a, response.Usage, 0, true, false, hadOutput, callErr, nil, func(tx context.Context, receipt *d.Usage) error {
+			return s.saveRawOperationResult(tx, a, receipt, response)
+		})
+		if err != nil {
+			return d.RerankResult{}, err
+		}
+		return response, nil
 	}
-	return response, nil
+	return d.RerankResult{}, err
 }
 
 type operationBindPayload struct {
@@ -717,6 +973,7 @@ func (s *GatewayRuntime) finishInvocation(
 	imageCount int64,
 	requireUsage bool,
 	useEstimatedSuccess bool,
+	hadOutput bool,
 	callErr error,
 	onReceipt func(*d.Usage),
 	saveResult func(tx context.Context, receipt *d.Usage) error,
@@ -781,6 +1038,18 @@ func (s *GatewayRuntime) finishInvocation(
 			outcome.Kind = d.OutcomeServiceFailure
 		case decision.ClientRejected:
 			status = "failed"
+			tokens = &d.Tokens{}
+			rawUsage = &billingexpr.RawUsage{}
+		default:
+			if !hadOutput && rawUsage == nil {
+				// Upstream 5xx, timeout, or transport failure before emitting any output:
+				// refund 100% of the reserved hold instead of charging max_output_tokens.
+				status = "failed"
+				tokens = &d.Tokens{}
+				rawUsage = &billingexpr.RawUsage{}
+			}
+		}
+		if !hadOutput && rawUsage == nil && errors.Is(callErr, context.Canceled) {
 			tokens = &d.Tokens{}
 			rawUsage = &billingexpr.RawUsage{}
 		}

@@ -1272,11 +1272,12 @@ func (w AgentNovelWorkspace) NovelGenerateImage(ctx context.Context, sc agentdom
 	if uid := strings.TrimSpace(sc.OwnerUserID); uid != "" {
 		callCtx = llmdomain.WithGatewayActorUserID(ctx, uid)
 	}
+	imgKey := fmt.Sprintf("novel-img/%s", uuid.NewSHA1(uuid.NameSpaceOID, append([]byte(sc.RunID+"|"+kind+"|"), rawArgs...)).String())
 	resp, err := w.LLM.GenerateImage(callCtx, llmdomain.ImageGenerationRequest{
 		TenantID:        sc.TenantID,
 		ModelID:         modelID,
 		PolicyVersionID: policyVersionID,
-		ExecutionKey:    "novel-img/" + uuid.NewString(),
+		ExecutionKey:    imgKey,
 		TaskKey:         "novel_image",
 		Model:           modelName,
 		Prompt:          prompt,

@@ -2,6 +2,8 @@ package adapters
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
@@ -9,8 +11,6 @@ import (
 	agentdomain "InkLore/internal/agent/domain"
 	llmapp "InkLore/internal/llm/application"
 	llmdomain "InkLore/internal/llm/domain"
-
-	"github.com/google/uuid"
 )
 
 var _ agentdomain.ToolGuardPort = (*AgentToolGuard)(nil)
@@ -67,11 +67,12 @@ func (g *AgentToolGuard) EvaluateToolCall(ctx context.Context, input agentdomain
 	if uid := strings.TrimSpace(input.OwnerUserID); uid != "" {
 		ctx = llmdomain.WithGatewayActorUserID(ctx, uid)
 	}
+	execSum := sha256.Sum256([]byte(fmt.Sprintf("%s|%s|%s|%s", input.RunID, input.NodeID, input.ToolKey, string(input.Arguments))))
 	res, err := g.llm.Decide(ctx, llmdomain.DecisionRequest{
 		TenantID:        input.TenantID,
 		ModelID:         modelID,
 		PolicyVersionID: policyVersionID,
-		ExecutionKey:    "tool-guard/" + uuid.NewString(),
+		ExecutionKey:    "tool-guard/" + hex.EncodeToString(execSum[:16]),
 		TaskKey:         "agent_tool_guard",
 		Model:           modelName,
 		Prompt:          prompt,

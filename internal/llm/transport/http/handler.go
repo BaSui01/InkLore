@@ -443,6 +443,15 @@ func (h *Handler) generateImage(c *gin.Context) {
 		response.Fail(c, bad())
 		return
 	}
+	if strings.TrimSpace(req.ModelID) == "" && strings.TrimSpace(req.Model) != "" && h.Catalog != nil {
+		resolved, rErr := h.Catalog.ResolveEnabledModel(c.Request.Context(), p.TenantID, strings.TrimSpace(req.Model))
+		if rErr != nil {
+			response.Fail(c, rErr)
+			return
+		}
+		req.ModelID = resolved.ID
+		req.Model = resolved.Name
+	}
 	callCtx := d.WithGatewayActorUserID(c.Request.Context(), p.UserID)
 	res, err := h.Gateway.GenerateImage(callCtx, req)
 	if err != nil {

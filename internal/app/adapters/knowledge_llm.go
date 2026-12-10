@@ -2,14 +2,15 @@ package adapters
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"strings"
 
 	contentapp "InkLore/internal/content/application"
 	llmapp "InkLore/internal/llm/application"
 	llmdomain "InkLore/internal/llm/domain"
-
-	"github.com/google/uuid"
 )
 
 var (
@@ -42,10 +43,11 @@ func (k *KnowledgeLLM) EmbedTexts(ctx context.Context, tenantID, actorUserID str
 	if uid := strings.TrimSpace(actorUserID); uid != "" {
 		ctx = llmdomain.WithGatewayActorUserID(ctx, uid)
 	}
+	embSum := sha256.Sum256([]byte(fmt.Sprintf("%s|%s|%s", tenantID, model.ID, strings.Join(texts, "\x00"))))
 	res, err := k.llm.Embeddings(ctx, llmdomain.EmbeddingRequest{
 		TenantID:     tenantID,
 		ModelID:      model.ID,
-		ExecutionKey: "kb-emb/" + uuid.NewString(),
+		ExecutionKey: "kb-emb/" + hex.EncodeToString(embSum[:16]),
 		TaskKey:      "knowledge_embedding",
 		Model:        model.Name,
 		Inputs:       texts,
@@ -73,10 +75,11 @@ func (k *KnowledgeLLM) Rerank(ctx context.Context, tenantID, actorUserID, query 
 	if uid := strings.TrimSpace(actorUserID); uid != "" {
 		ctx = llmdomain.WithGatewayActorUserID(ctx, uid)
 	}
+	rerankSum := sha256.Sum256([]byte(fmt.Sprintf("%s|%s|%s|%d|%s", tenantID, model.ID, query, topN, strings.Join(docs, "\x00"))))
 	res, err := k.llm.Rerank(ctx, llmdomain.RerankRequest{
 		TenantID:     tenantID,
 		ModelID:      model.ID,
-		ExecutionKey: "kb-rerank/" + uuid.NewString(),
+		ExecutionKey: "kb-rerank/" + hex.EncodeToString(rerankSum[:16]),
 		TaskKey:      "knowledge_rerank",
 		Model:        model.Name,
 		Query:        query,

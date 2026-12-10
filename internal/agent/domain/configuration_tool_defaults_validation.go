@@ -50,7 +50,7 @@ func (c AgentImageToolDefaults) Validate() error {
 		return fmt.Errorf("图片生成mode无效")
 	}
 	switch c.ExecutionAPI {
-	case "workflow", "responses", "responses_image_tool", "openai_responses_image_tool":
+	case "workflow", "responses", "responses_image_tool":
 	default:
 		return fmt.Errorf("图片执行API无效")
 	}

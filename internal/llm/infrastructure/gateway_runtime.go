@@ -72,8 +72,11 @@ func (r *GatewayRuntimeRepository) PlanForInvocation(ctx context.Context, kind d
 	}
 	var row struct {
 		TimeoutSeconds      int
+		MaxRetries          int
 		MaxOutputTokens     int64
 		Temperature         float64
+		PrimaryModelID      string
+		FallbackModelsJSON  string
 		ModelType           string
 		ProviderProtocol    string
 		ContextWindow       int64
@@ -85,8 +88,11 @@ func (r *GatewayRuntimeRepository) PlanForInvocation(ctx context.Context, kind d
 	}
 	if policyVersionID != "" {
 		q := db.Raw(`SELECT v.timeout_seconds,
+			v.max_retries,
 			LEAST(v.max_output_tokens, m.max_output_tokens) AS max_output_tokens,
 			v.temperature,
+			v.primary_model_id::text AS primary_model_id,
+			COALESCE(array_to_json(v.fallback_model_ids), '[]'::json)::text AS fallback_models_json,
 			m.model_type,
 			COALESCE(NULLIF(pr.protocol, ''), '') AS provider_protocol,
 			m.context_window,
@@ -97,7 +103,7 @@ func (r *GatewayRuntimeRepository) PlanForInvocation(ctx context.Context, kind d
 			COALESCE(array_to_json(m.supported_thinking_efforts), '[]'::json)::text AS thinking_efforts_json
 			FROM llm_task_policy_versions v
 			JOIN llm_task_policies p ON p.tenant_id=v.tenant_id AND p.id=v.policy_id
-			JOIN llm_models m ON m.tenant_id=v.tenant_id AND (m.id=v.primary_model_id OR m.id=ANY(v.fallback_model_ids))
+			JOIN llm_models m ON m.tenant_id=v.tenant_id
 			JOIN llm_providers pr ON pr.tenant_id=m.tenant_id AND pr.id=m.provider_id
 			WHERE v.tenant_id=? AND v.id=? AND m.id=? AND p.task_key=?
 			AND p.enabled AND p.deleted_at IS NULL AND m.enabled AND m.deleted_at IS NULL
@@ -111,8 +117,11 @@ func (r *GatewayRuntimeRepository) PlanForInvocation(ctx context.Context, kind d
 		}
 	} else {
 		q := db.Raw(`SELECT 180 AS timeout_seconds,
+			0 AS max_retries,
 			m.max_output_tokens,
 			0::float8 AS temperature,
+			'' AS primary_model_id,
+			'[]' AS fallback_models_json,
 			m.model_type,
 			COALESCE(NULLIF(pr.protocol, ''), '') AS provider_protocol,
 			m.context_window,
@@ -148,6 +157,10 @@ func (r *GatewayRuntimeRepository) PlanForInvocation(ctx context.Context, kind d
 	metadata, err := parseMetadataJSON(row.MetadataJSON)
 	if err != nil {
 		return plan, d.ErrPolicy
+	}
+	var fallbackIDs []string
+	if strings.TrimSpace(row.FallbackModelsJSON) != "" {
+		_ = json.Unmarshal([]byte(row.FallbackModelsJSON), &fallbackIDs)
 	}
 
 	var candidates []struct {
@@ -270,7 +283,10 @@ func (r *GatewayRuntimeRepository) PlanForInvocation(ctx context.Context, kind d
 		SupportedThinkingEfforts: thinkingEfforts,
 		PerImageFixedPricing:     perImageFixedPricing,
 		TimeoutSeconds:           row.TimeoutSeconds,
+		MaxRetries:               row.MaxRetries,
 		Temperature:              row.Temperature,
+		PolicyPrimaryModelID:     strings.TrimSpace(row.PrimaryModelID),
+		FallbackModelIDs:         fallbackIDs,
 		KeyVersions:              make(map[string]string, len(candidates)),
 		KeyProtocols:             make(map[string]string, len(candidates)),
 	}

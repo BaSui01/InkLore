@@ -383,11 +383,12 @@ func loadReserveModelSpec(db *gorm.DB, in d.ReserveInput) (reserveModelSpec, err
 		q := db.Raw(`SELECT v.max_output_tokens,v.max_retries,m.context_window,m.max_output_tokens AS model_max,m.max_input_tokens,m.model_type,pr.protocol AS provider_protocol
 			FROM llm_task_policy_versions v
 			JOIN llm_task_policies p ON p.tenant_id=v.tenant_id AND p.id=v.policy_id
-			JOIN llm_models m ON m.tenant_id=v.tenant_id AND m.id=?
+			JOIN llm_models m ON m.tenant_id=v.tenant_id
 			JOIN llm_providers pr ON pr.tenant_id=m.tenant_id AND pr.id=m.provider_id
-			WHERE v.tenant_id=? AND v.id=? AND (v.primary_model_id=m.id OR m.id=ANY(v.fallback_model_ids))
-			AND p.enabled AND p.deleted_at IS NULL AND m.enabled AND m.deleted_at IS NULL AND pr.enabled AND pr.deleted_at IS NULL`,
-			in.ModelID, in.TenantID, in.PolicyVersionID).Scan(&spec)
+			WHERE v.tenant_id=? AND v.id=? AND m.id=?
+			AND p.enabled AND p.deleted_at IS NULL AND m.enabled AND m.deleted_at IS NULL AND pr.enabled AND pr.deleted_at IS NULL
+			AND v.required_capabilities <@ m.capabilities`,
+			in.TenantID, in.PolicyVersionID, in.ModelID).Scan(&spec)
 		if q.Error != nil {
 			return spec, q.Error
 		}
@@ -490,6 +491,9 @@ func (r *BudgetRepository) Reserve(ctx context.Context, in d.ReserveInput, now t
 		PreConsumeMultiplier float64
 	}
 	if in.ActorUserID != nil {
+		if err = ensureCreatorWalletRow(db, in.TenantID, *in.ActorUserID, now); err != nil {
+			return d.Reservation{}, false, err
+		}
 		q = db.Raw(`SELECT w.group_code,w.balance_nano_usd,w.status,w.revision,g.group_ratio,g.pre_consume_multiplier
 			FROM llm_user_wallets w
 			JOIN llm_billing_groups g ON g.tenant_id=w.tenant_id AND g.code=w.group_code
@@ -630,7 +634,6 @@ func (r *BudgetRepository) MarkDispatch(ctx context.Context, in d.DispatchInput,
         JOIN llm_task_policy_versions pv ON pv.tenant_id=cm.tenant_id AND pv.id=?
         JOIN llm_task_policies p ON p.tenant_id=pv.tenant_id AND p.id=pv.policy_id
         WHERE cm.tenant_id=? AND cm.channel_id=? AND k.id=? AND cm.model_id=?
-        AND (pv.primary_model_id=m.id OR m.id=ANY(pv.fallback_model_ids))
         AND (m.provider_id=c.provider_id OR btrim(cm.upstream_model)<>'' OR btrim(m.upstream_name)<>'')
         AND pv.required_capabilities <@ m.capabilities
         AND (? = '' OR COALESCE(NULLIF(cm.protocol, ''), c.protocol) = ?)
@@ -1764,6 +1767,19 @@ func (r *BudgetRepository) GetCreatorWalletSummary(ctx context.Context, tenant, 
 		USDToCNYRate:         usdToCNYRate,
 		RecentReceipts:       receipts,
 	}, nil
+}
+
+func ensureCreatorWalletRow(db *gorm.DB, tenantID, userID string, now time.Time) error {
+	return db.Exec(`INSERT INTO llm_user_wallets(
+			tenant_id,user_id,group_code,balance_nano_usd,total_recharged_nano_usd,total_consumed_nano_usd,status,revision,updated_at
+		)
+		SELECT ?,?,code,0,0,0,'active',1,?
+		FROM llm_billing_groups
+		WHERE tenant_id=? AND is_default=true
+		ORDER BY created_at ASC
+		LIMIT 1
+		ON CONFLICT(tenant_id,user_id) DO NOTHING`,
+		tenantID, userID, now, tenantID).Error
 }
 
 var (
