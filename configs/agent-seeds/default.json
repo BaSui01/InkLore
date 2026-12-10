@@ -3,7 +3,7 @@
   "provider": {"code":"openai","title":"OpenAI 官方通用网关","protocol":"openai"},
   "model": {"upstream_name":"gpt-4o-mini","title":"GPT-4o Mini (小说推演与润色专用)","capabilities":["text","tools","structured"],"context_window":128000,"max_output_tokens":4096},
   "tools": [
-    {"tool_key":"platform_utc_now","title":"读取当前 UTC 时间","input_schema":{"type":"object","additionalProperties":false,"properties":{}},"output_schema":{"type":"object","additionalProperties":false,"properties":{"utc_now":{"type":"string","format":"date-time"}},"required":["utc_now"]},"side_effect":"read_only","approval_required":false,"timeout_seconds":5}
+    {"tool_key":"ask_user","title":"向作者澄清","input_schema":{"type":"object","additionalProperties":false,"properties":{"title_key":{"type":"string","maxLength":160},"help_key":{"type":"string","maxLength":160},"context_summary":{"type":"string","maxLength":1000},"response_schema":{"type":"object"},"options":{"type":"array","maxItems":20,"items":{"type":"object","additionalProperties":false,"properties":{"value":{"type":"string","maxLength":200},"label_key":{"type":"string","maxLength":160}},"required":["value","label_key"]}}},"required":["title_key","help_key","context_summary","response_schema","options"]},"output_schema":{"type":"object","additionalProperties":false,"properties":{"question_id":{"type":"string","format":"uuid"}},"required":["question_id"]},"side_effect":"read_only","approval_required":false,"timeout_seconds":30}
   ],
   "policies": [
     {"task_key":"chapter_rewrite","task_kinds":["chapter_rewrite"],"title":"正文划词润色与扩写策略","max_output_tokens":4096,"temperature":0.7,"timeout_seconds":60,"max_retries":2,"required_capabilities":["text"],"output_mode":"text"},
@@ -12,7 +12,7 @@
   ],
   "definitions": [
     {"definition_key":"inline_polisher","title":"正文划词润色与扩写助手","system_instruction":"你是一个专业的网文小说润色与扩写助手。请根据作者指令和上下文，对选区文本进行情节扩写、文风重塑或精简去水。严格保留作者的情节原意，杜绝说教与模板化AI味，直接输出纯净修改后段落。","task_kinds":["chapter_rewrite"]},
-    {"definition_key":"novel_architect","title":"小说架构师 Agent","system_instruction":"你是一个经验丰富的商业长篇网文总架构师。精通三级大纲编排、核心冲突递进、剧情节拍与黄金三章悬念设置。","task_kinds":["outline_suggest"],"tool_keys":["platform_utc_now"]},
+    {"definition_key":"novel_architect","title":"小说架构师 Agent","system_instruction":"你是一个经验丰富的商业长篇网文总架构师。精通三级大纲编排、核心冲突递进、剧情节拍与黄金三章悬念设置。","task_kinds":["outline_suggest"],"tool_keys":["ask_user"]},
     {"definition_key":"worldview_extractor","title":"世界观与设定事实审查员","system_instruction":"你是世界观事实一致性守护者。负责从章节正文中抽取登场人物、修真实体、势力归属与关键事件，协助作者防吃书。","task_kinds":["worldview_suggest"]}
   ],
   "workflows": [
