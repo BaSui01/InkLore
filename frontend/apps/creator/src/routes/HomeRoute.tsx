@@ -1007,6 +1007,9 @@ function HomePage({
           setEditingNovel(updated);
           void queryClient.invalidateQueries({ queryKey: ["creator-home-books"] });
         }}
+        onCopied={() => {
+          void queryClient.invalidateQueries({ queryKey: ["creator-home-books"] });
+        }}
       />
     </div>
   );

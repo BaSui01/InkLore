@@ -214,6 +214,16 @@ export function ComplianceReviewModal({
             <RefreshCw className="w-6 h-6 animate-spin text-[var(--action-primary)]" />
             <p className="text-xs font-medium">{t("compliance.scanning_hint")}</p>
           </div>
+        ) : error != null || report === null ? (
+          <div className="py-10 flex flex-col items-center justify-center space-y-2 text-[var(--text-muted)]">
+            <ShieldAlert className="w-9 h-9 text-[var(--status-danger)]" />
+            <p className="text-sm font-semibold text-[var(--text-primary)]">
+              {t("compliance.modal_title")}
+            </p>
+            <p className="text-xs text-[var(--text-secondary)] max-w-sm text-center leading-relaxed">
+              {t("common.retry")}
+            </p>
+          </div>
         ) : activeIssues.length === 0 ? (
           <div className="py-12 flex flex-col items-center justify-center space-y-2 text-[var(--text-muted)]">
             <ShieldCheck className="w-10 h-10 text-[var(--status-success)]" />

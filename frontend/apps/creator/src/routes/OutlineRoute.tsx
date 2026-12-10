@@ -213,24 +213,25 @@ export function OutlineRoute({
     setLoading(true);
     setLoadError(null);
     try {
-      const [novelRes, volumesRes, chaptersRes, scenesRes, nodesRes] = await Promise.allSettled([
+      const [novelRes, orgRes, scenesRes, nodesRes] = await Promise.allSettled([
         api.content.getNovel(currentNovelId),
-        api.content.listVolumes(currentNovelId),
-        api.content.listChapters(currentNovelId),
+        api.content.getOrganization(currentNovelId),
         api.outline.listScenes(currentNovelId),
         api.outline.listNodes(currentNovelId),
       ]);
 
       if (novelRes.status === "fulfilled") setNovel(novelRes.value);
-      if (volumesRes.status === "fulfilled") setVolumes(volumesRes.value);
-      if (chaptersRes.status === "fulfilled") setChapters(chaptersRes.value);
+      if (orgRes.status === "fulfilled") {
+        setVolumes(orgRes.value.volumes);
+        setChapters(orgRes.value.chapters);
+      }
       if (scenesRes.status === "fulfilled") setScenes(scenesRes.value);
       if (nodesRes.status === "fulfilled") setNodes(nodesRes.value);
 
-      const firstFail = [novelRes, volumesRes, chaptersRes, scenesRes, nodesRes].find(
+      const firstFail = [novelRes, orgRes, scenesRes, nodesRes].find(
         (r): r is PromiseRejectedResult => r.status === "rejected"
       );
-      if (firstFail && chaptersRes.status === "rejected") {
+      if (firstFail && orgRes.status === "rejected") {
         setLoadError(firstFail.reason);
       }
     } catch (err) {
@@ -514,19 +515,68 @@ export function OutlineRoute({
     }
   };
 
+  const ensureChapterOutlineNode = async (chapterId: string): Promise<string> => {
+    if (!currentNovelId) throw new Error("Novel ID missing");
+    const chap = chapters.find((c) => c.id === chapterId);
+    if (!chap) throw new Error("Chapter not found");
+    const existingChapNode = findChapterNode(chap, nodes);
+    if (existingChapNode) return existingChapNode.id;
+
+    let currentNodes = [...nodes];
+    let masterNode = currentNodes.find((n) => n.level === "master");
+    if (!masterNode) {
+      masterNode = await api.outline.createNode(currentNovelId, {
+        level: "master",
+        parent_id: null,
+        target_id: currentNovelId,
+        title: novel?.title || t("outline.level.master"),
+        summary: novel?.summary || "",
+      });
+      currentNodes = [...currentNodes, masterNode];
+    }
+
+    let volNode = currentNodes.find(
+      (n) => n.level === "volume" && (n.target_id === chap.volume_id || n.parent_id === masterNode?.id)
+    );
+    if (!volNode && chap.volume_id) {
+      const vol = volumes.find((v) => v.id === chap.volume_id);
+      volNode = await api.outline.createNode(currentNovelId, {
+        level: "volume",
+        parent_id: masterNode.id,
+        target_id: chap.volume_id,
+        title: vol?.title || t("outline.defaultVolumeTitle"),
+        summary: vol?.summary || "",
+      });
+      currentNodes = [...currentNodes, volNode];
+    }
+
+    const createdChapNode = await api.outline.createNode(currentNovelId, {
+      level: "chapter",
+      parent_id: volNode?.id ?? masterNode.id,
+      target_id: chap.id,
+      title: chap.title,
+      summary: chap.outline_summary || "",
+    });
+    currentNodes = [...currentNodes, createdChapNode];
+    setNodes(currentNodes);
+    return createdChapNode.id;
+  };
+
   // 创建场景
   const handleCreateScene = async () => {
     if (!currentNovelId || !activeChapterForScene || !newSceneTitle.trim()) return;
     setCreatingScene(true);
     setSceneModalError(null);
     try {
+      const targetNodeId = await ensureChapterOutlineNode(activeChapterForScene);
       const created = await api.outline.createScene(currentNovelId, {
-        chapter_id: activeChapterForScene,
+        node_id: targetNodeId,
         title: newSceneTitle.trim(),
         summary: newSceneSummary.trim() || undefined,
-        order_index: scenes.filter((s) => s.chapter_id === activeChapterForScene).length + 1,
+        order_index:
+          scenes.filter((s) => s.node_id === targetNodeId || s.chapter_id === activeChapterForScene).length + 1,
       });
-      setScenes((prev) => [...prev, created]);
+      setScenes((prev) => [...prev, { ...created, chapter_id: activeChapterForScene }]);
       toast.success(t("outline.toast.sceneCreated"), { description: created.title });
       closeSceneModal();
     } catch (err) {

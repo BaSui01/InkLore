@@ -95,6 +95,7 @@ func (a *App) registerDomainRoutes(engine *gin.Engine) error {
 	}
 	a.domains.Outline = outline
 	a.domains.Worldview = world
+	content.SetCopyPort(adapters.ContentCopyAdapter{Outline: outline, World: world})
 	validateLLM, err := llmapp.NewInputValidator(api.CommonJSON, api.LLMSchemasJSON)
 	if err != nil {
 		return err

@@ -43,6 +43,10 @@ type EventPort interface {
 type WorldInitializer interface {
 	EnsureWorld(context.Context, scope.Principal, string) error
 }
+type CopyDomainPort interface {
+	PrepareCopy(ctx context.Context, p scope.Principal, sourceNovelID string, includePlanning, includeWorldview bool) (any, error)
+	ApplyCopy(tx context.Context, p scope.Principal, sourceNovelID, targetNovelID string, prepared any, volMap, chapMap map[string]string) error
+}
 type Owner struct{ TenantID, ActorID, NovelID string }
 type Key struct {
 	Time time.Time `json:"time"`
@@ -116,9 +120,17 @@ type Options struct {
 	Facts       WorldFactPort
 	Files       FileStorePort
 	Reviews     ExportReviewPort
+	Copy        CopyDomainPort
 	Now         func() time.Time
 }
 type Service struct{ o Options }
+
+func (s *Service) SetCopyPort(p CopyDomainPort) {
+	if s != nil {
+		s.o.Copy = p
+	}
+}
+
 type Command struct {
 	Principal identity.Principal
 	Request   idempotency.Request

@@ -249,6 +249,48 @@ export interface SaveBodyInput {
   expected_revision: number;
 }
 
+export interface RollbackChapterResponse {
+  chapter: Chapter;
+  body: string;
+}
+
+export interface OrganizationResponse {
+  novel_revision: number;
+  volumes: Volume[];
+  chapters: Chapter[];
+}
+
+export interface CreateImportInput {
+  expected_revision: number;
+  file_id: string;
+  format: "txt" | "md";
+}
+
+export interface ImportItem {
+  id: string;
+  job_id: string;
+  novel_id: string;
+  title: string;
+  position: number;
+  word_count: number;
+  selected: boolean;
+  chapter_id?: string | null;
+}
+
+export interface CommitImportInput {
+  expected_revision: number;
+  expected_novel_revision: number;
+  volume_id: string;
+  selected_item_ids: string[];
+}
+
+export interface CopyNovelInput {
+  expected_revision: number;
+  title: string;
+  include_planning: boolean;
+  include_worldview: boolean;
+}
+
 export type ChapterBodyResponse = ChapterBody;
 export type SaveBodyResponse = ChapterBody;
 
@@ -262,13 +304,13 @@ export interface FactProposalValue {
 
 export interface FactProposal {
   subject_id: string;
-  predicate: string;
+  predicate: "life_status" | "realm_rank" | "item_status" | "location" | "relationship" | "custom" | string;
   fact_key: string;
-  value?: FactProposalValue;
-  action: "assert" | "retract";
-  target_event_id?: string;
-  resolution: "append" | "supersede";
-  reason?: string;
+  value?: FactProposalValue | null;
+  action: "assert" | "supersede" | "retract";
+  target_event_id?: string | null;
+  resolution: "none" | "correction" | "retcon";
+  reason?: string | null;
 }
 
 export interface ConfirmChapterInput {
@@ -430,18 +472,24 @@ export interface CreateSceneInput {
 }
 
 export interface PacingPoint {
-  chapter_number: number;
-  tension: number;      // 0-10 张力
-  emotion: number;      // 0-10 情绪强度
-  density: number;      // 0-10 信息密度
-  filler_risk: number;  // 0-10 注水风险
-  phase: "压抑" | "蓄力" | "高潮" | "释放" | "过渡" | "冷却";
+  node_id: string;
+  chapter_id: string;
+  ordinal: number;
+  tension: number | null;
+  beat_count: number;
+}
+
+export interface PacingWarning {
+  code: string;
+  node_ids: string[];
+  clue_id: string | null;
 }
 
 export interface PacingAnalysis {
-  novel_id: string;
-  overall_score: number;
   points: PacingPoint[];
+  warnings: PacingWarning[];
+  outline_revision: number;
+  warnings_truncated?: boolean;
 }
 
 // ==========================================
@@ -571,21 +619,31 @@ export interface UpdateRelationInput {
 
 export interface GraphNode {
   id: string;
-  label: string;
-  type: string;
+  kind?: "character" | "lore";
+  name?: string;
+  label?: string;
+  type?: string;
+  status?: "active" | "archived";
   color?: string;
 }
 
 export interface GraphEdge {
-  source: string;
-  target: string;
-  label: string;
+  id?: string;
+  source?: string;
+  target?: string;
+  label?: string;
+  subject_id?: string;
+  object_id?: string;
+  predicate?: string;
+  weight?: number;
 }
 
 export interface WorldviewGraph {
-  novel_id: string;
+  novel_id?: string;
   nodes: GraphNode[];
   edges: GraphEdge[];
+  truncated?: boolean;
+  world_revision?: number;
 }
 
 export interface WorldRevisionResponse {
@@ -963,4 +1021,110 @@ export interface ApprovalDecisionInput {
   arguments_hash: string;
   source_revision: number;
   reason?: string;
+}
+
+// ==========================================
+// 7. 灵感与拆书分析域 (Inspiration Domain)
+// ==========================================
+export interface InspirationAsset {
+  id: string;
+  revision: number;
+  title: string;
+  source_kind: "upload" | "paste" | "url" | string;
+  file_id?: string;
+  author: string;
+  source_url?: string | null;
+  source_note?: string;
+  rights_status: string;
+  codepoint_count: number;
+  state: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CreateInspirationAssetInput {
+  title: string;
+  source_kind: "upload" | "paste" | "url";
+  file_id?: string;
+  paste_text?: string;
+  author?: string;
+  source_url?: string;
+  source_note?: string;
+  rights_status: "personal_study" | "authorized" | "public_domain" | "unknown";
+}
+
+export interface InspirationAnalysis {
+  id: string;
+  revision: number;
+  novel_id?: string | null;
+  asset_id?: string | null;
+  kind: "style" | "outline" | "pacing" | "hooks" | "ideas" | string;
+  brief: string;
+  state: string;
+  failure_code?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CreateInspirationAnalysisInput {
+  kind: "style" | "outline" | "pacing" | "hooks" | "ideas";
+  asset_id?: string;
+  asset_revision?: number;
+  novel_id?: string;
+  brief: string;
+  budget?: {
+    max_input_tokens?: number;
+    max_output_tokens?: number;
+    max_cost_micros?: number;
+  };
+}
+
+export interface InspirationReport {
+  id: string;
+  analysis_id: string;
+  summary: string;
+  findings: Array<{ title: string; summary: string; detail: string }>;
+  patterns: Array<{ name: string; usage: string; summary: string }>;
+  ideas: Array<{ title: string; angle: string; summary: string }>;
+}
+
+export interface InspirationStyle {
+  id: string;
+  revision: number;
+  title: string;
+  state: string;
+  current_version_id: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CreateInspirationStyleInput {
+  title: string;
+  instructions: string;
+  metrics?: Record<string, unknown>;
+  source_report_id?: string;
+}
+
+export interface InspirationCard {
+  id: string;
+  revision: number;
+  novel_id?: string | null;
+  title: string;
+  category: string;
+  body: string;
+  rationale: string;
+  source_kind: string;
+  state: "draft" | "approved" | "rejected" | "archived" | string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CreateInspirationCardInput {
+  novel_id?: string;
+  title: string;
+  category: string;
+  body: string;
+  rationale?: string;
+  source_kind: "manual" | "analysis" | "reflection" | string;
+  source_report_id?: string;
 }

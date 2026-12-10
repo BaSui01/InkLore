@@ -413,6 +413,14 @@ func (s *Service) CopyNovel(ctx context.Context, c Command, novel string, r d.Co
 	if err := d.ValidateCopyNovel(r); err != nil {
 		return idempotency.Result{}, err
 	}
+	var preparedCopy any
+	if s.o.Copy != nil && (r.IncludePlanning || r.IncludeWorldview) {
+		var prepErr error
+		preparedCopy, prepErr = s.o.Copy.PrepareCopy(ctx, Principal(c.Principal), novel, r.IncludePlanning, r.IncludeWorldview)
+		if prepErr != nil {
+			return idempotency.Result{}, prepErr
+		}
+	}
 	return s.execute(ctx, c, "novel", novel, false, false, 202, func(tx context.Context, o Owner) (any, error) {
 		n, e := s.active(tx, o)
 		if e != nil {
@@ -490,12 +498,14 @@ func (s *Service) CopyNovel(ctx context.Context, c Command, novel string, r d.Co
 			}
 		}
 
+		chapMap := make(map[string]string, len(org.Chapters))
 		for _, ch := range org.Chapters {
 			chRec, err := s.o.Repo.Chapter(tx, o, ch.ID, false)
 			if err != nil {
 				return nil, err
 			}
 			newChapID := uuid.NewString()
+			chapMap[ch.ID] = newChapID
 			newVerID := uuid.NewString()
 			newChap := d.ChapterRecord{
 				Chapter: d.Chapter{
@@ -526,6 +536,17 @@ func (s *Service) CopyNovel(ctx context.Context, c Command, novel string, r d.Co
 				return nil, err
 			}
 			if err := s.projectChapter(tx, newOwner, newChap, 0); err != nil {
+				return nil, err
+			}
+		}
+
+		if (!r.IncludeWorldview || s.o.Copy == nil) && s.o.World != nil {
+			if err := s.o.World.EnsureWorld(tx, Principal(c.Principal), newNovelID); err != nil {
+				return nil, err
+			}
+		}
+		if s.o.Copy != nil && (r.IncludePlanning || r.IncludeWorldview) {
+			if err := s.o.Copy.ApplyCopy(tx, Principal(c.Principal), novel, newNovelID, preparedCopy, volMap, chapMap); err != nil {
 				return nil, err
 			}
 		}

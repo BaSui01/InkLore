@@ -8,8 +8,12 @@ import (
 	agentdomain "InkLore/internal/agent/domain"
 	"InkLore/internal/app/adapters"
 	contentapp "InkLore/internal/content/application"
+	contentdomain "InkLore/internal/content/domain"
 	outlineapp "InkLore/internal/outline/application"
+	"InkLore/internal/platform/cursor"
+	"InkLore/internal/platform/idempotency"
 	"InkLore/internal/platform/identity"
+	"InkLore/internal/platform/scope"
 	worldapp "InkLore/internal/worldview/application"
 )
 
@@ -98,5 +102,104 @@ func TestAgentNovelWorkspace_UnboundNovelReadReturnsStructuredJSON(t *testing.T)
 	}
 	if _, err := ws.NovelWorldview(context.Background(), sc, json.RawMessage(`{"action":"query"}`)); err != nil {
 		t.Fatalf("expected novel_worldview(query) without novel_id not to fail hard, got: %v", err)
+	}
+}
+
+type boundNovelStubRepo struct {
+	contentapp.Repository
+	novel contentdomain.Novel
+}
+
+func (r boundNovelStubRepo) Novel(context.Context, contentapp.Owner, string, bool) (contentdomain.Novel, error) {
+	return r.novel, nil
+}
+func (boundNovelStubRepo) InsertNovel(context.Context, contentapp.Owner, contentdomain.Novel) error {
+	return context.Canceled
+}
+
+type boundNovelUOW struct{}
+
+func (boundNovelUOW) Within(ctx context.Context, fn func(context.Context) error) error {
+	return fn(ctx)
+}
+
+type boundNovelIdentity struct{}
+
+func (boundNovelIdentity) Authenticate(context.Context, string, string) (identity.Principal, error) {
+	return identity.Principal{}, nil
+}
+func (boundNovelIdentity) Authorize(_ context.Context, p identity.Principal, _ ...string) (identity.Principal, error) {
+	return p, nil
+}
+
+type boundNovelScope struct{ novelID string }
+
+func (s boundNovelScope) Assert(context.Context, scope.Principal, scope.Resource, scope.Action) (scope.Scope, error) {
+	return scope.Scope{NovelID: &s.novelID}, nil
+}
+func (s boundNovelScope) AssertTrashOwner(context.Context, scope.Principal, scope.Resource, scope.Action) (scope.Scope, error) {
+	return scope.Scope{NovelID: &s.novelID}, nil
+}
+func (boundNovelScope) UpsertScope(context.Context, scope.Projection, int64) error { return nil }
+func (boundNovelScope) AppendRevision(context.Context, scope.Revision) error       { return nil }
+
+type boundNovelIdemp struct{}
+
+func (boundNovelIdemp) Execute(context.Context, idempotency.Request, idempotency.Authorize, idempotency.Command) (idempotency.Result, error) {
+	return idempotency.Result{}, context.Canceled
+}
+
+type boundNovelCursor struct{}
+
+func (boundNovelCursor) Encode(cursor.Binding, any) (string, error) { return "", nil }
+func (boundNovelCursor) Decode(string, cursor.Binding, any) error   { return nil }
+
+type boundNovelEvents struct{}
+
+func (boundNovelEvents) Record(context.Context, contentapp.Event) error { return nil }
+
+type boundNovelWorld struct{}
+
+func (boundNovelWorld) EnsureWorld(context.Context, scope.Principal, string) error { return nil }
+
+func TestAgentNovelWorkspace_NovelProjectCreateAlreadyBoundGuard(t *testing.T) {
+	tenantID := "11111111-1111-4111-8111-111111111111"
+	userID := "22222222-2222-4222-8222-222222222222"
+	novelID := "33333333-3333-4333-8333-333333333333"
+	svc, err := contentapp.New(contentapp.Options{
+		Repo: boundNovelStubRepo{novel: contentdomain.Novel{
+			ID:       novelID,
+			TenantID: tenantID,
+			OwnerID:  userID,
+			Title:    "已绑定作品",
+			Status:   "active",
+			Revision: 2,
+		}},
+		UOW:         boundNovelUOW{},
+		Scope:       boundNovelScope{novelID: novelID},
+		Identity:    boundNovelIdentity{},
+		Idempotency: boundNovelIdemp{},
+		Cursor:      boundNovelCursor{},
+		Events:      boundNovelEvents{},
+		World:       boundNovelWorld{},
+	})
+	if err != nil {
+		t.Fatalf("contentapp.New: %v", err)
+	}
+	ws := adapters.AgentNovelWorkspace{Content: svc}
+	sc := agentdomain.NovelToolScope{
+		TenantID:    tenantID,
+		OwnerUserID: userID,
+		NovelID:     novelID,
+	}
+	res, err := ws.NovelProject(context.Background(), sc, json.RawMessage(`{"action":"create","title":"重复书名"}`))
+	if err != nil {
+		t.Fatalf("NovelProject create on bound novel: %v", err)
+	}
+	if alreadyBound, _ := res["already_bound"].(bool); !alreadyBound {
+		t.Fatalf("expected already_bound=true, got %+v", res)
+	}
+	if gotID, _ := res["novel_id"].(string); gotID != novelID {
+		t.Fatalf("expected novel_id=%s, got %q", novelID, gotID)
 	}
 }

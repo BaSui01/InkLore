@@ -462,17 +462,16 @@ export function EditorRoute({
   const loadNovelData = async (targetNovelId = effectiveNovelId) => {
     if (!targetNovelId) return;
     const token = ++listLoadTokenRef.current;
-    const [novelResult, volumesResult, chaptersResult, charactersResult, loreResult] =
+    const [novelResult, orgResult, charactersResult, loreResult] =
       await Promise.allSettled([
         api.content.getNovel(targetNovelId),
-        api.content.listVolumes(targetNovelId),
-        api.content.listChapters(targetNovelId),
+        api.content.getOrganization(targetNovelId),
         api.worldview.listCharacters(targetNovelId),
         api.worldview.listLore(targetNovelId),
       ]);
     if (token !== listLoadTokenRef.current) return;
 
-    const failures = [novelResult, volumesResult, chaptersResult, charactersResult, loreResult].filter(
+    const failures = [novelResult, orgResult, charactersResult, loreResult].filter(
       (result): result is PromiseRejectedResult => result.status === "rejected"
     );
     const denied = failures.find(
@@ -485,14 +484,14 @@ export function EditorRoute({
     const invalidNovel = novelResult.status === "fulfilled" && novelResult.value?.id !== targetNovelId;
     if (novelResult.status === "fulfilled" && !denied && !invalidNovel) {
       setNovel(novelResult.value);
-      if (volumesResult.status === "fulfilled") setVolumes(volumesResult.value);
+      if (orgResult.status === "fulfilled") setVolumes(orgResult.value.volumes);
       if (charactersResult.status === "fulfilled") {
         setCharacters(charactersResult.value);
         setCharactersLoaded(true);
       }
       if (loreResult.status === "fulfilled") setLore(loreResult.value);
-      if (chaptersResult.status === "fulfilled") {
-        const items = chaptersResult.value;
+      if (orgResult.status === "fulfilled") {
+        const items = orgResult.value.chapters;
         const current = activeChapterRef.current;
         const stillPresent = items.find((chapter) => chapter.id === current?.id);
         if (
@@ -1320,7 +1319,7 @@ export function EditorRoute({
     if (!chapter || !isValidRevision(expectedRevision) || !prevVersion || rollingBack) return;
     setRollingBack(true);
     try {
-      const updated = await api.content.rollbackChapter(
+      const { chapter: updated, body } = await api.content.rollbackChapter(
         chapter.id,
         expectedRevision,
         prevVersion.id,
@@ -1335,9 +1334,14 @@ export function EditorRoute({
       activeChapterRef.current = updated;
       setActiveChapter(updated);
       setChapters((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+      applyingServerBodyRef.current = true;
+      try {
+        setBodyText(body);
+      } finally {
+        applyingServerBodyRef.current = false;
+      }
       setRollbackConfirmOpen(false);
       setDiffModalOpen(false);
-      await loadChapterBody(updated.id);
       await refreshChapterVersions(updated.id);
       toast.success(t("editor.rollbackSuccess"));
     } catch (err) {

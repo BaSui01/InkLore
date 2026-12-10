@@ -561,7 +561,10 @@ function CreatorContent() {
         onNovelBound={(newId) => {
           justBoundNovelRef.current = true;
           setPendingAgentLaunch(null);
-          navigateCreator(`/editor?${new URLSearchParams({ novelId: newId, agentOpen: "1" })}`, true);
+          const nextParams = new URLSearchParams(window.location.search);
+          nextParams.set("novelId", newId);
+          nextParams.set("agentOpen", "1");
+          navigateCreator(`/editor?${nextParams.toString()}`, true);
         }}
         onBack={() => navigateTo("home")}
       />

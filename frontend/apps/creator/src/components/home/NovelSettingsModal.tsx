@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AlertCircle, BookOpen, ImagePlus, Sparkles, Trash2 } from "lucide-react";
+import { AlertCircle, BookOpen, Copy, FileUp, ImagePlus, Sparkles, Trash2 } from "lucide-react";
 import { ApiError, type Novel, type UpdateNovelInput } from "@inklore/contracts";
 import { getApiSDK } from "@inklore/transport";
 import { Button, ErrorPresenter, Input, Modal, Textarea, useToast } from "@inklore/ui";
 import { useI18n } from "@inklore/i18n";
+import { CopyNovelModal, ImportNovelModal } from "./NovelCopyImportModals";
 
 export interface NovelSettingsModalProps {
   open: boolean;
@@ -11,6 +12,7 @@ export interface NovelSettingsModalProps {
   offline: boolean;
   onClose: () => void;
   onSaved: (updated: Novel) => void;
+  onCopied?: (newNovelId?: string) => void;
 }
 
 function parseTagList(raw: string): string[] {
@@ -36,6 +38,7 @@ export function NovelSettingsModal({
   offline,
   onClose,
   onSaved,
+  onCopied,
 }: NovelSettingsModalProps) {
   const { t } = useI18n();
   const toast = useToast();
@@ -63,6 +66,8 @@ export function NovelSettingsModal({
   const [noImageModelNotice, setNoImageModelNotice] = useState(false);
   const [validationError, setValidationError] = useState(false);
   const [error, setError] = useState<unknown>(null);
+  const [copyOpen, setCopyOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
 
   useEffect(() => {
     if (!open || !novel) return;
@@ -283,24 +288,48 @@ export function NovelSettingsModal({
       title={t("home.novelSettings")}
       subtitle={novel.title}
       footer={
-        <div className="flex w-full items-center justify-end gap-2.5">
-          <Button
-            type="button"
-            variant="outline"
-            onClick={onClose}
-            disabled={saving || generatingCover}
-          >
-            {t("home.cancel")}
-          </Button>
-          <Button
-            type="submit"
-            form="novel-settings-form"
-            variant="primary"
-            loading={saving}
-            disabled={offline || generatingCover}
-          >
-            {t("knowledge.saveDoc")}
-          </Button>
+        <div className="flex w-full flex-wrap items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              icon={<Copy className="w-3.5 h-3.5" />}
+              onClick={() => setCopyOpen(true)}
+              disabled={offline || saving || generatingCover}
+            >
+              复制为新书
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              icon={<FileUp className="w-3.5 h-3.5" />}
+              onClick={() => setImportOpen(true)}
+              disabled={offline || saving || generatingCover}
+            >
+              导入章节
+            </Button>
+          </div>
+          <div className="flex items-center gap-2.5">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={onClose}
+              disabled={saving || generatingCover}
+            >
+              {t("home.cancel")}
+            </Button>
+            <Button
+              type="submit"
+              form="novel-settings-form"
+              variant="primary"
+              loading={saving}
+              disabled={offline || generatingCover}
+            >
+              {t("knowledge.saveDoc")}
+            </Button>
+          </div>
         </div>
       }
     >
@@ -558,6 +587,18 @@ export function NovelSettingsModal({
           </div>
         </div>
       </form>
+      <CopyNovelModal
+        open={copyOpen}
+        novel={novel}
+        onClose={() => setCopyOpen(false)}
+        onCopied={onCopied}
+      />
+      <ImportNovelModal
+        open={importOpen}
+        novel={novel}
+        onClose={() => setImportOpen(false)}
+        onImported={() => onCopied?.()}
+      />
     </Modal>
   );
 }

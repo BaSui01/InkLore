@@ -401,6 +401,51 @@ export class ApiClient {
   }
 
   /**
+   * Multipart 表单文件上传（支持 401 自动刷新后重试）
+   */
+  async uploadMultipart<TRes>(path: string, formData: FormData, signal?: AbortSignal): Promise<SuccessEnvelope<TRes>> {
+    const initialEpoch = this.session.getSessionEpoch();
+    const url = this.buildUrl(path, undefined, undefined, "POST");
+    const send = async () => {
+      const headers: Record<string, string> = { "X-Request-ID": generateUUID() };
+      const expiresAt = this.session.getSnapshot().accessExpiresAt;
+      if (this.session.getStatus() === "authenticated" && expiresAt !== null && expiresAt <= Date.now() + 10000) {
+        await this.session.refresh();
+      }
+      const token = this.session.getAccessToken();
+      if (token) headers["Authorization"] = `Bearer ${token}`;
+      return fetch(url, { method: "POST", headers, body: formData, credentials: "same-origin", signal });
+    };
+
+    let res = await send();
+    if (res.status === 401 && this.session.getStatus() === "authenticated") {
+      await this.session.refresh();
+      res = await send();
+    }
+    if (res.ok) {
+      if (this.session.getSessionEpoch() !== initialEpoch) {
+        throw new ApiError({
+          httpStatus: 409,
+          code: "auth.session_epoch_mismatch",
+          message_key: "errors.auth.session_epoch_mismatch",
+          details: {},
+        });
+      }
+      const rawJson = await this.readSuccessBody(res);
+      return this.normalizeSuccessEnvelope<TRes>(rawJson, res);
+    }
+    const errEnvelope = await this.parseErrorResponse(res);
+    throw new ApiError({
+      httpStatus: res.status,
+      code: errEnvelope.code,
+      message_key: errEnvelope.message_key,
+      details: errEnvelope.details,
+      request_id: errEnvelope.request_id,
+      trace_id: errEnvelope.trace_id,
+    });
+  }
+
+  /**
    * 快捷方法
    */
   get<TRes>(operationId: string, path: string, query?: Record<string, any>, signal?: AbortSignal) {

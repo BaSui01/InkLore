@@ -212,6 +212,19 @@ func (w AgentNovelWorkspace) novelProjectCreate(ctx context.Context, sc agentdom
 	if err != nil {
 		return nil, err
 	}
+	if scope.ValidID(sc.NovelID) {
+		existing, getErr := w.Content.GetNovel(ctx, ip, sc.NovelID)
+		if getErr == nil {
+			return map[string]any{
+				"ok":            true,
+				"already_bound": true,
+				"novel_id":      existing.ID,
+				"bound_to_run":  true,
+				"novel":         projectNovelMap(existing),
+				"message":       "当前运行已绑定作品，无需重复新建；如需补充或修改作品设定，请使用 action=update_meta。",
+			}, nil
+		}
+	}
 	title := strings.TrimSpace(args.Title)
 	if title == "" {
 		return map[string]any{

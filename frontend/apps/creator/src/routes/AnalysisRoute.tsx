@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useMemo, type CSSProperties } from "react";
-import { Activity, Download, Layers, TrendingUp } from "lucide-react";
+import { useState, useEffect, useMemo, type CSSProperties } from "react";
+import { Activity, AlertTriangle, Download, Layers, TrendingUp } from "lucide-react";
 import { Card, Badge, Button, ErrorPresenter, SkeletonCard, useToast } from "@inklore/ui";
 import { getApiSDK, reportSafeDiagnostic } from "@inklore/transport";
 import { useI18n } from "@inklore/i18n";
@@ -9,32 +9,22 @@ export interface AnalysisRouteProps {
   novelId?: string;
 }
 
-type MetricId = "overall" | "emotion" | "density" | "tension" | "filler";
+type MetricId = "tension" | "beat_count";
 
 const METRIC_CONFIG: Array<{ id: MetricId; labelKey: string; colorVar: string }> = [
-  { id: "overall", labelKey: "analysis.metric.overall", colorVar: "var(--action-primary)" },
-  { id: "emotion", labelKey: "analysis.metric.emotion", colorVar: "var(--status-danger)" },
-  { id: "density", labelKey: "analysis.metric.density", colorVar: "var(--status-info)" },
   { id: "tension", labelKey: "analysis.metric.tension", colorVar: "var(--status-warning)" },
-  { id: "filler", labelKey: "analysis.metric.filler", colorVar: "var(--text-muted)" },
+  { id: "beat_count", labelKey: "analysis.metric.density", colorVar: "var(--action-primary)" },
 ];
 
 function metricValue(point: PacingPoint, metric: MetricId): number {
-  switch (metric) {
-    case "emotion":
-      return point.emotion;
-    case "density":
-      return point.density;
-    case "tension":
-      return point.tension;
-    case "filler":
-      return point.filler_risk;
-    case "overall":
-    default:
-      return Number(
-        ((point.tension + point.emotion + point.density + Math.max(0, 10 - point.filler_risk)) / 4).toFixed(2)
-      );
+  if (metric === "beat_count") {
+    return typeof point.beat_count === "number" && Number.isFinite(point.beat_count)
+      ? point.beat_count
+      : 0;
   }
+  return typeof point.tension === "number" && Number.isFinite(point.tension)
+    ? point.tension
+    : 0;
 }
 
 function downloadDiagnosticMarkdown(
@@ -42,22 +32,33 @@ function downloadDiagnosticMarkdown(
   analysis: PacingAnalysis,
   t: (key: string, ...args: (string | number)[]) => string
 ) {
+  const scoredPoints = analysis.points.filter((p) => typeof p.tension === "number");
+  const avgTension =
+    scoredPoints.length > 0
+      ? Math.round(scoredPoints.reduce((s, p) => s + (p.tension ?? 0), 0) / scoredPoints.length)
+      : 0;
   const lines: string[] = [
     t("analysis.report.title"),
     "",
     t("analysis.report.novelId", novelId),
-    t("analysis.report.overall", analysis.overall_score ?? 0),
+    t("analysis.report.overall", avgTension),
     t("analysis.report.count", analysis.points.length),
     t("analysis.report.time", new Date().toISOString()),
     "",
-    t("analysis.report.tableHeader"),
-    "| --- | --- | --- | --- | --- | --- | --- |",
+    "| Chapter | Tension (0-100) | Beats |",
+    "| --- | --- | --- |",
     ...analysis.points.map((p) => {
-      const overall = metricValue(p, "overall");
-      return `| ${t("analysis.chapterLabel", p.chapter_number)} | ${p.phase} | ${overall} | ${p.tension} | ${p.emotion} | ${p.density} | ${p.filler_risk} |`;
+      return `| ${t("analysis.chapterLabel", p.ordinal)} | ${p.tension ?? "-"} | ${p.beat_count} |`;
     }),
     "",
   ];
+  if (analysis.warnings && analysis.warnings.length > 0) {
+    lines.push("## Pacing Warnings", "");
+    for (const w of analysis.warnings) {
+      lines.push(`- ${w.code} (nodes: ${w.node_ids.length}${w.clue_id ? `, clue: ${w.clue_id}` : ""})`);
+    }
+    lines.push("");
+  }
   const blob = new Blob([lines.join("\n")], { type: "text/markdown;charset=utf-8" });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
@@ -75,7 +76,7 @@ export function AnalysisRoute({ novelId: initialNovelId }: AnalysisRouteProps) {
   const api = getApiSDK();
 
   const [currentNovelId, setCurrentNovelId] = useState<string | null>(initialNovelId || null);
-  const [activeMetric, setActiveMetric] = useState<MetricId>("overall");
+  const [activeMetric, setActiveMetric] = useState<MetricId>("tension");
   const [analysis, setAnalysis] = useState<PacingAnalysis | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<unknown>(null);
@@ -124,34 +125,53 @@ export function AnalysisRoute({ novelId: initialNovelId }: AnalysisRouteProps) {
   }, [currentNovelId]);
 
   const points: PacingPoint[] = analysis?.points || [];
+  const warnings = analysis?.warnings || [];
   const currentMetricMeta = METRIC_CONFIG.find((m) => m.id === activeMetric) ?? METRIC_CONFIG[0];
+
+  const avgTensionScore = useMemo(() => {
+    const scored = points.filter((p) => typeof p.tension === "number" && Number.isFinite(p.tension));
+    if (scored.length === 0) return 0;
+    return Math.round(scored.reduce((s, p) => s + (p.tension ?? 0), 0) / scored.length);
+  }, [points]);
 
   const summaryStats = useMemo(() => {
     if (points.length === 0) return null;
-    const avgTension = points.reduce((sum, p) => sum + p.tension, 0) / points.length;
-    const avgEmotion = points.reduce((sum, p) => sum + p.emotion, 0) / points.length;
-    const avgDensity = points.reduce((sum, p) => sum + p.density, 0) / points.length;
-    const avgFiller = points.reduce((sum, p) => sum + p.filler_risk, 0) / points.length;
+    const totalBeats = points.reduce((sum, p) => sum + (p.beat_count || 0), 0);
+    const scored = points.filter((p) => typeof p.tension === "number" && Number.isFinite(p.tension));
+    const maxTension = scored.length > 0 ? Math.max(...scored.map((p) => p.tension ?? 0)) : 0;
     return [
-      { label: t("analysis.kpi.tension"), value: avgTension.toFixed(1), suffix: "/ 10" },
-      { label: t("analysis.kpi.emotion"), value: avgEmotion.toFixed(1), suffix: "/ 10" },
-      { label: t("analysis.kpi.density"), value: avgDensity.toFixed(1), suffix: "/ 10" },
-      { label: t("analysis.kpi.filler"), value: avgFiller.toFixed(1), suffix: "/ 10" },
+      { label: t("analysis.kpi.tension"), value: avgTensionScore.toFixed(0), suffix: "/ 100" },
+      { label: t("analysis.metric.tension"), value: maxTension.toFixed(0), suffix: "peak" },
+      { label: t("analysis.metric.density"), value: String(totalBeats), suffix: "beats" },
+      { label: t("analysis.metric.filler"), value: String(warnings.length), suffix: "warnings" },
     ];
-  }, [points, t]);
+  }, [points, warnings.length, avgTensionScore, t]);
 
   const svgWidth = Math.max(400, points.length * 44);
   const svgHeight = 200;
 
+  const yMax = useMemo(() => {
+    if (activeMetric === "tension") return 100;
+    const peak = points.reduce((m, p) => Math.max(m, p.beat_count || 0), 1);
+    return Math.max(4, peak);
+  }, [activeMetric, points]);
+
   const chartPoints = useMemo(() => {
     if (points.length === 0) return [];
     return points.map((p, idx) => {
-      const val = Math.max(0, Math.min(10, metricValue(p, activeMetric)));
+      const val = Math.max(0, Math.min(yMax, metricValue(p, activeMetric)));
       const x = points.length === 1 ? svgWidth / 2 : (idx / (points.length - 1)) * svgWidth;
-      const y = svgHeight - (val / 10) * 172 - 14;
-      return { x, y, val, chapter: p.chapter_number, phase: p.phase };
+      const y = svgHeight - (val / yMax) * 172 - 14;
+      return {
+        key: p.node_id || p.chapter_id || String(idx),
+        x,
+        y,
+        val,
+        ordinal: p.ordinal,
+        beats: p.beat_count,
+      };
     });
-  }, [points, activeMetric, svgWidth]);
+  }, [points, activeMetric, svgWidth, yMax]);
 
   const handleExport = () => {
     if (!currentNovelId || !analysis || points.length === 0) {
@@ -168,7 +188,6 @@ export function AnalysisRoute({ novelId: initialNovelId }: AnalysisRouteProps) {
 
   return (
     <div className="flex-1 min-h-0 flex flex-col overflow-y-auto bg-[var(--bg-canvas)] p-4 sm:p-6 space-y-5 sm:space-y-6">
-      {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[var(--border-decorative)]">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
@@ -177,7 +196,7 @@ export function AnalysisRoute({ novelId: initialNovelId }: AnalysisRouteProps) {
             </h2>
             {analysis && (
               <Badge variant="success" size="sm" className="tabular-nums">
-                {t("analysis.healthScore", analysis.overall_score || 0)}
+                {t("analysis.healthScore", avgTensionScore)}
               </Badge>
             )}
           </div>
@@ -200,7 +219,6 @@ export function AnalysisRoute({ novelId: initialNovelId }: AnalysisRouteProps) {
         <ErrorPresenter error={loadError} onRetry={() => void loadAnalysisData()} />
       )}
 
-      {/* Metric selection pills */}
       <div className="flex flex-wrap gap-2">
         {METRIC_CONFIG.map((m) => (
           <button
@@ -225,7 +243,6 @@ export function AnalysisRoute({ novelId: initialNovelId }: AnalysisRouteProps) {
         ))}
       </div>
 
-      {/* Summary KPI Cards */}
       {loading ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           {Array.from({ length: 4 }).map((_, idx) => (
@@ -255,7 +272,6 @@ export function AnalysisRoute({ novelId: initialNovelId }: AnalysisRouteProps) {
         </div>
       ) : null}
 
-      {/* Pacing Curve Chart Card */}
       {loading ? (
         <SkeletonCard lines={4} />
       ) : (
@@ -274,7 +290,7 @@ export function AnalysisRoute({ novelId: initialNovelId }: AnalysisRouteProps) {
               </span>
             </div>
             <span className="text-xs text-[var(--text-muted)] tabular-nums">
-              {t("analysis.chartAxis")}
+              {activeMetric === "tension" ? "0 - 100" : `0 - ${yMax}`} · rev.{analysis?.outline_revision ?? 1}
             </span>
           </div>
 
@@ -324,7 +340,7 @@ export function AnalysisRoute({ novelId: initialNovelId }: AnalysisRouteProps) {
 
                   {chartPoints.map((pt) => (
                     <circle
-                      key={pt.chapter}
+                      key={pt.key}
                       cx={pt.x}
                       cy={pt.y}
                       r="3.5"
@@ -332,20 +348,37 @@ export function AnalysisRoute({ novelId: initialNovelId }: AnalysisRouteProps) {
                       stroke={currentMetricMeta.colorVar}
                       strokeWidth="2"
                     >
-                      <title>{`${t("analysis.chapterLabel", pt.chapter)} (${pt.phase}): ${pt.val}`}</title>
+                      <title>{`${t("analysis.chapterLabel", pt.ordinal)} (${pt.beats} beats): ${pt.val}`}</title>
                     </circle>
                   ))}
                 </svg>
 
                 <div className="flex justify-between text-[11px] font-mono tabular-nums text-[var(--text-muted)] mt-2">
-                  <span>{t("analysis.chapterLabel", points[0]?.chapter_number ?? 1)}</span>
+                  <span>{t("analysis.chapterLabel", points[0]?.ordinal ?? 1)}</span>
                   {points.length > 1 && (
                     <span>
-                      {t("analysis.chapterLabel", points[points.length - 1]?.chapter_number ?? points.length)}
+                      {t("analysis.chapterLabel", points[points.length - 1]?.ordinal ?? points.length)}
                     </span>
                   )}
                 </div>
               </div>
+            </div>
+          )}
+
+          {warnings.length > 0 && (
+            <div className="space-y-2 pt-2 border-t border-[var(--border-subtle)]">
+              {warnings.map((w, i) => (
+                <div
+                  key={`${w.code}-${i}`}
+                  className="flex items-center gap-2 rounded-lg border border-[var(--status-warning)]/30 bg-[var(--status-warning)]/10 px-3 py-2 text-xs text-[var(--status-warning)]"
+                >
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                  <span className="font-mono font-semibold">{w.code}</span>
+                  <span className="text-[var(--text-secondary)]">
+                    ({w.node_ids.length} nodes)
+                  </span>
+                </div>
+              ))}
             </div>
           )}
         </Card>

@@ -521,8 +521,8 @@ func (r *RunRepositoryPostgres) BindRunNovel(ctx context.Context, tenantID, runI
 			    resource_type = COALESCE(NULLIF(resource_type, ''), 'novel'),
 			    resource_id = COALESCE(resource_id, ?::uuid),
 			    updated_at = NOW()
-			WHERE tenant_id = ? AND id = ? AND deleted_at IS NULL
-		`, novelID, novelID, tenantID, runID)
+			WHERE tenant_id = ? AND id = ? AND deleted_at IS NULL AND (novel_id IS NULL OR novel_id = ?::uuid)
+		`, novelID, novelID, tenantID, runID, novelID)
 		if q.Error != nil {
 			return q.Error
 		}

@@ -24,6 +24,12 @@ import {
   ChapterBodyResponse,
   SaveBodyInput,
   SaveBodyResponse,
+  RollbackChapterResponse,
+  OrganizationResponse,
+  CreateImportInput,
+  ImportItem,
+  CommitImportInput,
+  CopyNovelInput,
   ConfirmChapterInput,
   ConfirmChapterResponse,
   MediaAsset,
@@ -59,6 +65,15 @@ import {
   AgentApproval,
   ApprovalDecisionInput,
   AnswerQuestionInput,
+  InspirationAsset,
+  CreateInspirationAssetInput,
+  InspirationAnalysis,
+  CreateInspirationAnalysisInput,
+  InspirationReport,
+  InspirationStyle,
+  CreateInspirationStyleInput,
+  InspirationCard,
+  CreateInspirationCardInput,
   CatalogTaskPolicy,
   AgentRunSummary,
   CancelRunInput,
@@ -197,6 +212,103 @@ export class ApiSDK {
         operationId: "platform_downloadFile", path: "/v1/platform/files/:file_id/download",
         pathParams: { file_id: fileId },
       });
+    },
+
+    /** 上传文件至平台文件服务 (POST /v1/platform/files) */
+    uploadFile: async (
+      file: File,
+      purpose: "import" | "inspiration" | "cover" | string,
+      novelId?: string
+    ): Promise<{ id: string; original_name: string; size_bytes: number; content_type: string }> => {
+      const form = new FormData();
+      form.append("file", file);
+      form.append("purpose", purpose);
+      if (novelId) form.append("novel_id", novelId);
+      const res = await this.client.uploadMultipart<{
+        id: string;
+        original_name: string;
+        size_bytes: number;
+        content_type: string;
+      }>("/v1/platform/files", form);
+      return res.data;
+    },
+
+    /** 获取完整分卷与章节目录 (GET /v1/content/novels/:novel_id/organization) */
+    getOrganization: async (novelId: string): Promise<OrganizationResponse> => {
+      const res = await this.client.request<unknown, OrganizationResponse>({
+        operationId: "content_getOrganization",
+        method: "GET",
+        path: "/v1/content/novels/:novel_id/organization",
+        pathParams: { novel_id: novelId },
+      });
+      return {
+        novel_revision: res.data?.novel_revision ?? 1,
+        volumes: Array.isArray(res.data?.volumes) ? res.data.volumes : [],
+        chapters: Array.isArray(res.data?.chapters) ? res.data.chapters : [],
+      };
+    },
+
+    /** 创建小说导入拆章任务 (POST /v1/content/novels/:novel_id/imports) */
+    createImport: async (
+      novelId: string,
+      input: CreateImportInput,
+      idempotencyKey?: string
+    ): Promise<ContentAPI.components["schemas"]["Job"]> => {
+      const res = await this.client.request<CreateImportInput, ContentAPI.components["schemas"]["Job"]>({
+        operationId: "content_createImport",
+        method: "POST",
+        path: "/v1/content/novels/:novel_id/imports",
+        pathParams: { novel_id: novelId },
+        body: input,
+        idempotencyKey: idempotencyKey ?? crypto.randomUUID(),
+      });
+      return res.data;
+    },
+
+    /** 预览导入分章结果 (GET /v1/content/imports/:job_id/preview) */
+    previewImport: async (jobId: string, limit = 100): Promise<ImportItem[]> => {
+      const res = await this.client.request<unknown, PagedList<ImportItem>>({
+        operationId: "content_previewImport",
+        method: "GET",
+        path: "/v1/content/imports/:job_id/preview",
+        pathParams: { job_id: jobId },
+        query: { limit },
+      });
+      return requirePagedItems(res.data);
+    },
+
+    /** 提交勾选章节至指定分卷 (POST /v1/content/imports/:job_id/commit) */
+    commitImport: async (
+      jobId: string,
+      input: CommitImportInput,
+      idempotencyKey?: string
+    ): Promise<ContentAPI.components["schemas"]["Job"]> => {
+      const res = await this.client.request<CommitImportInput, ContentAPI.components["schemas"]["Job"]>({
+        operationId: "content_commitImport",
+        method: "POST",
+        path: "/v1/content/imports/:job_id/commit",
+        pathParams: { job_id: jobId },
+        body: input,
+        idempotencyKey: idempotencyKey ?? crypto.randomUUID(),
+      });
+      return res.data;
+    },
+
+    /** 复制作品副本 (POST /v1/content/novels/:novel_id/copy) */
+    copyNovel: async (
+      novelId: string,
+      input: CopyNovelInput,
+      idempotencyKey?: string
+    ): Promise<ContentAPI.components["schemas"]["Job"]> => {
+      const res = await this.client.request<CopyNovelInput, ContentAPI.components["schemas"]["Job"]>({
+        operationId: "content_copyNovel",
+        method: "POST",
+        path: "/v1/content/novels/:novel_id/copy",
+        pathParams: { novel_id: novelId },
+        body: input,
+        idempotencyKey: idempotencyKey ?? crypto.randomUUID(),
+      });
+      return res.data;
     },
 
     /** 获取作品书架列表 (GET /v1/content/novels) */
@@ -422,8 +534,8 @@ export class ApiSDK {
     },
 
     /** 回滚章节正文至指定历史版本 (POST /v1/content/chapters/:chapter_id/rollback) */
-    rollbackChapter: async (chapterId: string, expectedRevision: number, versionId: string, idempotencyKey?: string): Promise<Chapter> => {
-      const res = await this.client.request<{ expected_revision: number; version_id: string }, Chapter>({
+    rollbackChapter: async (chapterId: string, expectedRevision: number, versionId: string, idempotencyKey?: string): Promise<RollbackChapterResponse> => {
+      const res = await this.client.request<{ expected_revision: number; version_id: string }, RollbackChapterResponse>({
         operationId: "content_rollbackChapter",
         method: "POST",
         path: "/v1/content/chapters/:chapter_id/rollback",
@@ -1319,6 +1431,134 @@ export class ApiSDK {
         path: "/v1/compliance/reports/:report_id/issues/:issue_id/ignore",
         pathParams: { report_id: reportId, issue_id: issueId },
         body: { reason: reason || "Author ignored" },
+      });
+      return res.data;
+    },
+  };
+
+  // ==========================================
+  // 7. 灵感与拆书分析域 (Inspiration Domain)
+  // ==========================================
+  readonly inspiration = {
+    listAssets: async (limit = 50): Promise<InspirationAsset[]> => {
+      const res = await this.client.request<unknown, PagedList<InspirationAsset>>({
+        operationId: "inspiration_listAssets",
+        method: "GET",
+        path: "/v1/inspiration/assets",
+        query: { limit },
+      });
+      return requirePagedItems(res.data);
+    },
+
+    createAsset: async (input: CreateInspirationAssetInput, idempotencyKey?: string): Promise<InspirationAsset> => {
+      const res = await this.client.request<CreateInspirationAssetInput, InspirationAsset>({
+        operationId: "inspiration_createAsset",
+        method: "POST",
+        path: "/v1/inspiration/assets",
+        body: input,
+        idempotencyKey: idempotencyKey ?? crypto.randomUUID(),
+      });
+      return res.data;
+    },
+
+    deleteAsset: async (assetId: string, expectedRevision: number): Promise<void> => {
+      await this.client.request<never, unknown>({
+        operationId: "inspiration_deleteAsset",
+        method: "DELETE",
+        path: "/v1/inspiration/assets/:asset_id",
+        pathParams: { asset_id: assetId },
+        expectedRevision,
+      });
+    },
+
+    listAnalyses: async (limit = 50): Promise<InspirationAnalysis[]> => {
+      const res = await this.client.request<unknown, PagedList<InspirationAnalysis>>({
+        operationId: "inspiration_listAnalyses",
+        method: "GET",
+        path: "/v1/inspiration/analyses",
+        query: { limit },
+      });
+      return requirePagedItems(res.data);
+    },
+
+    createAnalysis: async (
+      input: CreateInspirationAnalysisInput,
+      idempotencyKey?: string
+    ): Promise<InspirationAnalysis> => {
+      const res = await this.client.request<CreateInspirationAnalysisInput, InspirationAnalysis>({
+        operationId: "inspiration_createAnalysis",
+        method: "POST",
+        path: "/v1/inspiration/analyses",
+        body: input,
+        idempotencyKey: idempotencyKey ?? crypto.randomUUID(),
+      });
+      return res.data;
+    },
+
+    getAnalysisReport: async (analysisId: string): Promise<InspirationReport> => {
+      const res = await this.client.request<unknown, InspirationReport>({
+        operationId: "inspiration_getReport",
+        method: "GET",
+        path: "/v1/inspiration/analyses/:analysis_id/report",
+        pathParams: { analysis_id: analysisId },
+      });
+      return res.data;
+    },
+
+    listStyles: async (limit = 50): Promise<InspirationStyle[]> => {
+      const res = await this.client.request<unknown, PagedList<InspirationStyle>>({
+        operationId: "inspiration_listStyles",
+        method: "GET",
+        path: "/v1/inspiration/styles",
+        query: { limit },
+      });
+      return requirePagedItems(res.data);
+    },
+
+    createStyle: async (input: CreateInspirationStyleInput, idempotencyKey?: string): Promise<InspirationStyle> => {
+      const res = await this.client.request<CreateInspirationStyleInput, InspirationStyle>({
+        operationId: "inspiration_createStyle",
+        method: "POST",
+        path: "/v1/inspiration/styles",
+        body: input,
+        idempotencyKey: idempotencyKey ?? crypto.randomUUID(),
+      });
+      return res.data;
+    },
+
+    listCards: async (limit = 50): Promise<InspirationCard[]> => {
+      const res = await this.client.request<unknown, PagedList<InspirationCard>>({
+        operationId: "inspiration_listCards",
+        method: "GET",
+        path: "/v1/inspiration/cards",
+        query: { limit },
+      });
+      return requirePagedItems(res.data);
+    },
+
+    createCard: async (input: CreateInspirationCardInput, idempotencyKey?: string): Promise<InspirationCard> => {
+      const res = await this.client.request<CreateInspirationCardInput, InspirationCard>({
+        operationId: "inspiration_createCard",
+        method: "POST",
+        path: "/v1/inspiration/cards",
+        body: input,
+        idempotencyKey: idempotencyKey ?? crypto.randomUUID(),
+      });
+      return res.data;
+    },
+
+    setCardState: async (
+      cardId: string,
+      input: { expected_revision: number; state: "approved" | "rejected" | "archived" },
+      idempotencyKey?: string
+    ): Promise<InspirationCard> => {
+      const res = await this.client.request<typeof input, InspirationCard>({
+        operationId: "inspiration_setCardState",
+        method: "POST",
+        path: "/v1/inspiration/cards/:card_id/state",
+        pathParams: { card_id: cardId },
+        body: input,
+        idempotencyKey: idempotencyKey ?? crypto.randomUUID(),
       });
       return res.data;
     },

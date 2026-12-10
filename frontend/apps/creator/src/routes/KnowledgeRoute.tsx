@@ -41,6 +41,7 @@ import {
   useToast,
 } from "@inklore/ui";
 import { useI18n } from "@inklore/i18n";
+import { InspirationPanel } from "../components/knowledge/InspirationPanel";
 
 export interface KnowledgeRouteProps {
   novelId?: string;
@@ -187,6 +188,7 @@ export function KnowledgeRoute({ novelId }: KnowledgeRouteProps) {
   const fetchSeqRef = useRef(0);
 
   const [scope, setScope] = useState<KnowledgeScope>(() => (novelId ? "novel" : "global"));
+  const [sectionTab, setSectionTab] = useState<"docs" | "inspiration">("docs");
   const [keywordInput, setKeywordInput] = useState("");
   const [debouncedKeyword, setDebouncedKeyword] = useState("");
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>("all");
@@ -530,6 +532,18 @@ export function KnowledgeRoute({ novelId }: KnowledgeRouteProps) {
           <div className="flex flex-wrap items-center gap-2.5">
             <SegmentedControl
               size="sm"
+              ariaLabel="知识与灵感模块"
+              value={sectionTab}
+              onChange={(nextTab) => setSectionTab(nextTab)}
+              options={[
+                { value: "docs", label: t("knowledge.title"), icon: <Database className="w-3.5 h-3.5" /> },
+                { value: "inspiration", label: "灵感拆书", icon: <Sparkles className="w-3.5 h-3.5" /> },
+              ]}
+            />
+            {sectionTab === "docs" && (
+              <>
+            <SegmentedControl
+              size="sm"
               ariaLabel={t("knowledge.title")}
               value={scope}
               onChange={(nextScope) => {
@@ -563,8 +577,11 @@ export function KnowledgeRoute({ novelId }: KnowledgeRouteProps) {
                 { value: "false", label: t("knowledge.pinned.false") },
               ]}
             />
+              </>
+            )}
           </div>
 
+          {sectionTab === "docs" && (
           <div className="flex flex-wrap items-center gap-2">
             <input
               ref={fileInputRef}
@@ -601,9 +618,11 @@ export function KnowledgeRoute({ novelId }: KnowledgeRouteProps) {
               {t("knowledge.newDoc")}
             </Button>
           </div>
+          )}
         </div>
 
         {/* Keyword search + Category pills */}
+        {sectionTab === "docs" && (
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="relative flex-1 min-w-[220px] max-w-sm">
             <Search
@@ -674,9 +693,12 @@ export function KnowledgeRoute({ novelId }: KnowledgeRouteProps) {
             })}
           </div>
         </div>
+        )}
       </div>
 
-      {/* Dual-Column Body */}
+      {sectionTab === "inspiration" ? (
+        <InspirationPanel novelId={novelId} />
+      ) : (
       <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[360px_minmax(0,1fr)] overflow-hidden">
         {/* Left Document List */}
         <aside className="min-h-0 flex flex-col border-b lg:border-b-0 lg:border-r border-[var(--border-subtle)] bg-[var(--bg-paper)] overflow-hidden">
@@ -1050,6 +1072,7 @@ export function KnowledgeRoute({ novelId }: KnowledgeRouteProps) {
           )}
         </section>
       </div>
+      )}
 
       {/* Delete Confirmation */}
       <ConfirmDialog
