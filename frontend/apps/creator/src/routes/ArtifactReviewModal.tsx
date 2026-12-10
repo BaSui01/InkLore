@@ -12,6 +12,8 @@ export interface ArtifactReviewModalProps {
   sourceHash?: string;
   artifactHash?: string;
   partial?: boolean;
+  learningPreference?: boolean;
+  onLearnPreference?: () => void;
   onClose: () => void;
   onAdopt: (adoptedText: string) => void;
 }
@@ -25,6 +27,8 @@ export function ArtifactReviewModal({
   sourceHash,
   artifactHash,
   partial = false,
+  learningPreference = false,
+  onLearnPreference,
   onClose,
   onAdopt,
 }: ArtifactReviewModalProps) {
@@ -38,9 +42,20 @@ export function ArtifactReviewModal({
       subtitle={t("agentWorkbench.reviewNotice")}
       footer={
         <div className="flex w-full flex-wrap items-center justify-between gap-2">
-          <Button variant="ghost" onClick={onClose} icon={<X className="h-3.5 w-3.5" />}>
-            {t("agentWorkbench.discard")}
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button variant="ghost" onClick={onClose} icon={<X className="h-3.5 w-3.5" />}>
+              {t("agentWorkbench.discard")}
+            </Button>
+            {onLearnPreference ? (
+              <Button
+                variant="outline"
+                loading={learningPreference}
+                onClick={onLearnPreference}
+              >
+                沉淀为文风偏好
+              </Button>
+            ) : null}
+          </div>
           <Button
             variant="primary"
             disabled={partial}

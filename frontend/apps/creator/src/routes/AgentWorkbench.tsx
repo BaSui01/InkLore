@@ -41,6 +41,7 @@ import {
   ModelBrandIcon,
   cn,
   useImeComposition,
+  useToast,
   useUnsavedGuard,
 } from '@inklore/ui';
 import { getApiSDK } from '@inklore/transport';
@@ -346,6 +347,7 @@ interface SheetDragSession {
 
 export function AgentWorkbench(props: AgentWorkbenchProps) {
   const { t } = useTranslation();
+  const toast = useToast();
   const api = getApiSDK();
   const { publishChange } = useWorkspaceSync();
   const state = useAgentRun(props.open, props.novelId, props.chapterId, props.onNovelBound, publishChange);
@@ -407,6 +409,41 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
   const [copiedArtifactId, setCopiedArtifactId] = useState<string | null>(null);
   const [sourceSelection, setSourceSelection] =
     useState<AgentWorkbenchProps['initialSelection']>(null);
+  const [learningPref, setLearningPref] = useState(false);
+
+  const handleLearnStylePreference = useCallback(async () => {
+    if (!review || learningPref) return;
+    setLearningPref(true);
+    try {
+      const res = await api.agent.learnPreferences({
+        novel_id: props.novelId || undefined,
+        chapter_id: props.chapterId || undefined,
+        original_text: review.text_content ?? '',
+        edited_text: sourceSelection?.text ?? sourceSnapshot ?? '',
+      });
+      const first = res.proposals?.[0];
+      if (first) {
+        await api.content.createKnowledgeDoc(props.novelId || null, {
+          title: first.title,
+          category: 'style_bible',
+          content: first.content,
+          tags: first.tags,
+          pinned: true,
+        });
+        publishChange({
+          novel_id: props.novelId || undefined,
+          resource_type: 'knowledge_doc',
+          action: 'created',
+          title: first.title,
+        });
+        toast.success(`已沉淀文风规则「${first.title}」并置顶注入后续创作`);
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : '沉淀文风偏好失败');
+    } finally {
+      setLearningPref(false);
+    }
+  }, [review, learningPref, api, props.novelId, props.chapterId, sourceSelection, sourceSnapshot, publishChange, toast]);
   const [offline, setOffline] = useState(!navigator.onLine);
 
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -2439,6 +2476,8 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
             sourceHash={sourceHash}
             artifactHash={review.content_hash}
             partial={review.is_partial}
+            learningPreference={learningPref}
+            onLearnPreference={() => void handleLearnStylePreference()}
             onClose={() => setReview(null)}
             onAdopt={() => { props.onAdopt(review, sourceSelection, sourceSnapshot); setReview(null); }}
           />

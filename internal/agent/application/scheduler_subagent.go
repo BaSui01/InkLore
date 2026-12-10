@@ -434,6 +434,7 @@ func (s *Scheduler) executeSubagentDelegation(
 	}
 	subStepMessages := make([]d.ModelMessage, 0, maxSubagentIterations*2)
 	subCallHistory := make([]string, 0)
+	subRecoverableRetries := 0
 
 	subSpentMicros := parentCP.SpentCostMicros
 	for subIter := 0; subIter < maxSubagentIterations; subIter++ {
@@ -660,6 +661,15 @@ func (s *Scheduler) executeSubagentDelegation(
 				_ = s.appendWorkerEvent(ctx, lease.TenantID, run.ID, "tool.completed", completedPayload)
 			}
 			if !subOut.Success {
+				var subErrCode string
+				if subOut.ErrorCode != nil {
+					subErrCode = *subOut.ErrorCode
+				}
+				if isRecoverableToolError(subErrCode, subOut.ResultText) && subRecoverableRetries < maxRecoverableToolRetry {
+					subRecoverableRetries++
+					subStepObs = append(subStepObs, "Tool ("+subTC.ToolKey+") returned recoverable conflict/validation error: "+subOut.ResultText+". Re-read latest revision or fix arguments and retry.")
+					continue
+				}
 				subStepObs = append(subStepObs, "Tool ("+subTC.ToolKey+") returned failure")
 				continue
 			}

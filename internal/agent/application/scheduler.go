@@ -719,6 +719,7 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 			if genOutput.FinalText != nil {
 				text = *genOutput.FinalText
 			}
+			text = s.runCreativeQualityRSI(ctx, lease, run, node, &checkpoint, defVer, text, compiledContext)
 
 			// Save suggestion artifact
 			artID := uuid.NewString()
@@ -1050,6 +1051,11 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 				failCode := "agent.execution_outcome_unknown"
 				if toolOutput.ErrorCode != nil && strings.TrimSpace(*toolOutput.ErrorCode) != "" {
 					failCode = *toolOutput.ErrorCode
+				}
+				if failCode != "agent.execution_outcome_unknown" && isRecoverableToolError(failCode, toolOutput.ResultText) && checkpoint.RecoverableRetryCount < maxRecoverableToolRetry {
+					checkpoint.RecoverableRetryCount++
+					batchObservations = append(batchObservations, "Tool ("+tc.ToolKey+") returned recoverable conflict/validation error ("+failCode+"): "+toolOutput.ResultText+". Re-read latest revision/state or fix arguments and retry.")
+					continue
 				}
 				return s.failNodeWithEvent(ctx, tenantID, runID, node, lease.LeaseEpoch, failCode)
 			}

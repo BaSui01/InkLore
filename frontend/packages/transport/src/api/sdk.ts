@@ -77,6 +77,8 @@ import {
   CatalogTaskPolicy,
   AgentRunSummary,
   CancelRunInput,
+  LearnPreferencesInput,
+  LearnPreferencesResponse,
   CreateRunInput,
   CatalogDefinition,
   CatalogWorkflow,
@@ -557,6 +559,17 @@ export class ApiSDK {
         query: params,
       });
       return Array.isArray(res.data?.items) ? res.data.items : [];
+    },
+
+    /** L2 RSI: extract reusable writing style preference proposals from author edits/feedback. */
+    learnPreferences: async (input: LearnPreferencesInput): Promise<LearnPreferencesResponse> => {
+      const res = await this.client.request<LearnPreferencesInput, LearnPreferencesResponse>({
+        operationId: "agent_learnPreferences",
+        method: "POST",
+        path: "/v1/agents/preferences/learn",
+        body: input,
+      });
+      return res.data;
     },
 
     /** 软删除小说视觉素材 (DELETE /v1/content/novels/:novel_id/media/:asset_id) */
@@ -1244,6 +1257,17 @@ export class ApiSDK {
         idempotencyKey: idempotencyKey ?? crypto.randomUUID(),
       });
       return Array.isArray(res.data?.items) ? res.data.items : [];
+    },
+
+    /** L2 RSI: extract reusable writing style preference proposals from author edits/feedback. */
+    learnPreferences: async (input: LearnPreferencesInput): Promise<LearnPreferencesResponse> => {
+      const res = await this.client.request<LearnPreferencesInput, LearnPreferencesResponse>({
+        operationId: "agent_learnPreferences",
+        method: "POST",
+        path: "/v1/agents/preferences/learn",
+        body: input,
+      });
+      return res.data;
     },
 
     listCatalogTaskPolicies: async (): Promise<CatalogTaskPolicy[]> => {

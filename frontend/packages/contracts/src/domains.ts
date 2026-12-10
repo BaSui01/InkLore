@@ -714,6 +714,28 @@ export interface CancelRunInput {
   expected_revision: number;
 }
 
+export interface LearnPreferencesInput {
+  novel_id?: string;
+  chapter_id?: string;
+  original_text: string;
+  edited_text: string;
+  rejection_reason?: string;
+}
+
+export interface LearnedPreferenceProposal {
+  title: string;
+  category: string;
+  content: string;
+  rationale: string;
+  tags: string[];
+}
+
+export interface LearnPreferencesResponse {
+  novel_id?: string;
+  chapter_id?: string;
+  proposals: LearnedPreferenceProposal[];
+}
+
 export interface AgentModelOverride {
   model_id?: string;
   thinking_enabled?: boolean;

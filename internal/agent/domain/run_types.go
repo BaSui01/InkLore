@@ -429,6 +429,23 @@ type WorkspaceChangedPayload struct {
 	NodeID       string `json:"node_id,omitempty"`
 }
 
+type RSIScoreEntry struct {
+	Round   int      `json:"round"`
+	Score   int      `json:"score"`
+	Passed  bool     `json:"passed"`
+	Issues  []string `json:"issues,omitempty"`
+	Refined bool     `json:"refined,omitempty"`
+}
+
+type RSIEvaluatedPayload struct {
+	NodeID  string   `json:"node_id"`
+	Round   int      `json:"round"`
+	Score   int      `json:"score"`
+	Passed  bool     `json:"passed"`
+	Issues  []string `json:"issues,omitempty"`
+	Refined bool     `json:"refined,omitempty"`
+}
+
 type RunSucceededPayload struct {
 	ArtifactIDs []string `json:"artifact_ids"`
 	Revision    int64    `json:"revision"`

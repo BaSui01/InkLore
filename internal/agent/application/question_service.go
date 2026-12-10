@@ -17,24 +17,25 @@ import (
 // nodeCheckpoint is resumed without repeating the Think call which asked the
 // question. Answers remain untrusted context; no authoritative source is changed.
 type nodeCheckpoint struct {
-	DefinitionID      string            `json:"definition_id,omitempty"`
-	DefinitionKey     string            `json:"definition_key,omitempty"`
-	UserModel         string            `json:"user_model,omitempty"`
-	ThinkingEnabled   *bool             `json:"thinking_enabled,omitempty"`
-	ReasoningEffort   string            `json:"reasoning_effort,omitempty"`
-	ServiceTier       string            `json:"service_tier,omitempty"`
-	FastMode          bool              `json:"fast_mode,omitempty"`
-	Temperature       *float64          `json:"temperature,omitempty"`
-	SpentCostMicros   int64             `json:"spent_cost_micros,omitempty"`
-	Observation       string            `json:"observation,omitempty"`
-	Messages          []d.ModelMessage  `json:"messages,omitempty"`
-	StepMessages      []d.ModelMessage  `json:"step_messages,omitempty"`
-	CallHistory       []string          `json:"call_history,omitempty"`
-	QuestionID        string            `json:"question_id,omitempty"`
-	Clarifications    []json.RawMessage `json:"clarifications,omitempty"`
-	PendingApprovalID string            `json:"pending_approval_id,omitempty"`
-	PendingToolKey    string            `json:"pending_tool_key,omitempty"`
-	PendingToolSide   string            `json:"pending_tool_side,omitempty"`
+	DefinitionID          string            `json:"definition_id,omitempty"`
+	DefinitionKey         string            `json:"definition_key,omitempty"`
+	UserModel             string            `json:"user_model,omitempty"`
+	ThinkingEnabled       *bool             `json:"thinking_enabled,omitempty"`
+	ReasoningEffort       string            `json:"reasoning_effort,omitempty"`
+	ServiceTier           string            `json:"service_tier,omitempty"`
+	FastMode              bool              `json:"fast_mode,omitempty"`
+	Temperature           *float64          `json:"temperature,omitempty"`
+	SpentCostMicros       int64             `json:"spent_cost_micros,omitempty"`
+	Observation           string            `json:"observation,omitempty"`
+	Messages              []d.ModelMessage  `json:"messages,omitempty"`
+	StepMessages          []d.ModelMessage  `json:"step_messages,omitempty"`
+	CallHistory           []string          `json:"call_history,omitempty"`
+	QuestionID            string            `json:"question_id,omitempty"`
+	Clarifications        []json.RawMessage `json:"clarifications,omitempty"`
+	PendingApprovalID     string            `json:"pending_approval_id,omitempty"`
+	PendingToolKey        string            `json:"pending_tool_key,omitempty"`
+	PendingToolSide       string            `json:"pending_tool_side,omitempty"`
+	RecoverableRetryCount int               `json:"recoverable_retry_count,omitempty"`
 }
 
 // Each answer travels with the immutable question which gave its value meaning.
