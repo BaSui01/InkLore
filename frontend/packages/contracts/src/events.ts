@@ -45,6 +45,9 @@ export interface ReasoningSummaryPayload {
 /** 工具调用开始载荷 */
 export interface ToolStartedPayload {
   node_id: string;
+  parent_node_id?: string;
+  agent_key?: string;
+  agent_title?: string;
   tool_id: string;
   tool_key?: string;
   tool_title?: string;
@@ -55,6 +58,9 @@ export interface ToolStartedPayload {
 
 export interface ToolCompletedPayload {
   node_id: string;
+  parent_node_id?: string;
+  agent_key?: string;
+  agent_title?: string;
   tool_key?: string;
   tool_title?: string;
   invocation_id: string;
@@ -86,10 +92,16 @@ export interface ApprovalRequiredPayload {
 
 export interface NodeUpdatedPayload {
   node_id: string;
+  parent_node_id?: string;
+  agent_key?: string;
+  agent_title?: string;
   status: "pending" | "ready" | "running" | "waiting_approval" | "waiting_clarification" | "retry_wait" | "succeeded" | "failed" | "cancelled" | "skipped";
 }
 
 export interface UsageUpdatedPayload {
+  node_id?: string;
+  node_key?: string;
+  model_used?: string;
   input_tokens: number;
   output_tokens: number;
   cached_tokens?: number;

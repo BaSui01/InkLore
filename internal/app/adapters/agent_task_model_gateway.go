@@ -123,9 +123,13 @@ func (g *AgentTaskModelGateway) Generate(ctx context.Context, input agentdomain.
 		InputTokens:  int64(tokenInput(finalUsage)),
 		OutputTokens: int64(tokenOutput(finalUsage)),
 		CachedTokens: int64(tokenCached(finalUsage)),
+		ModelUsed:    modelToUse,
 	}
 	if finalReceipt != nil {
 		result = agentReceiptOutput(finalReceipt)
+		if result.ModelUsed == "" {
+			result.ModelUsed = modelToUse
+		}
 	}
 	if err != nil {
 		return result, err
@@ -276,6 +280,7 @@ func agentReceiptOutput(receipt *llmdomain.Usage) *agentdomain.ModelGenerateOutp
 		OutputTokens:   receipt.OutputTokens,
 		CachedTokens:   receipt.CachedInputTokens,
 		CostMicros:     receipt.CostMicros,
+		ModelUsed:      receipt.ModelID,
 		Estimated:      receipt.Estimated,
 		UsageReceiptID: &receipt.ID,
 	}

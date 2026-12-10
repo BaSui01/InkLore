@@ -35,6 +35,8 @@ export interface AggregatedRunState {
       toolName: string;
       toolKey?: string;
       toolTitle?: string;
+      agentKey?: string;
+      agentTitle?: string;
       startedAt: number;
       summary?: string;
       argumentsSummary?: string;
@@ -69,6 +71,8 @@ export class RunEventBuffer {
       toolName: string;
       toolKey?: string;
       toolTitle?: string;
+      agentKey?: string;
+      agentTitle?: string;
       startedAt: number;
       summary?: string;
       argumentsSummary?: string;
@@ -152,6 +156,8 @@ export class RunEventBuffer {
             toolName: p.tool_key || p.tool_id,
             toolKey: p.tool_key,
             toolTitle: p.tool_title,
+            agentKey: p.agent_key,
+            agentTitle: p.agent_title,
             startedAt: Date.now(),
             argumentsSummary: p.arguments_summary,
             argumentsPreview: p.arguments_preview,
@@ -168,6 +174,8 @@ export class RunEventBuffer {
             ...p,
             tool_key: p.tool_key ?? active?.toolKey ?? active?.toolName,
             tool_title: p.tool_title ?? active?.toolTitle,
+            agent_key: p.agent_key ?? active?.agentKey,
+            agent_title: p.agent_title ?? active?.agentTitle,
             arguments_summary: p.arguments_summary ?? active?.argumentsSummary,
             arguments_preview: p.arguments_preview ?? active?.argumentsPreview,
           });

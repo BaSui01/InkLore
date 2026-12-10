@@ -422,6 +422,7 @@ func (s *RunService) CreateRun(ctx context.Context, p identity.Principal, in d.C
 			NodeKey:             mn.NodeKey,
 			Role:                d.NodeRole(mn.Role),
 			DependsOn:           mn.DependsOn,
+			InputBindings:       append([]d.Binding(nil), mn.InputBindings...),
 			Required:            mn.Required,
 			DefinitionVersionID: mn.DefinitionVersionID,
 			ToolVersionID:       mn.ToolVersionID,
@@ -745,27 +746,36 @@ func (s *RunService) buildRunView(run *d.AgentRun, nodes []d.AgentRunNode) *d.Ru
 	nodeViews := make([]d.NodeView, 0, len(nodes))
 	for _, n := range nodes {
 		nv := d.NodeView{
-			ID:         n.ID,
-			Revision:   n.Revision,
-			CreatedAt:  n.CreatedAt,
-			UpdatedAt:  n.UpdatedAt,
-			RunID:      n.RunID,
-			NodeKey:    n.NodeKey,
-			Role:       n.Role,
-			DependsOn:  n.DependsOn,
-			Status:     n.Status,
-			Phase:      n.Phase,
-			Iteration:  n.Iteration,
-			Attempt:    n.Attempt,
-			ErrorCode:  n.ErrorCode,
-			StartedAt:  n.StartedAt,
-			FinishedAt: n.FinishedAt,
+			ID:           n.ID,
+			Revision:     n.Revision,
+			CreatedAt:    n.CreatedAt,
+			UpdatedAt:    n.UpdatedAt,
+			RunID:        n.RunID,
+			NodeKey:      n.NodeKey,
+			Role:         n.Role,
+			DependsOn:    n.DependsOn,
+			Status:       n.Status,
+			Phase:        n.Phase,
+			Iteration:    n.Iteration,
+			Attempt:      n.Attempt,
+			InputTokens:  n.InputTokens,
+			OutputTokens: n.OutputTokens,
+			CostMicros:   n.CostMicros,
+			ModelUsed:    n.ModelUsed,
+			RSIRounds:    n.RSIRounds,
+			RSIScores:    n.RSIScores,
+			ErrorCode:    n.ErrorCode,
+			StartedAt:    n.StartedAt,
+			FinishedAt:   n.FinishedAt,
 		}
 		if len(n.Checkpoint) > 0 {
 			var cp nodeCheckpoint
 			if json.Unmarshal(n.Checkpoint, &cp) == nil {
 				nv.DefinitionKey = cp.DefinitionKey
-				if cp.UserModel != "" {
+				if nv.ModelUsed != "" && nv.ModelID == nil {
+					m := nv.ModelUsed
+					nv.ModelID = &m
+				} else if cp.UserModel != "" {
 					m := cp.UserModel
 					nv.ModelID = &m
 				}
@@ -807,6 +817,7 @@ func (s *RunService) buildRunView(run *d.AgentRun, nodes []d.AgentRunNode) *d.Ru
 		PolicyVersionID:     run.PolicyVersionID,
 		DefinitionVersionID: run.DefinitionVersionID,
 		WorkflowVersionID:   run.WorkflowVersionID,
+		ContextAssembly:     run.ContextAssembly,
 		Nodes:               nodeViews,
 		ErrorCode:           run.ErrorCode,
 		DeadlineAt:          run.DeadlineAt,

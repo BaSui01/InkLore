@@ -19,8 +19,8 @@ const (
 	maxSubagentIterations   = 6
 )
 
-func (s *Scheduler) buildUpstreamHandoff(ctx context.Context, tenantID, runID string, dependsOn []string) string {
-	if s == nil || s.repo == nil || len(dependsOn) == 0 {
+func (s *Scheduler) buildUpstreamHandoff(ctx context.Context, tenantID, runID string, node d.AgentRunNode) string {
+	if s == nil || s.repo == nil || (len(node.DependsOn) == 0 && len(node.InputBindings) == 0) {
 		return ""
 	}
 	nodes, err := s.repo.ListNodes(ctx, tenantID, runID)
@@ -49,18 +49,12 @@ func (s *Scheduler) buildUpstreamHandoff(ctx context.Context, tenantID, runID st
 
 	var sb strings.Builder
 	remaining := maxUpstreamHandoffRunes
-	for _, depKey := range dependsOn {
-		n, ok := nodeByKey[depKey]
-		if !ok || n.Status != d.NodeStatusSucceeded {
-			continue
-		}
-		art, hasArt := latestByNodeID[n.ID]
-		if !hasArt || art.TextContent == nil {
-			continue
-		}
-		body := strings.TrimSpace(*art.TextContent)
+	seenSourceNodes := make(map[string]bool)
+
+	appendSegment := func(header string, body string) {
+		body = strings.TrimSpace(body)
 		if body == "" || remaining <= 0 {
-			continue
+			return
 		}
 		if utf8.RuneCountInString(body) > remaining {
 			runes := []rune(body)
@@ -69,9 +63,100 @@ func (s *Scheduler) buildUpstreamHandoff(ctx context.Context, tenantID, runID st
 		} else {
 			remaining -= utf8.RuneCountInString(body)
 		}
-		sb.WriteString(fmt.Sprintf("<upstream_handoff node_key=%q role=%q>\n%s\n</upstream_handoff>\n", n.NodeKey, string(n.Role), body))
+		sb.WriteString(header + "\n" + body + "\n")
+	}
+
+	for _, binding := range node.InputBindings {
+		sourceKey := strings.TrimSpace(binding.SourceNode)
+		if sourceKey == "" {
+			continue
+		}
+		n, ok := nodeByKey[sourceKey]
+		if !ok || n.Status != d.NodeStatusSucceeded {
+			continue
+		}
+		art, hasArt := latestByNodeID[n.ID]
+		if !hasArt || art.TextContent == nil {
+			continue
+		}
+		val := strings.TrimSpace(*art.TextContent)
+		ptr := strings.TrimSpace(binding.SourcePointer)
+		if ptr != "" {
+			if extracted, ok := extractJSONPath(*art.TextContent, ptr); ok {
+				val = extracted
+			}
+		} else {
+			seenSourceNodes[sourceKey] = true
+		}
+		paramName := strings.TrimSpace(binding.TargetParameter)
+		if paramName == "" {
+			paramName = sourceKey
+		}
+		appendSegment(fmt.Sprintf("<input_binding name=%q source_node=%q role=%q>", paramName, n.NodeKey, string(n.Role)), val)
+		sb.WriteString("</input_binding>\n")
+	}
+
+	for _, depKey := range node.DependsOn {
+		if seenSourceNodes[depKey] {
+			continue
+		}
+		n, ok := nodeByKey[depKey]
+		if !ok || n.Status != d.NodeStatusSucceeded {
+			continue
+		}
+		art, hasArt := latestByNodeID[n.ID]
+		if !hasArt || art.TextContent == nil {
+			continue
+		}
+		appendSegment(fmt.Sprintf("<upstream_handoff node_key=%q role=%q>", n.NodeKey, string(n.Role)), *art.TextContent)
+		sb.WriteString("</upstream_handoff>\n")
 	}
 	return strings.TrimSpace(sb.String())
+}
+
+func extractJSONPath(raw string, path string) (string, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if !strings.HasPrefix(trimmed, "{") {
+		return "", false
+	}
+	var current any
+	if err := json.Unmarshal([]byte(trimmed), &current); err != nil {
+		return "", false
+	}
+	normalized := strings.TrimPrefix(strings.TrimSpace(path), "/")
+	if normalized == "" {
+		return trimmed, true
+	}
+	var segments []string
+	if strings.Contains(normalized, "/") {
+		segments = strings.Split(normalized, "/")
+	} else {
+		segments = strings.Split(normalized, ".")
+	}
+	for _, seg := range segments {
+		if seg == "" {
+			continue
+		}
+		obj, ok := current.(map[string]any)
+		if !ok {
+			return "", false
+		}
+		next, exists := obj[seg]
+		if !exists {
+			return "", false
+		}
+		current = next
+	}
+	switch v := current.(type) {
+	case string:
+		return v, true
+	default:
+		b, err := json.Marshal(v)
+		if err != nil {
+			return "", false
+		}
+		return string(b), true
+	}
 }
 
 type subagentDelegateArgs struct {
@@ -310,7 +395,13 @@ func (s *Scheduler) executeSubagentDelegation(
 	if subRepo, ok := s.repo.(d.SubagentNodeRepository); ok {
 		if insertErr := subRepo.InsertRunNode(ctx, lease.TenantID, &subNode); insertErr == nil {
 			subPersisted = true
-			if payload, mErr := json.Marshal(d.NodeUpdatedPayload{NodeID: subNode.ID, Status: d.NodeStatusRunning}); mErr == nil {
+			if payload, mErr := json.Marshal(d.NodeUpdatedPayload{
+				NodeID:       subNode.ID,
+				ParentNodeID: parentNode.ID,
+				AgentKey:     subDef.DefinitionKey,
+				AgentTitle:   subDef.Title,
+				Status:       d.NodeStatusRunning,
+			}); mErr == nil {
 				_ = s.appendWorkerEvent(ctx, lease.TenantID, run.ID, "node.updated", payload)
 			}
 		}
@@ -320,7 +411,13 @@ func (s *Scheduler) executeSubagentDelegation(
 		if !subPersisted {
 			return
 		}
-		if payload, mErr := json.Marshal(d.NodeUpdatedPayload{NodeID: subNode.ID, Status: status}); mErr == nil {
+		if payload, mErr := json.Marshal(d.NodeUpdatedPayload{
+			NodeID:       subNode.ID,
+			ParentNodeID: parentNode.ID,
+			AgentKey:     subDef.DefinitionKey,
+			AgentTitle:   subDef.Title,
+			Status:       status,
+		}); mErr == nil {
 			_ = s.appendWorkerEvent(ctx, lease.TenantID, run.ID, "node.updated", payload)
 		}
 		_ = s.repo.FinishNode(ctx, lease.TenantID, subNode.ID, subNode.Revision, lease.LeaseEpoch, subNode.FencingToken, status, errCode)
@@ -378,7 +475,7 @@ func (s *Scheduler) executeSubagentDelegation(
 		modelCtx, cancelModel := context.WithDeadline(ctx, run.DeadlineAt)
 		genOut, gErr := s.gateway.Generate(modelCtx, genInput)
 		cancelModel()
-		if usageErr := s.recordModelUsage(ctx, lease.TenantID, run.ID, genOut); usageErr != nil {
+		if usageErr := s.recordModelUsage(ctx, lease.TenantID, run.ID, subNodeID, subNode.NodeKey, genOut); usageErr != nil {
 			code := "agent.execution_outcome_unknown"
 			finishSubNode(d.NodeStatusFailed, &code)
 			return nil, errors.Join(gErr, usageErr)
@@ -390,7 +487,7 @@ func (s *Scheduler) executeSubagentDelegation(
 			if genOut == nil || genOut.UsageReceiptID == nil {
 				if recovery, ok := s.gateway.(d.ModelUsageRecoveryPort); ok {
 					if recOut, recErr := recovery.RecoverUsage(ctx, lease.TenantID, genInput.ExecutionKey); recErr == nil && recOut != nil {
-						_ = s.recordModelUsage(ctx, lease.TenantID, run.ID, recOut)
+						_ = s.recordModelUsage(ctx, lease.TenantID, run.ID, subNodeID, subNode.NodeKey, recOut)
 					}
 				}
 			}
@@ -480,6 +577,23 @@ func (s *Scheduler) executeSubagentDelegation(
 			}
 
 			novelID := runNovelID(run)
+			subInvID := uuid.NewString()
+			argsSummary, argsPreview := buildToolArgsPreview(subTC.ToolKey, subTC.Arguments)
+			subToolStartedAt := time.Now()
+			if startedPayload, mErr := json.Marshal(d.ToolStartedPayload{
+				NodeID:           subNodeID,
+				ParentNodeID:     parentNode.ID,
+				AgentKey:         subDef.DefinitionKey,
+				AgentTitle:       subDef.Title,
+				ToolID:           subTool.CurrentVersionID,
+				ToolKey:          subTC.ToolKey,
+				ToolTitle:        subTool.Title,
+				InvocationID:     subInvID,
+				ArgumentsSummary: argsSummary,
+				ArgumentsPreview: argsPreview,
+			}); mErr == nil {
+				_ = s.appendWorkerEvent(ctx, lease.TenantID, run.ID, "tool.started", startedPayload)
+			}
 			subOut, execErr := s.tools.ExecuteTool(ctx, d.ToolCallInput{
 				TenantID:       lease.TenantID,
 				OwnerUserID:    run.OwnerUserID,
@@ -493,13 +607,57 @@ func (s *Scheduler) executeSubagentDelegation(
 				SideEffect:     subTool.SideEffect,
 				Arguments:      subTC.Arguments,
 			})
+			subDurationMs := time.Since(subToolStartedAt).Milliseconds()
 			if execErr != nil || subOut == nil {
 				errMsg := "tool execution error"
 				if execErr != nil {
 					errMsg = execErr.Error()
 				}
+				errCode := "agent.tool_failed"
+				if errors.Is(execErr, d.ErrToolArgumentsInvalid) {
+					errCode = "agent.tool_arguments_invalid"
+				}
+				resSummary, resPreview := buildToolResultPreview(subTC.ToolKey, "", false, errCode, errMsg)
+				if completedPayload, mErr := json.Marshal(d.ToolCompletedPayload{
+					NodeID:        subNodeID,
+					ParentNodeID:  parentNode.ID,
+					AgentKey:      subDef.DefinitionKey,
+					AgentTitle:    subDef.Title,
+					ToolKey:       subTC.ToolKey,
+					ToolTitle:     subTool.Title,
+					InvocationID:  subInvID,
+					Success:       false,
+					ErrorCode:     &errCode,
+					ResultSummary: resSummary,
+					ResultPreview: resPreview,
+					DurationMs:    subDurationMs,
+				}); mErr == nil {
+					_ = s.appendWorkerEvent(ctx, lease.TenantID, run.ID, "tool.completed", completedPayload)
+				}
 				subStepObs = append(subStepObs, "Tool ("+subTC.ToolKey+") failed: "+errMsg)
 				continue
+			}
+			var subErrCodeStr string
+			if subOut.ErrorCode != nil {
+				subErrCodeStr = *subOut.ErrorCode
+			}
+			resSummary, resPreview := buildToolResultPreview(subTC.ToolKey, subOut.ResultText, subOut.Success, subErrCodeStr, "")
+			if completedPayload, mErr := json.Marshal(d.ToolCompletedPayload{
+				NodeID:        subNodeID,
+				ParentNodeID:  parentNode.ID,
+				AgentKey:      subDef.DefinitionKey,
+				AgentTitle:    subDef.Title,
+				ToolKey:       subTC.ToolKey,
+				ToolTitle:     subTool.Title,
+				InvocationID:  subInvID,
+				Success:       subOut.Success,
+				ResultRef:     subOut.ResultFileID,
+				ErrorCode:     subOut.ErrorCode,
+				ResultSummary: resSummary,
+				ResultPreview: resPreview,
+				DurationMs:    subDurationMs,
+			}); mErr == nil {
+				_ = s.appendWorkerEvent(ctx, lease.TenantID, run.ID, "tool.completed", completedPayload)
 			}
 			if !subOut.Success {
 				subStepObs = append(subStepObs, "Tool ("+subTC.ToolKey+") returned failure")

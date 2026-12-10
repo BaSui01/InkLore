@@ -659,11 +659,19 @@ export interface AgentRunNode {
   id: string;
   node_key?: string;
   role: string;
+  parent_node_id?: string | null;
   definition_key?: string;
   model_id?: string | null;
+  model_used?: string | null;
   thinking_enabled?: boolean | null;
   reasoning_effort?: string;
   service_tier?: string;
+  input_bindings?: Array<{ target_parameter: string; source_node: string; source_pointer: string }>;
+  input_tokens?: number;
+  output_tokens?: number;
+  cost_micros?: number;
+  rsi_rounds?: number;
+  rsi_scores?: unknown[];
   status: string;
 }
 

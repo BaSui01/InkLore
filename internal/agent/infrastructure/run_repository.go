@@ -80,6 +80,7 @@ type runRow struct {
 	WebSearchEnabled       bool            `gorm:"column:web_search_enabled"`
 	McpEnabled             bool            `gorm:"column:mcp_enabled"`
 	MaxBudgetMicros        sql.NullInt64   `gorm:"column:max_budget_micros"`
+	ContextAssemblyJSON    sql.NullString  `gorm:"column:context_assembly"`
 	Status                 string          `gorm:"column:status"`
 	NextSeq                int64           `gorm:"column:next_seq"`
 	RetainedFromSeq        int64           `gorm:"column:retained_from_seq"`
@@ -206,6 +207,7 @@ func (row *runRow) toDomain() *d.AgentRun {
 		WebSearchEnabled:       row.WebSearchEnabled,
 		McpEnabled:             row.McpEnabled,
 		MaxBudgetMicros:        maxBudget,
+		ContextAssembly:        json.RawMessage(strings.TrimSpace(row.ContextAssemblyJSON.String)),
 		Status:                 d.RunStatus(row.Status),
 		NextSeq:                row.NextSeq,
 		RetainedFromSeq:        row.RetainedFromSeq,
@@ -297,23 +299,29 @@ func (r *RunRepositoryPostgres) CreateRun(ctx context.Context, tenantID string, 
 		if deps == nil {
 			deps = TextArray{}
 		}
+		bindingsJSON := "[]"
+		if len(n.InputBindings) > 0 {
+			if b, bErr := json.Marshal(n.InputBindings); bErr == nil {
+				bindingsJSON = string(b)
+			}
+		}
 		nq := db.Exec(`
 			INSERT INTO agent_run_nodes (
 				id, tenant_id, created_at, updated_at, revision, run_id, node_key,
-				role, depends_on, required, definition_version_id, tool_version_id,
+				role, depends_on, input_bindings, required, definition_version_id, tool_version_id,
 				status, phase, iteration, attempt, lease_owner, lease_until,
 				fencing_token, job_epoch, next_attempt_at, checkpoint, error_code,
 				started_at, finished_at
 			) VALUES (
 				?, ?, ?, ?, ?, ?, ?,
-				?, ?, ?, ?, ?,
+				?, ?, ?::jsonb, ?, ?, ?,
 				?, ?, ?, ?, ?, ?,
 				?, ?, ?, ?::jsonb, ?,
 				?, ?
 			)
 		`,
 			n.ID, tenantID, n.CreatedAt, n.UpdatedAt, n.Revision, n.RunID, n.NodeKey,
-			string(n.Role), deps, n.Required, n.DefinitionVersionID, n.ToolVersionID,
+			string(n.Role), deps, bindingsJSON, n.Required, n.DefinitionVersionID, n.ToolVersionID,
 			string(n.Status), string(n.Phase), n.Iteration, n.Attempt, n.LeaseOwner, n.LeaseUntil,
 			n.FencingToken, n.JobEpoch, n.NextAttemptAt, string(n.Checkpoint), n.ErrorCode,
 			n.StartedAt, n.FinishedAt,
@@ -336,6 +344,12 @@ func (r *RunRepositoryPostgres) InsertRunNode(ctx context.Context, tenantID stri
 	if deps == nil {
 		deps = TextArray{}
 	}
+	bindingsJSON := "[]"
+	if len(n.InputBindings) > 0 {
+		if b, bErr := json.Marshal(n.InputBindings); bErr == nil {
+			bindingsJSON = string(b)
+		}
+	}
 	checkpoint := "{}"
 	if len(n.Checkpoint) > 0 {
 		checkpoint = string(n.Checkpoint)
@@ -343,20 +357,20 @@ func (r *RunRepositoryPostgres) InsertRunNode(ctx context.Context, tenantID stri
 	return db.Exec(`
 		INSERT INTO agent_run_nodes (
 			id, tenant_id, created_at, updated_at, revision, run_id, node_key,
-			role, depends_on, required, definition_version_id, tool_version_id,
+			role, depends_on, input_bindings, required, definition_version_id, tool_version_id,
 			status, phase, iteration, attempt, lease_owner, lease_until,
 			fencing_token, job_epoch, next_attempt_at, checkpoint, error_code,
 			started_at, finished_at
 		) VALUES (
 			?, ?, ?, ?, ?, ?, ?,
-			?, ?, ?, ?, ?,
+			?, ?, ?::jsonb, ?, ?, ?,
 			?, ?, ?, ?, ?, ?,
 			?, ?, ?, ?::jsonb, ?,
 			?, ?
 		)
 	`,
 		n.ID, tenantID, n.CreatedAt, n.UpdatedAt, n.Revision, n.RunID, n.NodeKey,
-		string(n.Role), deps, n.Required, n.DefinitionVersionID, n.ToolVersionID,
+		string(n.Role), deps, bindingsJSON, n.Required, n.DefinitionVersionID, n.ToolVersionID,
 		string(n.Status), string(n.Phase), n.Iteration, n.Attempt, n.LeaseOwner, n.LeaseUntil,
 		n.FencingToken, n.JobEpoch, n.NextAttemptAt, checkpoint, n.ErrorCode,
 		n.StartedAt, n.FinishedAt,
@@ -634,6 +648,7 @@ type nodeRow struct {
 	NodeKey             string         `gorm:"column:node_key"`
 	Role                string         `gorm:"column:role"`
 	DependsOn           TextArray      `gorm:"column:depends_on;type:text[]"`
+	InputBindingsJSON   string         `gorm:"column:input_bindings"`
 	Required            bool           `gorm:"column:required"`
 	DefinitionVersionID sql.NullString `gorm:"column:definition_version_id"`
 	ToolVersionID       sql.NullString `gorm:"column:tool_version_id"`
@@ -641,6 +656,12 @@ type nodeRow struct {
 	Phase               string         `gorm:"column:phase"`
 	Iteration           int            `gorm:"column:iteration"`
 	Attempt             int            `gorm:"column:attempt"`
+	InputTokens         int64          `gorm:"column:input_tokens"`
+	OutputTokens        int64          `gorm:"column:output_tokens"`
+	CostMicros          int64          `gorm:"column:cost_micros"`
+	ModelUsed           string         `gorm:"column:model_used"`
+	RSIRounds           int            `gorm:"column:rsi_rounds"`
+	RSIScoresJSON       string         `gorm:"column:rsi_scores"`
 	LeaseOwner          sql.NullString `gorm:"column:lease_owner"`
 	LeaseUntil          sql.NullTime   `gorm:"column:lease_until"`
 	FencingToken        int64          `gorm:"column:fencing_token"`
@@ -686,6 +707,14 @@ func (row *nodeRow) toDomain() d.AgentRunNode {
 	if len(checkpoint) == 0 {
 		checkpoint = json.RawMessage("{}")
 	}
+	var bindings []d.Binding
+	if strings.TrimSpace(row.InputBindingsJSON) != "" {
+		_ = json.Unmarshal([]byte(row.InputBindingsJSON), &bindings)
+	}
+	var rsiScores json.RawMessage
+	if strings.TrimSpace(row.RSIScoresJSON) != "" && strings.TrimSpace(row.RSIScoresJSON) != "[]" {
+		rsiScores = json.RawMessage(strings.TrimSpace(row.RSIScoresJSON))
+	}
 
 	return d.AgentRunNode{
 		ID:                  row.ID,
@@ -697,6 +726,7 @@ func (row *nodeRow) toDomain() d.AgentRunNode {
 		NodeKey:             row.NodeKey,
 		Role:                d.NodeRole(row.Role),
 		DependsOn:           []string(row.DependsOn),
+		InputBindings:       bindings,
 		Required:            row.Required,
 		DefinitionVersionID: defVerID,
 		ToolVersionID:       toolVerID,
@@ -704,6 +734,12 @@ func (row *nodeRow) toDomain() d.AgentRunNode {
 		Phase:               d.NodePhase(row.Phase),
 		Iteration:           row.Iteration,
 		Attempt:             row.Attempt,
+		InputTokens:         row.InputTokens,
+		OutputTokens:        row.OutputTokens,
+		CostMicros:          row.CostMicros,
+		ModelUsed:           row.ModelUsed,
+		RSIRounds:           row.RSIRounds,
+		RSIScores:           rsiScores,
 		LeaseOwner:          leaseOwner,
 		LeaseUntil:          leaseUntil,
 		FencingToken:        row.FencingToken,
@@ -1090,4 +1126,58 @@ func (r *RunRepositoryPostgres) UpdateExecution(
 	`, string(status), resultFileID, resultHash, receipt, errCode, tenantID, execID).Error
 }
 
-var _ d.RunRepository = (*RunRepositoryPostgres)(nil)
+func (r *RunRepositoryPostgres) AddNodeUsage(ctx context.Context, tenantID, nodeID string, inputTokens, outputTokens, costMicros int64, modelUsed string) error {
+	db, err := r.db(ctx, true)
+	if err != nil {
+		return err
+	}
+	return db.Exec(`
+		UPDATE agent_run_nodes
+		SET input_tokens = input_tokens + ?,
+		    output_tokens = output_tokens + ?,
+		    cost_micros = cost_micros + ?,
+		    model_used = COALESCE(NULLIF(?, ''), model_used),
+		    updated_at = now()
+		WHERE tenant_id = ? AND id = ?
+	`, inputTokens, outputTokens, costMicros, strings.TrimSpace(modelUsed), tenantID, nodeID).Error
+}
+
+func (r *RunRepositoryPostgres) UpdateRunContextAssembly(ctx context.Context, tenantID, runID string, assembly json.RawMessage) error {
+	db, err := r.db(ctx, true)
+	if err != nil {
+		return err
+	}
+	raw := "{}"
+	if len(assembly) > 0 {
+		raw = string(assembly)
+	}
+	return db.Exec(`
+		UPDATE agent_runs
+		SET context_assembly = ?::jsonb,
+		    updated_at = now()
+		WHERE tenant_id = ? AND id = ?
+	`, raw, tenantID, runID).Error
+}
+
+func (r *RunRepositoryPostgres) UpdateNodeRSI(ctx context.Context, tenantID, nodeID string, rounds int, scores json.RawMessage) error {
+	db, err := r.db(ctx, true)
+	if err != nil {
+		return err
+	}
+	raw := "[]"
+	if len(scores) > 0 {
+		raw = string(scores)
+	}
+	return db.Exec(`
+		UPDATE agent_run_nodes
+		SET rsi_rounds = ?,
+		    rsi_scores = ?::jsonb,
+		    updated_at = now()
+		WHERE tenant_id = ? AND id = ?
+	`, rounds, raw, tenantID, nodeID).Error
+}
+
+var (
+	_ d.RunRepository          = (*RunRepositoryPostgres)(nil)
+	_ d.RunTelemetryRepository = (*RunRepositoryPostgres)(nil)
+)

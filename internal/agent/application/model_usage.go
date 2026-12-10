@@ -12,7 +12,7 @@ import (
 
 // recordModelUsage makes receipt deduplication and the SSE event one atomic
 // Run mutation. A settled charge must survive user cancellation or lease loss.
-func (s *Scheduler) recordModelUsage(ctx context.Context, tenantID, runID string, output *d.ModelGenerateOutput) error {
+func (s *Scheduler) recordModelUsage(ctx context.Context, tenantID, runID, nodeID, nodeKey string, output *d.ModelGenerateOutput) error {
 	if output == nil {
 		return nil
 	}
@@ -40,10 +40,23 @@ func (s *Scheduler) recordModelUsage(ctx context.Context, tenantID, runID string
 		if err := s.repo.AppendUsageReceipt(tx, tenantID, runID, run.Revision, *output.UsageReceiptID); err != nil {
 			return err
 		}
+		if nodeID != "" {
+			if tel, ok := s.repo.(d.RunTelemetryRepository); ok {
+				if err := tel.AddNodeUsage(tx, tenantID, nodeID, output.InputTokens, output.OutputTokens, output.CostMicros, output.ModelUsed); err != nil {
+					return err
+				}
+			}
+		}
 		payload, err := json.Marshal(d.UsageUpdatedPayload{
-			InputTokens: output.InputTokens, OutputTokens: output.OutputTokens,
+			NodeID:       nodeID,
+			NodeKey:      nodeKey,
+			ModelUsed:    output.ModelUsed,
+			InputTokens:  output.InputTokens,
+			OutputTokens: output.OutputTokens,
 			CachedTokens: output.CachedTokens,
-			CostMicros:   output.CostMicros, Currency: "CNY", Estimated: output.Estimated,
+			CostMicros:   output.CostMicros,
+			Currency:     "CNY",
+			Estimated:    output.Estimated,
 		})
 		if err != nil {
 			return err
@@ -77,7 +90,7 @@ func (s *Scheduler) ReconcileSettledUsage(ctx context.Context, after string, lim
 		if err != nil {
 			return next, false, err
 		}
-		if err := s.recordModelUsage(ctx, item.TenantID, runID, item.Output); err != nil {
+		if err := s.recordModelUsage(ctx, item.TenantID, runID, item.NodeID, "", item.Output); err != nil {
 			return next, false, err
 		}
 		next = item.Cursor

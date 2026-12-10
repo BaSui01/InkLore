@@ -26,6 +26,8 @@ export interface ActiveToolItem {
   toolName: string;
   toolKey?: string;
   toolTitle?: string;
+  agentKey?: string;
+  agentTitle?: string;
   startedAt: number;
   summary?: string;
   argumentsSummary?: string;
@@ -365,6 +367,11 @@ export const ToolExecutionTimeline: React.FC<ToolExecutionTimelineProps> = ({
                   <span className='flex min-w-0 items-center gap-2'>
                     <AgentMotionIcon kind='radar' pack={animPack} />
                     {renderToolIcon(toolKey)}
+                    {tool.agentTitle ? (
+                      <span className='shrink-0 rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-secondary)]'>
+                        {tool.agentTitle}
+                      </span>
+                    ) : null}
                     <span className='shrink-0 font-medium ink-shimmer-text'>{toolLabel}</span>
                     {argSummary ? (
                       <span className='truncate text-[11.5px] text-[var(--text-secondary)]'>
@@ -429,6 +436,11 @@ export const ToolExecutionTimeline: React.FC<ToolExecutionTimelineProps> = ({
                       <AlertTriangle size={12} className='shrink-0 text-[var(--status-danger)]' aria-hidden='true' />
                     )}
                     {renderToolIcon(toolKey)}
+                    {tool.agent_title ? (
+                      <span className='shrink-0 rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-secondary)]'>
+                        {tool.agent_title}
+                      </span>
+                    ) : null}
                     <span className='shrink-0 font-medium text-[var(--text-primary)]'>{toolLabel}</span>
                     {argSummary ? (
                       <span className='truncate text-[11.5px] text-[var(--text-secondary)]'>

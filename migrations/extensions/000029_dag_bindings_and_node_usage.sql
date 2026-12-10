@@ -1,0 +1,33 @@
+-- +migrate Up
+BEGIN;
+
+ALTER TABLE agent_run_nodes
+  ADD COLUMN IF NOT EXISTS input_bindings JSONB NOT NULL DEFAULT '[]'::jsonb,
+  ADD COLUMN IF NOT EXISTS input_tokens BIGINT NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS output_tokens BIGINT NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS cost_micros BIGINT NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS model_used VARCHAR(128) NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS rsi_rounds INT NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS rsi_scores JSONB NOT NULL DEFAULT '[]'::jsonb;
+
+ALTER TABLE agent_runs
+  ADD COLUMN IF NOT EXISTS context_assembly JSONB;
+
+COMMIT;
+
+-- +migrate Down
+BEGIN;
+
+ALTER TABLE agent_runs
+  DROP COLUMN IF EXISTS context_assembly;
+
+ALTER TABLE agent_run_nodes
+  DROP COLUMN IF EXISTS rsi_scores,
+  DROP COLUMN IF EXISTS rsi_rounds,
+  DROP COLUMN IF EXISTS model_used,
+  DROP COLUMN IF EXISTS cost_micros,
+  DROP COLUMN IF EXISTS output_tokens,
+  DROP COLUMN IF EXISTS input_tokens,
+  DROP COLUMN IF EXISTS input_bindings;
+
+COMMIT;

@@ -92,6 +92,7 @@ type ModelGenerateOutput struct {
 	CachedTokens     int64
 	CostMicros       int64
 	Estimated        bool
+	ModelUsed        string
 	UsageReceiptID   *string
 }
 
@@ -261,4 +262,35 @@ type RunRepository interface {
 // SubagentNodeRepository optionally inserts dynamic subagent child nodes during run execution.
 type SubagentNodeRepository interface {
 	InsertRunNode(ctx context.Context, tenantID string, node *AgentRunNode) error
+}
+
+// RunTelemetryRepository persists per-node token/cost attribution, context breakdown, and RSI metrics.
+type RunTelemetryRepository interface {
+	AddNodeUsage(ctx context.Context, tenantID, nodeID string, inputTokens, outputTokens, costMicros int64, modelUsed string) error
+	UpdateRunContextAssembly(ctx context.Context, tenantID, runID string, assembly json.RawMessage) error
+	UpdateNodeRSI(ctx context.Context, tenantID, nodeID string, rounds int, scores json.RawMessage) error
+}
+
+// ContextCompileInput carries scope and token budget for layered workspace context assembly.
+type ContextCompileInput struct {
+	TenantID    string
+	OwnerUserID string
+	RunID       string
+	NovelID     string
+	ChapterID   string
+	Selection   *Selection
+	TaskKind    string
+	Instruction string
+	MaxChars    int
+}
+
+// ContextCompileResult contains the compiled multi-layer prompt context and redacted metadata breakdown.
+type ContextCompileResult struct {
+	ContextText string          `json:"context_text"`
+	Assembly    json.RawMessage `json:"assembly"`
+}
+
+// ContextCompilerPort gathers multi-domain novel state into a budgeted dynamic prompt context.
+type ContextCompilerPort interface {
+	CompileRunContext(ctx context.Context, input ContextCompileInput) (*ContextCompileResult, error)
 }

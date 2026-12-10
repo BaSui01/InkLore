@@ -178,8 +178,10 @@ export function useAgentRun(
         if (event.event === "run.started") setStatus("running");
         if (event.event === "approval.required") setStatus("waiting_approval");
         if (event.event === "question.required") setStatus("waiting_clarification");
+        const nodePayload = event.payload as { parent_node_id?: string; agent_key?: string } | undefined;
         if (
           ["question.required", "question.answered", "approval.required"].includes(event.event) ||
+          (event.event === "node.updated" && Boolean(nodePayload?.parent_node_id || nodePayload?.agent_key)) ||
           (!novelId && event.event === "tool.completed")
         ) {
           void refresh(run.id).catch(() => {});

@@ -409,7 +409,7 @@ func TestSchedulerUpstreamHandoffAndSubagentDelegation(t *testing.T) {
 		t.Fatalf("NewScheduler: %v", err)
 	}
 
-	handoff := sched.buildUpstreamHandoff(context.Background(), tenantID, runID, []string{"seed_plan"})
+	handoff := sched.buildUpstreamHandoff(context.Background(), tenantID, runID, d.AgentRunNode{DependsOn: []string{"seed_plan"}})
 	if !strings.Contains(handoff, "主角身负隐疾") || !strings.Contains(handoff, `<upstream_handoff node_key="seed_plan"`) {
 		t.Fatalf("expected upstream handoff XML with artifact text, got %q", handoff)
 	}

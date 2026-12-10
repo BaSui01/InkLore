@@ -31,20 +31,28 @@ var errQuestionSuspended = errors.New("agent clarification suspended")
 
 // Scheduler drives worker execution for agent runs via platform_jobs and TAO loop.
 type Scheduler struct {
-	repo      d.RunRepository
-	govRepo   d.GovernanceRepository
-	jobs      d.JobsPort
-	gateway   d.ModelGatewayPort
-	tools     d.ToolExecutionPort
-	toolGuard d.ToolGuardPort
-	runs      *RunService
-	manager   *uow.Manager
+	repo            d.RunRepository
+	govRepo         d.GovernanceRepository
+	jobs            d.JobsPort
+	gateway         d.ModelGatewayPort
+	tools           d.ToolExecutionPort
+	toolGuard       d.ToolGuardPort
+	contextCompiler d.ContextCompilerPort
+	runs            *RunService
+	manager         *uow.Manager
 }
 
 // SetToolGuard attaches an optional AI decision guard for decision_auto mode.
 func (s *Scheduler) SetToolGuard(guard d.ToolGuardPort) {
 	if s != nil {
 		s.toolGuard = guard
+	}
+}
+
+// SetContextCompiler attaches the layered workspace context compiler.
+func (s *Scheduler) SetContextCompiler(compiler d.ContextCompilerPort) {
+	if s != nil {
+		s.contextCompiler = compiler
 	}
 }
 
@@ -140,7 +148,7 @@ func (s *Scheduler) ClaimAndExecute(ctx context.Context, workerID string) (proce
 					// settled. Failing the Run with an empty receipt would lose cost.
 					return true, err
 				}
-				if err := s.recordModelUsage(ctx, tenantID, runID, output); err != nil {
+				if err := s.recordModelUsage(ctx, tenantID, runID, n.ID, n.NodeKey, output); err != nil {
 					return true, err
 				}
 				interrupted = append(interrupted, n)
@@ -450,7 +458,28 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 	messages := checkpoint.Messages
 	stepMessages := checkpoint.StepMessages
 
-	upstreamHandoff := s.buildUpstreamHandoff(ctx, tenantID, runID, node.DependsOn)
+	upstreamHandoff := s.buildUpstreamHandoff(ctx, tenantID, runID, node)
+	compiledContext := ""
+	if s.contextCompiler != nil && runNovelID(run) != "" {
+		compileRes, cErr := s.contextCompiler.CompileRunContext(ctx, d.ContextCompileInput{
+			TenantID:    tenantID,
+			OwnerUserID: run.OwnerUserID,
+			RunID:       runID,
+			NovelID:     runNovelID(run),
+			ChapterID:   runChapterID(run),
+			Selection:   run.Selection,
+			TaskKind:    run.TaskKind,
+			Instruction: run.Instruction,
+		})
+		if cErr == nil && compileRes != nil {
+			compiledContext = compileRes.ContextText
+			if node.Iteration == 0 && len(compileRes.Assembly) > 0 {
+				if tel, ok := s.repo.(d.RunTelemetryRepository); ok {
+					_ = tel.UpdateRunContextAssembly(ctx, tenantID, runID, compileRes.Assembly)
+				}
+			}
+		}
+	}
 
 	// TAO Iterations
 	for node.Iteration < MaxTAOIterations {
@@ -536,10 +565,14 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 				userInstruction = upstreamHandoff
 			}
 		}
-		contextText := ""
-		if len(stepMessages) == 0 && observation != "" {
-			contextText = observation
+		var contextParts []string
+		if compiledContext != "" {
+			contextParts = append(contextParts, compiledContext)
 		}
+		if len(stepMessages) == 0 && observation != "" {
+			contextParts = append(contextParts, observation)
+		}
+		contextText := strings.Join(contextParts, "\n\n")
 
 		if run.MaxBudgetMicros != nil && *run.MaxBudgetMicros > 0 && checkpoint.SpentCostMicros >= *run.MaxBudgetMicros {
 			return s.failNodeWithEvent(ctx, tenantID, runID, node, lease.LeaseEpoch, "agent.budget_exceeded")
@@ -588,7 +621,7 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 			modelCtx, cancelModel := context.WithDeadline(ctx, run.DeadlineAt)
 			genOutput, err = s.gateway.Generate(modelCtx, genInput)
 			cancelModel()
-			if usageErr := s.recordModelUsage(ctx, tenantID, runID, genOutput); usageErr != nil {
+			if usageErr := s.recordModelUsage(ctx, tenantID, runID, node.ID, node.NodeKey, genOutput); usageErr != nil {
 				// Keep the running checkpoint for read-only recovery if persistence
 				// failed after settlement; a failed node would skip that recovery.
 				return errors.Join(err, usageErr)
@@ -609,7 +642,7 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 					if recoveryErr != nil {
 						return errors.Join(err, recoveryErr)
 					}
-					if usageErr := s.recordModelUsage(ctx, tenantID, runID, output); usageErr != nil {
+					if usageErr := s.recordModelUsage(ctx, tenantID, runID, node.ID, node.NodeKey, output); usageErr != nil {
 						return errors.Join(err, usageErr)
 					}
 				}
@@ -1347,6 +1380,36 @@ func (r *schedulerRunRepository) InsertRunNode(ctx context.Context, tenantID str
 	})
 }
 
+func (r *schedulerRunRepository) AddNodeUsage(ctx context.Context, tenantID, nodeID string, inputTokens, outputTokens, costMicros int64, modelUsed string) error {
+	tel, ok := r.RunRepository.(d.RunTelemetryRepository)
+	if !ok {
+		return nil
+	}
+	return r.manager.Within(ctx, func(tx context.Context) error {
+		return tel.AddNodeUsage(tx, tenantID, nodeID, inputTokens, outputTokens, costMicros, modelUsed)
+	})
+}
+
+func (r *schedulerRunRepository) UpdateRunContextAssembly(ctx context.Context, tenantID, runID string, assembly json.RawMessage) error {
+	tel, ok := r.RunRepository.(d.RunTelemetryRepository)
+	if !ok {
+		return nil
+	}
+	return r.manager.Within(ctx, func(tx context.Context) error {
+		return tel.UpdateRunContextAssembly(tx, tenantID, runID, assembly)
+	})
+}
+
+func (r *schedulerRunRepository) UpdateNodeRSI(ctx context.Context, tenantID, nodeID string, rounds int, scores json.RawMessage) error {
+	tel, ok := r.RunRepository.(d.RunTelemetryRepository)
+	if !ok {
+		return nil
+	}
+	return r.manager.Within(ctx, func(tx context.Context) error {
+		return tel.UpdateNodeRSI(tx, tenantID, nodeID, rounds, scores)
+	})
+}
+
 func (s *Scheduler) executeApprovedTool(ctx context.Context, lease *d.RunJobLease, node *d.AgentRunNode, checkpoint *nodeCheckpoint, observation *string, stepMessages *[]d.ModelMessage) error {
 	tenantID := lease.TenantID
 	runID := node.RunID
@@ -1496,6 +1559,19 @@ func runNovelID(run *d.AgentRun) string {
 		return strings.TrimSpace(*run.NovelID)
 	}
 	if run.ResourceType != nil && *run.ResourceType == "novel" && run.ResourceID != nil {
+		return strings.TrimSpace(*run.ResourceID)
+	}
+	return ""
+}
+
+func runChapterID(run *d.AgentRun) string {
+	if run == nil {
+		return ""
+	}
+	if run.ChapterID != nil && strings.TrimSpace(*run.ChapterID) != "" {
+		return strings.TrimSpace(*run.ChapterID)
+	}
+	if run.ResourceType != nil && *run.ResourceType == "chapter" && run.ResourceID != nil {
 		return strings.TrimSpace(*run.ResourceID)
 	}
 	return ""

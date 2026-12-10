@@ -147,8 +147,14 @@ interface WorkbenchNodeItem {
   role: string;
   definition_key?: string;
   model_id?: string | null;
+  model_used?: string | null;
   reasoning_effort?: string;
   service_tier?: string;
+  input_tokens?: number;
+  output_tokens?: number;
+  cost_micros?: number;
+  rsi_rounds?: number;
+  rsi_scores?: unknown[];
   status: string;
   phase?: string;
 }
@@ -1821,8 +1827,11 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                           const phaseText = resolveNodePhaseText(st, node.phase);
                           const isSel = viewingNodeId === node.id;
                           const nodeModelSpec =
+                            (node.model_used ? modelSpecs.find((m) => m.id === node.model_used) : undefined) ??
                             (node.model_id ? modelSpecs.find((m) => m.id === node.model_id) : undefined) ??
                             selectedModel;
+                          const nodeTokens = (node.input_tokens ?? 0) + (node.output_tokens ?? 0);
+                          const nodeCostMicros = node.cost_micros ?? 0;
                           const nodeEffort = node.reasoning_effort
                             ? THINK_LABELS[node.reasoning_effort as keyof typeof THINK_LABELS] ?? node.reasoning_effort
                             : '';
@@ -1878,6 +1887,12 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                                     </span>
                                     <span className={cn('block text-[10px]', isNodeRunning ? 'font-semibold ink-shimmer-text' : 'text-[var(--text-muted)]')}>
                                       {phaseText}
+                                      {nodeTokens > 0 ? (
+                                        <span className='ml-1.5 tabular-nums opacity-85'>
+                                          · {nodeTokens} tok
+                                          {nodeCostMicros > 0 ? ` / $${(nodeCostMicros / 1_000_000).toFixed(4)}` : ''}
+                                        </span>
+                                      ) : null}
                                     </span>
                                   </span>
                                 </span>
