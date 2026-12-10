@@ -49,28 +49,29 @@ type ModelMessage struct {
 
 // ModelGenerateInput is the input for Think phase model generation.
 type ModelGenerateInput struct {
-	ExecutionKey      string
-	TenantID          string
-	OwnerUserID       string
-	RunID             string
-	NodeKey           string
-	TaskKey           string
-	PolicyVersionID   string
-	Model             string
-	SystemInstruction string
-	UserInstruction   string
-	ContextText       string
-	Messages          []ModelMessage
-	StepMessages      []ModelMessage
-	Tools             []ToolView
-	ToolChoice        any
-	ParallelToolCalls *bool
-	ThinkingEnabled   *bool
-	ReasoningEffort   string
-	ServiceTier       string
-	FastMode          bool
-	MaxOutputTokens   int
-	Temperature       float64
+	ExecutionKey        string
+	TenantID            string
+	OwnerUserID         string
+	RunID               string
+	NodeKey             string
+	TaskKey             string
+	PolicyVersionID     string
+	Model               string
+	SystemInstruction   string
+	UserInstruction     string
+	ContextText         string
+	Messages            []ModelMessage
+	StepMessages        []ModelMessage
+	Tools               []ToolView
+	ToolChoice          any
+	ParallelToolCalls   *bool
+	ThinkingEnabled     *bool
+	ReasoningEffort     string
+	ServiceTier         string
+	FastMode            bool
+	MaxOutputTokens     int
+	Temperature         float64
+	ExplicitTemperature *float64
 }
 
 // ToolCall represents a requested tool call from the model.
@@ -156,15 +157,16 @@ type ToolExecutionPort interface {
 
 // ToolGuardInput carries context for AI decision-model approval screening.
 type ToolGuardInput struct {
-	TenantID    string
-	OwnerUserID string
-	RunID       string
-	NodeID      string
-	ToolKey     string
-	SideEffect  string
-	HighRisk    bool
-	Arguments   json.RawMessage
-	Instruction string
+	TenantID        string
+	OwnerUserID     string
+	RunID           string
+	NodeID          string
+	DecisionModelID *string
+	ToolKey         string
+	SideEffect      string
+	HighRisk        bool
+	Arguments       json.RawMessage
+	Instruction     string
 }
 
 // ToolGuardDecision is returned by a decision-model tool guard.

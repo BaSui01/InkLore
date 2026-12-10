@@ -143,12 +143,26 @@ export function isValidModelTernarySpec(
  * or substitutes image/decision/embedding/rerank models.
  */
 export function toModelCapabilitySpecs(models: LlmModel[]): ModelCapabilitySpec[] {
+  return mapFilteredModels(models, "llm");
+}
+
+/**
+ * Converts backend discriminative decision models (`model_type === "decision"`) into specs.
+ */
+export function toDecisionModelSpecs(models: LlmModel[]): ModelCapabilitySpec[] {
+  return mapFilteredModels(models, "decision");
+}
+
+function mapFilteredModels(
+  models: LlmModel[],
+  targetType: LlmModel["model_type"]
+): ModelCapabilitySpec[] {
   if (!Array.isArray(models) || models.length === 0) {
     return [];
   }
 
   const chatModels = models.filter(
-    (m) => m.model_type === "llm" && m.enabled !== false && m.status !== "offline"
+    (m) => m.model_type === targetType && m.enabled !== false && m.status !== "offline"
   );
 
   return chatModels.map((raw) => {

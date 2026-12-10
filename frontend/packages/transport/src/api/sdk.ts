@@ -66,6 +66,8 @@ import {
   CatalogDefinition,
   CatalogWorkflow,
   CreatorAgentPreference,
+  CreatorPreferencesBundle,
+  CreatorWorkspacePreferences,
   ArtifactView,
   LlmModel,
   LlmImageGenerationInput,
@@ -1063,19 +1065,66 @@ export class ApiSDK {
       return items;
     },
 
-    /** List creator's saved per-agent default model and thinking preferences. */
-    listPreferences: async (): Promise<CreatorAgentPreference[]> => {
-      const res = await this.client.request<unknown, { items?: CreatorAgentPreference[] }>({
+    /** List creator's full preference bundle (per-agent + global/novel workspace preferences). */
+    listPreferencesBundle: async (novelId?: string): Promise<CreatorPreferencesBundle> => {
+      const res = await this.client.request<unknown, CreatorPreferencesBundle>({
         operationId: "agent_listPreferences",
         method: "GET",
         path: "/v1/agents/preferences",
+        query: novelId ? { novel_id: novelId } : undefined,
       });
-      return Array.isArray(res.data?.items) ? res.data.items : [];
+      return {
+        novel_id: res.data?.novel_id,
+        items: Array.isArray(res.data?.items) ? res.data.items : [],
+        workspace: res.data?.workspace,
+        effective_items: Array.isArray(res.data?.effective_items) ? res.data.effective_items : undefined,
+        effective_workspace: res.data?.effective_workspace,
+      };
+    },
+
+    /** Persist creator's full preference bundle (per-agent + optional workspace/novel scope). */
+    savePreferencesBundle: async (
+      input: {
+        novel_id?: string;
+        items: CreatorAgentPreference[];
+        workspace?: CreatorWorkspacePreferences;
+      },
+      idempotencyKey?: string
+    ): Promise<CreatorPreferencesBundle> => {
+      const res = await this.client.request<typeof input, CreatorPreferencesBundle>({
+        operationId: "agent_savePreferences",
+        method: "PUT",
+        path: "/v1/agents/preferences",
+        body: input,
+        idempotencyKey: idempotencyKey ?? crypto.randomUUID(),
+      });
+      return {
+        novel_id: res.data?.novel_id,
+        items: Array.isArray(res.data?.items) ? res.data.items : [],
+        workspace: res.data?.workspace,
+        effective_items: Array.isArray(res.data?.effective_items) ? res.data.effective_items : undefined,
+        effective_workspace: res.data?.effective_workspace,
+      };
+    },
+
+    /** List creator's saved per-agent default model and thinking preferences. */
+    listPreferences: async (novelId?: string): Promise<CreatorAgentPreference[]> => {
+      const res = await this.client.request<unknown, CreatorPreferencesBundle>({
+        operationId: "agent_listPreferences",
+        method: "GET",
+        path: "/v1/agents/preferences",
+        query: novelId ? { novel_id: novelId } : undefined,
+      });
+      return Array.isArray(res.data?.effective_items)
+        ? res.data.effective_items
+        : Array.isArray(res.data?.items)
+          ? res.data.items
+          : [];
     },
 
     /** Persist creator's per-agent default model and thinking preferences. */
     savePreferences: async (items: CreatorAgentPreference[], idempotencyKey?: string): Promise<CreatorAgentPreference[]> => {
-      const res = await this.client.request<{ items: CreatorAgentPreference[] }, { items?: CreatorAgentPreference[] }>({
+      const res = await this.client.request<{ items: CreatorAgentPreference[] }, CreatorPreferencesBundle>({
         operationId: "agent_savePreferences",
         method: "PUT",
         path: "/v1/agents/preferences",

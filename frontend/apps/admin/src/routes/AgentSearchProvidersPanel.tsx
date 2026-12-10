@@ -104,6 +104,30 @@ const SEARCH_ENGINE_CATALOG: SearchEngineMeta[] = [
     defaultURL: "https://api.firecrawl.dev/v1/search",
     keyPlaceholder: "fc-...",
   },
+  {
+    type: "serper",
+    requiresKey: true,
+    requiresBaseURL: false,
+    defaultPriority: 70,
+    defaultURL: "https://google.serper.dev/search",
+    keyPlaceholder: "serper-...",
+  },
+  {
+    type: "brave",
+    requiresKey: true,
+    requiresBaseURL: false,
+    defaultPriority: 80,
+    defaultURL: "https://api.search.brave.com/res/v1/web/search",
+    keyPlaceholder: "BSA...",
+  },
+  {
+    type: "searxng",
+    requiresKey: false,
+    requiresBaseURL: true,
+    defaultPriority: 90,
+    defaultURL: "https://searxng.example.com/search",
+    keyPlaceholder: "",
+  },
 ];
 
 function getEngineMeta(type: AgentSearchProviderType): SearchEngineMeta {

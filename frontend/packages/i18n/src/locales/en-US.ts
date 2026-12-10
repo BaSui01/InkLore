@@ -895,6 +895,8 @@ const localeDict: Record<string, string> = {
   "admin.agents.tab_definitions": "Agents",
   "admin.agents.tab_workflows": "Workflows",
   "admin.agents.tab_tools": "Tools",
+  "admin.agents.tab_policies": "Task Policies",
+  "admin.agents.tab_mcp": "MCP & Search",
   "admin.agents.def_key": "Key",
   "admin.agents.def_role": "Task Kinds",
   "admin.agents.def_instruction": "System Instruction",

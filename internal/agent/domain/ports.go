@@ -106,3 +106,16 @@ type CreatorPreferenceRepository interface {
 	ListCreatorAgentPreferences(ctx context.Context, tenantID, ownerUserID string) ([]CreatorAgentPreference, error)
 	ReplaceCreatorAgentPreferences(ctx context.Context, tenantID, ownerUserID string, items []CreatorAgentPreference) error
 }
+
+// CreatorWorkspacePreferenceRepository extends preference persistence with workspace & novel-level inheritance.
+type CreatorWorkspacePreferenceRepository interface {
+	GetCreatorWorkspacePreferences(ctx context.Context, tenantID, ownerUserID, scopeKey string) (*CreatorWorkspacePreferences, error)
+	SaveCreatorWorkspacePreferences(ctx context.Context, tenantID, ownerUserID string, prefs CreatorWorkspacePreferences) error
+	ListCreatorNovelAgentPreferences(ctx context.Context, tenantID, ownerUserID, novelID string) ([]CreatorAgentPreference, error)
+	ReplaceCreatorNovelAgentPreferences(ctx context.Context, tenantID, ownerUserID, novelID string, items []CreatorAgentPreference) error
+}
+
+// ModelPreferenceValidator verifies that user-configured models exist, are enabled, and support saved capabilities.
+type ModelPreferenceValidator interface {
+	ValidateModelPreference(ctx context.Context, tenantID, modelID, expectedModelType, reasoningEffort, serviceTier string) error
+}

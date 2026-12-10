@@ -252,6 +252,12 @@ func (s *Scheduler) executeSubagentDelegation(
 			MCPServerID: version.MCPServerID, RemoteToolName: version.RemoteToolName,
 			TimeoutSeconds: version.TimeoutSeconds,
 		}
+		if tool.ToolKey == "web_research" && !run.WebSearchEnabled {
+			continue
+		}
+		if version.MCPServerID != nil && !run.McpEnabled {
+			continue
+		}
 		if toolStatus.ToolExecutionStatus(ctx, lease.TenantID, view) == d.ToolExecutionAvailable {
 			subAllowedTools[versionID] = view
 			subToolsList = append(subToolsList, view)
@@ -260,7 +266,7 @@ func (s *Scheduler) executeSubagentDelegation(
 
 	savedPrefs := map[string]d.CreatorAgentPreference{}
 	if s.runs != nil {
-		savedPrefs = s.runs.loadCreatorPreferencesMap(ctx, lease.TenantID, run.OwnerUserID)
+		savedPrefs = s.runs.loadCreatorPreferencesMap(ctx, lease.TenantID, run.OwnerUserID, runNovelID(run))
 	}
 	subOverrideInput := d.CreateRunInput{
 		ModelID:         nil,
@@ -268,10 +274,8 @@ func (s *Scheduler) executeSubagentDelegation(
 		ReasoningEffort: parentCP.ReasoningEffort,
 		ServiceTier:     parentCP.ServiceTier,
 		FastMode:        parentCP.FastMode,
-	}
-	if parentCP.UserModel != "" {
-		m := parentCP.UserModel
-		subOverrideInput.ModelID = &m
+		Temperature:     run.Temperature,
+		AgentOverrides:  run.AgentOverrides,
 	}
 	subCP := resolveNodeCheckpointConfig(subDef.ID, subDef.DefinitionKey, "", subOverrideInput, savedPrefs)
 	subCPBytes, _ := json.Marshal(subCP)
@@ -334,29 +338,42 @@ func (s *Scheduler) executeSubagentDelegation(
 	subStepMessages := make([]d.ModelMessage, 0, maxSubagentIterations*2)
 	subCallHistory := make([]string, 0)
 
+	subSpentMicros := parentCP.SpentCostMicros
 	for subIter := 0; subIter < maxSubagentIterations; subIter++ {
 		if ctx.Err() != nil {
 			code := "agent.cancelled"
 			finishSubNode(d.NodeStatusFailed, &code)
 			return nil, ctx.Err()
 		}
+		if run.MaxBudgetMicros != nil && *run.MaxBudgetMicros > 0 && subSpentMicros >= *run.MaxBudgetMicros {
+			code := "agent.budget_exceeded"
+			finishSubNode(d.NodeStatusFailed, &code)
+			return subagentResultJSON(map[string]any{
+				"ok":          false,
+				"agent_key":   subDef.DefinitionKey,
+				"agent_title": subDef.Title,
+				"sub_node_id": subNodeID,
+				"summary":     "subagent stopped: run budget cap reached",
+			}), nil
+		}
 		genInput := d.ModelGenerateInput{
-			ExecutionKey:      subNodeID + "/" + strconv.Itoa(subIter),
-			TenantID:          lease.TenantID,
-			OwnerUserID:       run.OwnerUserID,
-			RunID:             run.ID,
-			NodeKey:           subNode.NodeKey,
-			TaskKey:           run.TaskKey,
-			PolicyVersionID:   run.PolicyVersionID,
-			Model:             subCP.UserModel,
-			ThinkingEnabled:   subCP.ThinkingEnabled,
-			ReasoningEffort:   subCP.ReasoningEffort,
-			ServiceTier:       subCP.ServiceTier,
-			FastMode:          subCP.FastMode,
-			SystemInstruction: subVer.SystemInstruction,
-			UserInstruction:   staticUserPrompt,
-			StepMessages:      subStepMessages,
-			Tools:             subToolsList,
+			ExecutionKey:        subNodeID + "/" + strconv.Itoa(subIter),
+			TenantID:            lease.TenantID,
+			OwnerUserID:         run.OwnerUserID,
+			RunID:               run.ID,
+			NodeKey:             subNode.NodeKey,
+			TaskKey:             run.TaskKey,
+			PolicyVersionID:     run.PolicyVersionID,
+			Model:               subCP.UserModel,
+			ThinkingEnabled:     subCP.ThinkingEnabled,
+			ReasoningEffort:     subCP.ReasoningEffort,
+			ServiceTier:         subCP.ServiceTier,
+			FastMode:            subCP.FastMode,
+			ExplicitTemperature: subCP.Temperature,
+			SystemInstruction:   subVer.SystemInstruction,
+			UserInstruction:     staticUserPrompt,
+			StepMessages:        subStepMessages,
+			Tools:               subToolsList,
 		}
 		modelCtx, cancelModel := context.WithDeadline(ctx, run.DeadlineAt)
 		genOut, gErr := s.gateway.Generate(modelCtx, genInput)
@@ -366,7 +383,17 @@ func (s *Scheduler) executeSubagentDelegation(
 			finishSubNode(d.NodeStatusFailed, &code)
 			return nil, errors.Join(gErr, usageErr)
 		}
+		if genOut != nil && genOut.CostMicros > 0 {
+			subSpentMicros += genOut.CostMicros
+		}
 		if gErr != nil || genOut == nil {
+			if genOut == nil || genOut.UsageReceiptID == nil {
+				if recovery, ok := s.gateway.(d.ModelUsageRecoveryPort); ok {
+					if recOut, recErr := recovery.RecoverUsage(ctx, lease.TenantID, genInput.ExecutionKey); recErr == nil && recOut != nil {
+						_ = s.recordModelUsage(ctx, lease.TenantID, run.ID, recOut)
+					}
+				}
+			}
 			code := "agent.execution_outcome_unknown"
 			if gErr != nil {
 				code = extractGatewayFailCode(gErr)
@@ -437,7 +464,7 @@ func (s *Scheduler) executeSubagentDelegation(
 
 			if subTool.SideEffect != string(d.SideEffectReadOnly) || subTool.ApprovalRequired {
 				highRisk := subTool.ApprovalRequired || subTC.ToolKey == "novel_chapter_delete" || subTool.SideEffect == string(d.SideEffectExternal)
-				needHuman, rejected, guardReason, gEvalErr := s.evaluateToolApproval(ctx, lease.TenantID, run.OwnerUserID, run.ID, taskPrompt, mode, subNode, subTC, subTool, highRisk)
+				needHuman, rejected, guardReason, gEvalErr := s.evaluateToolApproval(ctx, lease.TenantID, run.OwnerUserID, run.ID, run.DecisionModelID, taskPrompt, mode, subNode, subTC, subTool, highRisk)
 				if gEvalErr != nil || rejected {
 					reason := guardReason
 					if gEvalErr != nil {

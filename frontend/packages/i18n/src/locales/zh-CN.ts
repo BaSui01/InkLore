@@ -895,6 +895,8 @@ const localeDict: Record<string, string> = {
   "admin.agents.tab_definitions": "智能体",
   "admin.agents.tab_workflows": "工作流",
   "admin.agents.tab_tools": "工具",
+  "admin.agents.tab_policies": "任务策略",
+  "admin.agents.tab_mcp": "MCP 与搜索",
   "admin.agents.def_key": "标识",
   "admin.agents.def_role": "领域任务",
   "admin.agents.def_instruction": "系统指令预设",

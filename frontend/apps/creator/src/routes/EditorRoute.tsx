@@ -2149,6 +2149,7 @@ export function EditorRoute({
         open={agentModelSettingsOpen}
         onClose={() => setAgentModelSettingsOpen(false)}
         models={availableModels}
+        novelId={effectiveNovelId || undefined}
       />
 
       {/* Compliance review suggestions require the author to apply them. */}

@@ -2,6 +2,7 @@ package http
 
 import (
 	"context"
+	"strings"
 
 	d "InkLore/internal/agent/domain"
 	"InkLore/internal/platform/identity"
@@ -10,7 +11,9 @@ import (
 )
 
 type savePreferencesInput struct {
-	Items []d.CreatorAgentPreference `json:"items"`
+	NovelID   string                         `json:"novel_id,omitempty"`
+	Items     []d.CreatorAgentPreference     `json:"items"`
+	Workspace *d.CreatorWorkspacePreferences `json:"workspace,omitempty"`
 }
 
 func (h *Handler) listCreatorPreferences(c *gin.Context) {
@@ -22,12 +25,13 @@ func (h *Handler) listCreatorPreferences(c *gin.Context) {
 		response.Fail(c, bad())
 		return
 	}
-	items, err := h.Runs.ListCreatorAgentPreferences(c.Request.Context(), p)
+	novelID := strings.TrimSpace(c.Query("novel_id"))
+	bundle, err := h.Runs.GetCreatorPreferencesBundle(c.Request.Context(), p, novelID)
 	if err != nil {
 		response.Fail(c, err)
 		return
 	}
-	response.OK(c, 200, map[string]any{"items": items})
+	response.OK(c, 200, bundle)
 }
 
 func (h *Handler) saveCreatorPreferences(c *gin.Context) {
@@ -47,10 +51,10 @@ func (h *Handler) saveCreatorPreferences(c *gin.Context) {
 	h.command(c, p, raw, 200, func(ctx context.Context, current identity.Principal) error {
 		return h.Runs.AuthorizeCreator(current)
 	}, func(ctx context.Context) (any, error) {
-		saved, saveErr := h.Runs.SaveCreatorAgentPreferences(ctx, p, input.Items)
+		saved, saveErr := h.Runs.SaveCreatorPreferencesBundle(ctx, p, input.NovelID, input.Items, input.Workspace)
 		if saveErr != nil {
 			return nil, saveErr
 		}
-		return map[string]any{"items": saved}, nil
+		return saved, nil
 	})
 }

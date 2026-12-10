@@ -54,6 +54,7 @@ import {
   THINK_LABELS,
   TIER_LABELS,
   ToolExecutionTimeline,
+  toDecisionModelSpecs,
   toModelCapabilitySpecs,
   useAgentModelPreferences,
   WorkbenchOrchestratorDropdown,
@@ -343,6 +344,10 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
     prefs,
     updatePrefs,
     resetColumnWidths,
+    scopeMode,
+    setScopeMode,
+    workspacePrefs,
+    effectiveWorkspacePrefs,
     loading: agentPrefsLoading,
     saving: agentPrefsSaving,
     saved: agentPrefsSaved,
@@ -350,7 +355,9 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
     clearSaved: clearAgentPrefsSaved,
     loadPreferences: loadAgentPreferences,
     savePreferences: saveAgentPreferences,
-  } = useAgentModelPreferences();
+    savePreferencesBundle,
+    resetToPlatformDefault,
+  } = useAgentModelPreferences({ novelId: props.novelId });
 
   const [catalog, setCatalog] = useState<CatalogState>(emptyCatalog);
   const [catalogLoading, setCatalogLoading] = useState(false);
@@ -630,8 +637,10 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
   useEffect(() => {
     if (props.initialApprovalMode && !run && !selectorTouched) {
       setApprovalMode(props.initialApprovalMode);
+    } else if (!props.initialApprovalMode && !run && !selectorTouched && effectiveWorkspacePrefs.approval_mode) {
+      setApprovalMode(effectiveWorkspacePrefs.approval_mode);
     }
-  }, [props.initialApprovalMode, run, selectorTouched]);
+  }, [props.initialApprovalMode, effectiveWorkspacePrefs.approval_mode, run, selectorTouched]);
 
   useEffect(() => {
     if (!catalogReady || selectorTouched || run || !props.initialAgentRole) return;
@@ -725,6 +734,10 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
 
   const modelSpecs = useMemo<ModelCapabilitySpec[]>(
     () => toModelCapabilitySpecs(props.models),
+    [props.models]
+  );
+  const decisionModels = useMemo<ModelCapabilitySpec[]>(
+    () => toDecisionModelSpecs(props.models),
     [props.models]
   );
 
@@ -1122,10 +1135,22 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
               definition_id: definition!.id,
               ...(effectiveWorkflowId ? { workflow_id: effectiveWorkflowId } : {}),
               model_id: selectedModel!.id,
+              ...(effectiveWorkspacePrefs.decision_model_id
+                ? { decision_model_id: effectiveWorkspacePrefs.decision_model_id }
+                : {}),
               thinking_enabled: activeThinking !== 'off',
               reasoning_effort: activeThinking as CreateRunInput['reasoning_effort'],
               service_tier: activeTier,
               fast_mode: activeTier === 'fast' || activeTier === 'ultrafast',
+              ...(effectiveWorkspacePrefs.temperature != null
+                ? { temperature: effectiveWorkspacePrefs.temperature }
+                : {}),
+              web_search_enabled: effectiveWorkspacePrefs.web_search_enabled ?? true,
+              mcp_enabled: effectiveWorkspacePrefs.mcp_enabled ?? true,
+              ...(effectiveWorkspacePrefs.max_budget_micros != null &&
+              effectiveWorkspacePrefs.max_budget_micros > 0
+                ? { max_budget_micros: effectiveWorkspacePrefs.max_budget_micros }
+                : {}),
               ...(hasRunOverrides ? { agent_overrides: runOverrides } : {}),
               approval_mode: approvalMode,
             },
@@ -1162,10 +1187,22 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
               definition_id: definition!.id,
               ...(effectiveWorkflowId ? { workflow_id: effectiveWorkflowId } : {}),
               model_id: selectedModel!.id,
+              ...(effectiveWorkspacePrefs.decision_model_id
+                ? { decision_model_id: effectiveWorkspacePrefs.decision_model_id }
+                : {}),
               thinking_enabled: activeThinking !== 'off',
               reasoning_effort: activeThinking as CreateRunInput['reasoning_effort'],
               service_tier: activeTier,
               fast_mode: activeTier === 'fast' || activeTier === 'ultrafast',
+              ...(effectiveWorkspacePrefs.temperature != null
+                ? { temperature: effectiveWorkspacePrefs.temperature }
+                : {}),
+              web_search_enabled: effectiveWorkspacePrefs.web_search_enabled ?? true,
+              mcp_enabled: effectiveWorkspacePrefs.mcp_enabled ?? true,
+              ...(effectiveWorkspacePrefs.max_budget_micros != null &&
+              effectiveWorkspacePrefs.max_budget_micros > 0
+                ? { max_budget_micros: effectiveWorkspacePrefs.max_budget_micros }
+                : {}),
               ...(hasRunOverrides ? { agent_overrides: runOverrides } : {}),
               approval_mode: approvalMode,
             },
@@ -2314,16 +2351,23 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
           open={settingsOpen}
           prefs={prefs}
           initialTab={settingsInitialTab}
+          novelId={props.novelId}
+          prefScope={scopeMode}
+          onChangePrefScope={setScopeMode}
           models={modelSpecs}
+          decisionModels={decisionModels}
           selectedModel={selectedModel}
           selectionInvalid={selectionInvalid}
           definitions={catalog.definitions}
           workflows={catalog.workflows}
+          workspacePrefs={workspacePrefs}
           agentPrefsLoading={agentPrefsLoading}
           agentPrefsSaving={agentPrefsSaving}
           agentPrefsSaved={agentPrefsSaved}
           agentPrefsError={agentPrefsError}
           onSaveAgentPrefs={saveAgentPreferences}
+          onSavePreferencesBundle={savePreferencesBundle}
+          onResetPlatformDefaults={resetToPlatformDefault}
           wallet={state.wallet}
           walletLoading={state.walletLoading}
           walletError={state.walletError}

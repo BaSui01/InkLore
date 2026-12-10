@@ -351,6 +351,7 @@ func (a *App) registerDomainRoutes(engine *gin.Engine) error {
 	if err != nil {
 		return err
 	}
+	agentRunService.SetModelPreferenceValidator(agentModelGateway)
 	searchProviderRepo := agentinfra.NewSearchProviderRepository(p.UoW)
 	agentGovService.SetSearchProviderRepository(searchProviderRepo)
 	agentGovService.SetSearchKeySealer(agentinfra.WebSearchKeySealer{})

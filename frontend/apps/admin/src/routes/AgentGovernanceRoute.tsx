@@ -20,6 +20,8 @@ import {
   Crown,
   GitBranch,
   Link2,
+  ShieldAlert,
+  Plug,
 } from "lucide-react";
 import {
   AgentAvatarIcon,
@@ -43,6 +45,8 @@ import { useAdminSession } from "../context/AdminSessionContext";
 import { AgentInspectModal, AgentEditModal, STANDARD_TASK_KINDS } from "./AgentGovernanceModals";
 import { WorkflowCard } from "./AgentWorkflowCard";
 import { AgentToolAvailability } from "./AgentToolAvailability";
+import { AgentTaskPolicies } from "./AgentTaskPolicies";
+import { AgentMcpServersPanel } from "./AgentMcpServersPanel";
 import { getLocalizedToolName } from "./agentLabels";
 import {
   AgentDefinitionView,
@@ -61,7 +65,7 @@ import {
   deleteAgentWorkflow,
 } from "../api/adminApi";
 
-type ActiveTab = "definitions" | "workflows" | "tools";
+type ActiveTab = "definitions" | "workflows" | "tools" | "policies" | "mcp";
 
 function generateGovernanceKey(prefix: "agent" | "workflow", title: string): string {
   const slug = title
@@ -94,6 +98,8 @@ export function AgentGovernanceRoute() {
   const [tools, setTools] = useState<AgentBuiltinToolView[]>([]);
   const [tenantTools, setTenantTools] = useState<AgentToolView[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
+  const [mcpCreateSignal, setMcpCreateSignal] = useState(0);
+  const [mcpRefreshSignal, setMcpRefreshSignal] = useState(0);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   // Pagination state (reusable for each tab)
@@ -516,7 +522,11 @@ export function AgentGovernanceRoute() {
               variant="outline"
               icon={<RefreshCw className={`w-3.5 h-3.5 ${loading || toolLoading ? "animate-spin" : ""}`} />}
               onClick={() => {
-                void loadData();
+                if (activeTab === "mcp") {
+                  setMcpRefreshSignal((s) => s + 1);
+                } else {
+                  void loadData();
+                }
               }}
               title={t("common.refresh")}
             >
@@ -535,6 +545,16 @@ export function AgentGovernanceRoute() {
                   : "admin.agents.new_workflow"
               )}
             </Button>}
+            {activeTab === "mcp" && (
+              <Button
+                size="sm"
+                variant="primary"
+                icon={<Plus className="w-3.5 h-3.5" />}
+                onClick={() => setMcpCreateSignal((s) => s + 1)}
+              >
+                {t("admin.agents.new_mcp")}
+              </Button>
+            )}
           </div>
         }
       />
@@ -579,6 +599,16 @@ export function AgentGovernanceRoute() {
                 value: "tools",
                 icon: <Wrench className="w-3.5 h-3.5" />,
                 label: t("admin.agents.tab_tools"),
+              },
+              {
+                value: "policies",
+                icon: <ShieldAlert className="w-3.5 h-3.5" />,
+                label: t("admin.agents.tab_policies"),
+              },
+              {
+                value: "mcp",
+                icon: <Plug className="w-3.5 h-3.5" />,
+                label: t("admin.agents.tab_mcp"),
               },
             ]}
           />
@@ -956,6 +986,23 @@ export function AgentGovernanceRoute() {
             void loadData();
           }}
         />
+      )}
+
+      {activeTab === "policies" && (
+        <div className="flex-1 min-h-0 overflow-auto p-5 sm:p-6">
+          <AgentTaskPolicies />
+        </div>
+      )}
+
+      {activeTab === "mcp" && (
+        <div className="flex-1 min-h-0 overflow-auto p-5 sm:p-6">
+          <AgentMcpServersPanel
+            searchQuery={searchQuery}
+            createSignal={mcpCreateSignal}
+            refreshSignal={mcpRefreshSignal}
+            onError={setActionError}
+          />
+        </div>
       )}
 
       {/* Detail Contract Inspector Modal */}

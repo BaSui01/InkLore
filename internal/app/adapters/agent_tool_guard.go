@@ -33,7 +33,7 @@ func (g *AgentToolGuard) EvaluateToolCall(ctx context.Context, input agentdomain
 	if g == nil || g.llm == nil || g.catalog == nil || strings.TrimSpace(input.TenantID) == "" {
 		return nil, nil
 	}
-	modelID, modelName, policyVersionID, found, err := g.resolveDecisionModel(ctx, input.TenantID)
+	modelID, modelName, policyVersionID, found, err := g.resolveDecisionModel(ctx, input.TenantID, input.DecisionModelID)
 	if err != nil {
 		return nil, err
 	}
@@ -99,7 +99,17 @@ func (g *AgentToolGuard) EvaluateToolCall(ctx context.Context, input agentdomain
 	}, nil
 }
 
-func (g *AgentToolGuard) resolveDecisionModel(ctx context.Context, tenantID string) (modelID, modelName, policyVersionID string, found bool, err error) {
+func (g *AgentToolGuard) resolveDecisionModel(ctx context.Context, tenantID string, overrideModelID *string) (modelID, modelName, policyVersionID string, found bool, err error) {
+	if overrideModelID != nil && strings.TrimSpace(*overrideModelID) != "" {
+		m, mErr := g.catalog.ResolveEnabledModel(ctx, tenantID, strings.TrimSpace(*overrideModelID))
+		if mErr == nil && strings.EqualFold(strings.TrimSpace(m.ModelType), string(llmdomain.ModelTypeDecision)) {
+			policyVersionID = ""
+			if policy, pErr := g.catalog.CurrentPolicySnapshot(ctx, tenantID, "agent_tool_guard"); pErr == nil {
+				policyVersionID = policy.VersionID
+			}
+			return m.ID, m.Name, policyVersionID, true, nil
+		}
+	}
 	policy, pErr := g.catalog.CurrentPolicySnapshot(ctx, tenantID, "agent_tool_guard")
 	if pErr == nil {
 		return policy.ModelID, policy.ModelName, policy.VersionID, true, nil

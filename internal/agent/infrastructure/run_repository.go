@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	d "InkLore/internal/agent/domain"
@@ -46,44 +47,50 @@ func (r *RunRepositoryPostgres) db(ctx context.Context, write bool) (*gorm.DB, e
 // --- Runs ---
 
 type runRow struct {
-	ID                     string         `gorm:"column:id"`
-	TenantID               string         `gorm:"column:tenant_id"`
-	CreatedAt              time.Time      `gorm:"column:created_at"`
-	UpdatedAt              time.Time      `gorm:"column:updated_at"`
-	Revision               int64          `gorm:"column:revision"`
-	OwnerUserID            string         `gorm:"column:owner_user_id"`
-	OwnerSessionID         sql.NullString `gorm:"column:owner_session_id"`
-	PlatformJobID          string         `gorm:"column:platform_job_id"`
-	Kind                   string         `gorm:"column:kind"`
-	TaskKind               string         `gorm:"column:task_kind"`
-	DiagnosticProbeKey     sql.NullString `gorm:"column:diagnostic_probe_key"`
-	TaskKey                string         `gorm:"column:task_key"`
-	ResourceType           sql.NullString `gorm:"column:resource_type"`
-	ResourceID             sql.NullString `gorm:"column:resource_id"`
-	NovelID                sql.NullString `gorm:"column:novel_id"`
-	ChapterID              sql.NullString `gorm:"column:chapter_id"`
-	SourceRevision         sql.NullInt64  `gorm:"column:source_revision"`
-	SourceHash             sql.NullString `gorm:"column:source_hash"`
-	SelectionStart         sql.NullInt64  `gorm:"column:selection_start_offset"`
-	SelectionEnd           sql.NullInt64  `gorm:"column:selection_end_offset"`
-	SelectionHash          sql.NullString `gorm:"column:selection_source_hash"`
-	SelectionScopeVerified bool           `gorm:"column:selection_scope_verified"`
-	Instruction            string         `gorm:"column:instruction"`
-	DefinitionVersionID    sql.NullString `gorm:"column:definition_version_id"`
-	WorkflowVersionID      sql.NullString `gorm:"column:workflow_version_id"`
-	PolicyVersionID        string         `gorm:"column:policy_version_id"`
-	ApprovalMode           string         `gorm:"column:approval_mode"`
-	Status                 string         `gorm:"column:status"`
-	NextSeq                int64          `gorm:"column:next_seq"`
-	RetainedFromSeq        int64          `gorm:"column:retained_from_seq"`
-	DeadlineAt             time.Time      `gorm:"column:deadline_at"`
-	StartedAt              sql.NullTime   `gorm:"column:started_at"`
-	FinishedAt             sql.NullTime   `gorm:"column:finished_at"`
-	ErrorCode              sql.NullString `gorm:"column:error_code"`
-	TerminalReason         sql.NullString `gorm:"column:terminal_reason"`
-	Retryable              bool           `gorm:"column:retryable"`
-	UsageReceiptIDs        TextArray      `gorm:"column:usage_receipt_ids;type:text[]"`
-	DeletedAt              sql.NullTime   `gorm:"column:deleted_at"`
+	ID                     string          `gorm:"column:id"`
+	TenantID               string          `gorm:"column:tenant_id"`
+	CreatedAt              time.Time       `gorm:"column:created_at"`
+	UpdatedAt              time.Time       `gorm:"column:updated_at"`
+	Revision               int64           `gorm:"column:revision"`
+	OwnerUserID            string          `gorm:"column:owner_user_id"`
+	OwnerSessionID         sql.NullString  `gorm:"column:owner_session_id"`
+	PlatformJobID          string          `gorm:"column:platform_job_id"`
+	Kind                   string          `gorm:"column:kind"`
+	TaskKind               string          `gorm:"column:task_kind"`
+	DiagnosticProbeKey     sql.NullString  `gorm:"column:diagnostic_probe_key"`
+	TaskKey                string          `gorm:"column:task_key"`
+	ResourceType           sql.NullString  `gorm:"column:resource_type"`
+	ResourceID             sql.NullString  `gorm:"column:resource_id"`
+	NovelID                sql.NullString  `gorm:"column:novel_id"`
+	ChapterID              sql.NullString  `gorm:"column:chapter_id"`
+	SourceRevision         sql.NullInt64   `gorm:"column:source_revision"`
+	SourceHash             sql.NullString  `gorm:"column:source_hash"`
+	SelectionStart         sql.NullInt64   `gorm:"column:selection_start_offset"`
+	SelectionEnd           sql.NullInt64   `gorm:"column:selection_end_offset"`
+	SelectionHash          sql.NullString  `gorm:"column:selection_source_hash"`
+	SelectionScopeVerified bool            `gorm:"column:selection_scope_verified"`
+	Instruction            string          `gorm:"column:instruction"`
+	DefinitionVersionID    sql.NullString  `gorm:"column:definition_version_id"`
+	WorkflowVersionID      sql.NullString  `gorm:"column:workflow_version_id"`
+	PolicyVersionID        string          `gorm:"column:policy_version_id"`
+	ApprovalMode           string          `gorm:"column:approval_mode"`
+	AgentOverridesJSON     sql.NullString  `gorm:"column:agent_overrides"`
+	DecisionModelID        sql.NullString  `gorm:"column:decision_model_id"`
+	Temperature            sql.NullFloat64 `gorm:"column:temperature"`
+	WebSearchEnabled       bool            `gorm:"column:web_search_enabled"`
+	McpEnabled             bool            `gorm:"column:mcp_enabled"`
+	MaxBudgetMicros        sql.NullInt64   `gorm:"column:max_budget_micros"`
+	Status                 string          `gorm:"column:status"`
+	NextSeq                int64           `gorm:"column:next_seq"`
+	RetainedFromSeq        int64           `gorm:"column:retained_from_seq"`
+	DeadlineAt             time.Time       `gorm:"column:deadline_at"`
+	StartedAt              sql.NullTime    `gorm:"column:started_at"`
+	FinishedAt             sql.NullTime    `gorm:"column:finished_at"`
+	ErrorCode              sql.NullString  `gorm:"column:error_code"`
+	TerminalReason         sql.NullString  `gorm:"column:terminal_reason"`
+	Retryable              bool            `gorm:"column:retryable"`
+	UsageReceiptIDs        TextArray       `gorm:"column:usage_receipt_ids;type:text[]"`
+	DeletedAt              sql.NullTime    `gorm:"column:deleted_at"`
 }
 
 func (row *runRow) toDomain() *d.AgentRun {
@@ -147,6 +154,25 @@ func (row *runRow) toDomain() *d.AgentRun {
 	if row.DeletedAt.Valid {
 		deletedAt = &row.DeletedAt.Time
 	}
+	var agentOverrides map[string]d.AgentModelOverride
+	if row.AgentOverridesJSON.Valid && strings.TrimSpace(row.AgentOverridesJSON.String) != "" {
+		_ = json.Unmarshal([]byte(row.AgentOverridesJSON.String), &agentOverrides)
+	}
+	var decisionModelID *string
+	if row.DecisionModelID.Valid && strings.TrimSpace(row.DecisionModelID.String) != "" {
+		v := row.DecisionModelID.String
+		decisionModelID = &v
+	}
+	var temp *float64
+	if row.Temperature.Valid {
+		v := row.Temperature.Float64
+		temp = &v
+	}
+	var maxBudget *int64
+	if row.MaxBudgetMicros.Valid {
+		v := row.MaxBudgetMicros.Int64
+		maxBudget = &v
+	}
 
 	return &d.AgentRun{
 		ID:                     row.ID,
@@ -174,6 +200,12 @@ func (row *runRow) toDomain() *d.AgentRun {
 		WorkflowVersionID:      wfVerID,
 		PolicyVersionID:        row.PolicyVersionID,
 		ApprovalMode:           d.ApprovalMode(row.ApprovalMode),
+		AgentOverrides:         agentOverrides,
+		DecisionModelID:        decisionModelID,
+		Temperature:            temp,
+		WebSearchEnabled:       row.WebSearchEnabled,
+		McpEnabled:             row.McpEnabled,
+		MaxBudgetMicros:        maxBudget,
 		Status:                 d.RunStatus(row.Status),
 		NextSeq:                row.NextSeq,
 		RetainedFromSeq:        row.RetainedFromSeq,
@@ -212,6 +244,16 @@ func (r *RunRepositoryPostgres) CreateRun(ctx context.Context, tenantID string, 
 	if scope.ValidID(run.OwnerSessionID) {
 		ownerSessionID = run.OwnerSessionID
 	}
+	var agentOverridesJSON any
+	if len(run.AgentOverrides) > 0 {
+		if b, mErr := json.Marshal(run.AgentOverrides); mErr == nil {
+			agentOverridesJSON = string(b)
+		}
+	}
+	var decisionModelID any
+	if run.DecisionModelID != nil && scope.ValidID(*run.DecisionModelID) {
+		decisionModelID = *run.DecisionModelID
+	}
 
 	q := db.Exec(`
 		INSERT INTO agent_runs (
@@ -219,7 +261,9 @@ func (r *RunRepositoryPostgres) CreateRun(ctx context.Context, tenantID string, 
 			kind, task_kind, diagnostic_probe_key, task_key, resource_type, resource_id,
 			novel_id, chapter_id, source_revision, source_hash, instruction,
 			selection_start_offset, selection_end_offset, selection_source_hash, selection_scope_verified,
-			definition_version_id, workflow_version_id, policy_version_id, approval_mode, status,
+			definition_version_id, workflow_version_id, policy_version_id, approval_mode,
+			agent_overrides, decision_model_id, temperature, web_search_enabled, mcp_enabled, max_budget_micros,
+			status,
 			next_seq, retained_from_seq, deadline_at, started_at, finished_at,
 			error_code, terminal_reason, retryable, usage_receipt_ids
 		) VALUES (
@@ -227,7 +271,9 @@ func (r *RunRepositoryPostgres) CreateRun(ctx context.Context, tenantID string, 
 			?, ?, ?, ?, ?, ?,
 			?, ?, ?, ?, ?,
 			?, ?, ?, ?,
-			?, ?, ?, ?, ?,
+			?, ?, ?, ?,
+			?::jsonb, ?, ?, ?, ?, ?,
+			?,
 			?, ?, ?, ?, ?,
 			?, ?, ?, ?
 		)
@@ -236,7 +282,9 @@ func (r *RunRepositoryPostgres) CreateRun(ctx context.Context, tenantID string, 
 		run.Kind, run.TaskKind, run.DiagnosticProbeKey, run.TaskKey, run.ResourceType, run.ResourceID,
 		run.NovelID, run.ChapterID, run.SourceRevision, run.SourceHash, run.Instruction,
 		selectionStart, selectionEnd, selectionHash, run.SelectionScopeVerified,
-		run.DefinitionVersionID, run.WorkflowVersionID, run.PolicyVersionID, approvalMode, string(run.Status),
+		run.DefinitionVersionID, run.WorkflowVersionID, run.PolicyVersionID, approvalMode,
+		agentOverridesJSON, decisionModelID, run.Temperature, run.WebSearchEnabled, run.McpEnabled, run.MaxBudgetMicros,
+		string(run.Status),
 		run.NextSeq, run.RetainedFromSeq, run.DeadlineAt, run.StartedAt, run.FinishedAt,
 		run.ErrorCode, run.TerminalReason, run.Retryable, receipts,
 	)

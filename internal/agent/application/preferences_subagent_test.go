@@ -506,3 +506,218 @@ func TestSchedulerListSubagentsExcludesSelfAndFiltersRole(t *testing.T) {
 		t.Fatalf("unexpected filtered list_subagents result: %s", outRole.ResultText)
 	}
 }
+
+type bundleTestGovRepo struct {
+	*multiDefGovRepo
+	wsPrefs    map[string]d.CreatorWorkspacePreferences
+	novelPrefs map[string][]d.CreatorAgentPreference
+}
+
+func (b *bundleTestGovRepo) GetCreatorWorkspacePreferences(_ context.Context, _, ownerID, scopeKey string) (*d.CreatorWorkspacePreferences, error) {
+	if p, ok := b.wsPrefs[ownerID+":"+scopeKey]; ok {
+		cp := p
+		return &cp, nil
+	}
+	return nil, nil
+}
+
+func (b *bundleTestGovRepo) SaveCreatorWorkspacePreferences(_ context.Context, _, ownerID string, prefs d.CreatorWorkspacePreferences) error {
+	if b.wsPrefs == nil {
+		b.wsPrefs = map[string]d.CreatorWorkspacePreferences{}
+	}
+	b.wsPrefs[ownerID+":"+prefs.ScopeKey] = prefs
+	return nil
+}
+
+func (b *bundleTestGovRepo) ListCreatorNovelAgentPreferences(_ context.Context, _, ownerID, novelID string) ([]d.CreatorAgentPreference, error) {
+	return append([]d.CreatorAgentPreference(nil), b.novelPrefs[ownerID+":"+novelID]...), nil
+}
+
+func (b *bundleTestGovRepo) ReplaceCreatorNovelAgentPreferences(_ context.Context, _, ownerID, novelID string, items []d.CreatorAgentPreference) error {
+	if b.novelPrefs == nil {
+		b.novelPrefs = map[string][]d.CreatorAgentPreference{}
+	}
+	b.novelPrefs[ownerID+":"+novelID] = append([]d.CreatorAgentPreference(nil), items...)
+	return nil
+}
+
+type stubModelValidator struct {
+	modelTypes map[string]string
+}
+
+func (v *stubModelValidator) ValidateModelPreference(_ context.Context, _, modelID, expectedModelType, _, _ string) error {
+	mt, ok := v.modelTypes[modelID]
+	if !ok {
+		return d.ErrInvalidConfiguration(map[string]any{"reason": "model not found"})
+	}
+	if expectedModelType != "" && mt != expectedModelType {
+		return d.ErrValidationFailed(map[string]any{"reason": "model type mismatch", "expected": expectedModelType, "actual": mt})
+	}
+	return nil
+}
+
+func TestCreatorPreferencesBundleInheritanceAndValidator(t *testing.T) {
+	mgr := newTestUoWManager(t)
+	tenantID := uuid.NewString()
+	userID := uuid.NewString()
+	novelID := uuid.NewString()
+	defA := uuid.NewString()
+	verA := uuid.NewString()
+	globalLLM := uuid.NewString()
+	novelLLM := uuid.NewString()
+	decisionModel := uuid.NewString()
+
+	gov := &bundleTestGovRepo{
+		multiDefGovRepo: &multiDefGovRepo{
+			defsByID: map[string]d.AgentDefinition{
+				defA: {ID: defA, DefinitionKey: "chapter_writer", Title: "正文主笔", Enabled: true, CurrentVersionID: &verA},
+			},
+			defVers: map[string]d.DefinitionVersion{
+				verA: {ID: verA, DefinitionID: defA, TaskKinds: []string{"chapter_draft"}},
+			},
+		},
+	}
+	runRepo := &subagentAwareRunRepo{memRunRepo: &memRunRepo{nextSeq: 2}}
+	svc, err := NewRunService(runRepo, gov, noopJobsPort{}, &stubModelGateway{}, noopResourcePort{}, mgr)
+	if err != nil {
+		t.Fatalf("NewRunService: %v", err)
+	}
+	svc.SetModelPreferenceValidator(&stubModelValidator{
+		modelTypes: map[string]string{
+			globalLLM:     "llm",
+			novelLLM:      "llm",
+			decisionModel: "decision",
+		},
+	})
+	p := identity.Principal{TenantID: tenantID, UserID: userID, Audience: "creator", Roles: []string{"creator"}}
+
+	// 1) Reject non-decision model in DecisionModelID.
+	_, err = svc.SaveCreatorPreferencesBundle(context.Background(), p, "", nil, &d.CreatorWorkspacePreferences{
+		DecisionModelID: &globalLLM,
+	})
+	if err == nil {
+		t.Fatalf("expected validation error when assigning llm model as decision_model_id")
+	}
+
+	// 2) Save global preferences.
+	globalTemp := 0.6
+	trueVal, falseVal := true, false
+	_, err = svc.SaveCreatorPreferencesBundle(context.Background(), p, "", []d.CreatorAgentPreference{
+		{DefinitionID: defA, ModelID: &globalLLM, ReasoningEffort: "low"},
+	}, &d.CreatorWorkspacePreferences{
+		LeadModelID:      &globalLLM,
+		DecisionModelID:  &decisionModel,
+		ApprovalMode:     "decision_auto",
+		WebSearchEnabled: &trueVal,
+		McpEnabled:       &trueVal,
+		Temperature:      &globalTemp,
+	})
+	if err != nil {
+		t.Fatalf("SaveCreatorPreferencesBundle global: %v", err)
+	}
+
+	// 3) Save novel-scoped override (override model + disable web search + cap budget; inherit decision_model_id & temperature).
+	budget := int64(2_500_000)
+	bundle, err := svc.SaveCreatorPreferencesBundle(context.Background(), p, novelID, []d.CreatorAgentPreference{
+		{DefinitionID: defA, ModelID: &novelLLM, ReasoningEffort: "high"},
+	}, &d.CreatorWorkspacePreferences{
+		WebSearchEnabled: &falseVal,
+		MaxBudgetMicros:  &budget,
+	})
+	if err != nil {
+		t.Fatalf("SaveCreatorPreferencesBundle novel: %v", err)
+	}
+	if len(bundle.EffectiveItems) != 1 || bundle.EffectiveItems[0].ModelID == nil || *bundle.EffectiveItems[0].ModelID != novelLLM {
+		t.Fatalf("expected novel override model %s, got %+v", novelLLM, bundle.EffectiveItems)
+	}
+	if bundle.EffectiveWorkspace.DecisionModelID == nil || *bundle.EffectiveWorkspace.DecisionModelID != decisionModel {
+		t.Fatalf("expected inherited decision_model_id %s, got %v", decisionModel, bundle.EffectiveWorkspace.DecisionModelID)
+	}
+	if bundle.EffectiveWorkspace.WebSearchEnabled == nil || *bundle.EffectiveWorkspace.WebSearchEnabled {
+		t.Fatalf("expected novel override web_search_enabled=false, got %v", bundle.EffectiveWorkspace.WebSearchEnabled)
+	}
+	if bundle.EffectiveWorkspace.MaxBudgetMicros == nil || *bundle.EffectiveWorkspace.MaxBudgetMicros != budget {
+		t.Fatalf("expected max_budget_micros=%d, got %v", budget, bundle.EffectiveWorkspace.MaxBudgetMicros)
+	}
+	if bundle.EffectiveWorkspace.Temperature == nil || *bundle.EffectiveWorkspace.Temperature != globalTemp {
+		t.Fatalf("expected inherited temperature=%v, got %v", globalTemp, bundle.EffectiveWorkspace.Temperature)
+	}
+}
+
+func TestSubagentModelFallsBackToPlatformDefault(t *testing.T) {
+	mgr := newTestUoWManager(t)
+	tenantID := uuid.NewString()
+	userID := uuid.NewString()
+	runID := uuid.NewString()
+	leadNodeID := uuid.NewString()
+	leadDefID, leadVerID := uuid.NewString(), uuid.NewString()
+	subDefID, subVerID := uuid.NewString(), uuid.NewString()
+	delToolID, delVerID := uuid.NewString(), uuid.NewString()
+	leadModel := uuid.NewString()
+
+	gov := &multiDefGovRepo{
+		defsByID: map[string]d.AgentDefinition{
+			leadDefID: {ID: leadDefID, DefinitionKey: "chief_orchestrator", Title: "总控编排官", Enabled: true, CurrentVersionID: &leadVerID},
+			subDefID:  {ID: subDefID, DefinitionKey: "prose_polisher", Title: "文风润色官", Enabled: true, CurrentVersionID: &subVerID},
+		},
+		defsByKey: map[string]d.AgentDefinition{
+			"chief_orchestrator": {ID: leadDefID, DefinitionKey: "chief_orchestrator", Title: "总控编排官", Enabled: true, CurrentVersionID: &leadVerID},
+			"prose_polisher":     {ID: subDefID, DefinitionKey: "prose_polisher", Title: "文风润色官", Enabled: true, CurrentVersionID: &subVerID},
+		},
+		defVers: map[string]d.DefinitionVersion{
+			leadVerID: {ID: leadVerID, DefinitionID: leadDefID, SystemInstruction: "Lead", ToolVersionIDs: []string{delVerID}},
+			subVerID:  {ID: subVerID, DefinitionID: subDefID, SystemInstruction: "Polish", ToolVersionIDs: []string{}},
+		},
+		tools: map[string]d.AgentTool{
+			delToolID: {ID: delToolID, ToolKey: d.SubagentDelegationToolKey, Title: "Delegate", Enabled: true},
+		},
+		toolVers: map[string]d.ToolVersion{
+			delVerID: {ID: delVerID, ToolID: delToolID, SideEffect: string(d.SideEffectReadOnly)},
+		},
+	}
+
+	var observedSubModels []string
+	runRepo := &subagentAwareRunRepo{memRunRepo: &memRunRepo{
+		run: &d.AgentRun{
+			ID:          runID,
+			TenantID:    tenantID,
+			OwnerUserID: userID,
+			TaskKey:     "chapter_rewrite",
+			TaskKind:    "chapter_rewrite",
+			DeadlineAt:  time.Now().Add(time.Minute),
+			Revision:    1,
+		},
+		node: d.AgentRunNode{
+			ID:      leadNodeID,
+			RunID:   runID,
+			NodeKey: "lead",
+			Status:  d.NodeStatusRunning,
+		},
+		nextSeq: 1,
+	}}
+	gw := &stubModelGateway{reply: func(_ int, in d.ModelGenerateInput) (*d.ModelGenerateOutput, error) {
+		observedSubModels = append(observedSubModels, in.Model)
+		txt := "润色完成"
+		return &d.ModelGenerateOutput{FinalText: &txt}, nil
+	}}
+	runSvc, err := NewRunService(runRepo, gov, noopJobsPort{}, gw, noopResourcePort{}, mgr)
+	if err != nil {
+		t.Fatalf("NewRunService: %v", err)
+	}
+	sched, err := NewScheduler(runRepo, gov, noopJobsPort{}, gw, &stubToolExecutor{repo: runRepo.memRunRepo}, runSvc, mgr)
+	if err != nil {
+		t.Fatalf("NewScheduler: %v", err)
+	}
+	lease := &d.RunJobLease{TenantID: tenantID, RunID: runID, WorkerID: uuid.NewString(), LeaseEpoch: 1}
+	cp := nodeCheckpoint{DefinitionID: leadDefID, DefinitionKey: "chief_orchestrator", UserModel: leadModel}
+	out, err := sched.executeSubagentDelegation(context.Background(), lease, runRepo.run, runRepo.node, cp, d.ToolCall{
+		ToolKey:   d.SubagentDelegationToolKey,
+		Arguments: json.RawMessage(`{"agent_key":"prose_polisher","task_prompt":"润色这段对白"}`),
+	})
+	if err != nil {
+		t.Fatalf("executeSubagentDelegation: %v", err)
+	}
+	if !out.Success || len(observedSubModels) != 1 || observedSubModels[0] != "" {
+		t.Fatalf("expected subagent without override to pass empty model (platform default), got %v out=%+v", observedSubModels, out)
+	}
+}

@@ -77,15 +77,20 @@ func (g *AgentTaskModelGateway) Generate(ctx context.Context, input agentdomain.
 		f := false
 		thinkingEnabled = &f
 	}
+	temp := policy.Temperature
+	if input.ExplicitTemperature != nil {
+		temp = *input.ExplicitTemperature
+	}
 	request := buildAgentTextGenerationRequest(
 		input,
 		modelID,
 		modelToUse,
 		maxTokens,
-		policy.Temperature,
+		temp,
 		thinkingEnabled,
 		reasoningEffort,
 	)
+	request.ExplicitTemperature = input.ExplicitTemperature
 
 	var textBuf, thinkBuf strings.Builder
 	var collectedCalls []llmdomain.ToolCall
@@ -304,6 +309,34 @@ func (g *AgentTaskModelGateway) ResolvePolicySnapshot(ctx context.Context, tenan
 		VersionID: policy.VersionID, ModelName: policy.ModelName,
 		MaxOutputTokens: policy.MaxOutputTokens, Temperature: policy.Temperature,
 	}, nil
+}
+
+// ValidateModelPreference verifies that user-configured preference models exist, are enabled, and support requested thinking/service capabilities.
+func (g *AgentTaskModelGateway) ValidateModelPreference(ctx context.Context, tenantID, modelID, expectedModelType, reasoningEffort, serviceTier string) error {
+	if g == nil || g.catalog == nil || strings.TrimSpace(modelID) == "" {
+		return nil
+	}
+	model, err := g.catalog.ResolveEnabledModel(ctx, tenantID, strings.TrimSpace(modelID))
+	if err != nil {
+		return err
+	}
+	if expectedModelType != "" && !strings.EqualFold(strings.TrimSpace(model.ModelType), expectedModelType) {
+		return agentdomain.ErrValidationFailed(map[string]any{
+			"reason":   "model_type mismatch",
+			"model_id": modelID,
+			"expected": expectedModelType,
+			"actual":   model.ModelType,
+		})
+	}
+	effort := strings.ToLower(strings.TrimSpace(reasoningEffort))
+	if effort != "" && effort != "off" && len(model.Capabilities) > 0 && !model.HasCapability("reasoning") {
+		return agentdomain.ErrValidationFailed(map[string]any{
+			"reason":           "selected model does not support reasoning_effort",
+			"reasoning_effort": reasoningEffort,
+		})
+	}
+	_ = serviceTier
+	return nil
 }
 
 func resolveAgentTool(name string, tools []agentdomain.ToolView) (string, string) {

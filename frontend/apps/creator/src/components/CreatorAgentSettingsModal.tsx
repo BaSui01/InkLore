@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CatalogDefinition, CatalogWorkflow, LlmModel } from "@inklore/contracts";
 import { getApiSDK } from "@inklore/transport";
+import { getCreatorWalletSummary, type CreatorWalletSummary } from "../api/llm";
 import {
+  toDecisionModelSpecs,
   toModelCapabilitySpecs,
   useAgentModelPreferences,
   WorkbenchSettingsModal,
@@ -10,6 +12,7 @@ import {
 export interface CreatorAgentSettingsModalProps {
   open: boolean;
   onClose: () => void;
+  novelId?: string | null;
   models?: LlmModel[];
   definitions?: CatalogDefinition[];
   workflows?: CatalogWorkflow[];
@@ -18,6 +21,7 @@ export interface CreatorAgentSettingsModalProps {
 export const CreatorAgentSettingsModal: React.FC<CreatorAgentSettingsModalProps> = ({
   open,
   onClose,
+  novelId,
   models: propModels,
   definitions: propDefinitions,
   workflows: propWorkflows,
@@ -26,6 +30,9 @@ export const CreatorAgentSettingsModal: React.FC<CreatorAgentSettingsModalProps>
     prefs,
     updatePrefs,
     resetColumnWidths,
+    scopeMode,
+    setScopeMode,
+    workspacePrefs,
     loading: prefsLoading,
     saving: prefsSaving,
     saved: prefsSaved,
@@ -33,14 +40,34 @@ export const CreatorAgentSettingsModal: React.FC<CreatorAgentSettingsModalProps>
     clearSaved,
     loadPreferences,
     savePreferences,
-  } = useAgentModelPreferences();
+    savePreferencesBundle,
+    resetToPlatformDefault,
+  } = useAgentModelPreferences({ novelId });
 
   const [fetchedModels, setFetchedModels] = useState<LlmModel[]>([]);
   const [fetchedDefs, setFetchedDefs] = useState<CatalogDefinition[]>([]);
   const [fetchedWorkflows, setFetchedWorkflows] = useState<CatalogWorkflow[]>([]);
   const [catalogLoading, setCatalogLoading] = useState(false);
   const [catalogError, setCatalogError] = useState<unknown>(null);
+
+  const [wallet, setWallet] = useState<CreatorWalletSummary | null>(null);
+  const [walletLoading, setWalletLoading] = useState(false);
+  const [walletError, setWalletError] = useState<unknown>(null);
+
   const fetchGenRef = useRef(0);
+
+  const refreshWallet = useCallback(async () => {
+    setWalletLoading(true);
+    setWalletError(null);
+    try {
+      const summary = await getCreatorWalletSummary();
+      setWallet(summary);
+    } catch (err) {
+      setWalletError(err);
+    } finally {
+      setWalletLoading(false);
+    }
+  }, []);
 
   const loadAll = useCallback(async () => {
     const gen = ++fetchGenRef.current;
@@ -57,6 +84,7 @@ export const CreatorAgentSettingsModal: React.FC<CreatorAgentSettingsModalProps>
           ? Promise.resolve(propWorkflows)
           : api.agent.listCatalogWorkflows(),
         loadPreferences(),
+        refreshWallet(),
       ]);
       if (gen !== fetchGenRef.current) return;
       if (modelsRes.status === "fulfilled") setFetchedModels(modelsRes.value);
@@ -69,7 +97,7 @@ export const CreatorAgentSettingsModal: React.FC<CreatorAgentSettingsModalProps>
         setCatalogLoading(false);
       }
     }
-  }, [propModels, propDefinitions, propWorkflows, loadPreferences]);
+  }, [propModels, propDefinitions, propWorkflows, loadPreferences, refreshWallet]);
 
   useEffect(() => {
     if (!open) return;
@@ -77,10 +105,12 @@ export const CreatorAgentSettingsModal: React.FC<CreatorAgentSettingsModalProps>
     void loadAll();
   }, [open, clearSaved, loadAll]);
 
-  const effectiveModels = useMemo(
-    () => toModelCapabilitySpecs(propModels && propModels.length > 0 ? propModels : fetchedModels),
+  const rawModels = useMemo(
+    () => (propModels && propModels.length > 0 ? propModels : fetchedModels),
     [propModels, fetchedModels]
   );
+  const effectiveModels = useMemo(() => toModelCapabilitySpecs(rawModels), [rawModels]);
+  const decisionModels = useMemo(() => toDecisionModelSpecs(rawModels), [rawModels]);
   const selectedModel = useMemo(
     () => effectiveModels.find((m) => m.id === prefs.modelId) ?? null,
     [effectiveModels, prefs.modelId]
@@ -95,18 +125,29 @@ export const CreatorAgentSettingsModal: React.FC<CreatorAgentSettingsModalProps>
       open={open}
       prefs={prefs}
       initialTab="agent"
+      novelId={novelId}
+      prefScope={scopeMode}
+      onChangePrefScope={setScopeMode}
       models={effectiveModels}
+      decisionModels={decisionModels}
       selectedModel={selectedModel}
       selectionInvalid={
         effectiveModels.length > 0 && Boolean(prefs.modelId) && !selectedModel
       }
       definitions={effectiveDefs}
       workflows={effectiveWorkflows}
+      workspacePrefs={workspacePrefs}
       agentPrefsLoading={prefsLoading || catalogLoading}
       agentPrefsSaving={prefsSaving}
       agentPrefsSaved={prefsSaved}
       agentPrefsError={prefsError ?? catalogError}
       onSaveAgentPrefs={savePreferences}
+      onSavePreferencesBundle={savePreferencesBundle}
+      onResetPlatformDefaults={resetToPlatformDefault}
+      wallet={wallet}
+      walletLoading={walletLoading}
+      walletError={walletError}
+      onRefreshWallet={() => void refreshWallet()}
       onUpdate={updatePrefs}
       onResetWidths={resetColumnWidths}
       onClose={onClose}

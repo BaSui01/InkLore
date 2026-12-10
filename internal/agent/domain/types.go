@@ -350,7 +350,33 @@ type CreatorAgentPreference struct {
 	ThinkingEnabled *bool     `json:"thinking_enabled,omitempty"`
 	ReasoningEffort string    `json:"reasoning_effort,omitempty"`
 	ServiceTier     string    `json:"service_tier,omitempty"`
+	Temperature     *float64  `json:"temperature,omitempty"`
 	UpdatedAt       time.Time `json:"updated_at,omitempty"`
+}
+
+// CreatorWorkspacePreferences stores global or novel-scoped workspace defaults for a creator.
+type CreatorWorkspacePreferences struct {
+	ScopeKey         string    `json:"scope_key"`
+	LeadModelID      *string   `json:"lead_model_id,omitempty"`
+	DecisionModelID  *string   `json:"decision_model_id,omitempty"`
+	ThinkingEnabled  *bool     `json:"thinking_enabled,omitempty"`
+	ReasoningEffort  string    `json:"reasoning_effort,omitempty"`
+	ServiceTier      string    `json:"service_tier,omitempty"`
+	Temperature      *float64  `json:"temperature,omitempty"`
+	ApprovalMode     string    `json:"approval_mode,omitempty"`
+	WebSearchEnabled *bool     `json:"web_search_enabled,omitempty"`
+	McpEnabled       *bool     `json:"mcp_enabled,omitempty"`
+	MaxBudgetMicros  *int64    `json:"max_budget_micros,omitempty"`
+	UpdatedAt        time.Time `json:"updated_at,omitempty"`
+}
+
+// CreatorPreferencesBundle represents the resolved global + novel-scoped preference view.
+type CreatorPreferencesBundle struct {
+	NovelID            string                      `json:"novel_id,omitempty"`
+	Items              []CreatorAgentPreference    `json:"items"`
+	Workspace          CreatorWorkspacePreferences `json:"workspace"`
+	EffectiveItems     []CreatorAgentPreference    `json:"effective_items"`
+	EffectiveWorkspace CreatorWorkspacePreferences `json:"effective_workspace"`
 }
 
 // Deleted confirms deletion of a resource.

@@ -654,6 +654,7 @@ export interface AgentModelOverride {
   reasoning_effort?: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
   service_tier?: "standard" | "fast" | "ultrafast";
   fast_mode?: boolean;
+  temperature?: number;
 }
 
 export interface CreateRunInput {
@@ -666,10 +667,15 @@ export interface CreateRunInput {
   workflow_id?: string;
   model_id?: string;
   model_key?: string;
+  decision_model_id?: string;
   thinking_enabled?: boolean;
   reasoning_effort?: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
   service_tier?: "standard" | "fast" | "ultrafast";
   fast_mode?: boolean;
+  temperature?: number;
+  web_search_enabled?: boolean;
+  mcp_enabled?: boolean;
+  max_budget_micros?: number;
   agent_overrides?: Record<string, AgentModelOverride>;
   approval_mode?: AgentApprovalMode;
 }
@@ -780,7 +786,31 @@ export interface CreatorAgentPreference {
   thinking_enabled?: boolean | null;
   reasoning_effort?: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "";
   service_tier?: "standard" | "fast" | "ultrafast" | "";
+  temperature?: number | null;
   updated_at?: string;
+}
+
+export interface CreatorWorkspacePreferences {
+  scope_key?: string;
+  lead_model_id?: string | null;
+  decision_model_id?: string | null;
+  thinking_enabled?: boolean | null;
+  reasoning_effort?: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "";
+  service_tier?: "standard" | "fast" | "ultrafast" | "";
+  temperature?: number | null;
+  approval_mode?: AgentApprovalMode | "";
+  web_search_enabled?: boolean | null;
+  mcp_enabled?: boolean | null;
+  max_budget_micros?: number | null;
+  updated_at?: string;
+}
+
+export interface CreatorPreferencesBundle {
+  novel_id?: string;
+  items: CreatorAgentPreference[];
+  workspace?: CreatorWorkspacePreferences;
+  effective_items?: CreatorAgentPreference[];
+  effective_workspace?: CreatorWorkspacePreferences;
 }
 
 export interface ArtifactView {

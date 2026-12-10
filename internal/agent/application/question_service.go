@@ -24,6 +24,8 @@ type nodeCheckpoint struct {
 	ReasoningEffort   string            `json:"reasoning_effort,omitempty"`
 	ServiceTier       string            `json:"service_tier,omitempty"`
 	FastMode          bool              `json:"fast_mode,omitempty"`
+	Temperature       *float64          `json:"temperature,omitempty"`
+	SpentCostMicros   int64             `json:"spent_cost_micros,omitempty"`
 	Observation       string            `json:"observation,omitempty"`
 	Messages          []d.ModelMessage  `json:"messages,omitempty"`
 	StepMessages      []d.ModelMessage  `json:"step_messages,omitempty"`

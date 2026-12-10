@@ -664,6 +664,7 @@ function CreatorContent() {
       <CreatorAgentSettingsModal
         open={agentSettingsOpen}
         onClose={() => setAgentSettingsOpen(false)}
+        novelId={resolvedNovelId || undefined}
       />
       <div key={workspaceView} className="inklore-route-enter h-full">
         {workspaceView === "outline" && (

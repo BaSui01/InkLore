@@ -16,6 +16,7 @@ import {
   List,
   Loader2,
   Zap,
+  Activity,
 } from "lucide-react";
 import {
   Button,
@@ -38,11 +39,13 @@ import { StatusBadge } from "../components/StatusBadge";
 import { EmptyState } from "../components/EmptyState";
 import { ChannelModal } from "./ChannelModal";
 import { ChannelProbeResultCard } from "./ChannelProbeResultCard";
+import { ChannelRouteDiagnosticsModal } from "./ChannelRouteDiagnosticsModal";
 import { normalizeProtocolId } from "../utils/protocolPresets";
 import { parseExplicitModelType } from "../utils/modelCapabilities";
 import { useLlmProtocols } from "../hooks/useLlmProtocols";
 import {
   ChannelTestResult,
+  ChannelBreakerSnapshot,
   LlmChannel,
   LlmKey,
   LlmModel,
@@ -54,6 +57,7 @@ import {
   fetchLlmModels,
   fetchLlmPricings,
   fetchLlmProviders,
+  fetchLlmRouteBreakers,
   deleteLlmChannel,
   testLlmChannel,
   updateLlmChannel,
@@ -123,6 +127,8 @@ export function ChannelsRoute() {
     channel: LlmChannel;
     result: ChannelTestResult;
   } | null>(null);
+  const [liveBreakers, setLiveBreakers] = useState<ChannelBreakerSnapshot[]>([]);
+  const [diagOpen, setDiagOpen] = useState(false);
 
   const handleToggleChannelEnabled = async (ch: LlmChannel) => {
     if (togglingId === ch.id) return;
@@ -266,18 +272,20 @@ export function ChannelsRoute() {
     const run = (async () => {
       setLoading(true);
       try {
-        const [c, k, p, m, pr] = await Promise.all([
+        const [c, k, p, m, pr, br] = await Promise.all([
           fetchLlmChannels(),
           fetchLlmKeys(),
           fetchLlmProviders(),
           fetchLlmModels(),
           fetchLlmPricings(100),
+          fetchLlmRouteBreakers().catch(() => [] as ChannelBreakerSnapshot[]),
         ]);
         setChannels(c);
         setKeys(k);
         setProviders(p);
         setModels(m);
         setPricings(pr);
+        setLiveBreakers(br);
         setLoadedOnce(true);
         setLoadError(null);
       } catch (err) {
@@ -792,6 +800,14 @@ export function ChannelsRoute() {
             <Button
               size="sm"
               variant="outline"
+              icon={<Activity className="w-3.5 h-3.5" />}
+              onClick={() => setDiagOpen(true)}
+            >
+              {t("admin.channels.route_diagnostics_btn")}
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
               loading={loading}
               icon={<RefreshCw className="w-3.5 h-3.5" />}
               onClick={loadData}
@@ -922,8 +938,17 @@ export function ChannelsRoute() {
                         const protoId = normalizeProtocolId(ch.protocol || prov?.protocol);
                         const boundKeys = keyMap.get(ch.id) || [];
                         const probeStatus = probeResultMap[ch.id];
-                        const isCooling = ch.breaker_state === "open" || ch.breaker_state === "half_open";
-                        const breakerKey = "admin.dashboard.breaker_" + (ch.breaker_state || "closed");
+                        const liveTripped = liveBreakers.some(
+                          (b) =>
+                            (b.OpenKeys > 0 || (b.open_models ?? 0) > 0 || Boolean(b.base_url_open)) &&
+                            (b.Channel === ch.id ||
+                              (b.base_url && b.base_url === ch.base_url && Boolean(b.base_url_open)) ||
+                              boundKeys.some((bk) => b.Channel === `key:${bk.id}`))
+                        );
+                        const isCooling =
+                          liveTripped || ch.breaker_state === "open" || ch.breaker_state === "half_open";
+                        const breakerKey =
+                          "admin.dashboard.breaker_" + (liveTripped ? "open" : ch.breaker_state || "closed");
 
                         const rowModels = ch.models || [];
                         const rowProtoSet = new Set<string>();
@@ -1085,6 +1110,15 @@ export function ChannelsRoute() {
         keys={keys}
         pricings={pricings}
         onSuccess={loadData}
+      />
+
+      <ChannelRouteDiagnosticsModal
+        open={diagOpen}
+        onClose={() => setDiagOpen(false)}
+        models={models}
+        channels={channels}
+        initialBreakers={liveBreakers}
+        onBreakersUpdated={setLiveBreakers}
       />
 
       {/* 快速探测详情弹窗 */}

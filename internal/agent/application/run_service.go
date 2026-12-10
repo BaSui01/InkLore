@@ -27,13 +27,21 @@ const (
 
 // RunService coordinates agent run lifecycles, execution, and termination.
 type RunService struct {
-	repo      d.RunRepository
-	govRepo   d.GovernanceRepository
-	prefsRepo d.CreatorPreferenceRepository
-	jobs      d.JobsPort
-	gateway   d.ModelGatewayPort
-	resources d.TaskResourcePort
-	manager   *uow.Manager
+	repo           d.RunRepository
+	govRepo        d.GovernanceRepository
+	prefsRepo      d.CreatorPreferenceRepository
+	modelValidator d.ModelPreferenceValidator
+	jobs           d.JobsPort
+	gateway        d.ModelGatewayPort
+	resources      d.TaskResourcePort
+	manager        *uow.Manager
+}
+
+// SetModelPreferenceValidator configures optional model capability validation for creator preferences.
+func (s *RunService) SetModelPreferenceValidator(v d.ModelPreferenceValidator) {
+	if s != nil {
+		s.modelValidator = v
+	}
 }
 
 // NewRunService constructs a RunService instance.
@@ -267,6 +275,61 @@ func (s *RunService) CreateRun(ctx context.Context, p identity.Principal, in d.C
 	now := time.Now().UTC()
 	deadLine := now.Add(DefaultRunDeadline)
 
+	novelIDStr := ""
+	if res.NovelID != nil {
+		novelIDStr = strings.TrimSpace(*res.NovelID)
+	}
+	effWS := s.loadEffectiveWorkspacePreferences(ctx, p.TenantID, p.UserID, novelIDStr)
+	if in.ApprovalMode == "" && effWS.ApprovalMode != "" {
+		if normMode, ok := d.NormalizeApprovalMode(effWS.ApprovalMode); ok {
+			approvalMode = normMode
+		}
+	}
+	if (in.ModelID == nil || strings.TrimSpace(*in.ModelID) == "") &&
+		(in.ModelKey == nil || strings.TrimSpace(*in.ModelKey) == "") &&
+		effWS.LeadModelID != nil && strings.TrimSpace(*effWS.LeadModelID) != "" {
+		m := strings.TrimSpace(*effWS.LeadModelID)
+		in.ModelID = &m
+	}
+	if in.ReasoningEffort == "" && effWS.ReasoningEffort != "" {
+		in.ReasoningEffort = effWS.ReasoningEffort
+	}
+	if in.ThinkingEnabled == nil && effWS.ThinkingEnabled != nil {
+		v := *effWS.ThinkingEnabled
+		in.ThinkingEnabled = &v
+	}
+	if in.ServiceTier == "" && effWS.ServiceTier != "" {
+		in.ServiceTier = effWS.ServiceTier
+	}
+	if in.Temperature == nil && effWS.Temperature != nil {
+		v := *effWS.Temperature
+		in.Temperature = &v
+	}
+	decisionModelID := in.DecisionModelID
+	if (decisionModelID == nil || strings.TrimSpace(*decisionModelID) == "") && effWS.DecisionModelID != nil {
+		v := *effWS.DecisionModelID
+		decisionModelID = &v
+	}
+	webSearchEnabled := true
+	if effWS.WebSearchEnabled != nil {
+		webSearchEnabled = *effWS.WebSearchEnabled
+	}
+	if in.WebSearchEnabled != nil {
+		webSearchEnabled = *in.WebSearchEnabled
+	}
+	mcpEnabled := true
+	if effWS.McpEnabled != nil {
+		mcpEnabled = *effWS.McpEnabled
+	}
+	if in.McpEnabled != nil {
+		mcpEnabled = *in.McpEnabled
+	}
+	maxBudgetMicros := in.MaxBudgetMicros
+	if maxBudgetMicros == nil && effWS.MaxBudgetMicros != nil {
+		v := *effWS.MaxBudgetMicros
+		maxBudgetMicros = &v
+	}
+
 	run := &d.AgentRun{
 		ID:                     runID,
 		TenantID:               p.TenantID,
@@ -290,6 +353,12 @@ func (s *RunService) CreateRun(ctx context.Context, p identity.Principal, in d.C
 		WorkflowVersionID:      wfVerID,
 		PolicyVersionID:        "",
 		ApprovalMode:           approvalMode,
+		AgentOverrides:         in.AgentOverrides,
+		DecisionModelID:        decisionModelID,
+		Temperature:            in.Temperature,
+		WebSearchEnabled:       webSearchEnabled,
+		McpEnabled:             mcpEnabled,
+		MaxBudgetMicros:        maxBudgetMicros,
 		Status:                 d.RunStatusQueued,
 		NextSeq:                2, // Seq 1 is run.started
 		RetainedFromSeq:        1,
@@ -299,7 +368,7 @@ func (s *RunService) CreateRun(ctx context.Context, p identity.Principal, in d.C
 	}
 
 	// Build nodes with per-agent model & thinking resolution
-	savedPrefs := s.loadCreatorPreferencesMap(ctx, p.TenantID, p.UserID)
+	savedPrefs := s.loadCreatorPreferencesMap(ctx, p.TenantID, p.UserID, novelIDStr)
 	type resolvedDefMeta struct {
 		id  string
 		key string

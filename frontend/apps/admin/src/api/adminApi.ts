@@ -1866,3 +1866,74 @@ export async function adjustWallet(userId: string, payload: WalletAdjustInput): 
   });
   return res.data;
 }
+
+export interface RouteSimulateInput {
+  task_key?: string;
+  model_id?: string;
+  policy_version_id?: string;
+  required_capabilities?: string[];
+}
+
+export interface RouteCandidateView {
+  model_id: string;
+  model_name: string;
+  role: string;
+  channel_id: string;
+  channel_name: string;
+  protocol: string;
+  upstream_model: string;
+  priority: number;
+  weight: number;
+  key_id?: string;
+  key_health?: string;
+  key_weight?: number;
+  rpm?: number;
+  concurrency?: number;
+  breaker_open: boolean;
+  eligible: boolean;
+  skip_reason?: string;
+}
+
+export interface RouteSimulateResult {
+  task_key?: string;
+  policy_id?: string;
+  policy_version_id?: string;
+  policy_enabled?: boolean;
+  primary_model_id?: string;
+  fallback_model_ids?: string[];
+  required_capabilities?: string[];
+  selected_route?: RouteCandidateView | null;
+  candidates: RouteCandidateView[];
+  warnings?: string[];
+}
+
+export interface ChannelBreakerSnapshot {
+  tenant_id?: string;
+  Channel: string;
+  Keys: number;
+  OpenKeys: number;
+  TripsTotal: number;
+  scope?: string;
+  open_models?: number;
+  base_url?: string;
+  base_url_open?: boolean;
+}
+
+export async function simulateLlmRoute(payload: RouteSimulateInput): Promise<RouteSimulateResult> {
+  const res = await adminClient.request<RouteSimulateInput, RouteSimulateResult>({
+    operationId: "admin.llm.simulateRoute",
+    method: "POST",
+    path: "/v1/llm/routes/simulate",
+    body: payload,
+  });
+  return res.data;
+}
+
+export async function fetchLlmRouteBreakers(): Promise<ChannelBreakerSnapshot[]> {
+  const res = await adminClient.request<undefined, { items?: ChannelBreakerSnapshot[] }>({
+    operationId: "admin.llm.routeBreakers",
+    method: "GET",
+    path: "/v1/llm/routes/breakers",
+  });
+  return Array.isArray(res.data?.items) ? res.data.items : [];
+}

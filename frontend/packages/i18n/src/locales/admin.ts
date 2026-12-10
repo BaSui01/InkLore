@@ -471,6 +471,7 @@ export const adminZhCN: Record<string, string> = {
   "admin.users.err_cannot_disable": "无法停用该账号。",
   "admin.users.err_pwd_min_length": "新密码长度必须至少为 8 位字符。",
   "admin.users.form_display_name_ph": "例如: 签约作者-墨白",
+  "admin.agents.new_mcp": "注册 MCP 服务",
 };
 
 export const adminEnUS: Record<string, string> = {
@@ -905,4 +906,5 @@ export const adminEnUS: Record<string, string> = {
   "admin.users.err_cannot_disable": "This account cannot be disabled.",
   "admin.users.err_pwd_min_length": "New password must be at least 8 characters long.",
   "admin.users.form_display_name_ph": "e.g. Senior Author - Mobai",
+  "admin.agents.new_mcp": "Register MCP server",
 };

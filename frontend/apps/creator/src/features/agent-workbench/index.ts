@@ -13,6 +13,7 @@ export {
   TIER_LABELS,
   formatTokenCount,
   isValidModelTernarySpec,
+  toDecisionModelSpecs,
   toModelCapabilitySpecs,
 } from "./utils/modelSpecs";
 export * from "./utils/orchestrationCatalog";

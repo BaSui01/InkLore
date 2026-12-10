@@ -153,42 +153,48 @@ type ResourceRef struct {
 
 // AgentRun is the aggregate root for an agent run instance.
 type AgentRun struct {
-	ID                     string       `json:"id"`
-	TenantID               string       `json:"tenant_id"`
-	CreatedAt              time.Time    `json:"created_at"`
-	UpdatedAt              time.Time    `json:"updated_at"`
-	Revision               int64        `json:"revision"`
-	OwnerUserID            string       `json:"owner_user_id"`
-	OwnerSessionID         string       `json:"-"`
-	PlatformJobID          string       `json:"platform_job_id"`
-	Kind                   string       `json:"kind"` // creator | diagnostic
-	TaskKind               string       `json:"task_kind"`
-	DiagnosticProbeKey     *string      `json:"diagnostic_probe_key,omitempty"`
-	TaskKey                string       `json:"task_key"`
-	ResourceType           *string      `json:"resource_type,omitempty"`
-	ResourceID             *string      `json:"resource_id,omitempty"`
-	NovelID                *string      `json:"novel_id,omitempty"`
-	ChapterID              *string      `json:"chapter_id,omitempty"`
-	SourceRevision         *int64       `json:"source_revision,omitempty"`
-	SourceHash             *string      `json:"source_hash,omitempty"`
-	Selection              *Selection   `json:"selection,omitempty"`
-	SelectionScopeVerified bool         `json:"selection_scope_verified"`
-	Instruction            string       `json:"instruction"`
-	DefinitionVersionID    *string      `json:"definition_version_id,omitempty"`
-	WorkflowVersionID      *string      `json:"workflow_version_id,omitempty"`
-	PolicyVersionID        string       `json:"policy_version_id"`
-	ApprovalMode           ApprovalMode `json:"approval_mode"`
-	Status                 RunStatus    `json:"status"`
-	NextSeq                int64        `json:"next_seq"`
-	RetainedFromSeq        int64        `json:"retained_from_seq"`
-	DeadlineAt             time.Time    `json:"deadline_at"`
-	StartedAt              *time.Time   `json:"started_at,omitempty"`
-	FinishedAt             *time.Time   `json:"finished_at,omitempty"`
-	ErrorCode              *string      `json:"error_code,omitempty"`
-	TerminalReason         *string      `json:"terminal_reason,omitempty"`
-	Retryable              bool         `json:"retryable"`
-	UsageReceiptIDs        []string     `json:"usage_receipt_ids"`
-	DeletedAt              *time.Time   `json:"deleted_at,omitempty"`
+	ID                     string                        `json:"id"`
+	TenantID               string                        `json:"tenant_id"`
+	CreatedAt              time.Time                     `json:"created_at"`
+	UpdatedAt              time.Time                     `json:"updated_at"`
+	Revision               int64                         `json:"revision"`
+	OwnerUserID            string                        `json:"owner_user_id"`
+	OwnerSessionID         string                        `json:"-"`
+	PlatformJobID          string                        `json:"platform_job_id"`
+	Kind                   string                        `json:"kind"` // creator | diagnostic
+	TaskKind               string                        `json:"task_kind"`
+	DiagnosticProbeKey     *string                       `json:"diagnostic_probe_key,omitempty"`
+	TaskKey                string                        `json:"task_key"`
+	ResourceType           *string                       `json:"resource_type,omitempty"`
+	ResourceID             *string                       `json:"resource_id,omitempty"`
+	NovelID                *string                       `json:"novel_id,omitempty"`
+	ChapterID              *string                       `json:"chapter_id,omitempty"`
+	SourceRevision         *int64                        `json:"source_revision,omitempty"`
+	SourceHash             *string                       `json:"source_hash,omitempty"`
+	Selection              *Selection                    `json:"selection,omitempty"`
+	SelectionScopeVerified bool                          `json:"selection_scope_verified"`
+	Instruction            string                        `json:"instruction"`
+	DefinitionVersionID    *string                       `json:"definition_version_id,omitempty"`
+	WorkflowVersionID      *string                       `json:"workflow_version_id,omitempty"`
+	PolicyVersionID        string                        `json:"policy_version_id"`
+	ApprovalMode           ApprovalMode                  `json:"approval_mode"`
+	Status                 RunStatus                     `json:"status"`
+	NextSeq                int64                         `json:"next_seq"`
+	RetainedFromSeq        int64                         `json:"retained_from_seq"`
+	DeadlineAt             time.Time                     `json:"deadline_at"`
+	StartedAt              *time.Time                    `json:"started_at,omitempty"`
+	FinishedAt             *time.Time                    `json:"finished_at,omitempty"`
+	ErrorCode              *string                       `json:"error_code,omitempty"`
+	TerminalReason         *string                       `json:"terminal_reason,omitempty"`
+	Retryable              bool                          `json:"retryable"`
+	AgentOverrides         map[string]AgentModelOverride `json:"agent_overrides,omitempty"`
+	DecisionModelID        *string                       `json:"decision_model_id,omitempty"`
+	Temperature            *float64                      `json:"temperature,omitempty"`
+	WebSearchEnabled       bool                          `json:"web_search_enabled"`
+	McpEnabled             bool                          `json:"mcp_enabled"`
+	MaxBudgetMicros        *int64                        `json:"max_budget_micros,omitempty"`
+	UsageReceiptIDs        []string                      `json:"usage_receipt_ids"`
+	DeletedAt              *time.Time                    `json:"deleted_at,omitempty"`
 }
 
 // AgentRunNode represents a single executable node of a run.
@@ -531,11 +537,12 @@ type ArtifactPage struct {
 
 // AgentModelOverride specifies per-definition or per-node model and thinking overrides within a run.
 type AgentModelOverride struct {
-	ModelID         *string `json:"model_id,omitempty"`
-	ThinkingEnabled *bool   `json:"thinking_enabled,omitempty"`
-	ReasoningEffort string  `json:"reasoning_effort,omitempty"`
-	ServiceTier     string  `json:"service_tier,omitempty"`
-	FastMode        *bool   `json:"fast_mode,omitempty"`
+	ModelID         *string  `json:"model_id,omitempty"`
+	ThinkingEnabled *bool    `json:"thinking_enabled,omitempty"`
+	ReasoningEffort string   `json:"reasoning_effort,omitempty"`
+	ServiceTier     string   `json:"service_tier,omitempty"`
+	FastMode        *bool    `json:"fast_mode,omitempty"`
+	Temperature     *float64 `json:"temperature,omitempty"`
 }
 
 type CreateRunInput struct {
@@ -548,12 +555,17 @@ type CreateRunInput struct {
 	WorkflowID          *string                       `json:"workflow_id,omitempty"`
 	ModelID             *string                       `json:"model_id,omitempty"`
 	ModelKey            *string                       `json:"model_key,omitempty"`
+	DecisionModelID     *string                       `json:"decision_model_id,omitempty"`
 	ThinkingEnabled     *bool                         `json:"thinking_enabled,omitempty"`
 	ReasoningEffort     string                        `json:"reasoning_effort,omitempty"`
 	ServiceTier         string                        `json:"service_tier,omitempty"`
 	FastMode            bool                          `json:"fast_mode,omitempty"`
+	Temperature         *float64                      `json:"temperature,omitempty"`
 	AgentOverrides      map[string]AgentModelOverride `json:"agent_overrides,omitempty"`
 	ApprovalMode        string                        `json:"approval_mode,omitempty"`
+	WebSearchEnabled    *bool                         `json:"web_search_enabled,omitempty"`
+	McpEnabled          *bool                         `json:"mcp_enabled,omitempty"`
+	MaxBudgetMicros     *int64                        `json:"max_budget_micros,omitempty"`
 }
 
 type CancelRunInput struct {

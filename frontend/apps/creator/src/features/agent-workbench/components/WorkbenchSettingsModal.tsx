@@ -12,10 +12,16 @@ import {
 } from "lucide-react";
 import { useTranslation } from "@inklore/i18n";
 import { ErrorPresenter, ModelBrandIcon } from "@inklore/ui";
-import type { CatalogDefinition, CatalogWorkflow } from "@inklore/contracts";
+import type {
+  AgentApprovalMode,
+  CatalogDefinition,
+  CatalogWorkflow,
+  CreatorWorkspacePreferences,
+} from "@inklore/contracts";
 import type { CreatorWalletSummary } from "../../../api/llm";
 import { formatCnyFromMicros, formatUsdFromNano } from "../../../api/llm";
 import type { AgentMotionPack, ModelCapabilitySpec } from "../types";
+import type { PreferenceScopeMode } from "../store/useAgentModelPreferences";
 import {
   resolveEffectiveAgentModel,
   type AgentModelOverridePref,
@@ -36,16 +42,26 @@ export interface WorkbenchSettingsModalProps {
   open: boolean;
   prefs: WorkbenchPrefs;
   initialTab?: WorkbenchSettingsTab;
+  novelId?: string | null;
+  prefScope?: PreferenceScopeMode;
+  onChangePrefScope?: (next: PreferenceScopeMode) => void;
   models?: ModelCapabilitySpec[];
+  decisionModels?: ModelCapabilitySpec[];
   selectedModel?: ModelCapabilitySpec | null;
   selectionInvalid?: boolean;
   definitions?: CatalogDefinition[];
   workflows?: CatalogWorkflow[];
+  workspacePrefs?: CreatorWorkspacePreferences;
   agentPrefsLoading?: boolean;
   agentPrefsSaving?: boolean;
   agentPrefsSaved?: boolean;
   agentPrefsError?: unknown;
-  onSaveAgentPrefs?: (nextMap: Record<string, AgentModelOverridePref>) => Promise<void> | void;
+  onSaveAgentPrefs?: (nextMap: Record<string, AgentModelOverridePref>) => Promise<unknown> | void;
+  onSavePreferencesBundle?: (
+    nextMap: Record<string, AgentModelOverridePref>,
+    nextWorkspace?: CreatorWorkspacePreferences
+  ) => Promise<unknown> | void;
+  onResetPlatformDefaults?: () => Promise<unknown> | void;
   wallet?: CreatorWalletSummary | null;
   walletLoading?: boolean;
   walletError?: unknown;
@@ -108,16 +124,23 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
   open,
   prefs,
   initialTab = "layout",
+  novelId = null,
+  prefScope = "global",
+  onChangePrefScope,
   models = [],
+  decisionModels = [],
   selectedModel = null,
   selectionInvalid = false,
   definitions = [],
   workflows = [],
+  workspacePrefs,
   agentPrefsLoading = false,
   agentPrefsSaving = false,
   agentPrefsSaved = false,
   agentPrefsError = null,
   onSaveAgentPrefs,
+  onSavePreferencesBundle,
+  onResetPlatformDefaults,
   wallet = null,
   walletLoading = false,
   walletError = null,
@@ -131,12 +154,16 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
   const [draftAgentPrefs, setDraftAgentPrefs] = useState<Record<string, AgentModelOverridePref>>(
     () => prefs.agentModelPrefs ?? {}
   );
+  const [draftWsPrefs, setDraftWsPrefs] = useState<CreatorWorkspacePreferences>(
+    () => workspacePrefs ?? {}
+  );
   const [agentDirty, setAgentDirty] = useState(false);
 
   useEffect(() => {
     if (open) {
       setTab(initialTab);
       setDraftAgentPrefs(prefs.agentModelPrefs ?? {});
+      setDraftWsPrefs(workspacePrefs ?? {});
       setAgentDirty(false);
     }
   }, [open, initialTab]);
@@ -144,8 +171,9 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
   useEffect(() => {
     if (open && !agentDirty) {
       setDraftAgentPrefs(prefs.agentModelPrefs ?? {});
+      setDraftWsPrefs(workspacePrefs ?? {});
     }
-  }, [open, agentDirty, prefs.agentModelPrefs]);
+  }, [open, agentDirty, prefs.agentModelPrefs, workspacePrefs]);
 
   useEffect(() => {
     if (!open) return;
@@ -184,13 +212,36 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
     });
   };
 
+  const updateDraftWsPrefs = (patch: Partial<CreatorWorkspacePreferences>) => {
+    setAgentDirty(true);
+    setDraftWsPrefs((prev) => ({ ...prev, ...patch }));
+  };
+
   const resetAllAgentPrefs = () => {
     setAgentDirty(true);
     setDraftAgentPrefs({});
   };
 
   const handleSaveAgentPrefs = async () => {
-    onUpdate({ agentModelPrefs: draftAgentPrefs });
+    onUpdate({
+      agentModelPrefs: draftAgentPrefs,
+      ...(draftWsPrefs.lead_model_id ? { modelId: draftWsPrefs.lead_model_id } : {}),
+      ...(draftWsPrefs.reasoning_effort
+        ? { thinkingEffort: draftWsPrefs.reasoning_effort as WorkbenchPrefs["thinkingEffort"] }
+        : {}),
+      ...(draftWsPrefs.service_tier
+        ? { serviceTier: draftWsPrefs.service_tier as WorkbenchPrefs["serviceTier"] }
+        : {}),
+    });
+    if (onSavePreferencesBundle) {
+      try {
+        await onSavePreferencesBundle(draftAgentPrefs, draftWsPrefs);
+        setAgentDirty(false);
+      } catch {
+        // Error state is surfaced cleanly by ErrorPresenter; keep dirty state so user can retry.
+      }
+      return;
+    }
     if (onSaveAgentPrefs) {
       try {
         await onSaveAgentPrefs(draftAgentPrefs);
@@ -410,6 +461,197 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                   </button>
                 </div>
 
+                {/* Workspace / Novel Execution Strategy Preferences */}
+                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] p-4 space-y-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-2.5">
+                    <div>
+                      <div className="text-xs font-bold text-[var(--text-primary)]">
+                        {t("agentWorkbench.prefScopeLabel")}
+                      </div>
+                      {prefScope === "novel" && novelId ? (
+                        <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                          {t("agentWorkbench.prefScopeInheritHint")}
+                        </div>
+                      ) : null}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {novelId && onChangePrefScope ? (
+                        <div className="inline-flex rounded-lg border border-[var(--border-decorative)] bg-[var(--bg-canvas)] p-0.5 text-[11px]">
+                          <button
+                            type="button"
+                            disabled={agentPrefsSaving}
+                            onClick={() => onChangePrefScope("global")}
+                            className={`rounded-md px-2.5 py-1 font-semibold transition-colors ${
+                              prefScope === "global"
+                                ? "bg-[var(--bg-surface)] text-[var(--action-primary)] shadow-2xs"
+                                : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                            }`}
+                          >
+                            {t("agentWorkbench.prefScopeGlobal")}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={agentPrefsSaving}
+                            onClick={() => onChangePrefScope("novel")}
+                            className={`rounded-md px-2.5 py-1 font-semibold transition-colors ${
+                              prefScope === "novel"
+                                ? "bg-[var(--bg-surface)] text-[var(--action-primary)] shadow-2xs"
+                                : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                            }`}
+                          >
+                            {t("agentWorkbench.prefScopeNovel")}
+                          </button>
+                        </div>
+                      ) : null}
+                      {onResetPlatformDefaults ? (
+                        <button
+                          type="button"
+                          disabled={agentPrefsSaving}
+                          onClick={() => void onResetPlatformDefaults()}
+                          className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-decorative)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] font-semibold text-[var(--text-secondary)] hover:border-[var(--border-control)] hover:text-[var(--text-primary)] disabled:opacity-45"
+                        >
+                          <RotateCcw size={11} aria-hidden="true" />
+                          <span>{t("agentWorkbench.prefResetPlatform")}</span>
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold text-[var(--text-secondary)]">
+                        {t("agentWorkbench.prefDecisionModel")}
+                      </label>
+                      <select
+                        value={draftWsPrefs.decision_model_id ?? ""}
+                        disabled={agentPrefsSaving}
+                        onChange={(e) => updateDraftWsPrefs({ decision_model_id: e.target.value })}
+                        className="h-9 w-full rounded-lg border border-[var(--border-decorative)] bg-[var(--bg-surface)] px-2.5 text-xs text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--focus-ring)]"
+                      >
+                        <option value="">{t("agentWorkbench.prefPlatformDefault")}</option>
+                        {decisionModels.map((dm) => (
+                          <option key={dm.id} value={dm.id}>
+                            {dm.label} ({dm.upstreamName || dm.provider || "decision"})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold text-[var(--text-secondary)]">
+                        {t("agentWorkbench.prefAutonomyMode")}
+                      </label>
+                      <select
+                        value={draftWsPrefs.approval_mode ?? "decision_auto"}
+                        disabled={agentPrefsSaving}
+                        onChange={(e) =>
+                          updateDraftWsPrefs({
+                            approval_mode: (e.target.value || "decision_auto") as AgentApprovalMode,
+                          })
+                        }
+                        className="h-9 w-full rounded-lg border border-[var(--border-decorative)] bg-[var(--bg-surface)] px-2.5 text-xs text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--focus-ring)]"
+                      >
+                        <option value="decision_auto">{t("approvalMode.decision_auto")}</option>
+                        <option value="yolo">{t("approvalMode.yolo")}</option>
+                        <option value="high_risk_only">{t("approvalMode.high_risk_only")}</option>
+                        <option value="review_all">{t("approvalMode.review_all")}</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <div className="mb-1 flex items-center justify-between text-[11px]">
+                        <span className="font-semibold text-[var(--text-secondary)]">
+                          {t("agentWorkbench.prefTemperature")}
+                        </span>
+                        <span className="font-mono font-semibold text-[var(--action-primary)]">
+                          {draftWsPrefs.temperature != null
+                            ? draftWsPrefs.temperature.toFixed(1)
+                            : t("agentWorkbench.prefTemperatureDefault")}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="range"
+                          min={0}
+                          max={2}
+                          step={0.1}
+                          disabled={agentPrefsSaving}
+                          value={draftWsPrefs.temperature ?? 0.7}
+                          onChange={(e) =>
+                            updateDraftWsPrefs({ temperature: Number(e.target.value) })
+                          }
+                          className="h-2 flex-1 accent-[var(--action-primary)]"
+                        />
+                        {draftWsPrefs.temperature != null ? (
+                          <button
+                            type="button"
+                            disabled={agentPrefsSaving}
+                            onClick={() => updateDraftWsPrefs({ temperature: null })}
+                            className="rounded border border-[var(--border-decorative)] px-2 py-0.5 text-[10px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                          >
+                            {t("agentWorkbench.agentResetOne")}
+                          </button>
+                        ) : null}
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold text-[var(--text-secondary)]">
+                        {t("agentWorkbench.prefMaxBudgetCny")}
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        step="0.1"
+                        disabled={agentPrefsSaving}
+                        placeholder="e.g. 5.00"
+                        value={
+                          draftWsPrefs.max_budget_micros != null && draftWsPrefs.max_budget_micros > 0
+                            ? String(Number((draftWsPrefs.max_budget_micros / 1_000_000).toFixed(4)))
+                            : ""
+                        }
+                        onChange={(e) => {
+                          const raw = e.target.value.trim();
+                          if (!raw) {
+                            updateDraftWsPrefs({ max_budget_micros: null });
+                            return;
+                          }
+                          const num = Number(raw);
+                          if (Number.isFinite(num) && num >= 0) {
+                            updateDraftWsPrefs({ max_budget_micros: Math.round(num * 1_000_000) });
+                          }
+                        }}
+                        className="h-9 w-full rounded-lg border border-[var(--border-decorative)] bg-[var(--bg-surface)] px-2.5 text-xs font-mono text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--focus-ring)]"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-5 pt-1">
+                    <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-[var(--text-primary)]">
+                      <input
+                        type="checkbox"
+                        disabled={agentPrefsSaving}
+                        checked={draftWsPrefs.web_search_enabled ?? true}
+                        onChange={(e) =>
+                          updateDraftWsPrefs({ web_search_enabled: e.target.checked })
+                        }
+                        className="h-4 w-4 rounded accent-[var(--action-primary)]"
+                      />
+                      <span>{t("agentWorkbench.prefWebSearch")}</span>
+                    </label>
+                    <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-[var(--text-primary)]">
+                      <input
+                        type="checkbox"
+                        disabled={agentPrefsSaving}
+                        checked={draftWsPrefs.mcp_enabled ?? true}
+                        onChange={(e) => updateDraftWsPrefs({ mcp_enabled: e.target.checked })}
+                        className="h-4 w-4 rounded accent-[var(--action-primary)]"
+                      />
+                      <span>{t("agentWorkbench.prefMcpEnabled")}</span>
+                    </label>
+                  </div>
+                </div>
+
                 <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] p-4">
                   <div className="mb-3.5 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] pb-3">
                     <div className="min-w-0">
@@ -446,7 +688,7 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                       ) : null}
                       <button
                         type="button"
-                        disabled={agentPrefsSaving || (!agentDirty && Boolean(onSaveAgentPrefs))}
+                        disabled={agentPrefsSaving || (!agentDirty && Boolean(onSavePreferencesBundle ?? onSaveAgentPrefs))}
                         onClick={() => void handleSaveAgentPrefs()}
                         className="shrink-0 rounded-lg bg-[var(--action-primary)] px-3.5 py-1.5 text-[11px] font-semibold text-[var(--action-on-primary)] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
                       >

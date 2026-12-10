@@ -517,6 +517,12 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 				MCPServerID: version.MCPServerID, RemoteToolName: version.RemoteToolName,
 				TimeoutSeconds: version.TimeoutSeconds,
 			}
+			if tool.ToolKey == "web_research" && !run.WebSearchEnabled {
+				continue
+			}
+			if version.MCPServerID != nil && !run.McpEnabled {
+				continue
+			}
 			if toolStatus.ToolExecutionStatus(ctx, tenantID, view) == d.ToolExecutionAvailable {
 				allowedTools[versionID] = view
 			}
@@ -535,25 +541,30 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 			contextText = observation
 		}
 
+		if run.MaxBudgetMicros != nil && *run.MaxBudgetMicros > 0 && checkpoint.SpentCostMicros >= *run.MaxBudgetMicros {
+			return s.failNodeWithEvent(ctx, tenantID, runID, node, lease.LeaseEpoch, "agent.budget_exceeded")
+		}
+
 		genInput := d.ModelGenerateInput{
-			ExecutionKey:      node.ID + "/" + strconv.Itoa(node.Iteration),
-			TenantID:          tenantID,
-			OwnerUserID:       run.OwnerUserID,
-			RunID:             runID,
-			NodeKey:           node.NodeKey,
-			TaskKey:           run.TaskKey,
-			PolicyVersionID:   run.PolicyVersionID,
-			Model:             userModel,
-			ThinkingEnabled:   checkpoint.ThinkingEnabled,
-			ReasoningEffort:   checkpoint.ReasoningEffort,
-			ServiceTier:       checkpoint.ServiceTier,
-			FastMode:          checkpoint.FastMode,
-			SystemInstruction: sysInstruction,
-			UserInstruction:   userInstruction,
-			ContextText:       contextText,
-			Messages:          messages,
-			StepMessages:      stepMessages,
-			MaxOutputTokens:   0,
+			ExecutionKey:        node.ID + "/" + strconv.Itoa(node.Iteration),
+			TenantID:            tenantID,
+			OwnerUserID:         run.OwnerUserID,
+			RunID:               runID,
+			NodeKey:             node.NodeKey,
+			TaskKey:             run.TaskKey,
+			PolicyVersionID:     run.PolicyVersionID,
+			Model:               userModel,
+			ThinkingEnabled:     checkpoint.ThinkingEnabled,
+			ReasoningEffort:     checkpoint.ReasoningEffort,
+			ServiceTier:         checkpoint.ServiceTier,
+			FastMode:            checkpoint.FastMode,
+			ExplicitTemperature: checkpoint.Temperature,
+			SystemInstruction:   sysInstruction,
+			UserInstruction:     userInstruction,
+			ContextText:         contextText,
+			Messages:            messages,
+			StepMessages:        stepMessages,
+			MaxOutputTokens:     0,
 		}
 		if len(checkpoint.Clarifications) > 0 {
 			answers, err := json.Marshal(checkpoint.Clarifications)
@@ -581,6 +592,9 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 				// Keep the running checkpoint for read-only recovery if persistence
 				// failed after settlement; a failed node would skip that recovery.
 				return errors.Join(err, usageErr)
+			}
+			if genOutput != nil && genOutput.CostMicros > 0 {
+				checkpoint.SpentCostMicros += genOutput.CostMicros
 			}
 			if err == nil && genOutput == nil {
 				err = errors.New("agent model gateway returned no result")
@@ -753,7 +767,7 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 			}
 
 			highRisk := tool.ApprovalRequired || tc.ToolKey == "novel_chapter_delete" || tool.SideEffect == string(d.SideEffectExternal)
-			needHuman, rejected, guardReason, err := s.evaluateToolApproval(ctx, tenantID, run.OwnerUserID, runID, run.Instruction, mode, node, tc, tool, highRisk)
+			needHuman, rejected, guardReason, err := s.evaluateToolApproval(ctx, tenantID, run.OwnerUserID, runID, run.DecisionModelID, run.Instruction, mode, node, tc, tool, highRisk)
 			if err != nil {
 				return err
 			}
@@ -1162,7 +1176,9 @@ func (s *Scheduler) completeRun(ctx context.Context, lease *d.RunJobLease, revis
 
 func (s *Scheduler) evaluateToolApproval(
 	ctx context.Context,
-	tenantID, ownerUserID, runID, instruction string,
+	tenantID, ownerUserID, runID string,
+	decisionModelID *string,
+	instruction string,
 	mode d.ApprovalMode,
 	node d.AgentRunNode,
 	tc d.ToolCall,
@@ -1181,15 +1197,16 @@ func (s *Scheduler) evaluateToolApproval(
 			return highRisk, false, "", nil
 		}
 		dec, decErr := s.toolGuard.EvaluateToolCall(ctx, d.ToolGuardInput{
-			TenantID:    tenantID,
-			OwnerUserID: ownerUserID,
-			RunID:       runID,
-			NodeID:      node.ID,
-			ToolKey:     tc.ToolKey,
-			SideEffect:  tool.SideEffect,
-			HighRisk:    highRisk,
-			Arguments:   tc.Arguments,
-			Instruction: instruction,
+			TenantID:        tenantID,
+			OwnerUserID:     ownerUserID,
+			RunID:           runID,
+			NodeID:          node.ID,
+			DecisionModelID: decisionModelID,
+			ToolKey:         tc.ToolKey,
+			SideEffect:      tool.SideEffect,
+			HighRisk:        highRisk,
+			Arguments:       tc.Arguments,
+			Instruction:     instruction,
 		})
 		if decErr != nil || dec == nil {
 			return highRisk, false, "", nil

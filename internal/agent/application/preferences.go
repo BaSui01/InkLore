@@ -10,7 +10,15 @@ import (
 	"InkLore/internal/platform/uow"
 )
 
-// ListCreatorAgentPreferences returns the authenticated creator's saved per-agent model and thinking defaults.
+func workspaceScopeKey(novelID string) string {
+	nid := strings.TrimSpace(novelID)
+	if nid == "" {
+		return "global"
+	}
+	return "novel:" + nid
+}
+
+// ListCreatorAgentPreferences returns the authenticated creator's saved global per-agent defaults.
 func (s *RunService) ListCreatorAgentPreferences(ctx context.Context, p identity.Principal) ([]d.CreatorAgentPreference, error) {
 	if !uow.InTransaction(ctx) {
 		var items []d.CreatorAgentPreference
@@ -29,18 +37,161 @@ func (s *RunService) ListCreatorAgentPreferences(ctx context.Context, p identity
 	return s.prefsRepo.ListCreatorAgentPreferences(ctx, p.TenantID, p.UserID)
 }
 
-// SaveCreatorAgentPreferences validates and persists per-agent model and thinking defaults for the authenticated creator.
-func (s *RunService) SaveCreatorAgentPreferences(ctx context.Context, p identity.Principal, items []d.CreatorAgentPreference) ([]d.CreatorAgentPreference, error) {
+// GetCreatorPreferencesBundle returns both scope-specific and inherited global+novel creator preferences.
+func (s *RunService) GetCreatorPreferencesBundle(ctx context.Context, p identity.Principal, novelID string) (d.CreatorPreferencesBundle, error) {
+	nid := strings.TrimSpace(novelID)
+	if nid != "" && !scope.ValidID(nid) {
+		return d.CreatorPreferencesBundle{}, d.ErrValidationFailed(map[string]any{"reason": "invalid novel_id"})
+	}
+	if !uow.InTransaction(ctx) {
+		var out d.CreatorPreferencesBundle
+		err := s.manager.WithinReadSnapshot(ctx, func(tx context.Context) (err error) {
+			out, err = s.GetCreatorPreferencesBundle(tx, p, nid)
+			return err
+		})
+		return out, err
+	}
 	if err := s.AuthorizeCreator(p); err != nil {
-		return nil, err
-	}
-	if s.prefsRepo == nil || s.govRepo == nil {
-		return nil, d.ErrInvalidConfiguration(map[string]any{"reason": "creator preferences repository is unavailable"})
-	}
-	if len(items) > 64 {
-		return nil, d.ErrValidationFailed(map[string]any{"reason": "too many preference items"})
+		return d.CreatorPreferencesBundle{}, err
 	}
 
+	bundle := d.CreatorPreferencesBundle{
+		NovelID:   nid,
+		Items:     []d.CreatorAgentPreference{},
+		Workspace: defaultWorkspacePrefs("global"),
+	}
+	if s.prefsRepo == nil {
+		bundle.EffectiveItems = bundle.Items
+		bundle.EffectiveWorkspace = bundle.Workspace
+		return bundle, nil
+	}
+
+	globalItems, err := s.prefsRepo.ListCreatorAgentPreferences(ctx, p.TenantID, p.UserID)
+	if err != nil {
+		return d.CreatorPreferencesBundle{}, err
+	}
+	wsRepo, hasWS := s.prefsRepo.(d.CreatorWorkspacePreferenceRepository)
+	if !hasWS {
+		bundle.Items = globalItems
+		bundle.EffectiveItems = globalItems
+		bundle.EffectiveWorkspace = bundle.Workspace
+		return bundle, nil
+	}
+
+	globalWS, err := wsRepo.GetCreatorWorkspacePreferences(ctx, p.TenantID, p.UserID, "global")
+	if err != nil {
+		return d.CreatorPreferencesBundle{}, err
+	}
+	effWS := mergeWorkspacePrefs(defaultWorkspacePrefs("global"), globalWS, nil)
+	if nid == "" {
+		if globalWS != nil {
+			bundle.Workspace = *globalWS
+		}
+		bundle.Items = globalItems
+		bundle.EffectiveItems = globalItems
+		bundle.EffectiveWorkspace = effWS
+		return bundle, nil
+	}
+
+	novelItems, err := wsRepo.ListCreatorNovelAgentPreferences(ctx, p.TenantID, p.UserID, nid)
+	if err != nil {
+		return d.CreatorPreferencesBundle{}, err
+	}
+	novelWS, err := wsRepo.GetCreatorWorkspacePreferences(ctx, p.TenantID, p.UserID, workspaceScopeKey(nid))
+	if err != nil {
+		return d.CreatorPreferencesBundle{}, err
+	}
+	if novelWS != nil {
+		bundle.Workspace = *novelWS
+	} else {
+		bundle.Workspace = d.CreatorWorkspacePreferences{ScopeKey: workspaceScopeKey(nid)}
+	}
+	bundle.Items = novelItems
+	bundle.EffectiveItems = mergeAgentPrefSlices(globalItems, novelItems)
+	bundle.EffectiveWorkspace = mergeWorkspacePrefs(effWS, nil, novelWS)
+	bundle.EffectiveWorkspace.ScopeKey = workspaceScopeKey(nid)
+	return bundle, nil
+}
+
+// SaveCreatorAgentPreferences validates and persists per-agent global model/thinking defaults.
+func (s *RunService) SaveCreatorAgentPreferences(ctx context.Context, p identity.Principal, items []d.CreatorAgentPreference) ([]d.CreatorAgentPreference, error) {
+	bundle, err := s.SaveCreatorPreferencesBundle(ctx, p, "", items, nil)
+	if err != nil {
+		return nil, err
+	}
+	return bundle.Items, nil
+}
+
+// SaveCreatorPreferencesBundle validates and persists global or novel-scoped workspace and per-agent preferences.
+func (s *RunService) SaveCreatorPreferencesBundle(
+	ctx context.Context,
+	p identity.Principal,
+	novelID string,
+	items []d.CreatorAgentPreference,
+	workspace *d.CreatorWorkspacePreferences,
+) (d.CreatorPreferencesBundle, error) {
+	if err := s.AuthorizeCreator(p); err != nil {
+		return d.CreatorPreferencesBundle{}, err
+	}
+	nid := strings.TrimSpace(novelID)
+	if nid != "" && !scope.ValidID(nid) {
+		return d.CreatorPreferencesBundle{}, d.ErrValidationFailed(map[string]any{"reason": "invalid novel_id"})
+	}
+	if s.prefsRepo == nil || s.govRepo == nil {
+		return d.CreatorPreferencesBundle{}, d.ErrInvalidConfiguration(map[string]any{"reason": "creator preferences repository is unavailable"})
+	}
+	if len(items) > 64 {
+		return d.CreatorPreferencesBundle{}, d.ErrValidationFailed(map[string]any{"reason": "too many preference items"})
+	}
+
+	normalized, err := s.normalizeAndValidateAgentPrefs(ctx, p.TenantID, items)
+	if err != nil {
+		return d.CreatorPreferencesBundle{}, err
+	}
+
+	var normalizedWS *d.CreatorWorkspacePreferences
+	if workspace != nil {
+		ws, wsErr := s.normalizeAndValidateWorkspacePrefs(ctx, p.TenantID, nid, *workspace)
+		if wsErr != nil {
+			return d.CreatorPreferencesBundle{}, wsErr
+		}
+		normalizedWS = &ws
+	}
+
+	if err := s.manager.Within(ctx, func(tx context.Context) error {
+		for _, item := range normalized {
+			def, _, gErr := s.govRepo.GetDefinition(tx, p.TenantID, item.DefinitionID)
+			if gErr != nil {
+				return gErr
+			}
+			if def == nil || def.DeletedAt != nil || !def.Enabled {
+				return d.ErrInvalidConfiguration(map[string]any{"reason": "definition is not enabled"})
+			}
+		}
+		wsRepo, hasWS := s.prefsRepo.(d.CreatorWorkspacePreferenceRepository)
+		if nid == "" {
+			if err := s.prefsRepo.ReplaceCreatorAgentPreferences(tx, p.TenantID, p.UserID, normalized); err != nil {
+				return err
+			}
+		} else if hasWS {
+			if err := wsRepo.ReplaceCreatorNovelAgentPreferences(tx, p.TenantID, p.UserID, nid, normalized); err != nil {
+				return err
+			}
+		}
+		if normalizedWS != nil && hasWS {
+			if err := wsRepo.SaveCreatorWorkspacePreferences(tx, p.TenantID, p.UserID, *normalizedWS); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		return d.CreatorPreferencesBundle{}, err
+	}
+
+	return s.GetCreatorPreferencesBundle(ctx, p, nid)
+}
+
+func (s *RunService) normalizeAndValidateAgentPrefs(ctx context.Context, tenantID string, items []d.CreatorAgentPreference) ([]d.CreatorAgentPreference, error) {
 	normalized := make([]d.CreatorAgentPreference, 0, len(items))
 	seenDefs := make(map[string]struct{}, len(items))
 	for _, raw := range items {
@@ -58,6 +209,9 @@ func (s *RunService) SaveCreatorAgentPreferences(ctx context.Context, p identity
 		}
 		if !d.IsValidServiceTier(raw.ServiceTier) {
 			return nil, d.ErrValidationFailed(map[string]any{"reason": "invalid service_tier"})
+		}
+		if raw.Temperature != nil && (*raw.Temperature < 0 || *raw.Temperature > 2) {
+			return nil, d.ErrValidationFailed(map[string]any{"reason": "temperature must be between 0 and 2"})
 		}
 		var modelPtr *string
 		if raw.ModelID != nil && strings.TrimSpace(*raw.ModelID) != "" {
@@ -77,51 +231,219 @@ func (s *RunService) SaveCreatorAgentPreferences(ctx context.Context, p identity
 			tr := true
 			thinking = &tr
 		}
+		if s.modelValidator != nil && modelPtr != nil {
+			if err := s.modelValidator.ValidateModelPreference(ctx, tenantID, *modelPtr, "llm", effort, tier); err != nil {
+				return nil, err
+			}
+		}
 		normalized = append(normalized, d.CreatorAgentPreference{
 			DefinitionID:    defID,
 			ModelID:         modelPtr,
 			ThinkingEnabled: thinking,
 			ReasoningEffort: effort,
 			ServiceTier:     tier,
+			Temperature:     raw.Temperature,
 		})
 	}
-
-	var saved []d.CreatorAgentPreference
-	if err := s.manager.Within(ctx, func(tx context.Context) error {
-		for _, item := range normalized {
-			def, _, err := s.govRepo.GetDefinition(tx, p.TenantID, item.DefinitionID)
-			if err != nil {
-				return err
-			}
-			if def == nil || def.DeletedAt != nil || !def.Enabled {
-				return d.ErrInvalidConfiguration(map[string]any{"reason": "definition is not enabled"})
-			}
-		}
-		if err := s.prefsRepo.ReplaceCreatorAgentPreferences(tx, p.TenantID, p.UserID, normalized); err != nil {
-			return err
-		}
-		var err error
-		saved, err = s.prefsRepo.ListCreatorAgentPreferences(tx, p.TenantID, p.UserID)
-		return err
-	}); err != nil {
-		return nil, err
-	}
-	return saved, nil
+	return normalized, nil
 }
 
-func (s *RunService) loadCreatorPreferencesMap(ctx context.Context, tenantID, ownerUserID string) map[string]d.CreatorAgentPreference {
+func (s *RunService) normalizeAndValidateWorkspacePrefs(ctx context.Context, tenantID, novelID string, raw d.CreatorWorkspacePreferences) (d.CreatorWorkspacePreferences, error) {
+	if !d.IsValidReasoningEffort(raw.ReasoningEffort) {
+		return d.CreatorWorkspacePreferences{}, d.ErrValidationFailed(map[string]any{"reason": "invalid reasoning_effort"})
+	}
+	if !d.IsValidServiceTier(raw.ServiceTier) {
+		return d.CreatorWorkspacePreferences{}, d.ErrValidationFailed(map[string]any{"reason": "invalid service_tier"})
+	}
+	if raw.Temperature != nil && (*raw.Temperature < 0 || *raw.Temperature > 2) {
+		return d.CreatorWorkspacePreferences{}, d.ErrValidationFailed(map[string]any{"reason": "temperature must be between 0 and 2"})
+	}
+	if raw.MaxBudgetMicros != nil && *raw.MaxBudgetMicros < 0 {
+		return d.CreatorWorkspacePreferences{}, d.ErrValidationFailed(map[string]any{"reason": "max_budget_micros must be non-negative"})
+	}
+	if strings.TrimSpace(raw.ApprovalMode) != "" {
+		if _, ok := d.NormalizeApprovalMode(strings.TrimSpace(raw.ApprovalMode)); !ok {
+			return d.CreatorWorkspacePreferences{}, d.ErrValidationFailed(map[string]any{"reason": "invalid approval_mode"})
+		}
+	}
+
+	effort := strings.ToLower(strings.TrimSpace(raw.ReasoningEffort))
+	tier := strings.ToLower(strings.TrimSpace(raw.ServiceTier))
+	thinking := raw.ThinkingEnabled
+	if effort == "off" {
+		f := false
+		thinking = &f
+	} else if effort != "" && thinking == nil {
+		tr := true
+		thinking = &tr
+	}
+
+	var leadPtr, decPtr *string
+	if raw.LeadModelID != nil && strings.TrimSpace(*raw.LeadModelID) != "" {
+		mid := strings.TrimSpace(*raw.LeadModelID)
+		if !scope.ValidID(mid) {
+			return d.CreatorWorkspacePreferences{}, d.ErrValidationFailed(map[string]any{"reason": "invalid lead_model_id"})
+		}
+		if s.modelValidator != nil {
+			if err := s.modelValidator.ValidateModelPreference(ctx, tenantID, mid, "llm", effort, tier); err != nil {
+				return d.CreatorWorkspacePreferences{}, err
+			}
+		}
+		leadPtr = &mid
+	}
+	if raw.DecisionModelID != nil && strings.TrimSpace(*raw.DecisionModelID) != "" {
+		mid := strings.TrimSpace(*raw.DecisionModelID)
+		if !scope.ValidID(mid) {
+			return d.CreatorWorkspacePreferences{}, d.ErrValidationFailed(map[string]any{"reason": "invalid decision_model_id"})
+		}
+		if s.modelValidator != nil {
+			if err := s.modelValidator.ValidateModelPreference(ctx, tenantID, mid, "decision", "", ""); err != nil {
+				return d.CreatorWorkspacePreferences{}, err
+			}
+		}
+		decPtr = &mid
+	}
+
+	return d.CreatorWorkspacePreferences{
+		ScopeKey:         workspaceScopeKey(novelID),
+		LeadModelID:      leadPtr,
+		DecisionModelID:  decPtr,
+		ThinkingEnabled:  thinking,
+		ReasoningEffort:  effort,
+		ServiceTier:      tier,
+		Temperature:      raw.Temperature,
+		ApprovalMode:     strings.TrimSpace(raw.ApprovalMode),
+		WebSearchEnabled: raw.WebSearchEnabled,
+		McpEnabled:       raw.McpEnabled,
+		MaxBudgetMicros:  raw.MaxBudgetMicros,
+	}, nil
+}
+
+func defaultWorkspacePrefs(scopeKey string) d.CreatorWorkspacePreferences {
+	tr := true
+	return d.CreatorWorkspacePreferences{
+		ScopeKey:         scopeKey,
+		ApprovalMode:     string(d.ApprovalModeDecisionAuto),
+		WebSearchEnabled: &tr,
+		McpEnabled:       &tr,
+	}
+}
+
+func mergeWorkspacePrefs(base d.CreatorWorkspacePreferences, global, novel *d.CreatorWorkspacePreferences) d.CreatorWorkspacePreferences {
+	out := base
+	apply := func(src *d.CreatorWorkspacePreferences) {
+		if src == nil {
+			return
+		}
+		if src.LeadModelID != nil {
+			v := *src.LeadModelID
+			out.LeadModelID = &v
+		}
+		if src.DecisionModelID != nil {
+			v := *src.DecisionModelID
+			out.DecisionModelID = &v
+		}
+		if src.ThinkingEnabled != nil {
+			v := *src.ThinkingEnabled
+			out.ThinkingEnabled = &v
+		}
+		if strings.TrimSpace(src.ReasoningEffort) != "" {
+			out.ReasoningEffort = src.ReasoningEffort
+		}
+		if strings.TrimSpace(src.ServiceTier) != "" {
+			out.ServiceTier = src.ServiceTier
+		}
+		if src.Temperature != nil {
+			v := *src.Temperature
+			out.Temperature = &v
+		}
+		if strings.TrimSpace(src.ApprovalMode) != "" {
+			out.ApprovalMode = src.ApprovalMode
+		}
+		if src.WebSearchEnabled != nil {
+			v := *src.WebSearchEnabled
+			out.WebSearchEnabled = &v
+		}
+		if src.McpEnabled != nil {
+			v := *src.McpEnabled
+			out.McpEnabled = &v
+		}
+		if src.MaxBudgetMicros != nil {
+			v := *src.MaxBudgetMicros
+			out.MaxBudgetMicros = &v
+		}
+		if !src.UpdatedAt.IsZero() {
+			out.UpdatedAt = src.UpdatedAt
+		}
+	}
+	apply(global)
+	apply(novel)
+	return out
+}
+
+func mergeAgentPrefSlices(global, novel []d.CreatorAgentPreference) []d.CreatorAgentPreference {
+	byDef := make(map[string]d.CreatorAgentPreference, len(global)+len(novel))
+	order := make([]string, 0, len(global)+len(novel))
+	for _, g := range global {
+		byDef[g.DefinitionID] = g
+		order = append(order, g.DefinitionID)
+	}
+	for _, n := range novel {
+		if _, ok := byDef[n.DefinitionID]; !ok {
+			order = append(order, n.DefinitionID)
+		}
+		byDef[n.DefinitionID] = n
+	}
+	out := make([]d.CreatorAgentPreference, 0, len(order))
+	for _, id := range order {
+		out = append(out, byDef[id])
+	}
+	return out
+}
+
+func (s *RunService) loadCreatorPreferencesMap(ctx context.Context, tenantID, ownerUserID string, novelID ...string) map[string]d.CreatorAgentPreference {
 	out := make(map[string]d.CreatorAgentPreference)
 	if s == nil || s.prefsRepo == nil || strings.TrimSpace(ownerUserID) == "" {
 		return out
 	}
 	items, err := s.prefsRepo.ListCreatorAgentPreferences(ctx, tenantID, ownerUserID)
-	if err != nil {
-		return out
+	if err == nil {
+		for _, item := range items {
+			out[item.DefinitionID] = item
+		}
 	}
-	for _, item := range items {
-		out[item.DefinitionID] = item
+	if len(novelID) > 0 && scope.ValidID(strings.TrimSpace(novelID[0])) {
+		if wsRepo, ok := s.prefsRepo.(d.CreatorWorkspacePreferenceRepository); ok {
+			if novelItems, nErr := wsRepo.ListCreatorNovelAgentPreferences(ctx, tenantID, ownerUserID, strings.TrimSpace(novelID[0])); nErr == nil {
+				for _, item := range novelItems {
+					out[item.DefinitionID] = item
+				}
+			}
+		}
 	}
 	return out
+}
+
+func (s *RunService) loadEffectiveWorkspacePreferences(ctx context.Context, tenantID, ownerUserID, novelID string) d.CreatorWorkspacePreferences {
+	eff := defaultWorkspacePrefs("global")
+	if s == nil || s.prefsRepo == nil || strings.TrimSpace(ownerUserID) == "" {
+		return eff
+	}
+	wsRepo, ok := s.prefsRepo.(d.CreatorWorkspacePreferenceRepository)
+	if !ok {
+		return eff
+	}
+	globalWS, err := wsRepo.GetCreatorWorkspacePreferences(ctx, tenantID, ownerUserID, "global")
+	if err == nil {
+		eff = mergeWorkspacePrefs(eff, globalWS, nil)
+	}
+	if nid := strings.TrimSpace(novelID); scope.ValidID(nid) {
+		novelWS, nErr := wsRepo.GetCreatorWorkspacePreferences(ctx, tenantID, ownerUserID, workspaceScopeKey(nid))
+		if nErr == nil {
+			eff = mergeWorkspacePrefs(eff, nil, novelWS)
+		}
+	}
+	return eff
 }
 
 func resolveNodeCheckpointConfig(
@@ -208,6 +530,19 @@ func resolveNodeCheckpointConfig(
 		cp.FastMode = *fastSpecified
 	} else {
 		cp.FastMode = tier == "fast" || tier == "ultrafast"
+	}
+
+	// 4. Temperature resolution: per-run override > saved creator preference > run default
+	switch {
+	case override != nil && override.Temperature != nil:
+		t := *override.Temperature
+		cp.Temperature = &t
+	case saved != nil && saved.Temperature != nil:
+		t := *saved.Temperature
+		cp.Temperature = &t
+	case in.Temperature != nil:
+		t := *in.Temperature
+		cp.Temperature = &t
 	}
 
 	return cp
