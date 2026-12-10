@@ -6,15 +6,13 @@ import {
   Edit3,
   Search,
   Bot,
-  Save,
-  ChevronDown,
-  ShieldCheck,
+  History,
+  Sparkles,
   FileText,
   CheckCircle2,
   CloudUpload,
   Plus,
   Download,
-  Minus,
   X,
   Maximize2,
   Minimize2,
@@ -23,7 +21,9 @@ import {
   Button,
   Badge,
   Modal,
+  ConfirmDialog,
   Input,
+  Textarea,
   ErrorPresenter,
   StatusBanner,
   DiffView,
@@ -35,9 +35,12 @@ import { getApiSDK, reportSafeDiagnostic, safeErrorText } from "@inklore/transpo
 import { RecoveryRepository, type RecoverySnapshot } from "@inklore/recovery";
 import { useTranslation } from "@inklore/i18n";
 import {
+  AgentApprovalMode,
   ArtifactView,
   Volume,
   Chapter,
+  ChapterDiff,
+  ChapterVersionSummary,
   Character,
   LoreEntry,
   Novel,
@@ -49,10 +52,11 @@ import { useCreatorSession } from "../context/CreatorSessionContext";
 import { countCodePoints, normalizeLf, downloadEditorDraft } from "./editorText";
 import { useWorkbenchPrefs } from "../features/agent-workbench";
 import { AgentWorkbench } from "./AgentWorkbench";
+import { EditorSidebar } from "../components/editor/EditorSidebar";
 import { PlainTextEditor } from "./PlainTextEditor";
 import { ConflictResolutionModal } from "./ConflictResolutionModal";
 import { ConfirmChapterModal } from "./ConfirmChapterModal";
-import { WritingProgress } from "../components/WritingProgress";
+import { CreatorAgentSettingsModal } from "../components/CreatorAgentSettingsModal";
 import { ComplianceReviewModal } from "./ComplianceReviewModal";
 import { ExportNovelDialog } from "./ExportNovelDialog";
 
@@ -62,8 +66,13 @@ export interface EditorRouteProps {
     role: "architect" | "writer";
     instruction?: string;
     definitionId?: string;
+    workflowId?: string;
+    initialApprovalMode?: AgentApprovalMode;
+    approvalMode?: AgentApprovalMode;
+    autoStart?: boolean;
   } | null;
   onConsumeAgentLaunch?: () => void;
+  onNovelBound?: (novelId: string) => void;
   onBack: () => void;
 }
 
@@ -122,11 +131,17 @@ export function EditorRoute({
   novelId,
   initialAgentLaunch,
   onConsumeAgentLaunch,
+  onNovelBound,
   onBack,
 }: EditorRouteProps) {
   const { t } = useTranslation();
   const toast = useToast();
   const { isAuthenticated, principal } = useCreatorSession();
+  const [boundNovelId, setBoundNovelId] = useState(novelId);
+  useEffect(() => {
+    if (novelId) setBoundNovelId(novelId);
+  }, [novelId]);
+  const effectiveNovelId = novelId || boundNovelId;
 
   const [isDesktop, setIsDesktop] = useState(() =>
     typeof window !== "undefined" && typeof window.matchMedia === "function"
@@ -156,7 +171,7 @@ export function EditorRoute({
   }, []);
 
   const [activeTab, setActiveTab] = useState<"settings" | "outline" | "catalog" | "docs">("catalog");
-  const [sidebarSearch, setSidebarSearch] = useState("");
+  const [sidebarRefreshSeq, setSidebarRefreshSeq] = useState(0);
   const [fontSize, setFontSize] = useState(18);
   const [workbenchOpen, setWorkbenchOpen] = useState(() => {
     const params = new URL(window.location.href).searchParams;
@@ -172,6 +187,20 @@ export function EditorRoute({
     const param = new URL(window.location.href).searchParams.get("agentRole");
     return param === "architect" || param === "writer" ? param : undefined;
   })();
+  const initialApprovalMode = (() => {
+    if (initialAgentLaunch?.initialApprovalMode) return initialAgentLaunch.initialApprovalMode;
+    if (initialAgentLaunch?.approvalMode) return initialAgentLaunch.approvalMode;
+    const param = new URL(window.location.href).searchParams.get("approvalMode");
+    if (
+      param === "decision_auto" ||
+      param === "yolo" ||
+      param === "high_risk_only" ||
+      param === "review_all"
+    ) {
+      return param;
+    }
+    return undefined;
+  })();
   const [agentInteractionPending, setAgentInteractionPending] = useState(false);
   const [workbenchSelection, setWorkbenchSelection] = useState<{
     text: string;
@@ -181,6 +210,7 @@ export function EditorRoute({
   const [availableModels, setAvailableModels] = useState<LlmModel[]>([]);
   const [modelsLoaded, setModelsLoaded] = useState(false);
   const [modelsError, setModelsError] = useState<unknown>(null);
+  const [agentModelSettingsOpen, setAgentModelSettingsOpen] = useState(false);
   const { prefs: workbenchPrefs, updatePrefs: updateWorkbenchPrefs } = useWorkbenchPrefs();
 
   // 纯文本正文内容（遵循 00基线§2 与 03分册§2）
@@ -218,6 +248,33 @@ export function EditorRoute({
   const [newChapterTitle, setNewChapterTitle] = useState("");
   const [creatingChapter, setCreatingChapter] = useState(false);
   const [createChapterError, setCreateChapterError] = useState<unknown>(null);
+
+  // 章节记忆锚点条状态（故事时间 / 章纲 / 写后滚动摘要）
+  const [memoryStripOpen, setMemoryStripOpen] = useState(false);
+  const [memoryStoryTime, setMemoryStoryTime] = useState("");
+  const [memoryOutlineSummary, setMemoryOutlineSummary] = useState("");
+  const [memoryChapterSummary, setMemoryChapterSummary] = useState("");
+  const [memoryDirty, setMemoryDirty] = useState(false);
+  const [savingMemory, setSavingMemory] = useState(false);
+  const [memoryError, setMemoryError] = useState<unknown>(null);
+  const memoryChapterIdRef = useRef<string | null>(null);
+
+  // 章节版本历史、Diff 与回滚状态
+  const [chapterVersions, setChapterVersions] = useState<ChapterVersionSummary[]>([]);
+  const [versionsLoading, setVersionsLoading] = useState(false);
+  const [diffModalOpen, setDiffModalOpen] = useState(false);
+  const [diffLoading, setDiffLoading] = useState(false);
+  const [diffError, setDiffError] = useState<unknown>(null);
+  const [diffPreview, setDiffPreview] = useState<{
+    fromVersion: ChapterVersionSummary;
+    toVersion: ChapterVersionSummary;
+    diff: ChapterDiff;
+    leftBody: string;
+    rightBody: string;
+  } | null>(null);
+  const [rollbackConfirmOpen, setRollbackConfirmOpen] = useState(false);
+  const [rollingBack, setRollingBack] = useState(false);
+  const versionsTokenRef = useRef(0);
 
   // 本地离线草稿恢复状态
   const [recoveryDraft, setRecoveryDraft] = useState<{
@@ -382,7 +439,7 @@ export function EditorRoute({
         .saveDraft({
           tenant_id: currentPrincipal.tenant_id,
           user_id: currentPrincipal.user_id,
-          novel_id: novelId,
+          novel_id: effectiveNovelId,
           chapter_id: chapter.id,
           base_revision: revisionRef.current,
           base_hash: chapterHash,
@@ -402,16 +459,16 @@ export function EditorRoute({
   };
 
   // 只读资源独立落位；失败只保留旧快照，绝不将错误转换成业务空列表。
-  const loadNovelData = async () => {
-    if (!novelId) return;
+  const loadNovelData = async (targetNovelId = effectiveNovelId) => {
+    if (!targetNovelId) return;
     const token = ++listLoadTokenRef.current;
     const [novelResult, volumesResult, chaptersResult, charactersResult, loreResult] =
       await Promise.allSettled([
-        api.content.getNovel(novelId),
-        api.content.listVolumes(novelId),
-        api.content.listChapters(novelId),
-        api.worldview.listCharacters(novelId),
-        api.worldview.listLore(novelId),
+        api.content.getNovel(targetNovelId),
+        api.content.listVolumes(targetNovelId),
+        api.content.listChapters(targetNovelId),
+        api.worldview.listCharacters(targetNovelId),
+        api.worldview.listLore(targetNovelId),
       ]);
     if (token !== listLoadTokenRef.current) return;
 
@@ -425,7 +482,7 @@ export function EditorRoute({
       accessDeniedRef.current = true;
       setAccessDenied(true);
     }
-    const invalidNovel = novelResult.status === "fulfilled" && novelResult.value?.id !== novelId;
+    const invalidNovel = novelResult.status === "fulfilled" && novelResult.value?.id !== targetNovelId;
     if (novelResult.status === "fulfilled" && !denied && !invalidNovel) {
       setNovel(novelResult.value);
       if (volumesResult.status === "fulfilled") setVolumes(volumesResult.value);
@@ -485,14 +542,14 @@ export function EditorRoute({
   };
 
   useEffect(() => {
-    void loadNovelData();
+    void loadNovelData(effectiveNovelId);
     return () => {
       listLoadTokenRef.current += 1;
       bodyLoadTokenRef.current += 1;
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
       if (recoveryTimerRef.current) clearTimeout(recoveryTimerRef.current);
     };
-  }, [novelId]);
+  }, [effectiveNovelId]);
 
   useEffect(() => {
     let alive = true;
@@ -599,7 +656,7 @@ export function EditorRoute({
           const snapshot = await getRecoveryRepo().loadLatestDraft(
             currentPrincipal.tenant_id,
             currentPrincipal.user_id,
-            novelId,
+            effectiveNovelId,
             chapterId
           );
           if (
@@ -700,6 +757,9 @@ export function EditorRoute({
       }
       revisionRef.current = res.chapter.revision;
       setCurrentRevision(res.chapter.revision);
+      activeChapterRef.current = res.chapter;
+      setActiveChapter(res.chapter);
+      setChapters((prev) => prev.map((c) => (c.id === res.chapter.id ? res.chapter : c)));
       saveIntentRef.current = null;
       saveErrorRef.current = null;
       setSaveError(null);
@@ -716,7 +776,7 @@ export function EditorRoute({
             getRecoveryRepo(),
             currentPrincipal.tenant_id,
             currentPrincipal.user_id,
-            novelId,
+            effectiveNovelId,
             intent.chapterId
           ).catch((err) => {
             reportSafeDiagnostic("creator.recovery_cleanup_failed", err);
@@ -754,7 +814,7 @@ export function EditorRoute({
     } finally {
       saveInFlightRef.current = false;
     }
-  }, [api, getRecoveryRepo, novelId]);
+  }, [api, getRecoveryRepo, effectiveNovelId]);
 
   // Global Ctrl/Cmd + S and Zen Mode shortcuts when no modal or workbench is intercepting
   useEffect(() => {
@@ -767,7 +827,9 @@ export function EditorRoute({
         exportOpen ||
         createChapterModalOpen ||
         recoveryDiffOpen ||
-        workbenchOpen
+        diffModalOpen ||
+        rollbackConfirmOpen ||
+        (!isDesktop && workbenchOpen)
       ) {
         return;
       }
@@ -798,6 +860,9 @@ export function EditorRoute({
     exportOpen,
     createChapterModalOpen,
     recoveryDiffOpen,
+    diffModalOpen,
+    rollbackConfirmOpen,
+    isDesktop,
     workbenchOpen,
     zenMode,
     handleAutoSave,
@@ -831,7 +896,7 @@ export function EditorRoute({
         getRecoveryRepo(),
         currentPrincipal.tenant_id,
         currentPrincipal.user_id,
-        novelId,
+        effectiveNovelId,
         chapterId
       ).catch((err) => {
         reportSafeDiagnostic("creator.recovery_cleanup_failed", err);
@@ -873,7 +938,7 @@ export function EditorRoute({
           getRecoveryRepo(),
           currentPrincipal.tenant_id,
           currentPrincipal.user_id,
-          novelId,
+          effectiveNovelId,
           chapterId
         );
       }
@@ -908,7 +973,7 @@ export function EditorRoute({
     }
     if (
       !newChapterTitle.trim() ||
-      !novelId ||
+      !effectiveNovelId ||
       !chaptersLoaded ||
       loadError ||
       dirtyRef.current ||
@@ -924,7 +989,7 @@ export function EditorRoute({
     try {
       let volId = volumes[0]?.id;
       if (!volId) {
-        const createdVol = await api.content.createVolume(novelId, {
+        const createdVol = await api.content.createVolume(effectiveNovelId, {
           title: "第一卷 正文卷",
           summary: "长篇主线第一卷",
         });
@@ -932,7 +997,7 @@ export function EditorRoute({
         volId = createdVol.id;
       }
 
-      const createdChap = await api.content.createChapter(novelId, {
+      const createdChap = await api.content.createChapter(effectiveNovelId, {
         volume_id: volId,
         title: newChapterTitle.trim(),
       });
@@ -969,7 +1034,7 @@ export function EditorRoute({
   };
 
   const openAgentWorkbench = (startOffset = 0, endOffset = 0) => {
-    if (!novel) {
+    if (effectiveNovelId && !novel) {
       return;
     }
     if (activeChapterRef.current) {
@@ -1078,26 +1143,234 @@ export function EditorRoute({
     );
   }
 
-  const normalizedQuery = sidebarSearch.trim().toLowerCase();
-  const filteredChapters = normalizedQuery
-    ? chapters.filter((chap) => chap.title.toLowerCase().includes(normalizedQuery))
-    : chapters;
-  const filteredCharacters = normalizedQuery
-    ? characters.filter(
-        (c) =>
-          c.name.toLowerCase().includes(normalizedQuery) ||
-          (c.summary || "").toLowerCase().includes(normalizedQuery)
-      )
-    : characters;
-  const filteredLore = normalizedQuery
-    ? lore.filter(
-        (item) =>
-          item.title.toLowerCase().includes(normalizedQuery) ||
-          item.content.toLowerCase().includes(normalizedQuery)
-      )
-    : lore;
+  const isDraftLocked = useCallback(
+    () => Boolean(dirtyRef.current || saveInFlightRef.current || saveIntentRef.current),
+    []
+  );
+
+  const handleActiveChapterUpdated = useCallback((updated: Chapter) => {
+    activeChapterRef.current = updated;
+    setActiveChapter(updated);
+    if (isValidRevision(updated.revision)) {
+      revisionRef.current = updated.revision;
+      setCurrentRevision(updated.revision);
+    }
+  }, []);
+
+  const handleActiveChapterDeleted = useCallback(
+    (remaining: Chapter[]) => {
+      if (remaining.length > 0) {
+        selectChapter(remaining[0]);
+      } else {
+        bodyLoadTokenRef.current += 1;
+        activeChapterRef.current = null;
+        loadedChapterIdRef.current = null;
+        revisionRef.current = null;
+        dirtyRef.current = false;
+        setActiveChapter(null);
+        setLoadedChapterId(null);
+        setCurrentRevision(null);
+        applyingServerBodyRef.current = true;
+        try {
+          setBodyText("");
+        } finally {
+          applyingServerBodyRef.current = false;
+        }
+      }
+    },
+    []
+  );
 
   const isChapterLoaded = Boolean(activeChapter && loadedChapterId === activeChapter.id);
+
+  useEffect(() => {
+    if (!activeChapter) {
+      memoryChapterIdRef.current = null;
+      setMemoryStoryTime("");
+      setMemoryOutlineSummary("");
+      setMemoryChapterSummary("");
+      setMemoryDirty(false);
+      setMemoryError(null);
+      return;
+    }
+    const chapterChanged = memoryChapterIdRef.current !== activeChapter.id;
+    if (chapterChanged || !memoryDirty) {
+      memoryChapterIdRef.current = activeChapter.id;
+      setMemoryStoryTime(activeChapter.story_time ?? "");
+      setMemoryOutlineSummary(activeChapter.outline_summary ?? "");
+      setMemoryChapterSummary(activeChapter.chapter_summary ?? "");
+      setMemoryDirty(false);
+      setMemoryError(null);
+    }
+  }, [
+    activeChapter?.id,
+    activeChapter?.revision,
+    activeChapter?.story_time,
+    activeChapter?.outline_summary,
+    activeChapter?.chapter_summary,
+    memoryDirty,
+  ]);
+
+  const refreshChapterVersions = useCallback(
+    async (chapterId: string): Promise<ChapterVersionSummary[]> => {
+      const token = ++versionsTokenRef.current;
+      setVersionsLoading(true);
+      try {
+        const list = await api.content.listChapterVersions(chapterId, 20);
+        if (token !== versionsTokenRef.current || activeChapterRef.current?.id !== chapterId) {
+          return [];
+        }
+        setChapterVersions(list);
+        return list;
+      } catch (err) {
+        if (token === versionsTokenRef.current) {
+          reportSafeDiagnostic("creator.list_chapter_versions_failed", err);
+        }
+        return [];
+      } finally {
+        if (token === versionsTokenRef.current) {
+          setVersionsLoading(false);
+        }
+      }
+    },
+    [api]
+  );
+
+  useEffect(() => {
+    if (!activeChapter?.id || !isChapterLoaded) {
+      setChapterVersions([]);
+      return;
+    }
+    void refreshChapterVersions(activeChapter.id);
+  }, [activeChapter?.id, isChapterLoaded, currentRevision, refreshChapterVersions]);
+
+  const handleSaveMemory = async () => {
+    const chapter = activeChapterRef.current;
+    const expectedRevision = revisionRef.current ?? chapter?.revision;
+    if (!chapter || !isValidRevision(expectedRevision) || savingMemory || saveStatus === "saving") return;
+    setSavingMemory(true);
+    setMemoryError(null);
+    try {
+      const updated = await api.content.updateChapter(
+        chapter.id,
+        {
+          expected_revision: expectedRevision,
+          title: chapter.title,
+          outline_summary: memoryOutlineSummary,
+          chapter_summary: memoryChapterSummary,
+          story_time: memoryStoryTime,
+        },
+        crypto.randomUUID()
+      );
+      revisionRef.current = updated.revision;
+      setCurrentRevision(updated.revision);
+      activeChapterRef.current = updated;
+      setActiveChapter(updated);
+      setChapters((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+      setMemoryDirty(false);
+      toast.success(t("editor.memorySaved"));
+    } catch (err) {
+      reportSafeDiagnostic("creator.chapter_memory_save_failed", err);
+      setMemoryError(err);
+      toast.error(safeErrorText(err, t));
+    } finally {
+      setSavingMemory(false);
+    }
+  };
+
+  const handleOpenVersionDiff = useCallback(async () => {
+    const chapter = activeChapterRef.current;
+    if (!chapter) return;
+    setDiffModalOpen(true);
+    setDiffLoading(true);
+    setDiffError(null);
+    setDiffPreview(null);
+    try {
+      const latestList = await refreshChapterVersions(chapter.id);
+      const versions = latestList.length >= 2 ? latestList : chapterVersions;
+      if (versions.length < 2) {
+        toast.info(t("editor.noPrevVersion"));
+        setDiffModalOpen(false);
+        return;
+      }
+      const toVersion = versions[0];
+      const fromVersion = versions[1];
+      const diff = await api.content.diffChapterVersions(chapter.id, fromVersion.id, toVersion.id);
+      const leftBody = diff.hunks
+        .filter((h) => h.kind === "equal" || h.kind === "delete")
+        .map((h) => h.text)
+        .join("");
+      const rightBody = diff.hunks
+        .filter((h) => h.kind === "equal" || h.kind === "insert")
+        .map((h) => h.text)
+        .join("");
+      setDiffPreview({ fromVersion, toVersion, diff, leftBody, rightBody });
+    } catch (err) {
+      reportSafeDiagnostic("creator.diff_chapter_versions_failed", err);
+      setDiffError(err);
+    } finally {
+      setDiffLoading(false);
+    }
+  }, [api, chapterVersions, refreshChapterVersions, t, toast]);
+
+  const handleConfirmRollback = async () => {
+    const chapter = activeChapterRef.current;
+    const expectedRevision = revisionRef.current ?? chapter?.revision;
+    const prevVersion = chapterVersions[1];
+    if (!chapter || !isValidRevision(expectedRevision) || !prevVersion || rollingBack) return;
+    setRollingBack(true);
+    try {
+      const updated = await api.content.rollbackChapter(
+        chapter.id,
+        expectedRevision,
+        prevVersion.id,
+        crypto.randomUUID()
+      );
+      dirtyRef.current = false;
+      saveIntentRef.current = null;
+      saveErrorRef.current = null;
+      setSaveError(null);
+      revisionRef.current = updated.revision;
+      setCurrentRevision(updated.revision);
+      activeChapterRef.current = updated;
+      setActiveChapter(updated);
+      setChapters((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+      setRollbackConfirmOpen(false);
+      setDiffModalOpen(false);
+      await loadChapterBody(updated.id);
+      await refreshChapterVersions(updated.id);
+      toast.success(t("editor.rollbackSuccess"));
+    } catch (err) {
+      reportSafeDiagnostic("creator.rollback_chapter_failed", err);
+      toast.error(safeErrorText(err, t));
+    } finally {
+      setRollingBack(false);
+    }
+  };
+
+  const handleNovelBound = useCallback(
+    (newNovelId: string) => {
+      if (!newNovelId) return;
+      setBoundNovelId(newNovelId);
+      onNovelBound?.(newNovelId);
+    },
+    [onNovelBound]
+  );
+
+  const handleRefreshWorkspace = useCallback(() => {
+    if (!effectiveNovelId) return;
+    void loadNovelData(effectiveNovelId);
+    setSidebarRefreshSeq((prev) => prev + 1);
+    const current = activeChapterRef.current;
+    if (current && !dirtyRef.current && !saveInFlightRef.current && !saveIntentRef.current) {
+      void loadChapterBody(current.id);
+      void refreshChapterVersions(current.id);
+    }
+  }, [effectiveNovelId, refreshChapterVersions]);
+
+  const hasPrevVersion = Boolean(activeChapter && isChapterLoaded && chapterVersions.length >= 2);
+  const rollbackBlocked =
+    !hasPrevVersion || dirtyRef.current || saveStatus === "saving" || rollingBack;
 
   const saveBlocked =
     !activeChapter ||
@@ -1131,14 +1404,16 @@ export function EditorRoute({
         : undefined;
 
   const workbenchBlocked =
-    !novel || (Boolean(activeChapter) && (!isChapterLoaded || saveStatus !== "saved"));
-  const workbenchDisabledReason = !novel
-    ? t("editor.loadingNovel")
-    : activeChapter && !isChapterLoaded
-      ? t("editor.bodyUnavailable")
-      : activeChapter && saveStatus !== "saved"
-        ? "请先保存正文后再打开任务工作台"
-        : undefined;
+    Boolean(effectiveNovelId) &&
+    (!novel || (Boolean(activeChapter) && (!isChapterLoaded || saveStatus !== "saved")));
+  const workbenchDisabledReason =
+    effectiveNovelId && !novel
+      ? t("editor.loadingNovel")
+      : activeChapter && !isChapterLoaded
+        ? t("editor.bodyUnavailable")
+        : activeChapter && saveStatus !== "saved"
+          ? "请先保存正文后再打开任务工作台"
+          : undefined;
 
   const complianceBlocked = !activeChapter || !isChapterLoaded;
   const complianceDisabledReason = !activeChapter
@@ -1233,10 +1508,6 @@ export function EditorRoute({
             <span className="font-mono text-[var(--text-primary)] font-medium tabular-nums">
               {isChapterLoaded ? wordCount.toLocaleString() : "—"} {t("common.words")}
             </span>
-            <span className="flex items-center gap-1 text-[var(--text-muted)] font-mono tabular-nums">
-              <Edit3 className="w-3 h-3" />
-              <span>rev.{isChapterLoaded ? currentRevision ?? "—" : "—"}</span>
-            </span>
           </div>
 
           <div className="flex items-center gap-1.5 text-xs font-medium tabular-nums">
@@ -1266,41 +1537,6 @@ export function EditorRoute({
 
           <div className="hidden sm:block h-4 w-px bg-[var(--border-subtle)]" />
 
-          {/* Polished Font-Size Stepper Capsule */}
-          <div
-            className="hidden sm:inline-flex items-center rounded-full border border-[var(--border-decorative)] bg-[var(--bg-subtle)]/70 p-0.5"
-            role="group"
-            aria-label={t("editor.fontSizeGroup")}
-          >
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              onClick={() => setFontSize((prev) => Math.max(14, prev - 1))}
-              disabled={fontSize <= 14}
-              aria-label={t("editor.fontSizeDown")}
-              title={t("editor.fontSizeDown")}
-              className="h-6 w-6 rounded-full"
-            >
-              <Minus className="w-3 h-3" />
-            </Button>
-            <span className="min-w-[36px] text-center font-mono text-[11px] font-medium tabular-nums text-[var(--text-primary)] px-1">
-              {fontSize}px
-            </span>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              onClick={() => setFontSize((prev) => Math.min(24, prev + 1))}
-              disabled={fontSize >= 24}
-              aria-label={t("editor.fontSizeUp")}
-              title={t("editor.fontSizeUp")}
-              className="h-6 w-6 rounded-full"
-            >
-              <Plus className="w-3 h-3" />
-            </Button>
-          </div>
-
           <Button
             type="button"
             variant="ghost"
@@ -1319,46 +1555,6 @@ export function EditorRoute({
           >
             {t("export.title")}
           </Button>
-
-          <Button
-            type="button"
-            variant="primary"
-            size="sm"
-            loading={saveStatus === "saving"}
-            disabled={saveBlocked}
-            disabledReason={saveDisabledReason}
-            title={saveBlocked ? undefined : t("editor.saveTitle")}
-            onClick={() => void handleAutoSave(bodyText)}
-            icon={<Save className="w-3.5 h-3.5" />}
-          >
-            <span>{t("editor.saveAction")}</span>
-            <kbd className="hidden xl:inline-block ml-1 rounded bg-[var(--action-on-primary)]/18 px-1 py-0.5 font-mono text-[10px] font-normal">
-              ⌘S
-            </kbd>
-          </Button>
-
-          {activeChapter &&
-            (activeChapter.status === "confirmed" ? (
-              <Badge size="sm" variant="success" className="shrink-0">
-                <CheckCircle2 className="w-3.5 h-3.5" />
-                <span>{t("editor.confirmedBadge")}</span>
-              </Badge>
-            ) : (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => setConfirmModalOpen(true)}
-                disabled={confirmBlocked}
-                disabledReason={confirmDisabledReason}
-                title={confirmBlocked ? undefined : t("editor.confirmTitle")}
-                icon={<CheckCircle2 className="w-3.5 h-3.5 text-[var(--status-success)]" />}
-                className="shrink-0"
-              >
-                <span className="hidden sm:inline">{t("editor.confirmAction")}</span>
-                <span className="sm:hidden">{t("editor.confirmActionShort")}</span>
-              </Button>
-            ))}
         </div>
       </header>
 
@@ -1436,361 +1632,36 @@ export function EditorRoute({
               isDesktop ? "border-r" : "w-full flex-1"
             )}
           >
-            {/* Tabs */}
-            <div className="h-10 border-b border-[var(--border-subtle)] flex items-center px-2 text-xs gap-1">
-              <button
-                type="button"
-                onClick={() => setActiveTab("settings")}
-                className={cn(
-                  "flex-1 py-2 text-center border-b-2 transition-colors cursor-pointer tabular-nums",
-                  activeTab === "settings"
-                    ? "font-semibold text-[var(--action-primary)] border-[var(--action-primary)]"
-                    : "border-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                )}
-              >
-                设定 ({characters.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab("outline")}
-                className={cn(
-                  "flex-1 py-2 text-center border-b-2 transition-colors cursor-pointer",
-                  activeTab === "outline"
-                    ? "font-semibold text-[var(--action-primary)] border-[var(--action-primary)]"
-                    : "border-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                )}
-              >
-                章纲
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab("catalog")}
-                className={cn(
-                  "flex-1 py-2 text-center border-b-2 transition-colors cursor-pointer tabular-nums",
-                  activeTab === "catalog"
-                    ? "font-semibold text-[var(--action-primary)] border-[var(--action-primary)]"
-                    : "border-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                )}
-              >
-                目录 ({chapters.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab("docs")}
-                className={cn(
-                  "flex-1 py-2 text-center border-b-2 transition-colors cursor-pointer tabular-nums",
-                  activeTab === "docs"
-                    ? "font-semibold text-[var(--action-primary)] border-[var(--action-primary)]"
-                    : "border-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                )}
-              >
-                文档 ({lore.length})
-              </button>
-            </div>
-
-            {/* Sidebar Search */}
-            <div className="p-2.5 pb-1.5">
-              <div className="relative">
-                <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] pointer-events-none" />
-                <input
-                  type="text"
-                  value={sidebarSearch}
-                  onChange={(e) => setSidebarSearch(e.target.value)}
-                  placeholder="搜索章节与设定..."
-                  aria-label="搜索章节与设定"
-                  className="w-full h-8 rounded-lg pl-8 pr-7 text-xs bg-[var(--bg-subtle)]/70 border border-[var(--border-subtle)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--focus-ring)]/25 focus:border-[var(--action-primary)] transition-colors"
-                />
-                {sidebarSearch && (
-                  <button
-                    type="button"
-                    onClick={() => setSidebarSearch("")}
-                    aria-label="清空搜索"
-                    className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {/* Sidebar Summary Bar */}
-            <div className="px-3 py-1.5 flex items-center justify-between text-[11px] text-[var(--text-muted)] border-b border-[var(--border-subtle)] tabular-nums">
-              <span>
-                {chapters.length} 章节 · {isChapterLoaded ? wordCount.toLocaleString() : "—"} 字
-              </span>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                disabled={
-                  !chaptersLoaded ||
-                  loadError != null ||
-                  dirtyRef.current ||
-                  saveInFlightRef.current
-                }
-                disabledReason={
-                  !chaptersLoaded
-                    ? t("common.loading")
-                    : dirtyRef.current || saveInFlightRef.current
-                      ? t("editor.switchBlocked")
-                      : undefined
-                }
-                onClick={() => {
-                  setCreateChapterError(null);
-                  setCreateChapterModalOpen(true);
-                }}
-                icon={<Plus className="w-3 h-3" />}
-                className="h-6 px-2 text-[11px] text-[var(--action-primary)]"
-              >
-                加章
-              </Button>
-            </div>
-
-            {/* Sidebar Tab Content */}
-            <div className="flex-1 overflow-y-auto p-2 space-y-1 text-xs">
-              {activeTab === "catalog" && (
-                <>
-                  {!chaptersLoaded ? (
-                    <div className="p-4 text-[var(--text-muted)]">
-                      {loadError != null ? t("editor.loadFailed") : t("common.loading")}
-                    </div>
-                  ) : chapters.length === 0 ? (
-                    <div className="p-6 text-center text-xs text-[var(--text-muted)] space-y-2.5">
-                      <FileText className="w-6 h-6 mx-auto text-[var(--text-muted)]/60" />
-                      <p>暂无章节</p>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        icon={<Plus className="w-3 h-3" />}
-                        disabled={loadError != null || dirtyRef.current || saveInFlightRef.current}
-                        onClick={() => {
-                          setCreateChapterError(null);
-                          setCreateChapterModalOpen(true);
-                        }}
-                      >
-                        新建第一章
-                      </Button>
-                    </div>
-                  ) : (
-                    <>
-                      <div className="flex items-center justify-between px-2 py-1 text-[var(--text-secondary)] font-semibold">
-                        <div className="flex items-center gap-1 min-w-0">
-                          <ChevronDown className="w-3.5 h-3.5 shrink-0" />
-                          <span className="truncate">
-                            {volumes[0]?.title || t("ws.unassigned")}
-                          </span>
-                        </div>
-                        <span className="text-[11px] text-[var(--text-muted)] font-mono tabular-nums shrink-0">
-                          {filteredChapters.length} 章
-                        </span>
-                      </div>
-
-                      {filteredChapters.length === 0 ? (
-                        <p className="p-4 text-center text-xs text-[var(--text-muted)]">
-                          无匹配章节
-                        </p>
-                      ) : (
-                        filteredChapters.map((chap, idx) => {
-                          const isSelected = activeChapter?.id === chap.id;
-                          return (
-                            <button
-                              type="button"
-                              key={chap.id}
-                              onClick={() => selectChapter(chap)}
-                              className={cn(
-                                "w-full text-left p-2.5 rounded-xl border space-y-1 cursor-pointer transition-colors",
-                                isSelected
-                                  ? "bg-[var(--action-primary)]/10 border-[var(--action-primary)]/35 shadow-2xs"
-                                  : "border-transparent hover:bg-[var(--bg-subtle)]/70"
-                              )}
-                            >
-                              <div className="flex items-start gap-2">
-                                <span
-                                  className={cn(
-                                    "px-1.5 py-0.5 rounded font-mono font-bold text-[10px] tabular-nums shrink-0",
-                                    isSelected
-                                      ? "bg-[var(--action-primary)] text-[var(--action-on-primary)]"
-                                      : "bg-[var(--bg-subtle)] text-[var(--text-secondary)]"
-                                  )}
-                                >
-                                  {chap.order_index || idx + 1}
-                                </span>
-                                <div className="flex-1 font-medium text-[var(--text-primary)] line-clamp-1 leading-snug">
-                                  {chap.title}
-                                </div>
-                                {chap.status === "confirmed" && (
-                                  <CheckCircle2
-                                    className="w-3.5 h-3.5 shrink-0 text-[var(--status-success)]"
-                                    aria-label="已定稿"
-                                  />
-                                )}
-                              </div>
-                              <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)] font-mono tabular-nums pl-6">
-                                <span>{chap.word_count.toLocaleString()} 字</span>
-                                <span>rev.{chap.revision}</span>
-                              </div>
-                            </button>
-                          );
-                        })
-                      )}
-                    </>
-                  )}
-                </>
-              )}
-
-              {activeTab === "outline" && (
-                <div className="space-y-2 p-1">
-                  <div className="font-semibold text-[var(--text-muted)] text-[11px] px-1">
-                    卷章结构 ({volumes.length} 卷 · {chapters.length} 章)
-                  </div>
-                  {volumes.length === 0 && chapters.length === 0 ? (
-                    <div className="p-4 text-center text-xs text-[var(--text-muted)]">
-                      暂无卷章结构
-                    </div>
-                  ) : (
-                    <>
-                      {volumes.map((vol) => {
-                        const volChapters = filteredChapters.filter((c) => c.volume_id === vol.id);
-                        return (
-                          <div
-                            key={vol.id}
-                            className="rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-subtle)]/40 p-2.5 space-y-1.5"
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="font-semibold text-[var(--text-primary)] truncate">
-                                {vol.title}
-                              </span>
-                              <Badge size="sm" variant="secondary" className="font-mono tabular-nums">
-                                {volChapters.length}
-                              </Badge>
-                            </div>
-                            {volChapters.length > 0 && (
-                              <div className="space-y-1 pl-2 border-l border-[var(--border-decorative)]">
-                                {volChapters.map((chap) => (
-                                  <button
-                                    type="button"
-                                    key={chap.id}
-                                    onClick={() => selectChapter(chap)}
-                                    className={cn(
-                                      "w-full text-left px-2 py-1 rounded-md text-xs truncate cursor-pointer transition-colors",
-                                      activeChapter?.id === chap.id
-                                        ? "bg-[var(--action-primary)]/12 text-[var(--action-primary)] font-semibold"
-                                        : "text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]"
-                                    )}
-                                  >
-                                    {chap.title}
-                                  </button>
-                                ))}
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                      {filteredChapters.filter((c) => !c.volume_id).length > 0 && (
-                        <div className="rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-subtle)]/40 p-2.5 space-y-1">
-                          <span className="font-semibold text-[var(--text-secondary)]">
-                            {t("ws.unassigned")}
-                          </span>
-                          {filteredChapters
-                            .filter((c) => !c.volume_id)
-                            .map((chap) => (
-                              <button
-                                type="button"
-                                key={chap.id}
-                                onClick={() => selectChapter(chap)}
-                                className="block w-full text-left px-2 py-1 rounded-md text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] truncate cursor-pointer"
-                              >
-                                {chap.title}
-                              </button>
-                            ))}
-                        </div>
-                      )}
-                    </>
-                  )}
-                </div>
-              )}
-
-              {activeTab === "settings" && (
-                <div className="space-y-2 p-1">
-                  <div className="font-semibold text-[var(--text-muted)] text-[11px] px-1 tabular-nums">
-                    登场人物 ({filteredCharacters.length})
-                  </div>
-                  {!charactersLoaded ? (
-                    <div className="p-4 text-center text-xs text-[var(--text-muted)]">
-                      {loadError != null ? t("editor.loadFailed") : t("common.loading")}
-                    </div>
-                  ) : filteredCharacters.length === 0 ? (
-                    <div className="p-4 text-center text-xs text-[var(--text-muted)]">
-                      暂无角色记录
-                    </div>
-                  ) : (
-                    filteredCharacters.map((c) => (
-                      <div
-                        key={c.id}
-                        className="p-2.5 rounded-xl bg-[var(--bg-subtle)]/50 border border-[var(--border-decorative)] space-y-1"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-semibold text-[var(--text-primary)] truncate">
-                            {c.name}
-                          </span>
-                          <Badge
-                            size="sm"
-                            variant={c.role_type === "protagonist" ? "success" : "secondary"}
-                          >
-                            {c.role_type === "protagonist" ? "主角" : "配角"}
-                          </Badge>
-                        </div>
-                        <p className="text-[11px] text-[var(--text-secondary)] line-clamp-2 leading-relaxed">
-                          {c.summary || "暂无描述"}
-                        </p>
-                      </div>
-                    ))
-                  )}
-                </div>
-              )}
-
-              {activeTab === "docs" && (
-                <div className="space-y-2 p-1">
-                  <div className="font-semibold text-[var(--text-muted)] text-[11px] px-1 tabular-nums">
-                    世界观设定集 ({filteredLore.length})
-                  </div>
-                  {filteredLore.length === 0 ? (
-                    <div className="p-4 text-center text-xs text-[var(--text-muted)]">
-                      暂无设定条目
-                    </div>
-                  ) : (
-                    filteredLore.map((entry) => (
-                      <div
-                        key={entry.id}
-                        className="p-2.5 rounded-xl bg-[var(--bg-subtle)]/50 border border-[var(--border-decorative)] space-y-1"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-semibold text-[var(--text-primary)] truncate">
-                            {entry.title}
-                          </span>
-                          <Badge size="sm" variant="secondary">
-                            {entry.category}
-                          </Badge>
-                        </div>
-                        <p className="text-[11px] text-[var(--text-secondary)] line-clamp-3 leading-relaxed">
-                          {entry.content}
-                        </p>
-                      </div>
-                    ))
-                  )}
-                </div>
-              )}
-            </div>
-
-            {/* Sidebar Footer */}
-            <div className="h-8 border-t border-[var(--border-subtle)] px-3 flex items-center justify-between text-[11px] text-[var(--text-muted)]">
-              <span className="font-mono truncate max-w-[160px] tabular-nums">
-                ID: {activeChapter?.id || novelId}
-              </span>
-              {isDesktop && (
-                <span className="font-mono tabular-nums text-[10px]">{sidebarWidth}px</span>
-              )}
-            </div>
+            <EditorSidebar
+              effectiveNovelId={effectiveNovelId}
+              novel={novel}
+              volumes={volumes}
+              chapters={chapters}
+              chaptersLoaded={chaptersLoaded}
+              characters={characters}
+              charactersLoaded={charactersLoaded}
+              lore={lore}
+              loadError={loadError}
+              activeChapter={activeChapter}
+              activeTab={activeTab}
+              onTabChange={setActiveTab}
+              isDraftLocked={isDraftLocked}
+              onSwitchBlocked={() => {
+                setSwitchBlocked(true);
+                toast.warning(t("editor.switchBlocked"));
+              }}
+              onSelectChapter={selectChapter}
+              onNovelUpdated={setNovel}
+              onNovelCreated={handleNovelBound}
+              onVolumesChange={setVolumes}
+              onChaptersChange={setChapters}
+              onActiveChapterUpdated={handleActiveChapterUpdated}
+              onActiveChapterDeleted={handleActiveChapterDeleted}
+              onCharactersChange={setCharacters}
+              onLoreChange={setLore}
+              onRequestRefreshAll={handleRefreshWorkspace}
+              refreshSeq={sidebarRefreshSeq}
+            />
 
             {/* Desktop 6px Right-Edge Draggable Splitter */}
             {isDesktop && (
@@ -1826,127 +1697,6 @@ export function EditorRoute({
         {showMainWritingPanel && (
           <main className="min-w-0 flex-1 flex flex-col overflow-y-auto bg-[var(--bg-canvas)]">
             <div className="w-full max-w-4xl mx-auto px-3 sm:px-8 py-4 sm:py-6 space-y-4">
-              {novel && !accessDenied && (
-                <WritingProgress key={novel.id} novel={novel} onChanged={setNovel} />
-              )}
-
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2 min-w-0">
-                  <FileText className="w-5 h-5 text-[var(--action-primary)] shrink-0" />
-                  <h1 className="inklore-brand-serif text-lg sm:text-xl font-bold text-[var(--text-primary)] tracking-tight truncate">
-                    {activeChapter?.title ||
-                      (novel ? `《${novel.title}》正文创作` : "正文写作工作台")}
-                  </h1>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2 text-xs">
-                  {/* 动态推理模型自选下拉器 */}
-                  {(() => {
-                    const hasActiveModel = availableModels.some(
-                      (m) => m.id === workbenchPrefs.modelId
-                    );
-                    const selectionInvalid =
-                      modelsLoaded &&
-                      availableModels.length > 0 &&
-                      Boolean(workbenchPrefs.modelId) &&
-                      !hasActiveModel;
-                    const selectValue = hasActiveModel ? workbenchPrefs.modelId : "";
-                    return (
-                      <div
-                        className={cn(
-                          "flex items-center gap-1.5 h-8 px-2.5 rounded-lg bg-[var(--bg-surface)] border text-[var(--text-primary)] shadow-2xs font-medium",
-                          selectionInvalid
-                            ? "border-[var(--status-danger)]/50 text-[var(--status-danger)]"
-                            : modelsLoaded && availableModels.length === 0
-                              ? "border-[var(--status-warning)]/50 text-[var(--status-warning)]"
-                              : "border-[var(--border-decorative)]"
-                        )}
-                      >
-                        <Bot className="w-3.5 h-3.5 text-[var(--action-primary)] shrink-0" />
-                        <span className="text-[var(--text-muted)] shrink-0">
-                          {t("editor.modelLabel")}:
-                        </span>
-                        <select
-                          value={selectValue}
-                          disabled={!modelsLoaded || availableModels.length === 0}
-                          onChange={(e) => updateWorkbenchPrefs({ modelId: e.target.value })}
-                          aria-label={t("editor.modelLabel")}
-                          className="bg-transparent font-medium text-[var(--text-primary)] outline-none cursor-pointer max-w-[150px] truncate text-xs disabled:cursor-not-allowed disabled:opacity-70"
-                          title={
-                            selectionInvalid
-                              ? t("agentWorkbench.modelSelectionInvalid")
-                              : modelsLoaded && availableModels.length === 0
-                                ? t("agentWorkbench.noModelsBlocked")
-                                : t("editor.modelSelectorTip")
-                          }
-                        >
-                          {!modelsLoaded ? (
-                            <option value="">{t("editor.modelLoading")}</option>
-                          ) : availableModels.length === 0 ? (
-                            <option value="">{t("agentWorkbench.noModelsAvailable")}</option>
-                          ) : (
-                            <>
-                              {!hasActiveModel ? (
-                                <option value="" disabled>
-                                  {selectionInvalid
-                                    ? t("agentWorkbench.modelInvalidShort")
-                                    : t("agentWorkbench.selectModelPrompt")}
-                                </option>
-                              ) : null}
-                              {availableModels.map((m) => (
-                                <option key={m.id} value={m.id}>
-                                  {m.title || m.name || m.id}
-                                </option>
-                              ))}
-                            </>
-                          )}
-                        </select>
-                      </div>
-                    );
-                  })()}
-
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => openAgentWorkbench()}
-                    disabled={workbenchBlocked}
-                    disabledReason={workbenchDisabledReason}
-                    icon={<Bot className="h-3.5 w-3.5 text-[var(--action-primary)]" />}
-                    className="hidden sm:inline-flex"
-                  >
-                    {t("agentWorkbench.open")}
-                  </Button>
-
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setComplianceModalOpen(true)}
-                    disabled={complianceBlocked}
-                    disabledReason={complianceDisabledReason}
-                    title={complianceBlocked ? undefined : t("editor.complianceCheckTip")}
-                    icon={<ShieldCheck className="w-3.5 h-3.5 text-[var(--status-success)]" />}
-                  >
-                    {t("editor.complianceCheck")}
-                  </Button>
-                </div>
-              </div>
-
-              {/* Chapter Title Callout */}
-              {activeChapter && (
-                <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 rounded-xl bg-[var(--bg-subtle)]/75 border border-[var(--border-decorative)] text-xs">
-                  <span className="font-semibold text-[var(--text-primary)]">
-                    {activeChapter.title}
-                  </span>
-                  <div className="flex items-center gap-2 font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
-                    <span>{isChapterLoaded ? `${wordCount.toLocaleString()} 字` : "—"}</span>
-                    <span>·</span>
-                    <span>rev.{isChapterLoaded ? currentRevision ?? "—" : "—"}</span>
-                  </div>
-                </div>
-              )}
-
               {/* Offline IndexedDB Draft Recovery Banner */}
               {recoveryDraft && isChapterLoaded && activeChapter?.id === recoveryDraft.snapshot.chapter_id && (
                 <StatusBanner
@@ -1979,7 +1729,25 @@ export function EditorRoute({
 
               {/* Body Text Editor Area (原生纯文本多行文本框) */}
               <div className="rounded-2xl border border-[var(--border-decorative)] bg-[var(--bg-paper)] shadow-xs min-h-[520px] focus-within:border-[var(--action-primary)]/50 transition-colors">
-                {!chaptersLoaded ? (
+                {!effectiveNovelId ? (
+                  <div className="p-12 text-center text-[var(--text-muted)] space-y-3">
+                    <Sparkles className="w-8 h-8 mx-auto text-[var(--action-primary)]" />
+                    <p className="text-sm font-medium text-[var(--text-primary)]">
+                      {t("home.startWorkspaceRun")}
+                    </p>
+                    <p className="text-xs text-[var(--text-muted)] max-w-md mx-auto leading-relaxed">
+                      {t("agentWorkbench.description")}
+                    </p>
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      icon={<Bot className="w-3.5 h-3.5" />}
+                      onClick={() => openAgentWorkbench()}
+                    >
+                      {t("agentWorkbench.open")}
+                    </Button>
+                  </div>
+                ) : !chaptersLoaded ? (
                   <div className="p-12 text-center text-sm text-[var(--text-muted)]" role="status">
                     {loadError != null ? t("editor.loadFailed") : t("common.loading")}
                   </div>
@@ -2023,6 +1791,43 @@ export function EditorRoute({
             </div>
           </main>
         )}
+
+        <AgentWorkbench
+          open={workbenchOpen}
+          novelId={effectiveNovelId}
+          novelRevision={novel?.revision ?? null}
+          chapterId={activeChapter?.id || ""}
+          chapterRevision={currentRevision}
+          chapterText={bodyText}
+          models={availableModels}
+          modelsLoaded={modelsLoaded}
+          modelsError={modelsError}
+          selectedModelId={workbenchPrefs.modelId}
+          initialAgentRole={initialAgentRole}
+          initialApprovalMode={initialApprovalMode}
+          initialDefinitionId={initialAgentLaunch?.definitionId}
+          initialWorkflowId={initialAgentLaunch?.workflowId}
+          initialInstruction={initialAgentLaunch?.instruction}
+          autoStart={initialAgentLaunch?.autoStart}
+          initialSelection={workbenchSelection}
+          onConsumeLaunch={onConsumeAgentLaunch}
+          onNovelBound={handleNovelBound}
+          onRefreshWorkspace={handleRefreshWorkspace}
+          onOpenChapterDiff={activeChapter ? () => void handleOpenVersionDiff() : undefined}
+          onRollbackChapter={activeChapter && hasPrevVersion ? () => setRollbackConfirmOpen(true) : undefined}
+          onClose={() => {
+            setWorkbenchOpen(false);
+            const url = new URL(window.location.href);
+            if (url.searchParams.has("agentOpen") || url.searchParams.has("agentRole")) {
+              url.searchParams.delete("agentOpen");
+              url.searchParams.delete("agentRole");
+              window.history.replaceState(window.history.state, "", url);
+            }
+            if (!isDesktop && mobileTab === "ai") setMobileTab("writing");
+          }}
+          onPendingChange={setAgentInteractionPending}
+          onAdopt={handleAgentAdopt}
+        />
       </div>
 
       {/* 3. Desktop Bottom Status Bar */}
@@ -2032,21 +1837,6 @@ export function EditorRoute({
             {activeChapter?.title || "暂无章节"} ·{" "}
             {isChapterLoaded ? wordCount.toLocaleString() : "—"} 字
           </span>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            disabled={complianceBlocked}
-            disabledReason={complianceDisabledReason}
-            onClick={() => setComplianceModalOpen(true)}
-            icon={<ShieldCheck className="w-3.5 h-3.5 text-[var(--status-warning)]" />}
-            className="h-6 px-2 text-[11px]"
-          >
-            {t("editor.complianceCheck")}
-          </Button>
         </div>
       </footer>
 
@@ -2093,7 +1883,7 @@ export function EditorRoute({
           <button
             type="button"
             onClick={() => {
-              if (!novel || workbenchBlocked) {
+              if (workbenchBlocked) {
                 toast.info(workbenchDisabledReason || t("editor.loadingNovel"));
                 return;
               }
@@ -2245,7 +2035,7 @@ export function EditorRoute({
       {activeChapter && (
         <ConfirmChapterModal
           open={confirmModalOpen}
-          novelId={novelId}
+          novelId={effectiveNovelId}
           chapter={activeChapter}
           onClose={() => setConfirmModalOpen(false)}
           onSuccess={(confirmation) => {
@@ -2255,53 +2045,126 @@ export function EditorRoute({
             setActiveChapter(updated);
             activeChapterRef.current = updated;
             setChapters(chapters.map((c) => (c.id === updated.id ? updated : c)));
-            void loadNovelData();
+            void loadNovelData(effectiveNovelId);
           }}
         />
       )}
 
-      <AgentWorkbench
-        open={workbenchOpen}
-        novelId={novelId}
-        novelRevision={novel?.revision ?? null}
-        chapterId={activeChapter?.id || ""}
-        chapterRevision={currentRevision}
-        chapterText={bodyText}
-        models={availableModels}
-        modelsLoaded={modelsLoaded}
-        modelsError={modelsError}
-        selectedModelId={workbenchPrefs.modelId}
-        initialAgentRole={initialAgentRole}
-        initialDefinitionId={initialAgentLaunch?.definitionId}
-        initialInstruction={initialAgentLaunch?.instruction}
-        initialSelection={workbenchSelection}
-        onConsumeLaunch={onConsumeAgentLaunch}
-        onClose={() => {
-          setWorkbenchOpen(false);
-          const url = new URL(window.location.href);
-          if (url.searchParams.has("agentOpen") || url.searchParams.has("agentRole")) {
-            url.searchParams.delete("agentOpen");
-            url.searchParams.delete("agentRole");
-            window.history.replaceState(window.history.state, "", url);
+      {/* 章节版本差异对比弹窗 */}
+      {activeChapter && (
+        <Modal
+          open={diffModalOpen}
+          onClose={() => setDiffModalOpen(false)}
+          maxWidth="4xl"
+          title={
+            <div className="flex flex-wrap items-center gap-2">
+              <span>{t("editor.diffModalTitle")}</span>
+              {diffPreview ? (
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                  <Badge size="sm" variant="secondary" className="font-mono tabular-nums">
+                    rev.{diffPreview.fromVersion.chapter_revision} · {diffPreview.fromVersion.source}
+                  </Badge>
+                  <span className="text-[var(--text-muted)]">-&gt;</span>
+                  <Badge
+                    size="sm"
+                    variant={diffPreview.toVersion.source === "agent" ? "info" : "default"}
+                    className="font-mono tabular-nums"
+                  >
+                    rev.{diffPreview.toVersion.chapter_revision} · {diffPreview.toVersion.source}
+                  </Badge>
+                </div>
+              ) : null}
+            </div>
           }
-          if (!isDesktop && mobileTab === "ai") setMobileTab("writing");
+          footer={
+            <div className="flex w-full items-center justify-between gap-2">
+              <Button variant="ghost" onClick={() => setDiffModalOpen(false)}>
+                {t("common.close")}
+              </Button>
+              <Button
+                variant="outline"
+                icon={<History className="w-3.5 h-3.5" />}
+                disabled={rollbackBlocked}
+                onClick={() => setRollbackConfirmOpen(true)}
+              >
+                {t("editor.rollbackPrevBtn")}
+              </Button>
+            </div>
+          }
+        >
+          <div className="space-y-3">
+            {diffLoading && (
+              <div className="p-8 text-center text-xs text-[var(--text-muted)]" role="status">
+                {t("common.loading")}
+              </div>
+            )}
+            {diffError != null && (
+              <ErrorPresenter
+                error={diffError}
+                variant="inline"
+                onRetry={() => void handleOpenVersionDiff()}
+              />
+            )}
+            {!diffLoading && diffPreview && (
+              <DiffView
+                left={{
+                  resourceId: activeChapter.id,
+                  revision: diffPreview.fromVersion.chapter_revision,
+                  contentHash: diffPreview.fromVersion.content_hash,
+                  text: diffPreview.leftBody,
+                  status: "loaded",
+                }}
+                right={{
+                  resourceId: activeChapter.id,
+                  revision: diffPreview.toVersion.chapter_revision,
+                  contentHash: diffPreview.toVersion.content_hash,
+                  text: diffPreview.rightBody,
+                  status: "loaded",
+                }}
+                leftLabel={`rev.${diffPreview.fromVersion.chapter_revision} (${diffPreview.fromVersion.source})`}
+                rightLabel={`rev.${diffPreview.toVersion.chapter_revision} (${diffPreview.toVersion.source})`}
+                readOnly
+              />
+            )}
+          </div>
+        </Modal>
+      )}
+
+      {/* 回滚上一版确认弹窗 */}
+      <ConfirmDialog
+        open={rollbackConfirmOpen}
+        onClose={() => {
+          if (!rollingBack) setRollbackConfirmOpen(false);
         }}
-        onPendingChange={setAgentInteractionPending}
-        onAdopt={handleAgentAdopt}
+        onConfirm={handleConfirmRollback}
+        variant="warning"
+        loading={rollingBack}
+        title={t("editor.rollbackPrevBtn")}
+        description={t("editor.rollbackConfirm")}
+        confirmText={t("editor.rollbackPrevBtn")}
+        cancelText={t("common.cancel")}
+      />
+
+      <CreatorAgentSettingsModal
+        open={agentModelSettingsOpen}
+        onClose={() => setAgentModelSettingsOpen(false)}
+        models={availableModels}
       />
 
       {/* Compliance review suggestions require the author to apply them. */}
-      <ExportNovelDialog
-        key={novelId}
-        open={exportOpen}
-        novelId={novelId}
-        onClose={() => setExportOpen(false)}
-      />
+      {effectiveNovelId ? (
+        <ExportNovelDialog
+          key={effectiveNovelId}
+          open={exportOpen}
+          novelId={effectiveNovelId}
+          onClose={() => setExportOpen(false)}
+        />
+      ) : null}
       <ComplianceReviewModal
         open={complianceModalOpen}
         onClose={() => setComplianceModalOpen(false)}
         api={api}
-        novelId={novelId}
+        novelId={effectiveNovelId}
         chapterId={activeChapter?.id || ""}
         chapterRevision={currentRevision || 1}
         chapterTitle={activeChapter?.title || ""}

@@ -82,10 +82,10 @@ export function AdminUserMenu() {
         aria-expanded={open}
         aria-label={displayName}
         title={displayName}
-        className={`inline-flex items-center gap-2 h-8 pl-1.5 pr-2 rounded-lg bg-[var(--bg-paper)] border text-xs font-medium text-[var(--text-primary)] transition-[background-color,border-color,color,transform,box-shadow] duration-150 ease-[var(--ease-fluid)] active:scale-[0.97] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
+        className={`inline-flex items-center gap-2 h-8.5 pl-1.5 pr-2.5 rounded-xl bg-[var(--bg-subtle)] border text-xs font-medium text-[var(--text-primary)] transition-all duration-200 ease-out active:scale-[0.98] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
           open
-            ? "border-[var(--action-primary)]/45 bg-[var(--bg-subtle)]/75"
-            : "border-[var(--border-decorative)] hover:border-[var(--border-control)] hover:bg-[var(--bg-subtle)]/60"
+            ? "border-[var(--action-primary)]/45"
+            : "border-[var(--border-decorative)] hover:border-[var(--border-control)]"
         }`}
       >
         <span className="relative w-5 h-5 rounded-full bg-[var(--action-primary)]/14 text-[var(--action-primary)] text-[10px] font-bold flex items-center justify-center shrink-0">
@@ -109,7 +109,7 @@ export function AdminUserMenu() {
           role="menu"
           data-state={popover.state}
           aria-label={displayName}
-          className="inklore-glass-popover inklore-popover inklore-popover-top-right absolute right-0 mt-2 w-60 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-decorative)] shadow-[0_24px_56px_-12px_rgba(15,22,18,0.28)] p-2 z-50 text-xs"
+          className="inklore-glass-popover inklore-popover inklore-popover-top-right absolute right-0 mt-2 w-60 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-decorative)] shadow-[0_24px_56px_-12px_rgba(0,0,0,0.45)] p-2 z-50 text-xs"
         >
           <div className="flex items-center gap-2.5 px-2.5 py-2 rounded-xl bg-[var(--bg-canvas)]/70 border border-[var(--border-subtle)]">
             <span className="w-8 h-8 rounded-full bg-[var(--action-primary)]/14 text-[var(--action-primary)] text-xs font-bold flex items-center justify-center shrink-0">

@@ -1,14 +1,34 @@
 import React, { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { RefreshCw, Wallet } from "lucide-react";
+import {
+  Bot,
+  FileText,
+  LayoutPanelLeft,
+  RefreshCw,
+  RotateCcw,
+  Sparkles,
+  Wallet,
+  X,
+} from "lucide-react";
 import { useTranslation } from "@inklore/i18n";
-import { ErrorPresenter } from "@inklore/ui";
+import { ErrorPresenter, ModelBrandIcon } from "@inklore/ui";
+import type { CatalogDefinition, CatalogWorkflow } from "@inklore/contracts";
 import type { CreatorWalletSummary } from "../../../api/llm";
 import { formatCnyFromMicros, formatUsdFromNano } from "../../../api/llm";
 import type { AgentMotionPack, ModelCapabilitySpec } from "../types";
-import type { WorkbenchPrefs } from "../store/useWorkbenchPrefs";
-import { formatTokenCount, isValidModelTernarySpec, THINK_LABELS } from "../utils/modelSpecs";
+import {
+  resolveEffectiveAgentModel,
+  type AgentModelOverridePref,
+  type WorkbenchPrefs,
+} from "../store/useWorkbenchPrefs";
+import {
+  formatTokenCount,
+  getThinkingEffortLabel,
+  isValidModelTernarySpec,
+} from "../utils/modelSpecs";
+import { renderAgentRoleIcon } from "../utils/agentMeta";
 import { AgentMotionIcon } from "./AgentMotionIcons";
+import { AgentPreferenceCard } from "./AgentPreferenceCard";
 
 export type WorkbenchSettingsTab = "layout" | "editor" | "agent" | "billing" | "appearance";
 
@@ -19,6 +39,13 @@ export interface WorkbenchSettingsModalProps {
   models?: ModelCapabilitySpec[];
   selectedModel?: ModelCapabilitySpec | null;
   selectionInvalid?: boolean;
+  definitions?: CatalogDefinition[];
+  workflows?: CatalogWorkflow[];
+  agentPrefsLoading?: boolean;
+  agentPrefsSaving?: boolean;
+  agentPrefsSaved?: boolean;
+  agentPrefsError?: unknown;
+  onSaveAgentPrefs?: (nextMap: Record<string, AgentModelOverridePref>) => Promise<void> | void;
   wallet?: CreatorWalletSummary | null;
   walletLoading?: boolean;
   walletError?: unknown;
@@ -84,6 +111,13 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
   models = [],
   selectedModel = null,
   selectionInvalid = false,
+  definitions = [],
+  workflows = [],
+  agentPrefsLoading = false,
+  agentPrefsSaving = false,
+  agentPrefsSaved = false,
+  agentPrefsError = null,
+  onSaveAgentPrefs,
   wallet = null,
   walletLoading = false,
   walletError = null,
@@ -94,22 +128,116 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
 }) => {
   const { t } = useTranslation();
   const [tab, setTab] = useState<WorkbenchSettingsTab>(initialTab);
+  const [draftAgentPrefs, setDraftAgentPrefs] = useState<Record<string, AgentModelOverridePref>>(
+    () => prefs.agentModelPrefs ?? {}
+  );
+  const [agentDirty, setAgentDirty] = useState(false);
 
   useEffect(() => {
     if (open) {
       setTab(initialTab);
+      setDraftAgentPrefs(prefs.agentModelPrefs ?? {});
+      setAgentDirty(false);
     }
   }, [open, initialTab]);
+
+  useEffect(() => {
+    if (open && !agentDirty) {
+      setDraftAgentPrefs(prefs.agentModelPrefs ?? {});
+    }
+  }, [open, agentDirty, prefs.agentModelPrefs]);
+
+  useEffect(() => {
+    if (!open) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [open, onClose]);
 
   if (!open) return null;
   const zh = prefs.lang === "zh";
 
-  const tabs: Array<{ id: WorkbenchSettingsTab; label: string }> = [
-    { id: "layout", label: zh ? "布局与分栏" : "Layout & Panes" },
-    { id: "editor", label: zh ? "写作与排版" : "Writing & Typography" },
-    { id: "agent", label: zh ? "模型与代理" : "Models & Agent" },
-    { id: "billing", label: t("agentWorkbench.settingsBillingTab") },
-    { id: "appearance", label: zh ? "外观与动效" : "Theme & Motion" },
+  const updateDraftAgentPref = (defId: string, patch: Partial<AgentModelOverridePref>) => {
+    setAgentDirty(true);
+    setDraftAgentPrefs((prev) => {
+      const current = prev[defId] ?? { modelId: "", thinkingEffort: "", serviceTier: "" };
+      const merged: AgentModelOverridePref = { ...current, ...patch };
+      if (!merged.modelId && !merged.thinkingEffort && !merged.serviceTier) {
+        const next = { ...prev };
+        delete next[defId];
+        return next;
+      }
+      return { ...prev, [defId]: merged };
+    });
+  };
+
+  const resetOneAgentPref = (defId: string) => {
+    setAgentDirty(true);
+    setDraftAgentPrefs((prev) => {
+      const next = { ...prev };
+      delete next[defId];
+      return next;
+    });
+  };
+
+  const resetAllAgentPrefs = () => {
+    setAgentDirty(true);
+    setDraftAgentPrefs({});
+  };
+
+  const handleSaveAgentPrefs = async () => {
+    onUpdate({ agentModelPrefs: draftAgentPrefs });
+    if (onSaveAgentPrefs) {
+      try {
+        await onSaveAgentPrefs(draftAgentPrefs);
+        setAgentDirty(false);
+      } catch {
+        // Error state is surfaced cleanly by the caller/ErrorPresenter; keep dirty state so user can retry.
+      }
+      return;
+    }
+    setAgentDirty(false);
+  };
+
+  const previewPrefs = { ...prefs, agentModelPrefs: draftAgentPrefs };
+  const resolvedGlobalModel =
+    selectedModel ?? models.find((m) => m.id === prefs.modelId) ?? null;
+
+  const customizedCount = definitions.filter((def) => {
+    const p = draftAgentPrefs[def.id];
+    return Boolean(p?.modelId || p?.thinkingEffort || p?.serviceTier);
+  }).length;
+
+  const tabs: Array<{ id: WorkbenchSettingsTab; label: string; icon: React.ReactNode }> = [
+    {
+      id: "layout",
+      label: zh ? "布局与分栏" : "Layout & Panes",
+      icon: <LayoutPanelLeft size={14} aria-hidden="true" />,
+    },
+    {
+      id: "editor",
+      label: zh ? "写作与排版" : "Writing & Typography",
+      icon: <FileText size={14} aria-hidden="true" />,
+    },
+    {
+      id: "agent",
+      label: zh ? "模型与代理" : "Models & Agent",
+      icon: <Bot size={14} aria-hidden="true" />,
+    },
+    {
+      id: "billing",
+      label: t("agentWorkbench.settingsBillingTab"),
+      icon: <Wallet size={14} aria-hidden="true" />,
+    },
+    {
+      id: "appearance",
+      label: zh ? "外观与动效" : "Theme & Motion",
+      icon: <Sparkles size={14} aria-hidden="true" />,
+    },
   ];
 
   const resolveModelLabel = (modelId: string) =>
@@ -123,36 +251,46 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="flex h-[min(560px,90vh)] w-[min(740px,96vw)] flex-col overflow-hidden rounded-2xl border border-[var(--border-decorative)] bg-[var(--bg-surface)] shadow-2xl"
+        className="flex h-[min(780px,90vh)] w-[min(1080px,94vw)] flex-col overflow-hidden rounded-2xl border border-[var(--border-decorative)] bg-[var(--bg-surface)] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex h-10 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-4">
-          <span className="text-xs font-bold text-[var(--text-primary)]">
+        <div className="flex h-12 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-5">
+          <span className="text-[13px] font-bold text-[var(--text-primary)]">
             {zh ? "工作台全局设置" : "Workspace Settings"}
           </span>
           <button
             type="button"
-            className="rounded-md px-2 py-1 text-xs font-semibold text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]"
+            className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
             onClick={onClose}
           >
-            {zh ? "关闭" : "Close"}
+            <X size={15} aria-hidden="true" />
+            <span>{zh ? "关闭" : "Close"}</span>
           </button>
         </div>
 
-        <div className="grid min-h-0 flex-1 grid-cols-[168px_1fr]">
-          <div className="flex flex-col gap-1 border-r border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2">
+        <div className="grid min-h-0 flex-1 grid-cols-[176px_1fr] md:grid-cols-[204px_1fr]">
+          <div className="flex flex-col gap-1 border-r border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2.5">
             {tabs.map((item) => (
               <button
                 key={item.id}
                 type="button"
-                className={`w-full rounded-lg px-2.5 py-2 text-left text-xs font-semibold ${
+                className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold transition-colors ${
                   tab === item.id
-                    ? "bg-[var(--bg-surface)] text-[var(--action-primary)] shadow-xs"
-                    : "text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]"
+                    ? "bg-[var(--bg-surface)] text-[var(--action-primary)] ring-1 ring-[var(--border-subtle)] shadow-xs"
+                    : "text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
                 }`}
                 onClick={() => setTab(item.id)}
               >
-                {item.label}
+                <span
+                  className={
+                    tab === item.id
+                      ? "text-[var(--action-primary)]"
+                      : "text-[var(--text-muted)]"
+                  }
+                >
+                  {item.icon}
+                </span>
+                <span className="truncate">{item.label}</span>
               </button>
             ))}
           </div>
@@ -240,13 +378,13 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
             ) : null}
 
             {tab === "agent" ? (
-              <div className="flex flex-col gap-3">
-                <div className="flex items-center justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] px-3 py-2.5">
-                  <div>
+              <div className="flex flex-col gap-4">
+                <div className="flex items-center justify-between gap-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] px-4 py-3">
+                  <div className="min-w-0">
                     <div className="text-xs font-bold text-[var(--text-primary)]">
                       {zh ? "智能体上下文自动折叠" : "Auto-compact context"}
                     </div>
-                    <div className="text-[11px] text-[var(--text-muted)]">
+                    <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
                       {zh
                         ? "接近上限 80% 时自动压缩早期中间结果"
                         : "Compress older outputs at 80% budget"}
@@ -254,58 +392,244 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                   </div>
                   <button
                     type="button"
-                    className="rounded-md border border-[var(--border-decorative)] px-2.5 py-1 text-xs font-semibold"
+                    role="switch"
+                    aria-checked={prefs.autoCompact}
+                    aria-label={zh ? "智能体上下文自动折叠" : "Auto-compact context"}
                     onClick={() => onUpdate({ autoCompact: !prefs.autoCompact })}
+                    className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition-colors ${
+                      prefs.autoCompact
+                        ? "border-[var(--action-primary)] bg-[var(--action-primary)]"
+                        : "border-[var(--border-decorative)] bg-[var(--bg-canvas)]"
+                    }`}
                   >
-                    {prefs.autoCompact
-                      ? zh
-                        ? "已开启"
-                        : "Enabled"
-                      : zh
-                        ? "已关闭"
-                        : "Disabled"}
+                    <span
+                      className={`inline-block h-4 w-4 rounded-full bg-white shadow-xs transition-transform duration-150 ${
+                        prefs.autoCompact ? "translate-x-5" : "translate-x-1"
+                      }`}
+                    />
                   </button>
                 </div>
 
-                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] p-3.5">
-                  <div className="mb-2 flex items-center justify-between">
+                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] p-4">
+                  <div className="mb-3.5 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] pb-3">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs font-bold text-[var(--text-primary)]">
+                          {t("agentWorkbench.agentDefaultsTitle")}
+                        </span>
+                        {customizedCount > 0 ? (
+                          <span className="rounded-full bg-[var(--action-primary)]/12 px-2 py-0.5 text-[10.5px] font-semibold text-[var(--action-primary)] tabular-nums">
+                            {t(
+                              "agentWorkbench.agentCustomizedCount",
+                              String(customizedCount),
+                              String(definitions.length)
+                            )}
+                          </span>
+                        ) : null}
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                        {t("agentWorkbench.agentDefaultsDesc")}
+                      </div>
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-2">
+                      {customizedCount > 0 ? (
+                        <button
+                          type="button"
+                          disabled={agentPrefsSaving}
+                          onClick={resetAllAgentPrefs}
+                          className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-decorative)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--text-secondary)] transition-colors hover:border-[var(--border-control)] hover:text-[var(--text-primary)] disabled:opacity-45"
+                        >
+                          <RotateCcw size={11} aria-hidden="true" />
+                          <span>{t("agentWorkbench.agentResetAll")}</span>
+                        </button>
+                      ) : null}
+                      <button
+                        type="button"
+                        disabled={agentPrefsSaving || (!agentDirty && Boolean(onSaveAgentPrefs))}
+                        onClick={() => void handleSaveAgentPrefs()}
+                        className="shrink-0 rounded-lg bg-[var(--action-primary)] px-3.5 py-1.5 text-[11px] font-semibold text-[var(--action-on-primary)] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
+                      >
+                        {agentPrefsSaving
+                          ? t("agentWorkbench.agentSavingPrefs")
+                          : t("agentWorkbench.agentSavePrefs")}
+                      </button>
+                    </div>
+                  </div>
+
+                  {agentPrefsError != null ? (
+                    <div className="mb-3">
+                      <ErrorPresenter error={agentPrefsError} variant="inline" />
+                    </div>
+                  ) : null}
+
+                  {agentPrefsSaved && !agentDirty && agentPrefsError == null ? (
+                    <div
+                      role="status"
+                      className="mb-3 rounded-lg border border-[var(--status-success)]/30 bg-[var(--status-success-bg)] px-3 py-2 text-[11px] text-[var(--status-success)]"
+                    >
+                      {t("agentWorkbench.agentDefaultsSyncOk")}
+                    </div>
+                  ) : null}
+
+                  {agentPrefsLoading && definitions.length === 0 ? (
+                    <div className="py-4 text-[11px] text-[var(--text-muted)]">
+                      {t("agentWorkbench.agentLoadingPrefs")}
+                    </div>
+                  ) : definitions.length === 0 ? (
+                    <div className="py-4 text-[11px] text-[var(--text-muted)]">
+                      {t("agentWorkbench.agentNoDefinitions")}
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-2">
+                      {definitions.map((def) => {
+                        const rowPref = draftAgentPrefs[def.id] ?? {
+                          modelId: "",
+                          thinkingEffort: "",
+                          serviceTier: "",
+                        };
+                        const effective = resolveEffectiveAgentModel(
+                          previewPrefs,
+                          def.id,
+                          models
+                        );
+                        return (
+                          <AgentPreferenceCard
+                            key={def.id}
+                            definition={def}
+                            rowPref={rowPref}
+                            effective={effective}
+                            globalModel={resolvedGlobalModel}
+                            globalThinkingEffort={prefs.thinkingEffort}
+                            globalServiceTier={prefs.serviceTier}
+                            models={models}
+                            disabled={agentPrefsSaving}
+                            lang={prefs.lang}
+                            onChange={(patch) => updateDraftAgentPref(def.id, patch)}
+                            onReset={() => resetOneAgentPref(def.id)}
+                          />
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {workflows.length > 0 ? (
+                  <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] p-4">
+                    <div className="mb-2.5 text-xs font-bold text-[var(--text-primary)]">
+                      {t("agentWorkbench.workflowPreviewTitle")}
+                    </div>
+                    <div className="space-y-2">
+                      {workflows.map((wf) => (
+                        <div
+                          key={wf.id}
+                          className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2.5"
+                        >
+                          <div className="flex items-center justify-between gap-2 text-[11.5px] font-bold text-[var(--text-primary)]">
+                            <span>{wf.title}</span>
+                            <span className="text-[10.5px] font-normal tabular-nums text-[var(--text-muted)]">
+                              {t("agentWorkbench.workflowNodeCount", wf.nodes?.length ?? wf.node_count ?? 0)}
+                            </span>
+                          </div>
+                          {wf.nodes && wf.nodes.length > 0 ? (
+                            <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[10.5px]">
+                              {wf.nodes.map((node, idx) => {
+                                const resolved = resolveEffectiveAgentModel(
+                                  previewPrefs,
+                                  node.definition_id ?? "",
+                                  models
+                                );
+                                return (
+                                  <React.Fragment key={node.node_key}>
+                                    {idx > 0 ? (
+                                      <span className="text-[var(--text-muted)]">→</span>
+                                    ) : null}
+                                    <span className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-paper)] px-2 py-1 text-[var(--text-secondary)]">
+                                      {renderAgentRoleIcon(
+                                        {
+                                          definition_key: node.definition_key,
+                                          title: node.definition_title || node.role,
+                                          role: node.role,
+                                          node_key: node.node_key,
+                                          task_kinds: [],
+                                        },
+                                        18
+                                      )}
+                                      <span className="font-semibold text-[var(--text-primary)]">
+                                        {node.definition_title || node.role}
+                                      </span>
+                                      <span className="text-[var(--border-decorative)]">·</span>
+                                      {resolved.model ? (
+                                        <span className="inline-flex items-center gap-1">
+                                          <ModelBrandIcon
+                                            name={resolved.model.upstreamName || resolved.model.label}
+                                            provider={resolved.model.provider}
+                                            size={12}
+                                          />
+                                          <span>{resolved.model.label}</span>
+                                        </span>
+                                      ) : (
+                                        <span>{t("agentWorkbench.followGlobal")}</span>
+                                      )}
+                                      <span className="rounded bg-[var(--accent-gold-subtle)] px-1.5 py-0.5 text-[9.5px] font-semibold text-[var(--accent-gold-text)]">
+                                        {getThinkingEffortLabel(resolved.thinkingEffort, prefs.lang)}
+                                      </span>
+                                    </span>
+                                  </React.Fragment>
+                                );
+                              })}
+                            </div>
+                          ) : null}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+
+                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] p-4">
+                  <div className="mb-2.5 flex items-center justify-between gap-2">
                     <span className="text-xs font-bold text-[var(--text-primary)]">
                       {t("agentWorkbench.modelSpecsTitle")}
                     </span>
-                    {selectedModel ? (
-                      <span className="rounded bg-[var(--action-primary)]/10 px-2 py-0.5 text-[11px] font-semibold text-[var(--action-primary)]">
-                        {selectedModel.label}
+                    {resolvedGlobalModel ? (
+                      <span className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--action-primary)]/20 bg-[var(--action-primary)]/10 px-2.5 py-1 text-[11px] font-semibold text-[var(--action-primary)]">
+                        <ModelBrandIcon
+                          name={resolvedGlobalModel.upstreamName || resolvedGlobalModel.label}
+                          provider={resolvedGlobalModel.provider}
+                          size={15}
+                        />
+                        <span>{resolvedGlobalModel.label}</span>
                       </span>
                     ) : null}
                   </div>
-                  {selectedModel ? (
-                    <div className="space-y-2 text-[11px]">
-                      <div className="grid grid-cols-3 gap-2">
-                        <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-2">
+                  {resolvedGlobalModel ? (
+                    <div className="space-y-2.5 text-[11px]">
+                      <div className="grid grid-cols-3 gap-2.5">
+                        <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2">
                           <div className="text-[var(--text-muted)]">
                             {t("agentWorkbench.maxInputTokens")}
                           </div>
                           <div className="mt-0.5 font-mono font-bold tabular-nums text-[var(--text-primary)]">
-                            {selectedModel.maxInputTokens.toLocaleString()} (
-                            {formatTokenCount(selectedModel.maxInputTokens)})
+                            {resolvedGlobalModel.maxInputTokens.toLocaleString()} (
+                            {formatTokenCount(resolvedGlobalModel.maxInputTokens)})
                           </div>
                         </div>
-                        <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-2">
+                        <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2">
                           <div className="text-[var(--text-muted)]">
                             {t("agentWorkbench.maxOutputTokens")}
                           </div>
                           <div className="mt-0.5 font-mono font-bold tabular-nums text-[var(--text-primary)]">
-                            {selectedModel.maxOutputTokens.toLocaleString()} (
-                            {formatTokenCount(selectedModel.maxOutputTokens)})
+                            {resolvedGlobalModel.maxOutputTokens.toLocaleString()} (
+                            {formatTokenCount(resolvedGlobalModel.maxOutputTokens)})
                           </div>
                         </div>
-                        <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-2">
+                        <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2">
                           <div className="text-[var(--text-muted)]">
                             {t("agentWorkbench.contextWindow")}
                           </div>
                           <div className="mt-0.5 font-mono font-bold tabular-nums text-[var(--text-primary)]">
-                            {selectedModel.contextWindow.toLocaleString()} (
-                            {formatTokenCount(selectedModel.contextWindow)})
+                            {resolvedGlobalModel.contextWindow.toLocaleString()} (
+                            {formatTokenCount(resolvedGlobalModel.contextWindow)})
                           </div>
                         </div>
                       </div>
@@ -313,7 +637,7 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                         <span>
                           {t("agentWorkbench.visionCapability")}:{" "}
                           <strong className="text-[var(--text-primary)]">
-                            {selectedModel.supportsVision
+                            {resolvedGlobalModel.supportsVision
                               ? t("agentWorkbench.visionSupported")
                               : t("agentWorkbench.visionUnsupported")}
                           </strong>
@@ -321,13 +645,13 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                         <span>
                           {t("agentWorkbench.thinkingEffortsLabel")}:{" "}
                           <strong className="text-[var(--text-primary)]">
-                            {selectedModel.supportedThinkingEfforts
-                              .map((effort) => THINK_LABELS[effort] ?? effort)
+                            {resolvedGlobalModel.supportedThinkingEfforts
+                              .map((effort) => getThinkingEffortLabel(effort, prefs.lang))
                               .join(" / ")}
                           </strong>
                         </span>
                       </div>
-                      {!isValidModelTernarySpec(selectedModel) ? (
+                      {!isValidModelTernarySpec(resolvedGlobalModel) ? (
                         <div className="rounded-md bg-[var(--status-warning-bg)] px-2.5 py-1.5 text-[var(--status-warning)]">
                           {t("agentWorkbench.tokenSpecsInvalid")}
                         </div>

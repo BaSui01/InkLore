@@ -1,7 +1,10 @@
 import { useMemo } from "react";
-import { Cpu, Workflow, Plus, Check } from "lucide-react";
-import { Badge, Button, CopyButton, ErrorPresenter, Input, Modal } from "@inklore/ui";
+import { Workflow, Plus, Check, Crown, GitBranch } from "lucide-react";
+import { AgentAvatarIcon, Badge, Button, CopyButton, ErrorPresenter, Input, Modal } from "@inklore/ui";
 import { useTranslation } from "@inklore/i18n";
+import type { AgentDefinitionView, AgentToolView, AgentWorkflowView } from "../api/adminApi";
+import { WorkflowManifestEditor } from "./WorkflowManifestEditor";
+import { getLocalizedToolName } from "./agentLabels";
 
 export interface StandardTaskKindOption {
   value: string;
@@ -34,6 +37,11 @@ export function AgentInspectModal({ open, onClose, inspectItem, onCopy }: Inspec
     "definition_key",
     "title",
     "enabled",
+    "node_role",
+    "is_orchestrator",
+    "is_default_orchestrator",
+    "default_workflow_id",
+    "can_delegate",
     "task_kinds",
     "tool_version_ids",
     "current_version_id",
@@ -75,7 +83,11 @@ export function AgentInspectModal({ open, onClose, inspectItem, onCopy }: Inspec
       title={
         <div className="flex items-center gap-2.5 min-w-0">
           {inspectItem?.type === "definition" && (
-            <Cpu className="w-4 h-4 text-[var(--action-primary)] shrink-0" />
+            <AgentAvatarIcon
+              definitionKey={inspectItem.data?.definition_key}
+              taskKinds={inspectItem.data?.task_kinds}
+              className="w-6 h-6 shrink-0"
+            />
           )}
           {inspectItem?.type === "workflow" && (
             <Workflow className="w-4 h-4 text-[var(--status-success)] shrink-0" />
@@ -170,6 +182,9 @@ export function AgentInspectModal({ open, onClose, inspectItem, onCopy }: Inspec
   );
 }
 
+const NODE_ROLES = ["supervisor", "structure", "writer", "polisher", "reviewer", "tool"] as const;
+const WORKFLOW_SCENES = ["general", "workspace", "chapter"] as const;
+
 export interface EditModalProps {
   open: boolean;
   onClose: () => void;
@@ -179,16 +194,31 @@ export interface EditModalProps {
   modalFormError: unknown;
   formTitle: string;
   setFormTitle: (v: string) => void;
-  formKey: string;
-  setFormKey: (v: string) => void;
   formEnabled: boolean;
   setFormEnabled: (v: boolean) => void;
   formInstruction: string;
   setFormInstruction: (v: string) => void;
   formTaskKinds: string[];
   setFormTaskKinds: (v: string[]) => void;
+  formNodeRole: string;
+  setFormNodeRole: (v: string) => void;
+  formIsOrchestrator: boolean;
+  setFormIsOrchestrator: (v: boolean) => void;
+  formIsDefaultOrchestrator: boolean;
+  setFormIsDefaultOrchestrator: (v: boolean) => void;
+  formDefaultWorkflowId: string;
+  setFormDefaultWorkflowId: (v: string) => void;
+  availableDefinitions?: AgentDefinitionView[];
+  availableWorkflows?: AgentWorkflowView[];
+  availableTools?: AgentToolView[];
+  formToolVersionIds: string[];
+  setFormToolVersionIds: (v: string[]) => void;
   formWorkflowManifest: string;
   setFormWorkflowManifest: (v: string) => void;
+  formWorkflowScene: string;
+  setFormWorkflowScene: (v: string) => void;
+  formWorkflowIsDefault: boolean;
+  setFormWorkflowIsDefault: (v: boolean) => void;
   onSave: () => void;
 }
 
@@ -206,16 +236,31 @@ export function AgentEditModal(props: EditModalProps) {
     modalFormError,
     formTitle,
     setFormTitle,
-    formKey,
-    setFormKey,
     formEnabled,
     setFormEnabled,
     formInstruction,
     setFormInstruction,
     formTaskKinds,
     setFormTaskKinds,
+    formNodeRole,
+    setFormNodeRole,
+    formIsOrchestrator,
+    setFormIsOrchestrator,
+    formIsDefaultOrchestrator,
+    setFormIsDefaultOrchestrator,
+    formDefaultWorkflowId,
+    setFormDefaultWorkflowId,
+    availableDefinitions = [],
+    availableWorkflows = [],
+    availableTools = [],
+    formToolVersionIds,
+    setFormToolVersionIds,
     formWorkflowManifest,
     setFormWorkflowManifest,
+    formWorkflowScene,
+    setFormWorkflowScene,
+    formWorkflowIsDefault,
+    setFormWorkflowIsDefault,
     onSave,
   } = props;
 
@@ -226,58 +271,99 @@ export function AgentEditModal(props: EditModalProps) {
         return true;
       }
       if (activeTab === "definitions") {
+        const origTools = [...(editingItem.tool_version_ids || [])].sort().join(",");
+        const currTools = [...formToolVersionIds].sort().join(",");
         const origKinds = [...(editingItem.task_kinds || [])].sort().join(",");
         const currKinds = [...formTaskKinds].sort().join(",");
         return (
           formInstruction !== (editingItem.system_instruction || "") ||
-          origKinds !== currKinds
+          formNodeRole !== (editingItem.node_role || "writer") ||
+          formIsOrchestrator !== Boolean(editingItem.is_orchestrator) ||
+          formIsDefaultOrchestrator !== Boolean(editingItem.is_default_orchestrator) ||
+          formDefaultWorkflowId !== (editingItem.default_workflow_id || "") ||
+          origKinds !== currKinds ||
+          origTools !== currTools
         );
       }
       return (
+        formWorkflowScene !== (editingItem.scene || "general") ||
+        formWorkflowIsDefault !== Boolean(editingItem.is_default) ||
         formWorkflowManifest !==
         JSON.stringify(editingItem.manifest ?? { nodes: [] }, null, 2)
       );
     }
 
-    if (formTitle.trim() || formKey.trim() || formEnabled) return true;
+    if (formTitle.trim() || formEnabled) return true;
     if (activeTab === "definitions") {
       return (
         formInstruction.trim().length > 0 ||
-        formTaskKinds.length !== 1 ||
-        formTaskKinds[0] !== "outline_suggest"
+        formToolVersionIds.length > 0 ||
+        formIsOrchestrator ||
+        formIsDefaultOrchestrator ||
+        Boolean(formDefaultWorkflowId)
       );
     }
-    return formWorkflowManifest !== JSON.stringify({ nodes: [] }, null, 2);
+    return (
+      formWorkflowScene !== "general" ||
+      formWorkflowIsDefault ||
+      formWorkflowManifest !== JSON.stringify({ nodes: [] }, null, 2)
+    );
   }, [
     open,
     editingItem,
     activeTab,
     formTitle,
-    formKey,
     formEnabled,
     formInstruction,
     formTaskKinds,
+    formNodeRole,
+    formIsOrchestrator,
+    formIsDefaultOrchestrator,
+    formDefaultWorkflowId,
+    formToolVersionIds,
     formWorkflowManifest,
+    formWorkflowScene,
+    formWorkflowIsDefault,
   ]);
-
-  let previewNodes: Array<{ node_key?: string; role?: string; depends_on?: string[] }> = [];
-  if (activeTab === "workflows") {
-    try {
-      const parsed = JSON.parse(formWorkflowManifest);
-      if (Array.isArray(parsed?.nodes)) previewNodes = parsed.nodes;
-    } catch {
-      /* JSON parse feedback is presented on save; do not replace server DAG validation. */
-    }
-  }
 
   const titleKey = activeTab === "definitions" ? "admin.agents.tab_definitions" : "admin.agents.tab_workflows";
 
-  const toggleTaskKind = (val: string) => {
-    if (formTaskKinds.includes(val)) {
-      setFormTaskKinds(formTaskKinds.filter((k) => k !== val));
+  const selectableTools = useMemo(
+    () =>
+      availableTools.filter(
+        (tool) =>
+          (tool.enabled && tool.execution_status === "available") ||
+          formToolVersionIds.includes(tool.current_version_id),
+      ),
+    [availableTools, formToolVersionIds],
+  );
+
+  const delegationTool = useMemo(
+    () =>
+      selectableTools.find((tool) => tool.tool_key === "delegate_subagent") ??
+      availableTools.find((tool) => tool.tool_key === "delegate_subagent") ??
+      null,
+    [selectableTools, availableTools],
+  );
+  const hasDelegationToolBound = Boolean(
+    delegationTool && formToolVersionIds.includes(delegationTool.current_version_id),
+  );
+
+  const toggleTaskKind = (kind: string) => {
+    if (formTaskKinds.includes(kind)) {
+      if (formTaskKinds.length <= 1) return;
+      setFormTaskKinds(formTaskKinds.filter((k) => k !== kind));
     } else {
-      if (formTaskKinds.length >= 7) return;
-      setFormTaskKinds([...formTaskKinds, val]);
+      setFormTaskKinds([...formTaskKinds, kind]);
+    }
+  };
+
+  const toggleToolVersion = (versionId: string) => {
+    if (!versionId) return;
+    if (formToolVersionIds.includes(versionId)) {
+      setFormToolVersionIds(formToolVersionIds.filter((id) => id !== versionId));
+    } else {
+      setFormToolVersionIds([...formToolVersionIds, versionId]);
     }
   };
 
@@ -294,11 +380,6 @@ export function AgentEditModal(props: EditModalProps) {
             {t(editingItem ? "admin.agents.edit" : "admin.agents.create")} {t(titleKey)}
           </span>
         </div>
-      }
-      subtitle={
-        editingItem
-          ? `${formKey} · ${t("admin.agents.future_runs_only")}`
-          : t("admin.agents.future_runs_only")
       }
       footer={
         <div className="flex items-center justify-end gap-2.5 w-full">
@@ -345,27 +426,8 @@ export function AgentEditModal(props: EditModalProps) {
           />
         </label>
 
-        <div className="space-y-1.5">
-          <label className="block text-xs font-semibold text-[var(--text-secondary)]">
-            {t("admin.agents.key_label")}
-          </label>
-          <div className="flex items-center gap-2">
-            <Input
-              value={formKey}
-              onChange={(e) => setFormKey(e.target.value)}
-              disabled={!!editingItem}
-              placeholder={t("admin.agents.key_placeholder")}
-              className="font-mono"
-            />
-            {editingItem && formKey && (
-              <CopyButton text={formKey} size="icon" variant="outline" className="shrink-0" />
-            )}
-          </div>
-        </div>
-
         {activeTab === "definitions" && (
           <>
-            {/* 任务类型选择器 (支持多选 1~7 项，清晰展示合法创作类型) */}
             <div className="space-y-2">
               <div className="flex items-center justify-between">
                 <label className="text-xs font-semibold text-[var(--text-secondary)]">
@@ -375,43 +437,200 @@ export function AgentEditModal(props: EditModalProps) {
                   {t("admin.agents.selected_task_kinds", formTaskKinds.length, STANDARD_TASK_KINDS.length)}
                 </span>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {STANDARD_TASK_KINDS.map((opt) => {
-                  const checked = formTaskKinds.includes(opt.value);
+              <div className="flex flex-wrap gap-1.5">
+                {STANDARD_TASK_KINDS.map((tk) => {
+                  const checked = formTaskKinds.includes(tk.value);
                   return (
                     <button
-                      key={opt.value}
+                      key={tk.value}
                       type="button"
-                      onClick={() => toggleTaskKind(opt.value)}
-                      className={`min-h-[44px] sm:min-h-0 flex items-center gap-2.5 p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                      onClick={() => toggleTaskKind(tk.value)}
+                      className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
                         checked
-                          ? "border-[var(--action-primary)] bg-[var(--action-primary)]/10 text-[var(--text-primary)]"
+                          ? "border-[var(--action-primary)] bg-[var(--action-primary)]/12 text-[var(--action-primary)]"
                           : "border-[var(--border-decorative)] bg-[var(--bg-paper)] text-[var(--text-secondary)] hover:border-[var(--border-control)]"
                       }`}
                     >
-                      <div
-                        className={`w-4 h-4 rounded flex items-center justify-center shrink-0 border ${
-                          checked
-                            ? "bg-[var(--action-primary)] border-[var(--action-primary)] text-[var(--action-on-primary)]"
-                            : "border-[var(--border-control)] bg-[var(--bg-canvas)]"
-                        }`}
-                      >
-                        {checked && <Check className="w-3 h-3 stroke-[3]" />}
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <span className="font-semibold text-xs sm:text-sm text-[var(--text-primary)]">
-                          {t(`admin.agents.task_kind.${opt.value}`)}
-                        </span>
-                      </div>
+                      <span>{t(`admin.agents.task_kind.${tk.value}`)}</span>
                     </button>
                   );
                 })}
               </div>
             </div>
 
-            <p className="text-xs text-[var(--text-muted)]">
-              {t("admin.agents.definition_tool_binding_readonly")}
-            </p>
+            <div className="space-y-3 rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-subtle)]/55 p-3.5">
+              <div className="space-y-1.5">
+                <label className="block text-xs font-semibold text-[var(--text-secondary)]">
+                  {t("admin.agents.role_label")}
+                </label>
+                <div className="flex flex-wrap gap-1.5">
+                  {NODE_ROLES.map((role) => {
+                    const active = formNodeRole === role;
+                    return (
+                      <button
+                        key={role}
+                        type="button"
+                        onClick={() => setFormNodeRole(role)}
+                        className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors cursor-pointer ${
+                          active
+                            ? "border-[var(--action-primary)] bg-[var(--action-primary)]/12 text-[var(--action-primary)]"
+                            : "border-[var(--border-decorative)] bg-[var(--bg-paper)] text-[var(--text-secondary)] hover:border-[var(--border-control)]"
+                        }`}
+                      >
+                        {t(`admin.agents.node_role.${role}`)}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <label className="flex items-start gap-2.5 rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-paper)] p-2.5 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={formIsOrchestrator}
+                    onChange={(e) => {
+                      const next = e.target.checked;
+                      setFormIsOrchestrator(next);
+                      if (next && formNodeRole !== "supervisor") {
+                        setFormNodeRole("supervisor");
+                      }
+                      if (!next) {
+                        setFormIsDefaultOrchestrator(false);
+                      }
+                    }}
+                    className="mt-0.5 h-4 w-4 rounded accent-[var(--action-primary)]"
+                  />
+                  <span className="min-w-0">
+                    <span className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
+                      <GitBranch className="w-3.5 h-3.5 text-[var(--action-primary)] shrink-0" />
+                      <span>{t("admin.agents.is_orchestrator")}</span>
+                    </span>
+                    <span className="mt-0.5 block text-[11px] leading-snug text-[var(--text-muted)]">
+                      {t("admin.agents.is_orchestrator_desc")}
+                    </span>
+                  </span>
+                </label>
+
+                <label className="flex items-start gap-2.5 rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-paper)] p-2.5 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={formIsDefaultOrchestrator}
+                    onChange={(e) => {
+                      const next = e.target.checked;
+                      setFormIsDefaultOrchestrator(next);
+                      if (next) {
+                        setFormIsOrchestrator(true);
+                        setFormNodeRole("supervisor");
+                      }
+                    }}
+                    className="mt-0.5 h-4 w-4 rounded accent-[var(--action-primary)]"
+                  />
+                  <span className="min-w-0">
+                    <span className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
+                      <Crown className="w-3.5 h-3.5 text-[var(--accent-gold)] shrink-0" />
+                      <span>{t("admin.agents.is_default_orchestrator")}</span>
+                    </span>
+                  </span>
+                </label>
+              </div>
+
+              {formIsOrchestrator && (
+                <div className="space-y-2">
+                  <label className="block space-y-1 text-xs font-semibold text-[var(--text-secondary)]">
+                    <span>{t("admin.agents.default_workflow_label")}</span>
+                    <select
+                      value={formDefaultWorkflowId}
+                      onChange={(e) => setFormDefaultWorkflowId(e.target.value)}
+                      className="w-full rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-paper)] px-3 py-2 text-xs text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--focus-ring)]"
+                    >
+                      <option value="">{t("admin.agents.default_workflow_none")}</option>
+                      {availableWorkflows.map((wf) => (
+                        <option key={wf.id} value={wf.id}>
+                          {wf.title} ({wf.manifest?.nodes?.length ?? 0})
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  {delegationTool && !hasDelegationToolBound && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--status-warning)]/35 bg-[var(--status-warning-bg)] px-3 py-2 text-xs text-[var(--status-warning)]">
+                      <span>{t("admin.agents.delegate_tool_hint")}</span>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          if (!formToolVersionIds.includes(delegationTool.current_version_id)) {
+                            setFormToolVersionIds([...formToolVersionIds, delegationTool.current_version_id]);
+                          }
+                        }}
+                      >
+                        {t("admin.agents.bind_delegate_quick")}
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <label className="text-xs font-semibold text-[var(--text-secondary)]">
+                  {t("admin.agents.tools_select")}
+                </label>
+                <span className="text-xs font-mono tabular-nums text-[var(--text-muted)]">
+                  {t("admin.agents.selected_tools", formToolVersionIds.length, selectableTools.length)}
+                </span>
+              </div>
+              {selectableTools.length === 0 ? (
+                <p className="text-xs text-[var(--text-muted)] p-3 rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-subtle)]/60">
+                  {t("admin.agents.no_bound_tenant_tools")}
+                </p>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-52 overflow-y-auto pr-1">
+                  {selectableTools.map((tool) => {
+                    const checked = formToolVersionIds.includes(tool.current_version_id);
+                    const disabledOrUnbound = !tool.enabled || tool.execution_status !== "available";
+                    const displayTitle = getLocalizedToolName(tool.tool_key, tool.title, t);
+                    return (
+                      <button
+                        key={tool.id}
+                        type="button"
+                        onClick={() => toggleToolVersion(tool.current_version_id)}
+                        className={`min-h-[44px] sm:min-h-0 flex items-center gap-2.5 p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                          checked
+                            ? "border-[var(--action-primary)] bg-[var(--action-primary)]/10 text-[var(--text-primary)]"
+                            : "border-[var(--border-decorative)] bg-[var(--bg-paper)] text-[var(--text-secondary)] hover:border-[var(--border-control)]"
+                        }`}
+                      >
+                        <div
+                          className={`w-4 h-4 rounded flex items-center justify-center shrink-0 border ${
+                            checked
+                              ? "bg-[var(--action-primary)] border-[var(--action-primary)] text-[var(--action-on-primary)]"
+                              : "border-[var(--border-control)] bg-[var(--bg-canvas)]"
+                          }`}
+                        >
+                          {checked && <Check className="w-3 h-3 stroke-[3]" />}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-semibold text-xs text-[var(--text-primary)] truncate">
+                              {displayTitle}
+                            </span>
+                            {disabledOrUnbound && (
+                              <Badge size="sm" variant="secondary">
+                                {t("admin.agents.tool_not_bound")}
+                              </Badge>
+                            )}
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
 
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
@@ -441,40 +660,51 @@ export function AgentEditModal(props: EditModalProps) {
 
         {activeTab === "workflows" && (
           <>
-            <label className="block space-y-1.5 text-xs font-semibold text-[var(--text-secondary)]">
-              <div className="flex items-center justify-between">
-                <span>{t("admin.agents.workflow_manifest_json")}</span>
-                <CopyButton text={formWorkflowManifest} size="sm" variant="ghost" />
-              </div>
-              <textarea
-                value={formWorkflowManifest}
-                onChange={(e) => setFormWorkflowManifest(e.target.value)}
-                rows={12}
-                spellCheck={false}
-                className={editorClass}
-              />
-            </label>
-            <div className="rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-subtle)] p-3.5 space-y-2">
-              <strong className="text-xs font-semibold text-[var(--text-primary)] block">
-                {t("admin.agents.workflow_preview")}
-              </strong>
-              {previewNodes.length === 0 ? (
-                <p className="text-xs text-[var(--text-secondary)]">{t("admin.agents.no_preview_nodes")}</p>
-              ) : (
-                <div className="space-y-1.5">
-                  {previewNodes.map((node, index) => (
-                    <div
-                      key={`${node.node_key ?? "node"}-${index}`}
-                      className="text-xs font-mono tabular-nums px-2.5 py-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)]"
-                    >
-                      <span>
-                        {node.node_key ?? "?"} · {node.role ?? "?"} ← {(node.depends_on ?? []).join(", ") || "—"}
-                      </span>
-                    </div>
-                  ))}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-subtle)]/55 p-3.5">
+              <div className="space-y-1.5">
+                <label className="block text-xs font-semibold text-[var(--text-secondary)]">
+                  {t("admin.agents.workflow_scene_label")}
+                </label>
+                <div className="flex flex-wrap gap-1.5">
+                  {WORKFLOW_SCENES.map((scene) => {
+                    const active = formWorkflowScene === scene;
+                    return (
+                      <button
+                        key={scene}
+                        type="button"
+                        onClick={() => setFormWorkflowScene(scene)}
+                        className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors cursor-pointer ${
+                          active
+                            ? "border-[var(--action-primary)] bg-[var(--action-primary)]/12 text-[var(--action-primary)]"
+                            : "border-[var(--border-decorative)] bg-[var(--bg-paper)] text-[var(--text-secondary)] hover:border-[var(--border-control)]"
+                        }`}
+                      >
+                        {t(`admin.agents.workflow_scene.${scene}`)}
+                      </button>
+                    );
+                  })}
                 </div>
-              )}
+              </div>
+
+              <label className="flex items-center gap-2.5 rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-paper)] px-3 py-2 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={formWorkflowIsDefault}
+                  onChange={(e) => setFormWorkflowIsDefault(e.target.checked)}
+                  className="h-4 w-4 rounded accent-[var(--action-primary)]"
+                />
+                <span className="text-xs font-semibold text-[var(--text-primary)]">
+                  {t("admin.agents.workflow_is_default")}
+                </span>
+              </label>
             </div>
+
+            <WorkflowManifestEditor
+              value={formWorkflowManifest}
+              onChange={setFormWorkflowManifest}
+              availableDefinitions={availableDefinitions}
+              availableTools={availableTools}
+            />
             <p className="text-xs text-[var(--text-secondary)]">{t("admin.agents.server_dag_validation")}</p>
           </>
         )}

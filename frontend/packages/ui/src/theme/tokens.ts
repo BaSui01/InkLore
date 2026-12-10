@@ -6,7 +6,7 @@
 import { Audience } from "@inklore/contracts";
 
 export type ThemeMode = "light" | "dark";
-export type ThemeAccent = "sage" | "glacier" | "amethyst" | "rose" | "amber" | "obsidian";
+export type ThemeAccent = "sage" | "glacier" | "cyan" | "amethyst" | "rose" | "amber" | "obsidian";
 export type ThemeSurface = "glass" | "solid";
 
 export interface AccentPaletteTokens {
@@ -33,14 +33,14 @@ export const THEME_ACCENT_PRESETS: Record<ThemeAccent, Record<ThemeMode, AccentP
       swatch: "#2F5748",
     },
     dark: {
-      actionPrimary: "#9BC2A2",
-      actionHover: "#B2D4B8",
-      actionOnPrimary: "#152119",
-      focusRing: "#9BC2A2",
-      statusInfo: "#9BC2A2",
-      ambientA: "rgba(155, 194, 162, 0.16)",
-      ambientB: "rgba(239, 206, 143, 0.10)",
-      swatch: "#9BC2A2",
+      actionPrimary: "#34D399",
+      actionHover: "#10B981",
+      actionOnPrimary: "#042F2E",
+      focusRing: "#34D399",
+      statusInfo: "#34D399",
+      ambientA: "rgba(6, 78, 59, 0.34)",
+      ambientB: "rgba(15, 118, 110, 0.20)",
+      swatch: "#10B981",
     },
   },
   glacier: {
@@ -63,6 +63,28 @@ export const THEME_ACCENT_PRESETS: Record<ThemeAccent, Record<ThemeMode, AccentP
       ambientA: "rgba(30, 58, 138, 0.34)",
       ambientB: "rgba(14, 116, 144, 0.18)",
       swatch: "#3B82F6",
+    },
+  },
+  cyan: {
+    light: {
+      actionPrimary: "#0891B2",
+      actionHover: "#0E7490",
+      actionOnPrimary: "#FFFFFF",
+      focusRing: "#06B6D4",
+      statusInfo: "#0891B2",
+      ambientA: "rgba(6, 182, 212, 0.12)",
+      ambientB: "rgba(14, 165, 233, 0.09)",
+      swatch: "#06B6D4",
+    },
+    dark: {
+      actionPrimary: "#06B6D4",
+      actionHover: "#0891B2",
+      actionOnPrimary: "#FFFFFF",
+      focusRing: "#22D3EE",
+      statusInfo: "#22D3EE",
+      ambientA: "rgba(14, 116, 144, 0.34)",
+      ambientB: "rgba(15, 118, 110, 0.20)",
+      swatch: "#06B6D4",
     },
   },
   amethyst: {
@@ -99,14 +121,14 @@ export const THEME_ACCENT_PRESETS: Record<ThemeAccent, Record<ThemeMode, AccentP
       swatch: "#DB2777",
     },
     dark: {
-      actionPrimary: "#F9A8D4",
-      actionHover: "#FBCFE8",
-      actionOnPrimary: "#2A0F1D",
-      focusRing: "#F9A8D4",
-      statusInfo: "#F9A8D4",
-      ambientA: "rgba(244, 114, 182, 0.16)",
-      ambientB: "rgba(251, 146, 60, 0.10)",
-      swatch: "#F472B6",
+      actionPrimary: "#F43F5E",
+      actionHover: "#E11D48",
+      actionOnPrimary: "#FFFFFF",
+      focusRing: "#FB7185",
+      statusInfo: "#FB7185",
+      ambientA: "rgba(159, 18, 57, 0.30)",
+      ambientB: "rgba(194, 65, 12, 0.18)",
+      swatch: "#F43F5E",
     },
   },
   amber: {
@@ -121,13 +143,13 @@ export const THEME_ACCENT_PRESETS: Record<ThemeAccent, Record<ThemeMode, AccentP
       swatch: "#D97706",
     },
     dark: {
-      actionPrimary: "#FCD34D",
-      actionHover: "#FDE68A",
-      actionOnPrimary: "#241806",
-      focusRing: "#FCD34D",
-      statusInfo: "#FCD34D",
-      ambientA: "rgba(245, 158, 11, 0.16)",
-      ambientB: "rgba(249, 115, 22, 0.11)",
+      actionPrimary: "#F59E0B",
+      actionHover: "#D97706",
+      actionOnPrimary: "#1C1004",
+      focusRing: "#FBBF24",
+      statusInfo: "#FBBF24",
+      ambientA: "rgba(146, 64, 14, 0.32)",
+      ambientB: "rgba(180, 83, 9, 0.18)",
       swatch: "#F59E0B",
     },
   },

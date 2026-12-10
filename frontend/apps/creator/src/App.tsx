@@ -1,22 +1,24 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
-import { BarChart3, BookOpen, Check, ChevronDown, Compass, Feather, Globe, Languages, LogOut, Moon, Search, Sun, User, X } from "lucide-react";
+import { BarChart3, BookOpen, Check, ChevronDown, Compass, Feather, Globe, Languages, Library, LogOut, Moon, Search, SlidersHorizontal, Sun, User, X } from "lucide-react";
 import { AppShell, type AppNavItem, Button, SegmentedControl, ThemeProvider, cn, useAppShell, useImeComposition, useTheme } from "@inklore/ui";
 import { I18nProvider, useI18n } from "@inklore/i18n";
-import { type Novel } from "@inklore/contracts";
+import { type AgentApprovalMode, type Novel } from "@inklore/contracts";
 import { getApiSDK, reportSafeDiagnostic } from "@inklore/transport";
 import { HomeRoute } from "./routes/HomeRoute";
 import { EditorRoute } from "./routes/EditorRoute";
 import { OutlineRoute } from "./routes/OutlineRoute";
 import { WorldviewRoute } from "./routes/WorldviewRoute";
 import { AnalysisRoute } from "./routes/AnalysisRoute";
+import { KnowledgeRoute } from "./routes/KnowledgeRoute";
 import { CreatorLoginRoute } from "./routes/CreatorLoginRoute";
 import { CreatorSessionProvider, useCreatorSession } from "./context/CreatorSessionContext";
 import type { CreateNovelAgentRole } from "./components/home/CreateNovelDialog";
+import { CreatorAgentSettingsModal } from "./components/CreatorAgentSettingsModal";
 
 import { AUTH_VIEWS, type CreatorView, type NavView, authPath, creatorPath, isHomeShellView, isPublicHomeView, navigateCreator, normalizeCreatorLocation, readCreatorLocation, subscribeCreatorLocation } from "./navigation";
 export type { CreatorView, NavView } from "./navigation";
 
-function CreatorSidebarFooter() {
+function CreatorSidebarFooter({ onOpenAgentSettings }: { onOpenAgentSettings?: () => void }) {
   const { collapsed, mobileNavOpen } = useAppShell();
   const isCompact = collapsed && !mobileNavOpen;
   const { mode, setMode } = useTheme();
@@ -74,6 +76,23 @@ function CreatorSidebarFooter() {
           {!isCompact && <span className="truncate">{t("home.login")}</span>}
         </button>
       )}
+
+      {isAuthenticated && onOpenAgentSettings ? (
+        <button
+          type="button"
+          onClick={onOpenAgentSettings}
+          className={
+            isCompact
+              ? "w-full p-2 rounded-xl flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+              : "w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium text-[var(--text-secondary)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+          }
+          title={t("agentWorkbench.openAgentSettings")}
+          aria-label={t("agentWorkbench.openAgentSettings")}
+        >
+          <SlidersHorizontal className="w-3.5 h-3.5 shrink-0 text-[var(--action-primary)]" />
+          {!isCompact && <span className="truncate">{t("agentWorkbench.openAgentSettings")}</span>}
+        </button>
+      ) : null}
 
       <div className={isCompact ? "flex flex-col gap-1" : "grid grid-cols-2 gap-1.5"}>
         <button
@@ -328,14 +347,41 @@ function CreatorContent() {
     role: CreateNovelAgentRole;
     instruction?: string;
     definitionId?: string;
+    workflowId?: string;
+    approvalMode?: AgentApprovalMode;
+    autoStart?: boolean;
   } | null>(null);
   const [novels, setNovels] = useState<Novel[]>([]);
   const [novelsLoading, setNovelsLoading] = useState(false);
+  const [agentSettingsOpen, setAgentSettingsOpen] = useState(false);
+
+  const editorSessionKeyRef = useRef(0);
+  const prevEditorNovelIdRef = useRef(activeNovelId);
+  const justBoundNovelRef = useRef(false);
+  if (prevEditorNovelIdRef.current !== activeNovelId) {
+    if (!justBoundNovelRef.current) {
+      editorSessionKeyRef.current += 1;
+    }
+    justBoundNovelRef.current = false;
+    prevEditorNovelIdRef.current = activeNovelId;
+  }
 
   useEffect(() => subscribeCreatorLocation(() => setRoute(readCreatorLocation())), []);
 
   const isWorkspaceView =
-    currentView === "outline" || currentView === "worldview" || currentView === "analysis";
+    currentView === "outline" ||
+    currentView === "worldview" ||
+    currentView === "analysis" ||
+    currentView === "knowledge";
+
+  const hasWorkspaceEditorParam = useMemo(() => {
+    const query = new URLSearchParams(window.location.search);
+    return query.get("agentWorkspace") === "1" || query.has("agentRun");
+  }, [route]);
+
+  const canRenderEditor =
+    currentView === "editor" &&
+    (Boolean(activeNovelId) || Boolean(pendingAgentLaunch) || hasWorkspaceEditorParam);
 
   useEffect(() => {
     if (!isAuthenticated || snapshot.status === "bootstrapping") {
@@ -392,26 +438,51 @@ function CreatorContent() {
         navigateTo("login", window.location.pathname + window.location.search, true);
       }
     } else {
-      if (currentView === "editor" && !activeNovelId) navigateCreator("/", true);
+      if (currentView === "editor" && !activeNovelId && !pendingAgentLaunch && !hasWorkspaceEditorParam) {
+        navigateCreator("/", true);
+      }
       // 认证完成后替换登录历史项，返回经过白名单检查的来源路径。
       if (AUTH_VIEWS.includes(currentView)) {
         navigateCreator(returnTo || "/", true);
       }
     }
-  }, [isAuthenticated, snapshot.status, currentView, returnTo, activeNovelId, navigateTo]);
+  }, [
+    isAuthenticated,
+    snapshot.status,
+    currentView,
+    returnTo,
+    activeNovelId,
+    pendingAgentLaunch,
+    hasWorkspaceEditorParam,
+    navigateTo,
+  ]);
 
   const handleOpenNovel = useCallback(
     (
       novelId: string,
-      agentLaunch?: { role: CreateNovelAgentRole; instruction?: string; definitionId?: string }
+      agentLaunch?: {
+        role: CreateNovelAgentRole;
+        instruction?: string;
+        definitionId?: string;
+        workflowId?: string;
+        approvalMode?: AgentApprovalMode;
+        autoStart?: boolean;
+      }
     ) => {
       if (agentLaunch) {
         setPendingAgentLaunch({ novelId, ...agentLaunch });
         const query = new URLSearchParams({
-          novelId,
           agentOpen: "1",
           agentRole: agentLaunch.role,
         });
+        if (novelId) {
+          query.set("novelId", novelId);
+        } else {
+          query.set("agentWorkspace", "1");
+        }
+        if (agentLaunch.approvalMode) {
+          query.set("approvalMode", agentLaunch.approvalMode);
+        }
         navigateCreator(`/editor?${query.toString()}`);
         return;
       }
@@ -427,6 +498,7 @@ function CreatorContent() {
       { id: "editor", label: t("nav.writingStudio"), icon: <Feather className="w-4 h-4" /> },
       { id: "outline", label: t("nav.threeLevelOutline"), icon: <BookOpen className="w-4 h-4" /> },
       { id: "worldview", label: t("nav.worldSettingAndKG"), icon: <Globe className="w-4 h-4" /> },
+      { id: "knowledge", label: t("home.nav.knowledge"), icon: <Library className="w-4 h-4" /> },
       { id: "analysis", label: t("nav.pacingAnalysis"), icon: <BarChart3 className="w-4 h-4" /> },
     ],
     [t]
@@ -435,14 +507,23 @@ function CreatorContent() {
   // 首页与公开导览页无需阻塞会话校验；个人数据由内部按会话加载。
   if (isHomeShellView(currentView)) {
     return (
-      <HomeRoute
-        activePage={currentView}
-        onSelectPage={(page) => navigateTo(page)}
-        onOpenNovel={handleOpenNovel}
-        onNavigate={navigateTo}
-        idea={homeIdea}
-        onIdeaChange={setHomeIdea}
-      />
+      <>
+        <HomeRoute
+          activePage={currentView}
+          onSelectPage={(page) => navigateTo(page)}
+          onOpenNovel={handleOpenNovel}
+          onNavigate={navigateTo}
+          idea={homeIdea}
+          onIdeaChange={setHomeIdea}
+          onOpenAgentSettings={isAuthenticated ? () => setAgentSettingsOpen(true) : undefined}
+        />
+        {isAuthenticated ? (
+          <CreatorAgentSettingsModal
+            open={agentSettingsOpen}
+            onClose={() => setAgentSettingsOpen(false)}
+          />
+        ) : null}
+      </>
     );
   }
 
@@ -468,39 +549,51 @@ function CreatorContent() {
   }
 
   // 当处于编辑器视图时，彻底独立全屏，绝不渲染外层导航侧栏与外层顶栏！
-  if (currentView === "editor" && activeNovelId) {
+  if (canRenderEditor) {
     return (
       <EditorRoute
-        key={`${snapshot.sessionEpoch}:${activeNovelId}`}
+        key={`${snapshot.sessionEpoch}:${editorSessionKeyRef.current}`}
         novelId={activeNovelId}
         initialAgentLaunch={
           pendingAgentLaunch?.novelId === activeNovelId ? pendingAgentLaunch : null
         }
         onConsumeAgentLaunch={() => setPendingAgentLaunch(null)}
+        onNovelBound={(newId) => {
+          justBoundNovelRef.current = true;
+          setPendingAgentLaunch(null);
+          navigateCreator(`/editor?${new URLSearchParams({ novelId: newId, agentOpen: "1" })}`, true);
+        }}
         onBack={() => navigateTo("home")}
       />
     );
   }
 
   const workspaceView = (
-    currentView === "outline" || currentView === "worldview" || currentView === "analysis"
+    currentView === "outline" ||
+    currentView === "worldview" ||
+    currentView === "analysis" ||
+    currentView === "knowledge"
       ? currentView
       : "outline"
-  ) as "outline" | "worldview" | "analysis";
+  ) as "outline" | "worldview" | "analysis" | "knowledge";
 
   const headerTitle =
     workspaceView === "outline"
       ? t("nav.threeLevelOutline")
       : workspaceView === "worldview"
         ? t("nav.worldSettingAndKG")
-        : t("nav.pacingAnalysisTitle");
+        : workspaceView === "knowledge"
+          ? t("knowledge.title")
+          : t("nav.pacingAnalysisTitle");
 
   const headerSubtitle =
     workspaceView === "outline"
       ? t("nav.threeLevelOutlineDesc")
       : workspaceView === "worldview"
         ? t("nav.worldSettingAndKGDesc")
-        : t("nav.pacingAnalysisDesc");
+        : workspaceView === "knowledge"
+          ? t("knowledge.subtitle")
+          : t("nav.pacingAnalysisDesc");
 
   return (
     <AppShell
@@ -547,6 +640,7 @@ function CreatorContent() {
             options={[
               { value: "outline", label: t("nav.threeLevelOutline"), icon: <BookOpen className="w-3.5 h-3.5" /> },
               { value: "worldview", label: t("nav.worldSettingAndKG"), icon: <Globe className="w-3.5 h-3.5" /> },
+              { value: "knowledge", label: t("home.nav.knowledge"), icon: <Library className="w-3.5 h-3.5" /> },
               { value: "analysis", label: t("nav.pacingAnalysis"), icon: <BarChart3 className="w-3.5 h-3.5" /> },
             ]}
           />
@@ -564,9 +658,13 @@ function CreatorContent() {
           </Button>
         </div>
       }
-      sidebarFooter={<CreatorSidebarFooter />}
+      sidebarFooter={<CreatorSidebarFooter onOpenAgentSettings={() => setAgentSettingsOpen(true)} />}
       mainClassName="min-h-0 overflow-hidden"
     >
+      <CreatorAgentSettingsModal
+        open={agentSettingsOpen}
+        onClose={() => setAgentSettingsOpen(false)}
+      />
       <div key={workspaceView} className="inklore-route-enter h-full">
         {workspaceView === "outline" && (
           <OutlineRoute
@@ -575,11 +673,23 @@ function CreatorContent() {
             onOpenChapter={(chapterId) =>
               navigateCreator(`/editor?${new URLSearchParams({ novelId: resolvedNovelId || "", chapterId })}`)
             }
+            onOpenAgentAssist={(nId: string, instruction?: string) =>
+              handleOpenNovel(nId, { role: "architect", instruction })
+            }
           />
         )}
         {workspaceView === "worldview" && (
           <WorldviewRoute
             key={`${snapshot.sessionEpoch}:${resolvedNovelId || "empty"}`}
+            novelId={resolvedNovelId || undefined}
+            onOpenAgentAssist={(nId: string, instruction?: string) =>
+              handleOpenNovel(nId, { role: "architect", instruction })
+            }
+          />
+        )}
+        {workspaceView === "knowledge" && (
+          <KnowledgeRoute
+            key={`${snapshot.sessionEpoch}:${resolvedNovelId || "global"}`}
             novelId={resolvedNovelId || undefined}
           />
         )}

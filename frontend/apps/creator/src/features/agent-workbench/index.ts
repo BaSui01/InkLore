@@ -1,9 +1,12 @@
 export * from "./types";
 export * from "./store/useWorkbenchPrefs";
+export * from "./store/useAgentModelPreferences";
 export * from "./components/AgentMotionIcons";
 export * from "./components/ClarificationTabs";
 export * from "./components/ModelCapabilityCascade";
+export * from "./components/WorkbenchOrchestratorDropdown";
 export * from "./components/AgentSessionStream";
+export * from "./components/ToolExecutionTimeline";
 export * from "./components/WorkbenchSettingsModal";
 export {
   THINK_LABELS,
@@ -12,3 +15,4 @@ export {
   isValidModelTernarySpec,
   toModelCapabilitySpecs,
 } from "./utils/modelSpecs";
+export * from "./utils/orchestrationCatalog";

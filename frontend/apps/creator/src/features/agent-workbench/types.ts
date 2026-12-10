@@ -54,6 +54,8 @@ export type ToolPermissionPolicy = "read_only" | "ask_risk" | "auto";
 export interface ModelCapabilitySpec {
   id: string;
   label: string;
+  provider?: string;
+  upstreamName?: string;
   description: string;
   contextWindow: number;
   maxInputTokens: number;
@@ -61,6 +63,8 @@ export interface ModelCapabilitySpec {
   supportsVision: boolean;
   supportedThinkingEfforts: ThinkingEffort[];
   supportedServiceTiers: ServiceTier[];
+  defaultThinkingEffort?: ThinkingEffort;
+  defaultServiceTier?: ServiceTier;
 }
 
 export interface WorkbenchImageAttachment {

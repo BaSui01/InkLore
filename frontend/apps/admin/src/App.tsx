@@ -14,9 +14,11 @@ import {
   Layers,
   Mail,
   Moon,
+  Server,
   ShieldCheck,
   Sun,
   Users,
+  Wallet,
 } from "lucide-react";
 import {
   AppShell,
@@ -35,9 +37,11 @@ import { LlmDashboardRoute } from "./routes/LlmDashboardRoute";
 import { ChannelsRoute } from "./routes/ChannelsRoute";
 import { ModelConfigRoute } from "./routes/ModelConfigRoute";
 import { AgentGovernanceRoute } from "./routes/AgentGovernanceRoute";
+import { McpServersRoute } from "./routes/McpServersRoute";
 import { LogsCenterRoute } from "./routes/LogsCenterRoute";
 import { MailSettingsRoute } from "./routes/MailSettingsRoute";
 import { UserManagementRoute } from "./routes/UserManagementRoute";
+import { UserQuotasRoute } from "./routes/UserQuotasRoute";
 import {
   AdminView,
   AdminAuthView,
@@ -75,7 +79,7 @@ function AdminSidebarFooter() {
         <button
           type="button"
           onClick={toggleTheme}
-          className="p-2 rounded-lg bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-decorative)] transition-colors cursor-pointer w-full flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+          className="p-2 rounded-xl bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-decorative)] hover:border-[var(--border-control)] transition-all duration-200 ease-out active:scale-[0.98] cursor-pointer w-full flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
           title={themeLabel}
           aria-label={themeLabel}
         >
@@ -88,7 +92,7 @@ function AdminSidebarFooter() {
         <button
           type="button"
           onClick={toggleLanguage}
-          className="p-2 rounded-lg bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-decorative)] transition-colors cursor-pointer w-full flex items-center justify-center font-mono text-[10px] font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+          className="p-2 rounded-xl bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-decorative)] hover:border-[var(--border-control)] transition-all duration-200 ease-out active:scale-[0.98] cursor-pointer w-full flex items-center justify-center font-mono text-[10px] font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
           title={t("admin.sidebar.lang_switch")}
           aria-label={t("admin.sidebar.lang_switch")}
         >
@@ -103,7 +107,7 @@ function AdminSidebarFooter() {
       <button
         type="button"
         onClick={toggleTheme}
-        className="flex items-center justify-center gap-1.5 h-8 px-2 rounded-lg bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-decorative)] text-xs font-medium transition-colors cursor-pointer min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+        className="flex items-center justify-center gap-1.5 h-8 px-2 rounded-xl bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-decorative)] hover:border-[var(--border-control)] text-xs font-medium transition-all duration-200 ease-out active:scale-[0.98] cursor-pointer min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
         title={themeLabel}
         aria-label={themeLabel}
       >
@@ -118,7 +122,7 @@ function AdminSidebarFooter() {
       <button
         type="button"
         onClick={toggleLanguage}
-        className="flex items-center justify-center gap-1.5 h-8 px-2 rounded-lg bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-decorative)] text-xs font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+        className="flex items-center justify-center gap-1.5 h-8 px-2 rounded-xl bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-decorative)] hover:border-[var(--border-control)] text-xs font-medium transition-all duration-200 ease-out active:scale-[0.98] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
         title={t("admin.sidebar.lang_switch")}
         aria-label={t("admin.sidebar.lang_switch")}
       >
@@ -143,16 +147,20 @@ function AdminAuthenticatedShell({
   const isSuperAdmin = Boolean(snapshot.principal?.global_roles?.includes("super_admin"));
 
   const navItems = useMemo<AppNavItem[]>(() => {
+    const gatewaySection = t("admin.sidebar.section_gateway");
+    const governanceSection = t("admin.sidebar.section_governance");
     const base: AppNavItem[] = [
-      { id: "dashboard", label: t("admin.sidebar.nav_dashboard"), icon: <Activity className="w-4 h-4" /> },
-      { id: "channels", label: t("admin.sidebar.nav_channels"), icon: <Layers className="w-4 h-4" /> },
-      { id: "models", label: t("admin.sidebar.nav_models"), icon: <Cpu className="w-4 h-4" /> },
-      { id: "users", label: t("admin.sidebar.nav_users"), icon: <Users className="w-4 h-4" /> },
-      { id: "agents", label: t("admin.sidebar.nav_agents"), icon: <Bot className="w-4 h-4" /> },
-      { id: "logs", label: t("admin.sidebar.nav_logs"), icon: <ShieldCheck className="w-4 h-4" /> },
+      { id: "dashboard", label: t("admin.sidebar.nav_dashboard"), icon: <Activity className="w-4 h-4" />, section: gatewaySection },
+      { id: "channels", label: t("admin.sidebar.nav_channels"), icon: <Layers className="w-4 h-4" />, section: gatewaySection },
+      { id: "models", label: t("admin.sidebar.nav_models"), icon: <Cpu className="w-4 h-4" />, section: gatewaySection },
+      { id: "users", label: t("admin.sidebar.nav_users"), icon: <Users className="w-4 h-4" />, section: governanceSection },
+      { id: "quotas", label: t("admin.sidebar.nav_quotas"), icon: <Wallet className="w-4 h-4" />, section: governanceSection },
+      { id: "agents", label: t("admin.sidebar.nav_agents"), icon: <Bot className="w-4 h-4" />, section: governanceSection },
+      { id: "mcp-servers", label: t("admin.sidebar.nav_mcp"), icon: <Server className="w-4 h-4" />, section: governanceSection },
+      { id: "logs", label: t("admin.sidebar.nav_logs"), icon: <ShieldCheck className="w-4 h-4" />, section: governanceSection },
     ];
     if (isSuperAdmin) {
-      base.push({ id: "mail-settings", label: t("mail.title"), icon: <Mail className="w-4 h-4" /> });
+      base.push({ id: "mail-settings", label: t("mail.title"), icon: <Mail className="w-4 h-4" />, section: governanceSection });
     }
     return base;
   }, [t, isSuperAdmin]);
@@ -161,7 +169,9 @@ function AdminAuthenticatedShell({
     <AppShell
       audience="admin"
       storageKeyPrefix="inklore_admin"
-      reorderable={true}
+      defaultSidebarWidth={216}
+      collapsedWidth={64}
+      reorderable={false}
       navItems={navItems}
       activeNavId={currentView}
       onSelectNav={(id) => onNavigate(id as AdminView)}
@@ -170,14 +180,12 @@ function AdminAuthenticatedShell({
           {t("admin.sidebar.brand")}
         </span>
       }
-      brandSubtitle={t("admin.sidebar.brand_subtitle")}
       brandIcon={
-        <span className="w-8 h-8 rounded-[4px_12px_4px_12px] bg-[var(--text-primary)] flex items-center justify-center text-[var(--bg-paper)] shadow-xs">
-          <Feather className="w-4 h-4" strokeWidth={1.6} />
+        <span className="w-8 h-8 rounded-xl bg-[var(--action-primary)]/14 border border-[var(--action-primary)]/30 flex items-center justify-center text-[var(--action-primary)] shadow-[var(--accent-glow,none)]">
+          <Feather className="w-4 h-4" strokeWidth={1.7} />
         </span>
       }
       onBrandClick={() => onNavigate("dashboard")}
-      navSectionTitle={t("admin.sidebar.section_title")}
       headerTitle={
         <div ref={setHeaderLeftEl} className="flex items-center gap-2.5 min-w-0 flex-wrap" />
       }
@@ -199,7 +207,9 @@ function AdminAuthenticatedShell({
         {currentView === "channels" && <ChannelsRoute />}
         {currentView === "models" && <ModelConfigRoute />}
         {currentView === "users" && <UserManagementRoute />}
+        {currentView === "quotas" && <UserQuotasRoute />}
         {currentView === "agents" && <AgentGovernanceRoute />}
+        {currentView === "mcp-servers" && <McpServersRoute />}
         {currentView === "logs" && <LogsCenterRoute />}
         {currentView === "mail-settings" && <MailSettingsRoute />}
       </div>

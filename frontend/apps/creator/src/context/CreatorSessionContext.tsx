@@ -40,15 +40,18 @@ export function CreatorSessionProvider({ children }: { children: React.ReactNode
   const [profile, setProfile] = useState<UserProfile | null>(null);
 
   useEffect(() => {
-    // 订阅 Session 变更
+    // 订阅 Session 变更，并同步当前快照以兼容 HMR 热更新
     const unsubscribe = session.subscribe((newSnapshot) => {
       setSnapshot(newSnapshot);
     });
+    setSnapshot(session.getSnapshot());
 
-    // 尝试从 Cookie 恢复或初始化会话
-    session.bootstrap().catch((err) => {
-      reportSafeDiagnostic("creator.bootstrap_failed", err);
-    });
+    // 仅当会话处于初始引导态时尝试从 Cookie 恢复会话
+    if (session.getStatus() === "bootstrapping") {
+      session.bootstrap().catch((err) => {
+        reportSafeDiagnostic("creator.bootstrap_failed", err);
+      });
+    }
 
     return unsubscribe;
   }, [session]);

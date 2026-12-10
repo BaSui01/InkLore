@@ -14,6 +14,7 @@ export type RunEventType =
   | "reasoning.summary"
   | "tool.started"
   | "tool.completed"
+  | "tool.guard_decided"
   | "approval.required"
   | "question.required"
   | "question.answered"
@@ -45,15 +46,35 @@ export interface ReasoningSummaryPayload {
 export interface ToolStartedPayload {
   node_id: string;
   tool_id: string;
+  tool_key?: string;
+  tool_title?: string;
   invocation_id: string;
+  arguments_summary?: string;
+  arguments_preview?: Record<string, unknown>;
 }
 
 export interface ToolCompletedPayload {
   node_id: string;
+  tool_key?: string;
+  tool_title?: string;
   invocation_id: string;
   success: boolean;
   result_ref: string | null;
   error_code: string | null;
+  arguments_summary?: string;
+  arguments_preview?: Record<string, unknown>;
+  result_summary?: string;
+  result_preview?: Record<string, unknown>;
+  duration_ms?: number;
+}
+
+export interface ToolGuardDecidedPayload {
+  node_id: string;
+  tool_key: string;
+  verdict: string;
+  confidence: number;
+  reason?: string;
+  source: string;
 }
 
 /** SSE only carries identifiers; fetch the owner-authorized approval to decide. */
@@ -105,6 +126,7 @@ export interface RunEventPayloadMap {
   "reasoning.summary": ReasoningSummaryPayload;
   "tool.started": ToolStartedPayload;
   "tool.completed": ToolCompletedPayload;
+  "tool.guard_decided": ToolGuardDecidedPayload;
   "approval.required": ApprovalRequiredPayload;
   "question.required": { question_id: string; question_version: 1; node_id: string };
   "question.answered": { question_id: string; question_version: 1; answer_hash: string; actor_id: string; answered_at: string };

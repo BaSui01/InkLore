@@ -88,6 +88,7 @@ export const foundationEnUS: Record<string, string> = {
   "ui.diffRemoved": "- Removed",
   "ui.copied": "Copied",
   "ui.copy": "Copy",
+  "ui.copy_failed": "Copy failed, please copy manually",
   "ui.undo": "Undo",
   "ui.dismiss": "Dismiss",
 };

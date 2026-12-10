@@ -16,6 +16,7 @@ import {
   Edit2,
   Shield,
   Trash2,
+  Wallet,
 } from "lucide-react";
 import {
   Button,
@@ -33,21 +34,28 @@ import { safeErrorText } from "@inklore/transport";
 import { useTranslation } from "@inklore/i18n";
 import { useAdminSession } from "../context/AdminSessionContext";
 import { AdminHeader } from "../components/AdminHeader";
+import { StatusBadge } from "../components/StatusBadge";
 import { AdminNotice } from "../components/AdminNotice";
 import { EmptyState } from "../components/EmptyState";
 import {
+  BillingGroup,
   PlatformMember,
   LlmBudget,
   LlmPricing,
   LlmModel,
-  fetchPlatformMembers,
+  UserWallet,
+  fetchAllPlatformMembers,
   updatePlatformMember,
   deletePlatformMember,
   revokeMemberSessions,
   fetchLlmBudget,
   fetchLlmPricings,
   fetchLlmModels,
+  listAllWallets,
+  listAllBillingGroups,
 } from "../api/adminApi";
+import { navigateAdmin } from "../navigation";
+import { formatNanoUsd } from "../utils/walletFormat";
 import { CreateMemberModal, EditMemberModal, ResetPasswordModal } from "./UserManagementModals";
 import { BillingRulesPanel } from "./BillingRulesPanel";
 
@@ -57,7 +65,13 @@ export function UserManagementRoute() {
   const { isAuthenticated, snapshot } = useAdminSession();
 
   // 页面 Tab: users(租户成员) | billing(计费规则与配额)
-  const [activeTab, setActiveTab] = useState<"users" | "billing">("users");
+  const [activeTab, setActiveTab] = useState<"users" | "billing">(() => {
+    if (typeof window !== "undefined") {
+      const tab = new URLSearchParams(window.location.search).get("tab");
+      if (tab === "billing") return "billing";
+    }
+    return "users";
+  });
 
   // 数据加载状态
   const [loading, setLoading] = useState(true);
@@ -65,6 +79,8 @@ export function UserManagementRoute() {
   const [actionError, setActionError] = useState<unknown>(null);
   const [hasLoaded, setHasLoaded] = useState(false);
   const [members, setMembers] = useState<PlatformMember[]>([]);
+  const [wallets, setWallets] = useState<UserWallet[]>([]);
+  const [billingGroups, setBillingGroups] = useState<BillingGroup[]>([]);
   const [budget, setBudget] = useState<LlmBudget | null>(null);
   const [pricings, setPricings] = useState<LlmPricing[]>([]);
   const [models, setModels] = useState<LlmModel[]>([]);
@@ -107,16 +123,20 @@ export function UserManagementRoute() {
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [membersPage, b, pList, mList] = await Promise.all([
-        fetchPlatformMembers(100),
+      const [memberList, b, pList, mList, wList, gList] = await Promise.all([
+        fetchAllPlatformMembers(),
         fetchLlmBudget(),
         fetchLlmPricings(),
         fetchLlmModels(),
+        listAllWallets(),
+        listAllBillingGroups(),
       ]);
-      setMembers(membersPage.items || []);
+      setMembers(memberList || []);
       setBudget(b);
       setPricings(pList || []);
       setModels(mList || []);
+      setWallets(wList || []);
+      setBillingGroups(gList || []);
       setHasLoaded(true);
       setLoadError(null);
     } catch (err) {
@@ -156,6 +176,18 @@ export function UserManagementRoute() {
     [activeOperators.length, totalOperators.length]
   );
 
+  const walletByUserId = useMemo(() => {
+    const map = new Map<string, UserWallet>();
+    wallets.forEach((w) => map.set(w.user_id, w));
+    return map;
+  }, [wallets]);
+
+  const billingGroupByCode = useMemo(() => {
+    const map = new Map<string, BillingGroup>();
+    billingGroups.forEach((g) => map.set(g.code, g));
+    return map;
+  }, [billingGroups]);
+
   // 过滤成员列表
   const filteredMembers = useMemo(() => {
     return members.filter((m) => {
@@ -172,6 +204,13 @@ export function UserManagementRoute() {
   }, [members, searchQuery, roleFilter, statusFilter]);
 
   // 分页列表切片
+  useEffect(() => {
+    const totalPages = Math.max(1, Math.ceil(filteredMembers.length / pageSize));
+    if (page > totalPages) {
+      setPage(totalPages);
+    }
+  }, [filteredMembers.length, pageSize, page]);
+
   const paginatedMembers = useMemo(() => {
     const start = (page - 1) * pageSize;
     return filteredMembers.slice(start, start + pageSize);
@@ -359,7 +398,7 @@ export function UserManagementRoute() {
       />
 
       {/* 子视图导航栏 */}
-      <div className="shrink-0 px-4 sm:px-6 py-2.5 border-b border-[var(--border-decorative)] bg-[var(--bg-surface)] flex items-center justify-between gap-3">
+      <div className="shrink-0 px-5 sm:px-6 py-3 border-b border-[var(--border-subtle)] bg-[var(--glass-header-bg,var(--bg-surface))] backdrop-blur-md flex items-center justify-between gap-3">
         <SegmentedControl<"users" | "billing">
           size="sm"
           value={activeTab}
@@ -375,9 +414,9 @@ export function UserManagementRoute() {
       {/* Tab 1: 租户成员 CRUD 治理 */}
       {(loading || hasLoaded) && activeTab === "users" && (
         <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-          <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 space-y-4">
+          <div className="flex-1 min-h-0 overflow-y-auto p-5 sm:p-6 space-y-5">
             {/* 搜索与多维度筛选条 */}
-            <div className="p-3 bg-[var(--bg-surface)] border border-[var(--border-decorative)] rounded-xl shadow-[0_1px_2px_rgba(24,32,26,0.03)] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div className="inklore-glass-card p-3.5 bg-[var(--bg-surface)] border border-[var(--border-decorative)] rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex-1 min-w-[200px] max-w-md">
                 <Input
                   placeholder={t("admin.users.search_placeholder")}
@@ -396,7 +435,7 @@ export function UserManagementRoute() {
                     setRoleFilter(e.target.value);
                     setPage(1);
                   }}
-                  className="h-9 px-3 text-xs rounded-lg border border-[var(--border-decorative)] bg-[var(--bg-paper)] text-[var(--text-primary)] hover:border-[var(--border-control)] focus:outline-none focus:border-[var(--action-primary)] cursor-pointer"
+                  className="h-9 px-3 text-xs rounded-xl border border-[var(--border-decorative)] bg-[var(--input-bg,var(--bg-paper))] text-[var(--text-primary)] hover:border-[var(--border-control)] focus:outline-none focus:border-[var(--action-primary)] cursor-pointer"
                 >
                   <option value="all">{t("admin.users.filter_role_all")}</option>
                   <option value="creator">{t("admin.users.role_creator")}</option>
@@ -409,7 +448,7 @@ export function UserManagementRoute() {
                     setStatusFilter(e.target.value);
                     setPage(1);
                   }}
-                  className="h-9 px-3 text-xs rounded-lg border border-[var(--border-decorative)] bg-[var(--bg-paper)] text-[var(--text-primary)] hover:border-[var(--border-control)] focus:outline-none focus:border-[var(--action-primary)] cursor-pointer"
+                  className="h-9 px-3 text-xs rounded-xl border border-[var(--border-decorative)] bg-[var(--input-bg,var(--bg-paper))] text-[var(--text-primary)] hover:border-[var(--border-control)] focus:outline-none focus:border-[var(--action-primary)] cursor-pointer"
                 >
                   <option value="all">{t("admin.users.filter_status_all")}</option>
                   <option value="active">{t("admin.users.status_active")}</option>
@@ -453,7 +492,7 @@ export function UserManagementRoute() {
                   return (
                     <div
                       key={m.id}
-                      className="inklore-glass-card rounded-2xl border border-[var(--border-decorative)] bg-[var(--bg-surface)] p-4 space-y-3 shadow-[0_1px_2px_rgba(24,32,26,0.03)]"
+                      className="inklore-glass-card rounded-2xl border border-[var(--border-decorative)] bg-[var(--bg-surface)] p-4 space-y-3"
                     >
                       <div className="flex items-start justify-between gap-2.5">
                         <div className="flex items-center gap-2.5 min-w-0">
@@ -474,12 +513,13 @@ export function UserManagementRoute() {
                             </div>
                           </div>
                         </div>
-                        <Badge variant={isActive ? "success" : "secondary"} size="sm" className="shrink-0">
-                          {isActive ? t("admin.users.status_active") : t("admin.users.status_disabled")}
-                        </Badge>
+                        <StatusBadge
+                          status={isActive ? "active" : "disabled"}
+                          label={isActive ? t("admin.users.status_active") : t("admin.users.status_disabled")}
+                        />
                       </div>
 
-                      <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[11px] font-mono text-[var(--text-muted)]">
+                      <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-[var(--input-bg,var(--bg-subtle))] border border-[var(--border-subtle)] text-[11px] font-mono text-[var(--text-muted)]">
                         <span className="truncate tabular-nums">ID: {m.id}</span>
                         <CopyButton text={m.id} size="icon" variant="ghost" className="h-7 w-7 shrink-0" />
                       </div>
@@ -491,7 +531,52 @@ export function UserManagementRoute() {
                         </span>
                       </div>
 
+                      {(() => {
+                        const w = walletByUserId.get(m.user_id);
+                        return (
+                          <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-[var(--bg-paper)] border border-[var(--border-subtle)] text-xs tabular-nums">
+                            <span className="text-[var(--text-muted)] flex items-center gap-1.5">
+                              <Wallet className="w-3.5 h-3.5 text-[var(--action-primary)]" />
+                              <span>{t("admin.billing.wallet_col_quota")}</span>
+                            </span>
+                            {w ? (
+                              <span className="flex items-center gap-1.5 font-mono">
+                                <span
+                                  className={`font-semibold ${
+                                    w.status === "frozen"
+                                      ? "text-[var(--status-danger)]"
+                                      : "text-[var(--status-success)]"
+                                  }`}
+                                >
+                                  {formatNanoUsd(w.balance_nano_usd)}
+                                </span>
+                                <Badge variant="secondary" size="sm">
+                                  {w.group_code}
+                                </Badge>
+                              </span>
+                            ) : (
+                              <Badge variant="secondary" size="sm">
+                                {t("admin.billing.status_uninitialized")}
+                              </Badge>
+                            )}
+                          </div>
+                        );
+                      })()}
+
                       <div className="grid grid-cols-2 gap-2 pt-2.5 border-t border-[var(--border-subtle)]">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="min-h-[44px]"
+                          icon={<Wallet className="w-3.5 h-3.5 text-[var(--action-primary)]" />}
+                          onClick={() =>
+                            navigateAdmin(
+                              `/quotas?user_id=${encodeURIComponent(m.user_id)}&action=adjust`
+                            )
+                          }
+                        >
+                          {t("admin.billing.action_configure_quota")}
+                        </Button>
                         <Button
                           size="sm"
                           variant="outline"
@@ -579,25 +664,26 @@ export function UserManagementRoute() {
             </div>
 
             {/* 桌面端高密度数据列表表格 (>=640px) */}
-            <div className="hidden sm:block rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-surface)] overflow-hidden shadow-[0_1px_2px_rgba(24,32,26,0.03)]" aria-busy={loading}>
+            <div className="inklore-glass-card hidden sm:block rounded-2xl border border-[var(--border-decorative)] bg-[var(--bg-surface)] overflow-hidden" aria-busy={loading}>
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[960px] text-xs text-left">
-                  <thead className="bg-[var(--bg-subtle)]/90 backdrop-blur-xs text-[var(--text-secondary)] border-b border-[var(--border-decorative)] font-mono tracking-wider sticky top-0 z-10">
+                <table className="admin-table w-full min-w-[960px] text-xs text-left">
+                  <thead className="sticky top-0 z-10 backdrop-blur-md">
                     <tr>
-                      <th className="p-3.5 min-w-[200px] font-semibold">{t("admin.users.col_user")}</th>
-                      <th className="p-3.5 min-w-[180px] font-semibold">{t("admin.users.col_email")}</th>
-                      <th className="p-3.5 min-w-[180px] font-semibold">{t("admin.users.col_roles")}</th>
-                      <th className="p-3.5 min-w-[100px] font-semibold">{t("admin.users.col_status")}</th>
-                      <th className="p-3.5 min-w-[140px] font-semibold">{t("admin.users.col_updated_at")}</th>
-                      <th className="p-3.5 min-w-[260px] text-right font-semibold">{t("admin.users.col_actions")}</th>
+                      <th className="p-3.5 min-w-[200px]">{t("admin.users.col_user")}</th>
+                      <th className="p-3.5 min-w-[180px]">{t("admin.users.col_email")}</th>
+                      <th className="p-3.5 min-w-[160px]">{t("admin.users.col_roles")}</th>
+                      <th className="p-3.5 min-w-[150px]">{t("admin.billing.wallet_col_quota")}</th>
+                      <th className="p-3.5 min-w-[100px]">{t("admin.users.col_status")}</th>
+                      <th className="p-3.5 min-w-[140px]">{t("admin.users.col_updated_at")}</th>
+                      <th className="p-3.5 min-w-[300px] !text-right">{t("admin.users.col_actions")}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[var(--border-subtle)] text-[var(--text-secondary)] tabular-nums">
                     {!hasLoaded && loading ? (
-                      <SkeletonTableRows rows={5} columns={6} />
+                      <SkeletonTableRows rows={5} columns={7} />
                     ) : filteredMembers.length === 0 ? (
                       <tr>
-                        <td colSpan={6} className="p-16 text-center text-[var(--text-muted)] font-sans">
+                        <td colSpan={7} className="p-16 text-center text-[var(--text-muted)] font-sans">
                           {loading ? t("common.loading") : t("admin.users.empty")}
                         </td>
                       </tr>
@@ -622,7 +708,7 @@ export function UserManagementRoute() {
                           : undefined;
 
                         return (
-                          <tr key={m.id} className="hover:bg-[var(--bg-subtle)]/50 transition-colors">
+                          <tr key={m.id} className="hover:bg-[var(--table-row-hover)] transition-colors duration-150">
                             <td className="p-3.5">
                               <div className="flex items-center gap-2.5">
                                 <div className="w-8 h-8 rounded-full bg-[var(--action-primary)]/12 border border-[var(--action-primary)]/20 text-[var(--action-primary)] font-bold text-xs flex items-center justify-center shrink-0">
@@ -650,16 +736,68 @@ export function UserManagementRoute() {
                             <td className="p-3.5 whitespace-nowrap">
                               {roleBadges(m.roles)}
                             </td>
+                            <td className="p-3.5 whitespace-nowrap font-mono">
+                              {(() => {
+                                const w = walletByUserId.get(m.user_id);
+                                if (!w) {
+                                  return (
+                                    <Badge variant="secondary" size="sm" className="font-sans">
+                                      {t("admin.billing.status_uninitialized")}
+                                    </Badge>
+                                  );
+                                }
+                                const grp = billingGroupByCode.get(w.group_code);
+                                return (
+                                  <div className="flex flex-col items-start gap-0.5">
+                                    <div className="flex items-center gap-1.5">
+                                      <span
+                                        className={`font-semibold ${
+                                          w.status === "frozen"
+                                            ? "text-[var(--status-danger)]"
+                                            : "text-[var(--status-success)]"
+                                        }`}
+                                      >
+                                        {formatNanoUsd(w.balance_nano_usd)}
+                                      </span>
+                                      {w.status === "frozen" && (
+                                        <Badge variant="danger" size="sm" className="text-[10px] py-0 px-1 font-sans">
+                                          {t("admin.billing.status_frozen")}
+                                        </Badge>
+                                      )}
+                                    </div>
+                                    <span className="text-[10px] text-[var(--text-muted)]">
+                                      {w.group_code}
+                                      {grp ? ` (${grp.group_ratio.toFixed(2)}x)` : ""}
+                                    </span>
+                                  </div>
+                                );
+                              })()}
+                            </td>
                             <td className="p-3.5 whitespace-nowrap">
-                              <Badge variant={isActive ? "success" : "secondary"} size="sm">
-                                {isActive ? t("admin.users.status_active") : t("admin.users.status_disabled")}
-                              </Badge>
+                              <StatusBadge
+                                status={isActive ? "active" : "disabled"}
+                                label={isActive ? t("admin.users.status_active") : t("admin.users.status_disabled")}
+                              />
                             </td>
                             <td className="p-3.5 font-mono tabular-nums text-[var(--text-muted)] whitespace-nowrap">
                               {formatDate(m.updated_at || m.created_at)}
                             </td>
                             <td className="p-3.5 text-right whitespace-nowrap">
                               <div className="flex items-center justify-end gap-1">
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  icon={<Wallet className="w-3.5 h-3.5 text-[var(--action-primary)]" />}
+                                  onClick={() =>
+                                    navigateAdmin(
+                                      `/quotas?user_id=${encodeURIComponent(m.user_id)}&action=adjust`
+                                    )
+                                  }
+                                  title={t("admin.billing.action_configure_quota")}
+                                >
+                                  {t("admin.billing.action_configure_quota")}
+                                </Button>
+
                                 <Button
                                   size="sm"
                                   variant="outline"
@@ -766,14 +904,14 @@ export function UserManagementRoute() {
               setPage(1);
             }}
             pageSizeOptions={[10, 20, 50, 100]}
-            className="px-4 sm:px-6 border-t border-[var(--border-decorative)] bg-[var(--bg-surface)]/95 shrink-0 mt-auto transition-colors"
+            className="px-5 sm:px-6 border-t border-[var(--border-subtle)] bg-[var(--glass-header-bg,var(--bg-surface))] backdrop-blur-xl shrink-0 mt-auto transition-colors"
           />
         </div>
       )}
 
       {/* Tab 2: 计费规则与配额管理 */}
       {(loading || hasLoaded) && activeTab === "billing" && (
-        <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6">
+        <div className="flex-1 min-h-0 overflow-y-auto p-5 sm:p-6">
           {!hasLoaded && loading ? (
             <div className="max-w-6xl mx-auto space-y-4">
               <SkeletonCard lines={4} />

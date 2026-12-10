@@ -114,9 +114,14 @@ function nodeStatusLabel(status: OutlineNodeRecord["status"] | undefined, t: Tra
 export interface OutlineRouteProps {
   novelId?: string;
   onOpenChapter?: (chapterId: string) => void;
+  onOpenAgentAssist?: (novelId: string, instruction?: string) => void;
 }
 
-export function OutlineRoute({ novelId: initialNovelId, onOpenChapter }: OutlineRouteProps) {
+export function OutlineRoute({
+  novelId: initialNovelId,
+  onOpenChapter,
+  onOpenAgentAssist,
+}: OutlineRouteProps) {
   const { t } = useTranslation();
   const toast = useToast();
   const api = getApiSDK();
@@ -637,13 +642,24 @@ export function OutlineRoute({ novelId: initialNovelId, onOpenChapter }: Outline
             size="sm"
             variant="outline"
             icon={<Sparkles className="w-3.5 h-3.5 text-[var(--action-primary)]" />}
-            onClick={() =>
+            onClick={() => {
+              if (currentNovelId && onOpenAgentAssist) {
+                const targetVolume =
+                  volumeFilter !== "all"
+                    ? volumes.find((v) => v.id === volumeFilter)
+                    : volumes[0];
+                const defaultInstruction = targetVolume
+                  ? `请为《${novel?.title || ""}》的「${targetVolume.title}」规划本卷大纲、章节节拍与伏笔线索。`
+                  : `请为《${novel?.title || ""}》规划分卷大纲、章节节拍与伏笔线索。`;
+                onOpenAgentAssist(currentNovelId, defaultInstruction);
+                return;
+              }
               toast.info(t("outline.aiDeduceToastTitle"), {
                 description: t("outline.aiDeduceToastDesc"),
-              })
-            }
+              });
+            }}
           >
-            {t("outline.aiDeduceBtn")}
+            {t("outline.aiPlanVolume")}
           </Button>
           <Button
             size="sm"

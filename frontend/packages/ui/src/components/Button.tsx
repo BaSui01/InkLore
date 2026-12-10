@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Check, Copy, Loader2 } from "lucide-react";
+import { AlertCircle, Check, Copy, Loader2 } from "lucide-react";
 import { useTranslation } from "@inklore/i18n";
 import { cn } from "../utils/cn";
+import { useToast } from "./Toast";
 
 export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: "primary" | "secondary" | "outline" | "ghost" | "danger";
@@ -109,6 +110,7 @@ export interface CopyButtonProps {
   variant?: ButtonProps["variant"];
   className?: string;
   onCopied?: () => void;
+  onCopyError?: (error: unknown) => void;
   disabled?: boolean;
   title?: string;
 }
@@ -121,11 +123,14 @@ export function CopyButton({
   variant = "outline",
   className,
   onCopied,
+  onCopyError,
   disabled,
   title,
 }: CopyButtonProps) {
   const { t } = useTranslation();
+  const toast = useToast();
   const [copied, setCopied] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
   const timerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -138,7 +143,8 @@ export function CopyButton({
 
   const idleText = label ?? t("ui.copy");
   const doneText = copiedLabel ?? t("ui.copied");
-  const currentText = copied ? doneText : idleText;
+  const errorText = t("ui.copy_failed");
+  const currentText = copyFailed ? errorText : copied ? doneText : idleText;
 
   const handleCopy = useCallback(async () => {
     if (disabled) return;
@@ -152,10 +158,19 @@ export function CopyButton({
         textarea.style.position = "fixed";
         textarea.style.opacity = "0";
         document.body.appendChild(textarea);
-        textarea.select();
-        document.execCommand("copy");
-        document.body.removeChild(textarea);
+        try {
+          textarea.select();
+          const ok = document.execCommand("copy");
+          if (!ok) {
+            throw new Error("execCommand copy returned false");
+          }
+        } finally {
+          document.body.removeChild(textarea);
+        }
+      } else {
+        throw new Error("Clipboard API unavailable");
       }
+      setCopyFailed(false);
       setCopied(true);
       if (timerRef.current !== null) {
         window.clearTimeout(timerRef.current);
@@ -165,14 +180,31 @@ export function CopyButton({
         timerRef.current = null;
       }, 1500);
       onCopied?.();
-    } catch {
-      // Ignore clipboard permission errors cleanly
+    } catch (err) {
+      setCopied(false);
+      setCopyFailed(true);
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+      }
+      timerRef.current = window.setTimeout(() => {
+        setCopyFailed(false);
+        timerRef.current = null;
+      }, 2200);
+      if (onCopyError) {
+        onCopyError(err);
+      } else {
+        toast.error(errorText);
+      }
     }
-  }, [disabled, onCopied, text]);
+  }, [disabled, errorText, onCopied, onCopyError, text, toast]);
 
   const iconSizeClass = size === "lg" ? "w-4 h-4" : "w-3.5 h-3.5";
 
-  const morphIcon = (
+  const morphIcon = copyFailed ? (
+    <span className={cn("relative inline-flex items-center justify-center shrink-0", iconSizeClass)} aria-hidden="true">
+      <AlertCircle className={cn(iconSizeClass, "text-[var(--status-danger)]")} />
+    </span>
+  ) : (
     <span className={cn("relative inline-flex items-center justify-center shrink-0", iconSizeClass)} aria-hidden="true">
       <Copy
         className={cn(
@@ -203,6 +235,7 @@ export function CopyButton({
       title={title ?? currentText}
       className={cn(
         copied && "text-[var(--status-success)]",
+        copyFailed && "text-[var(--status-danger)]",
         className
       )}
     >

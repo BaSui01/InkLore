@@ -88,6 +88,7 @@ export const foundationZhCN: Record<string, string> = {
   "ui.diffRemoved": "- 删除",
   "ui.copied": "已复制",
   "ui.copy": "复制",
+  "ui.copy_failed": "复制失败，请手动选中复制",
   "ui.undo": "撤销",
   "ui.dismiss": "收起",
 };

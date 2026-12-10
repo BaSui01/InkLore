@@ -6,9 +6,10 @@ import { ApiError } from "@inklore/contracts";
 import { useAdminSession } from "../context/AdminSessionContext";
 import { AdminHeader } from "../components/AdminHeader";
 import { AdminNotice } from "../components/AdminNotice";
+import { StatusBadge } from "../components/StatusBadge";
 import { getMailSettings, saveMailSettings, testMailSettings, MailSettings, MailSettingsInput } from "../api/mailApi";
 
-const selectStyle = "w-full h-9 rounded-lg border border-[var(--border-decorative)] bg-[var(--bg-paper)] px-3 text-sm text-[var(--text-primary)] hover:border-[var(--border-control)] focus:outline-none focus:border-[var(--action-primary)] focus:ring-2 focus:ring-[var(--focus-ring)]/20 transition-colors cursor-pointer";
+const selectStyle = "w-full h-9 rounded-xl border border-[var(--border-decorative)] bg-[var(--input-bg,var(--bg-paper))] px-3 text-sm text-[var(--text-primary)] hover:border-[var(--border-control)] focus:outline-none focus:border-[var(--action-primary)] focus:ring-2 focus:ring-[var(--focus-ring)]/25 transition-colors cursor-pointer";
 
 export function MailSettingsRoute() {
   const { t } = useTranslation();
@@ -81,9 +82,10 @@ export function MailSettingsRoute() {
         subtitle={t("mail.subtitle")}
         badge={
           settings && (
-            <Badge size="sm" variant={settings.enabled ? "success" : "secondary"}>
-              {settings.enabled ? t("admin.components.status_enabled") : t("admin.components.status_disabled")}
-            </Badge>
+            <StatusBadge
+              status={settings.enabled ? "enabled" : "disabled"}
+              label={settings.enabled ? t("admin.components.status_enabled") : t("admin.components.status_disabled")}
+            />
           )
         }
         actions={
@@ -108,27 +110,27 @@ export function MailSettingsRoute() {
           </Card>
         </div>
       ) : (
-        <div className="flex-1 overflow-y-auto p-4 sm:p-6">
+        <div className="flex-1 overflow-y-auto p-5 sm:p-6">
           {loading && !form && (
             <p className="mx-auto max-w-4xl text-sm text-[var(--text-muted)]">{t("common.loading")}</p>
           )}
           {form && settings && (
-            <div className="mx-auto max-w-4xl grid grid-cols-1 lg:grid-cols-[1.5fr_1fr] gap-5 items-start">
-              <form onSubmit={save} className="space-y-5">
-                <Card className="overflow-hidden">
-                  <div className="px-5 py-3.5 border-b border-[var(--border-subtle)] bg-[var(--bg-paper)] flex items-center justify-between">
+            <div className="mx-auto max-w-4xl grid grid-cols-1 lg:grid-cols-[1.5fr_1fr] gap-6 items-start">
+              <form onSubmit={save} className="space-y-6">
+                <Card className="overflow-hidden rounded-2xl">
+                  <div className="px-5 py-3.5 border-b border-[var(--border-subtle)] bg-[var(--table-head-bg)] flex items-center justify-between">
                     <h3 className="flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)]">
                       <Mail className="h-4 w-4 text-[var(--action-primary)]" />
                       <span>{t("mail.transport")}</span>
                     </h3>
-                    <span className="text-[11px] font-mono text-[var(--text-muted)]">
+                    <span className="text-[11px] font-mono tabular-nums text-[var(--text-muted)]">
                       {t("mail.revision", settings.revision)}
                     </span>
                   </div>
                   <div className="p-5 space-y-4">
                     <p className="text-xs text-[var(--text-secondary)] leading-relaxed">{t("mail.scope_hint")}</p>
                     <fieldset disabled={busy} className="space-y-4">
-                      <label className="flex items-center gap-2.5 p-3 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-sm font-medium cursor-pointer">
+                      <label className="flex items-center gap-2.5 p-3 rounded-xl bg-[var(--input-bg,var(--bg-subtle))] border border-[var(--border-subtle)] text-sm font-medium cursor-pointer">
                         <input
                           type="checkbox"
                           checked={form.enabled}
@@ -195,15 +197,16 @@ export function MailSettingsRoute() {
                   </div>
                 </Card>
 
-                <Card className="overflow-hidden">
-                  <div className="px-5 py-3.5 border-b border-[var(--border-subtle)] bg-[var(--bg-paper)] flex items-center justify-between">
+                <Card className="overflow-hidden rounded-2xl">
+                  <div className="px-5 py-3.5 border-b border-[var(--border-subtle)] bg-[var(--table-head-bg)] flex items-center justify-between">
                     <h3 className="flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)]">
                       <KeyRound className="h-4 w-4 text-[var(--action-primary)]" />
                       <span>{t("mail.credential")}</span>
                     </h3>
-                    <Badge size="sm" variant={settings.has_credential ? "success" : "secondary"}>
-                      {settings.has_credential ? t("mail.credential_present") : t("mail.credential_absent")}
-                    </Badge>
+                    <StatusBadge
+                      status={settings.has_credential ? "enabled" : "disabled"}
+                      label={settings.has_credential ? t("mail.credential_present") : t("mail.credential_absent")}
+                    />
                   </div>
                   <div className="p-5 space-y-4">
                     <fieldset disabled={busy} className="space-y-4">
@@ -248,8 +251,8 @@ export function MailSettingsRoute() {
                       <p className="text-xs text-[var(--text-muted)] leading-relaxed">{t("mail.secret_hint")}</p>
                     </fieldset>
                   </div>
-                  <div className="px-5 py-3.5 border-t border-[var(--border-subtle)] bg-[var(--bg-paper)] flex flex-wrap items-center justify-between gap-3">
-                    <span className="text-xs font-mono text-[var(--text-muted)]">
+                  <div className="px-5 py-3.5 border-t border-[var(--border-subtle)] bg-[var(--table-head-bg)] flex flex-wrap items-center justify-between gap-3">
+                    <span className="text-xs font-mono tabular-nums text-[var(--text-muted)]">
                       {t("mail.revision", settings.revision)}
                     </span>
                     <Button type="submit" variant="primary" size="sm" disabled={busy || loading}>
@@ -259,8 +262,8 @@ export function MailSettingsRoute() {
                 </Card>
               </form>
 
-              <Card className="overflow-hidden">
-                <div className="px-5 py-3.5 border-b border-[var(--border-subtle)] bg-[var(--bg-paper)]">
+              <Card className="overflow-hidden rounded-2xl">
+                <div className="px-5 py-3.5 border-b border-[var(--border-subtle)] bg-[var(--table-head-bg)]">
                   <h3 className="flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)]">
                     <Send className="h-4 w-4 text-[var(--action-primary)]" />
                     <span>{t("mail.test_title")}</span>

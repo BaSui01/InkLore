@@ -63,6 +63,7 @@ export class AuthSession {
   private sessionEpoch = 1;
 
   private refreshPromise: Promise<string> | null = null;
+  private switchTenantPromise: Promise<UserPrincipal> | null = null;
   private bootstrapPromise: Promise<SessionSnapshot> | null = null;
   private refreshTimer: number | null = null;
   private readonly listeners = new Set<SessionListener>();
@@ -154,10 +155,14 @@ export class AuthSession {
   /**
    * 引导初始化会话 (Session Bootstrap)
    * 页面首次加载或刷新时调用：
-   * 1. 优先单往返直接 POST /v1/auth/refresh (依赖 HttpOnly Cookie 与 credentials: same-origin)
-   * 2. 仅当返回 HTTP 403 (需显式 CSRF 令牌) 时，回退 GET /v1/auth/session-csrf?audience={audience} 后重试一次
+   * 1. 若会话已认证（如 Vite HMR 热更新复用单例），直接返回当前快照，不重复刷新
+   * 2. 优先单往返直接 POST /v1/auth/refresh (依赖 HttpOnly Cookie 与 credentials: same-origin)
+   * 3. 仅当返回 HTTP 403 (需显式 CSRF 令牌) 时，回退 GET /v1/auth/session-csrf?audience={audience} 后重试一次
    */
   bootstrap(): Promise<SessionSnapshot> {
+    if (this.isAuthenticated()) {
+      return Promise.resolve(this.getSnapshot());
+    }
     if (this.bootstrapPromise) return this.bootstrapPromise;
     this.bootstrapPromise = this.executeBootstrap().finally(() => {
       this.bootstrapPromise = null;
@@ -166,6 +171,7 @@ export class AuthSession {
   }
 
   private async executeBootstrap(): Promise<SessionSnapshot> {
+    const startEpoch = this.sessionEpoch;
     this.status = "bootstrapping";
     this.notify();
 
@@ -174,6 +180,9 @@ export class AuthSession {
       await this.refresh();
       return this.getSnapshot();
     } catch (err) {
+      if (this.sessionEpoch !== startEpoch) {
+        return this.getSnapshot();
+      }
       // 步骤 2：仅在 CSRF 强制校验返回 403 时，回退获取 CSRF nonce 并重试一次
       if (err instanceof ApiError && err.httpStatus === 403) {
         try {
@@ -188,13 +197,20 @@ export class AuthSession {
           });
 
           if (!csrfRes.ok) {
-            this.clearCredentials("anonymous");
+            if (this.sessionEpoch === startEpoch) {
+              this.clearCredentials("anonymous");
+            }
             return this.getSnapshot();
           }
 
           const csrfBody: SuccessEnvelope<{ csrf_token: string }> = await csrfRes.json();
           if (!csrfBody.data?.csrf_token) {
-            this.clearCredentials("anonymous");
+            if (this.sessionEpoch === startEpoch) {
+              this.clearCredentials("anonymous");
+            }
+            return this.getSnapshot();
+          }
+          if (this.sessionEpoch !== startEpoch) {
             return this.getSnapshot();
           }
           this.csrfToken = csrfBody.data.csrf_token;
@@ -202,12 +218,16 @@ export class AuthSession {
           await this.refresh();
           return this.getSnapshot();
         } catch {
-          this.clearCredentials("anonymous");
+          if (this.sessionEpoch === startEpoch) {
+            this.clearCredentials("anonymous");
+          }
           return this.getSnapshot();
         }
       }
 
-      this.clearCredentials("anonymous");
+      if (this.sessionEpoch === startEpoch) {
+        this.clearCredentials("anonymous");
+      }
       return this.getSnapshot();
     }
   }
@@ -268,9 +288,27 @@ export class AuthSession {
   }
 
   async switchTenant(tenantId: string): Promise<UserPrincipal> {
+    if (this.switchTenantPromise) {
+      return this.switchTenantPromise;
+    }
+    this.switchTenantPromise = this.executeSwitchTenant(tenantId).finally(() => {
+      this.switchTenantPromise = null;
+    });
+    return this.switchTenantPromise;
+  }
+
+  private async executeSwitchTenant(tenantId: string): Promise<UserPrincipal> {
+    if (this.refreshPromise) {
+      try {
+        await this.refreshPromise;
+      } catch {
+        // Proceed to validate active credentials below.
+      }
+    }
     if (this.audience !== "admin" || !this.accessToken || !this.csrfToken) {
       throw new Error("An active Admin session is required to switch tenant");
     }
+    const startEpoch = this.sessionEpoch;
     const res = await fetch(`${this.baseUrl}/v1/auth/switch-tenant`, {
       method: "POST",
       credentials: "same-origin",
@@ -292,6 +330,14 @@ export class AuthSession {
         details: body.details,
         request_id: body.request_id,
         trace_id: body.trace_id,
+      });
+    }
+    if (this.sessionEpoch !== startEpoch) {
+      throw new ApiError({
+        httpStatus: 409,
+        code: "auth.session_epoch_mismatch",
+        message_key: "errors.auth.session_epoch_mismatch",
+        details: {},
       });
     }
     const sessionData = body.data;
@@ -488,60 +534,98 @@ export class AuthSession {
     return this.refreshPromise;
   }
 
-  private async executeRefresh(): Promise<string> {
-    try {
-      const refreshUrl = `${this.baseUrl}/v1/auth/refresh`;
-      const headers: Record<string, string> = {
-        "Content-Type": "application/json",
-        Accept: "application/json",
-        "X-Request-ID": typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : String(Date.now()),
-      };
-
-      if (this.csrfToken) {
-        headers["X-CSRF-Token"] = this.csrfToken;
-      }
-
-      const res = await fetch(refreshUrl, {
-        method: "POST",
-        credentials: "same-origin",
-        headers,
-        body: JSON.stringify({ audience: this.audience }),
-      });
-
-      const body = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        if (this.status !== "bootstrapping") {
-          this.clearCredentials("expired");
-          if (this.onSessionInvalidCallback) {
-            this.onSessionInvalidCallback();
-          }
-        }
-        throw new ApiError({
-          httpStatus: res.status,
-          code: body.code || "auth.unauthenticated",
-          message_key: body.message_key,
-          details: body.details,
-          request_id: body.request_id,
-          trace_id: body.trace_id,
-        });
-      }
-
-      const data = body.data;
-      this.applySession({
-        accessToken: data.access_token,
-        csrfToken: data.csrf_token,
-        principal: data.principal,
-        expiresInSeconds: data.expires_in,
-        incrementEpoch: false,
-        preserveExistingMetadata: true,
-      });
-      return this.accessToken!;
-    } catch (err) {
-      if (this.status !== "bootstrapping") {
-        this.clearCredentials("expired");
-      }
-      throw err;
+  private withRefreshLock<T>(fn: () => Promise<T>): Promise<T> {
+    if (
+      typeof navigator !== "undefined" &&
+      navigator.locks &&
+      typeof navigator.locks.request === "function"
+    ) {
+      return navigator.locks.request(`inklore:auth:refresh:${this.audience}`, fn);
     }
+    return fn();
+  }
+
+  private async executeRefresh(): Promise<string> {
+    return this.withRefreshLock(async () => {
+      if (this.switchTenantPromise) {
+        try {
+          await this.switchTenantPromise;
+        } catch {
+          // Fall through to refresh check.
+        }
+      }
+      const startEpoch = this.sessionEpoch;
+      try {
+        if (this.sessionEpoch !== startEpoch) {
+          throw new ApiError({
+            httpStatus: 409,
+            code: "auth.session_epoch_changed",
+            message_key: "errors.auth.session_epoch_changed",
+            details: {},
+          });
+        }
+        const refreshUrl = `${this.baseUrl}/v1/auth/refresh`;
+        const headers: Record<string, string> = {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+          "X-Request-ID": typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : String(Date.now()),
+        };
+
+        if (this.csrfToken) {
+          headers["X-CSRF-Token"] = this.csrfToken;
+        }
+
+        const res = await fetch(refreshUrl, {
+          method: "POST",
+          credentials: "same-origin",
+          headers,
+          body: JSON.stringify({ audience: this.audience }),
+        });
+
+        const body = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          if (this.sessionEpoch === startEpoch && this.status !== "bootstrapping") {
+            this.clearCredentials("expired");
+            if (this.onSessionInvalidCallback) {
+              this.onSessionInvalidCallback();
+            }
+          }
+          throw new ApiError({
+            httpStatus: res.status,
+            code: body.code || "auth.unauthenticated",
+            message_key: body.message_key,
+            details: body.details,
+            request_id: body.request_id,
+            trace_id: body.trace_id,
+          });
+        }
+
+        if (this.sessionEpoch !== startEpoch) {
+          throw new ApiError({
+            httpStatus: 409,
+            code: "auth.session_epoch_changed",
+            message_key: "errors.auth.session_epoch_changed",
+            details: {},
+          });
+        }
+
+        const data = body.data;
+        this.applySession({
+          accessToken: data.access_token,
+          csrfToken: data.csrf_token,
+          principal: data.principal,
+          expiresInSeconds: data.expires_in,
+          incrementEpoch: false,
+          preserveExistingMetadata: true,
+        });
+        return this.accessToken!;
+      } catch (err) {
+        if (this.sessionEpoch === startEpoch && this.status !== "bootstrapping") {
+          this.clearCredentials("expired");
+        }
+        throw err;
+      }
+    });
   }
 
   /**
@@ -682,4 +766,22 @@ export class AuthSession {
     this.status = newStatus;
     this.notify();
   }
+}
+
+const SHARED_SESSIONS_KEY = "__inkloreAuthSessions";
+
+export function getOrCreateSharedSession(audience: Audience, baseUrl = ""): AuthSession {
+  const key = `${audience}:${stripTrailingSlashes(baseUrl)}`;
+  const g = globalThis as Record<string, unknown>;
+  let store = g[SHARED_SESSIONS_KEY] as Map<string, AuthSession> | undefined;
+  if (!store) {
+    store = new Map<string, AuthSession>();
+    g[SHARED_SESSIONS_KEY] = store;
+  }
+  let session = store.get(key);
+  if (!session) {
+    session = new AuthSession({ audience, baseUrl });
+    store.set(key, session);
+  }
+  return session;
 }

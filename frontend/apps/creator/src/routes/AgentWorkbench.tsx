@@ -1,7 +1,23 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AlertTriangle, ArrowLeft, Check, ChevronDown, ChevronUp, Eye, EyeOff, ImagePlus, RefreshCw, Settings, Square, ArrowUp, Wallet, X } from 'lucide-react';
 import {
+  AlertTriangle,
+  ArrowUp,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  GitCompare,
+  History,
+  ImagePlus,
+  RotateCcw,
+  Settings,
+  Square,
+  X,
+} from 'lucide-react';
+import {
+  type AgentModelOverride,
+  type AgentApprovalMode,
   type ArtifactView,
   type CatalogDefinition,
   type CatalogWorkflow,
@@ -9,15 +25,18 @@ import {
   type CreateRunInput,
   type LlmModel,
   type AgentRunSummary,
+  type ToolCompletedPayload,
   NetworkError,
   isApiError,
   isNetworkError,
 } from '@inklore/contracts';
 import { useTranslation } from '@inklore/i18n';
 import {
+  AgentAvatarIcon,
   Badge,
   Button,
   ErrorPresenter,
+  ModelBrandIcon,
   cn,
   useImeComposition,
   useUnsavedGuard,
@@ -25,16 +44,23 @@ import {
 import { getApiSDK } from '@inklore/transport';
 import { QuestionCard, RunApprovals } from '@inklore/run-ui';
 import { formatCnyFromMicros, formatUsdFromNano } from '../api/llm';
+import { HomeApprovalModeDropdown } from '../components/home/HomeComposerDropdowns';
 import {
   AgentMotionIcon,
-  formatTokenCount,
   ModelCapabilityCascade,
+  resolveDefaultOrchestrator,
+  resolveDefaultWorkflow,
+  resolveEffectiveAgentModel,
   THINK_LABELS,
   TIER_LABELS,
+  ToolExecutionTimeline,
   toModelCapabilitySpecs,
+  useAgentModelPreferences,
+  WorkbenchOrchestratorDropdown,
   WorkbenchSettingsModal,
-  useWorkbenchPrefs,
   type ModelCapabilitySpec,
+  type OrchestrationScene,
+  type OrchestrationSelectionMode,
   type WorkbenchImageAttachment,
   type WorkbenchSettingsTab,
 } from '../features/agent-workbench';
@@ -54,9 +80,17 @@ export interface AgentWorkbenchProps {
   selectedModelId: string;
   initialAgentRole?: 'architect' | 'writer';
   initialDefinitionId?: string;
+  initialWorkflowId?: string;
   initialInstruction?: string;
+  initialApprovalMode?: AgentApprovalMode;
+  initialTaskKind?: string;
+  autoStart?: boolean;
   initialSelection?: { text: string; startOffset: number; endOffset: number } | null;
   onConsumeLaunch?: () => void;
+  onNovelBound?: (novelId: string) => void;
+  onRefreshWorkspace?: () => void;
+  onOpenChapterDiff?: () => void;
+  onRollbackChapter?: () => void;
   onClose: () => void;
   onPendingChange?: (pending: boolean) => void;
   onAdopt: (
@@ -66,8 +100,164 @@ export interface AgentWorkbenchProps {
   ) => void;
 }
 
-const NOVEL_TASK_KINDS = ['outline_suggest', 'worldview_suggest'] as const;
-const CHAPTER_TASK_KINDS = ['chapter_draft', 'chapter_rewrite'] as const;
+const NODE_KEY_LABELS: Record<string, string> = {
+  architect_lead: '小说架构总控',
+  outline_design: '大纲结构策划',
+  worldview_build: '世界观档案构建',
+  consistency_check: '一致性与合规审校',
+  structure_plan: '章节结构规划',
+  draft_chapter: '正文起草',
+  polish_prose: '文风润色',
+  compliance_review: '合规质检',
+  audit_baseline: '基线审校',
+  rewrite_draft: '定向改写',
+  final_polish: '终稿精修',
+  root: '主控代理',
+};
+
+const NODE_ROLE_LABELS: Record<string, string> = {
+  supervisor: '主控架构师',
+  structure: '结构策划',
+  writer: '正文主笔',
+  polisher: '文风润色',
+  reviewer: '合规审校',
+};
+
+const TOOL_KEY_LABELS: Record<string, string> = {
+  novel_project: '小说与分卷管理',
+  novel_chapters: '章节读写与草稿',
+  novel_chapter_delete: '删除章节',
+  novel_outline: '大纲与伏笔管理',
+  novel_worldview: '角色卡、设定与关系图',
+  novel_knowledge: '小说知识库与资料',
+  novel_generate_image: 'AI 封面与插画',
+  web_research: '全网考据与抓取',
+  web_search: '联网检索',
+  ask_user: '向作者澄清',
+  delegate_subagent: '委派子智能体',
+  list_subagents: '查询可用子智能体',
+};
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+interface WorkbenchNodeItem {
+  id: string;
+  node_key?: string;
+  role: string;
+  definition_key?: string;
+  model_id?: string | null;
+  reasoning_effort?: string;
+  service_tier?: string;
+  status: string;
+  phase?: string;
+}
+
+function resolveNodeTitle(
+  node: WorkbenchNodeItem,
+  definitions: CatalogDefinition[],
+  fallbackDef: CatalogDefinition | undefined,
+  index: number
+): string {
+  if (node.definition_key) {
+    const matched = definitions.find((d) => d.definition_key === node.definition_key);
+    if (matched?.title) return matched.title;
+  }
+  if (node.node_key && NODE_KEY_LABELS[node.node_key]) {
+    return NODE_KEY_LABELS[node.node_key];
+  }
+  if (node.role && NODE_ROLE_LABELS[node.role]) {
+    return NODE_ROLE_LABELS[node.role];
+  }
+  if (fallbackDef?.title) return fallbackDef.title;
+  return `代理节点 #${index + 1}`;
+}
+
+function resolveNodePhaseText(status: string, phase?: string): string {
+  if (status === 'running') {
+    if (phase === 'think') return '深度思考中';
+    if (phase === 'act') return '调用工具中';
+    if (phase === 'observe') return '汇总结果中';
+    return '执行中';
+  }
+  if (status === 'pending' || status === 'ready') return '等待执行';
+  if (status === 'succeeded' || status === 'completed') return '已完成';
+  if (status === 'waiting_approval') return '待确认';
+  if (status === 'waiting_clarification') return '待补充';
+  if (status === 'failed') return '失败';
+  if (status === 'cancelled') return '已取消';
+  return status;
+}
+
+function resolveToolLabel(toolKey?: string | null, toolTitle?: string | null): string {
+  const key = toolKey?.trim() ?? '';
+  if (key && TOOL_KEY_LABELS[key]) return TOOL_KEY_LABELS[key];
+  const title = toolTitle?.trim() ?? '';
+  if (title && !UUID_PATTERN.test(title)) return title;
+  if (key && !UUID_PATTERN.test(key)) return key;
+  return '内置工具';
+}
+
+function renderNodeRoleIcon(
+  node: Pick<WorkbenchNodeItem, 'definition_key' | 'node_key' | 'role'> & { task_kinds?: string[] },
+  size = 18
+) {
+  return (
+    <AgentAvatarIcon
+      definitionKey={node.definition_key}
+      taskKinds={node.task_kinds}
+      role={node.role}
+      nodeKey={node.node_key}
+      size={size}
+    />
+  );
+}
+
+interface ArchivedTurn {
+  id: string;
+  prompt: string;
+  status: string;
+  errorCode?: string;
+  workflowTitle: string;
+  nodes: WorkbenchNodeItem[];
+  reasoningSummary: string;
+  completedTools: ToolCompletedPayload[];
+  textBuffer: string;
+  artifacts: ArtifactView[];
+}
+
+function describeRunFailure(code?: string): { title: string; hint: string } {
+  switch (code) {
+    case 'llm.budget_exceeded':
+      return {
+        title: '租户每日模型预算不足',
+        hint: '当前租户已触发每日预算上限，请前往管理端「用户与计费 → 计费规则与配额」调高每日限额（或设为 0 仅按用户钱包扣费）后重试。',
+      };
+    case 'llm.wallet_insufficient':
+      return {
+        title: '账户钱包余额不足',
+        hint: '当前账号钱包未开通或余额不足，请联系管理员在管理端充值后重试。',
+      };
+    case 'llm.provider_not_configured':
+    case 'llm_provider_not_configured':
+      return {
+        title: '未配置可用的模型供应商',
+        hint: '请前往管理端检查模型渠道与 API Key 配置是否已启用。',
+      };
+    case 'agent.execution_outcome_unknown':
+      return {
+        title: '执行中断，结果未知',
+        hint: '模型或工具调用过程发生异常中断，请检查后端日志或稍后重试。',
+      };
+    default:
+      return {
+        title: '智能体运行未完成',
+        hint: code ? `失败代码：${code}` : '执行过程中断，请查看详细日志或重试。',
+      };
+  }
+}
+
+const NOVEL_TASK_KINDS = ['outline_suggest', 'worldview_suggest', 'inspiration_analyze'] as const;
+const CHAPTER_TASK_KINDS = ['chapter_draft', 'chapter_rewrite', 'compliance_audit', 'compliance_rewrite'] as const;
 const ALL_WORKBENCH_TASK_KINDS = [...CHAPTER_TASK_KINDS, ...NOVEL_TASK_KINDS] as const;
 
 function taskKindLabel(kind: string): string {
@@ -80,6 +270,12 @@ function taskKindLabel(kind: string): string {
       return '大纲策划';
     case 'worldview_suggest':
       return '世界观推演';
+    case 'inspiration_analyze':
+      return '灵感拆解';
+    case 'compliance_audit':
+      return '合规质检';
+    case 'compliance_rewrite':
+      return '合规改写';
     default:
       return kind;
   }
@@ -141,19 +337,38 @@ interface SheetDragSession {
 export function AgentWorkbench(props: AgentWorkbenchProps) {
   const { t } = useTranslation();
   const api = getApiSDK();
-  const state = useAgentRun(props.open, props.novelId, props.chapterId);
+  const state = useAgentRun(props.open, props.novelId, props.chapterId, props.onNovelBound);
   const { run, status, snapshot, artifacts } = state;
-  const { prefs, updatePrefs, resetColumnWidths } = useWorkbenchPrefs();
+  const {
+    prefs,
+    updatePrefs,
+    resetColumnWidths,
+    loading: agentPrefsLoading,
+    saving: agentPrefsSaving,
+    saved: agentPrefsSaved,
+    error: agentPrefsError,
+    clearSaved: clearAgentPrefsSaved,
+    loadPreferences: loadAgentPreferences,
+    savePreferences: saveAgentPreferences,
+  } = useAgentModelPreferences();
 
   const [catalog, setCatalog] = useState<CatalogState>(emptyCatalog);
   const [catalogLoading, setCatalogLoading] = useState(false);
   const [catalogError, setCatalogError] = useState<unknown>(null);
   const [catalogReady, setCatalogReady] = useState(false);
+  const [orchestrationMode, setOrchestrationMode] = useState<OrchestrationSelectionMode>(() =>
+    props.initialWorkflowId ? 'workflow' : props.initialDefinitionId ? 'manual' : 'auto'
+  );
   const [definitionId, setDefinitionId] = useState('');
   const [workflowId, setWorkflowId] = useState('');
   const [policyVersionId, setPolicyVersionId] = useState('');
-  const [taskKind, setTaskKind] = useState('');
+  const [taskKind, setTaskKind] = useState(props.initialTaskKind ?? '');
+  const [approvalMode, setApprovalMode] = useState<AgentApprovalMode>(
+    props.initialApprovalMode ?? 'decision_auto'
+  );
   const [instruction, setInstruction] = useState('');
+  const [activePrompt, setActivePrompt] = useState('');
+  const [conversationTurns, setConversationTurns] = useState<ArchivedTurn[]>([]);
   const [draftTouched, setDraftTouched] = useState(false);
   const [selectorTouched, setSelectorTouched] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -187,6 +402,9 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
   const imageInputRef = useRef<HTMLInputElement>(null);
 
   const openSettings = (tab: WorkbenchSettingsTab = 'layout') => {
+    if (tab === 'agent') {
+      clearAgentPrefsSaved();
+    }
     setSettingsInitialTab(tab);
     setSettingsOpen(true);
   };
@@ -195,10 +413,14 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
   const cancelIntent = useRef<{ key: string; revision: number } | null>(null);
   const createLock = useRef(false);
   const cancelLock = useRef(false);
+  const seenToolsRef = useRef<Map<string, { key?: string; title?: string }>>(new Map());
+  const refreshedRunIdRef = useRef<string | null>(null);
+  const onRefreshWorkspaceRef = useRef(props.onRefreshWorkspace);
+  onRefreshWorkspaceRef.current = props.onRefreshWorkspace;
 
   const [isDesktop, setIsDesktop] = useState(() =>
     typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-      ? window.matchMedia('(min-width: 640px)').matches
+      ? window.matchMedia('(min-width: 768px)').matches
       : true
   );
   const [isResizing, setIsResizing] = useState(false);
@@ -209,7 +431,7 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
-    const mq = window.matchMedia('(min-width: 640px)');
+    const mq = window.matchMedia('(min-width: 768px)');
     const update = () => setIsDesktop(mq.matches);
     update();
     mq.addEventListener('change', update);
@@ -259,27 +481,55 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
         api.agent.listCatalogWorkflows(),
         api.agent.listCatalogTaskPolicies(),
       ]);
+      void loadAgentPreferences();
       if (generation !== catalogGeneration.current) return;
       setCatalog({ definitions, workflows, policies });
       setCatalogReady(true);
-      const preferredKinds =
-        props.initialAgentRole === 'architect'
-          ? [...NOVEL_TASK_KINDS]
-          : props.initialAgentRole === 'writer'
-            ? [...CHAPTER_TASK_KINDS]
-            : [...ALL_WORKBENCH_TASK_KINDS];
+      const scene: OrchestrationScene =
+        props.chapterId && props.chapterRevision !== null ? 'chapter' : 'workspace';
+      const defaultOrchestrator = resolveDefaultOrchestrator(definitions, scene);
+      const compatibleKinds: readonly string[] =
+        props.chapterId && props.chapterRevision !== null
+          ? ALL_WORKBENCH_TASK_KINDS
+          : NOVEL_TASK_KINDS;
       setDefinitionId((current) => {
-        if (props.initialDefinitionId && definitions.some((item) => item.id === props.initialDefinitionId)) {
-          return props.initialDefinitionId;
+        const initDef = props.initialDefinitionId
+          ? definitions.find((item) => item.id === props.initialDefinitionId)
+          : undefined;
+        if (initDef && initDef.task_kinds.some((kind) => compatibleKinds.includes(kind))) {
+          return initDef.id;
         }
-        if (!props.initialAgentRole && definitions.some((item) => item.id === current)) {
-          return current;
+        if (!props.initialAgentRole) {
+          const curDef = definitions.find((item) => item.id === current);
+          if (curDef && curDef.task_kinds.some((kind) => compatibleKinds.includes(kind))) {
+            return current;
+          }
         }
-        const roleMatch = definitions.find((item) =>
-          preferredKinds.some((kind) => item.task_kinds.includes(kind))
+        if (defaultOrchestrator && defaultOrchestrator.task_kinds.some((kind) => compatibleKinds.includes(kind))) {
+          return defaultOrchestrator.id;
+        }
+        const preferredKinds =
+          props.initialAgentRole === 'architect'
+            ? [...NOVEL_TASK_KINDS]
+            : props.initialAgentRole === 'writer'
+              ? [...CHAPTER_TASK_KINDS]
+              : [...ALL_WORKBENCH_TASK_KINDS];
+        const roleMatch = definitions.find(
+          (item) =>
+            preferredKinds.some((kind) => item.task_kinds.includes(kind)) &&
+            item.task_kinds.some((kind) => compatibleKinds.includes(kind))
         );
-        return roleMatch?.id ?? definitions[0]?.id ?? '';
+        const compatibleFallback = definitions.find((item) =>
+          item.task_kinds.some((kind) => compatibleKinds.includes(kind))
+        );
+        return roleMatch?.id ?? compatibleFallback?.id ?? defaultOrchestrator?.id ?? definitions[0]?.id ?? '';
       });
+      if (props.initialWorkflowId && workflows.some((item) => item.id === props.initialWorkflowId)) {
+        setWorkflowId(props.initialWorkflowId);
+        setOrchestrationMode('workflow');
+      } else if (props.initialDefinitionId) {
+        setOrchestrationMode('manual');
+      }
     } catch (cause) {
       if (generation !== catalogGeneration.current) return;
       setCatalogError(cause);
@@ -287,7 +537,7 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
     } finally {
       if (generation === catalogGeneration.current) setCatalogLoading(false);
     }
-  }, [api, props.initialAgentRole, props.initialDefinitionId, state.handleError]);
+  }, [api, props.chapterId, props.chapterRevision, props.initialAgentRole, props.initialDefinitionId, props.initialWorkflowId, state.handleError, loadAgentPreferences]);
 
   useEffect(() => {
     if (props.open && !state.denied) void loadCatalog();
@@ -295,6 +545,7 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
   }, [props.open, state.denied, loadCatalog]);
 
   const hasChapterResource = Boolean(props.chapterId && props.chapterRevision !== null);
+  const orchestrationScene: OrchestrationScene = hasChapterResource ? 'chapter' : 'workspace';
   const enabledTaskKinds = useMemo(
     () =>
       hasChapterResource
@@ -303,7 +554,29 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
     [hasChapterResource]
   );
 
-  const definition = catalog.definitions.find((item) => item.id === definitionId);
+  const autoOrchestrator = useMemo(
+    () => resolveDefaultOrchestrator(catalog.definitions, orchestrationScene),
+    [catalog.definitions, orchestrationScene]
+  );
+  const autoWorkflow = useMemo(
+    () => resolveDefaultWorkflow(catalog.workflows, autoOrchestrator, orchestrationScene),
+    [catalog.workflows, autoOrchestrator, orchestrationScene]
+  );
+
+  const effectiveDefinition = useMemo(() => {
+    if (orchestrationMode === 'auto') {
+      return autoOrchestrator ?? catalog.definitions.find((item) => item.id === definitionId) ?? catalog.definitions[0];
+    }
+    return catalog.definitions.find((item) => item.id === definitionId) ?? autoOrchestrator ?? catalog.definitions[0];
+  }, [orchestrationMode, autoOrchestrator, catalog.definitions, definitionId]);
+
+  const effectiveWorkflowId = useMemo(() => {
+    if (orchestrationMode === 'auto') return autoWorkflow?.id ?? '';
+    if (orchestrationMode === 'workflow') return workflowId;
+    return '';
+  }, [orchestrationMode, autoWorkflow?.id, workflowId]);
+
+  const definition = effectiveDefinition;
   const policies = useMemo(
     () =>
       catalog.policies.filter((item) =>
@@ -341,6 +614,10 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
 
   useEffect(() => {
     if (legalKinds.length > 0 && !legalKinds.includes(taskKind)) {
+      if (props.initialTaskKind && legalKinds.includes(props.initialTaskKind)) {
+        setTaskKind(props.initialTaskKind);
+        return;
+      }
       const preferredOrder =
         props.initialAgentRole === 'architect'
           ? [...NOVEL_TASK_KINDS, ...CHAPTER_TASK_KINDS]
@@ -348,18 +625,51 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
       const preferred = preferredOrder.find((k) => legalKinds.includes(k));
       setTaskKind(preferred ?? legalKinds[0]);
     }
-  }, [legalKinds, taskKind, props.initialAgentRole]);
+  }, [legalKinds, taskKind, props.initialAgentRole, props.initialTaskKind]);
+
+  useEffect(() => {
+    if (props.initialApprovalMode && !run && !selectorTouched) {
+      setApprovalMode(props.initialApprovalMode);
+    }
+  }, [props.initialApprovalMode, run, selectorTouched]);
 
   useEffect(() => {
     if (!catalogReady || selectorTouched || run || !props.initialAgentRole) return;
     const preferredKinds =
       props.initialAgentRole === 'architect' ? [...NOVEL_TASK_KINDS] : [...CHAPTER_TASK_KINDS];
-    const matchingDef = catalog.definitions.find((item) =>
-      preferredKinds.some((kind) => item.task_kinds.includes(kind))
-    );
+    const requestedDef = props.initialDefinitionId
+      ? catalog.definitions.find(
+          (item) =>
+            item.id === props.initialDefinitionId &&
+            item.task_kinds.some((kind) =>
+              enabledTaskKinds.includes(kind as (typeof ALL_WORKBENCH_TASK_KINDS)[number])
+            )
+        )
+      : undefined;
+    const matchingDef =
+      requestedDef ??
+      resolveDefaultOrchestrator(
+        catalog.definitions.filter((item) =>
+          preferredKinds.some((kind) => item.task_kinds.includes(kind))
+        ),
+        hasChapterResource ? 'chapter' : 'workspace'
+      ) ??
+      catalog.definitions.find((item) =>
+        preferredKinds.some((kind) => item.task_kinds.includes(kind))
+      );
     const nextDef = matchingDef ?? catalog.definitions[0];
     if (nextDef && nextDef.id !== definitionId) {
       setDefinitionId(nextDef.id);
+    }
+    if (
+      props.initialWorkflowId &&
+      catalog.workflows.some((wf) => wf.id === props.initialWorkflowId) &&
+      workflowId !== props.initialWorkflowId
+    ) {
+      setWorkflowId(props.initialWorkflowId);
+      setOrchestrationMode('workflow');
+    } else if (props.initialDefinitionId && requestedDef) {
+      setOrchestrationMode('manual');
     }
     const matchingPolicies = catalog.policies.filter((item) =>
       item.task_kinds.some(
@@ -391,12 +701,16 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
   }, [
     catalogReady,
     catalog.definitions,
+    catalog.workflows,
     catalog.policies,
     enabledTaskKinds,
     props.initialAgentRole,
+    props.initialDefinitionId,
+    props.initialWorkflowId,
     selectorTouched,
     run,
     definitionId,
+    workflowId,
     policyVersionId,
     taskKind,
   ]);
@@ -404,22 +718,29 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
   useEffect(() => {
     if (!props.open || !props.initialInstruction || run || draftTouched) return;
     setInstruction(props.initialInstruction);
-    props.onConsumeLaunch?.();
-  }, [props.open, props.initialInstruction, props.onConsumeLaunch, run, draftTouched]);
+    if (!props.autoStart) {
+      props.onConsumeLaunch?.();
+    }
+  }, [props.open, props.initialInstruction, props.autoStart, props.onConsumeLaunch, run, draftTouched]);
 
   const modelSpecs = useMemo<ModelCapabilitySpec[]>(
     () => toModelCapabilitySpecs(props.models),
     [props.models]
   );
 
-  const selectedModel = useMemo<ModelCapabilitySpec | null>(
-    () => modelSpecs.find((m) => m.id === prefs.modelId) ?? null,
-    [modelSpecs, prefs.modelId]
+  const effectiveModelDefId = definition?.id ?? definitionId;
+  const effectiveSelection = useMemo(
+    () => resolveEffectiveAgentModel(prefs, effectiveModelDefId, modelSpecs),
+    [prefs, effectiveModelDefId, modelSpecs]
   );
 
-  const activeModelId = selectedModel?.id ?? '';
+  const selectedModel = effectiveSelection.model;
+  const activeThinking = effectiveSelection.thinkingEffort;
+  const activeTier = effectiveSelection.serviceTier;
+  const activeModelId = effectiveSelection.modelId;
   const noModelsAvailable = props.modelsLoaded !== false && modelSpecs.length === 0;
-  const selectionInvalid = modelSpecs.length > 0 && Boolean(prefs.modelId) && !selectedModel;
+  const selectionInvalid =
+    modelSpecs.length > 0 && Boolean(effectiveSelection.modelId) && !selectedModel;
   const modelMissing = modelSpecs.length > 0 && !selectedModel;
   const supportsVision = Boolean(selectedModel?.supportsVision);
   const visionMismatch = attachedImages.length > 0 && !supportsVision;
@@ -502,11 +823,11 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
   }, [state.denied]);
 
   useEffect(() => {
-    if (!props.open) return;
+    if (!props.open || isDesktop) return;
     const previous = document.activeElement as HTMLElement | null;
     panel.current?.focus();
     return () => previous?.focus();
-  }, [props.open]);
+  }, [props.open, isDesktop]);
 
   useEffect(() => {
     if (!props.open || review || settingsOpen) return;
@@ -517,13 +838,16 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
         !ime.isComposingRef.current &&
         !ime.justEndedRef.current
       ) {
+        if (isDesktop && !panel.current?.contains(document.activeElement)) {
+          return;
+        }
         event.preventDefault();
         attemptClose();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [props.open, review, settingsOpen, attemptClose, ime]);
+  }, [props.open, isDesktop, review, settingsOpen, attemptClose, ime]);
 
   const handleSplitterPointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
@@ -536,10 +860,14 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
       setIsResizing(true);
       const handlePointerMove = (moveEvent: PointerEvent) => {
         const rect = panelEl.getBoundingClientRect();
+        const maxAllowed = Math.min(
+          MAX_WORKBENCH_WIDTH,
+          Math.max(MIN_WORKBENCH_WIDTH, Math.floor(window.innerWidth * 0.55))
+        );
         const nextWidth = clampWidth(
           Math.round(rect.right - moveEvent.clientX),
           MIN_WORKBENCH_WIDTH,
-          MAX_WORKBENCH_WIDTH
+          maxAllowed
         );
         updatePrefs({ sideWidth: nextWidth });
       };
@@ -560,6 +888,24 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
   const handleSplitterDoubleClick = useCallback(() => {
     updatePrefs({ sideWidth: DEFAULT_WORKBENCH_WIDTH });
   }, [updatePrefs]);
+
+  const handleSplitterKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLDivElement>) => {
+      if (!isDesktop) return;
+      const maxAllowed = Math.min(
+        MAX_WORKBENCH_WIDTH,
+        Math.max(MIN_WORKBENCH_WIDTH, Math.floor(window.innerWidth * 0.55))
+      );
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        updatePrefs({ sideWidth: clampWidth(drawerWidth + 24, MIN_WORKBENCH_WIDTH, maxAllowed) });
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        updatePrefs({ sideWidth: clampWidth(drawerWidth - 24, MIN_WORKBENCH_WIDTH, maxAllowed) });
+      }
+    },
+    [isDesktop, drawerWidth, updatePrefs]
+  );
 
   const endSheetDrag = useCallback(
     (shouldDismiss: boolean) => {
@@ -645,11 +991,12 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
       do {
         const page = await api.agent.listRuns(cursor);
         items.push(
-          ...page.items.filter(
-            (item) =>
-              item.resource?.novel_id === props.novelId &&
-              (item.resource?.resource_id === props.chapterId ||
-                item.resource?.resource_id === props.novelId)
+          ...page.items.filter((item) =>
+            props.novelId
+              ? item.resource?.novel_id === props.novelId &&
+                (item.resource?.resource_id === props.chapterId ||
+                  item.resource?.resource_id === props.novelId)
+              : item.resource?.resource_type === 'workspace'
           )
         );
         cursor = page.has_more ? page.next_cursor ?? undefined : undefined;
@@ -664,9 +1011,9 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
   }, [api, props.chapterId, props.novelId, state.handleError]);
 
   useEffect(() => {
-    if (props.open && recoveringCreate && !run && !state.denied && (props.chapterId || props.novelId))
+    if (props.open && recoveringCreate && !run && !state.denied)
       void restoreHistory();
-  }, [props.open, recoveringCreate, run, state.denied, props.chapterId, props.novelId, restoreHistory]);
+  }, [props.open, recoveringCreate, run, state.denied, restoreHistory]);
 
   const clearCreatePointer = () => {
     const url = new URL(window.location.href);
@@ -675,22 +1022,81 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
     setRecoveringCreate(false);
   };
 
-  const submit = async (event: React.FormEvent) => {
-    event.preventDefault();
+  useEffect(() => {
+    setConversationTurns([]);
+    setActivePrompt('');
+  }, [props.novelId]);
+
+  const executeSubmit = async (overrideInstruction?: string) => {
     if (createLock.current || offline || state.denied || ime.isComposingRef.current || ime.justEndedRef.current) return;
     if (!createIntent.current && (!selectedModel || selectionInvalid || noModelsAvailable || visionMismatch)) return;
+    const promptText = (overrideInstruction ?? instruction).trim();
     const isNovelTask = NOVEL_TASK_KINDS.includes(taskKind as (typeof NOVEL_TASK_KINDS)[number]);
     const targetReady = isNovelTask
-      ? Boolean(props.novelId && props.novelRevision !== null)
+      ? !props.novelId || props.novelRevision !== null
       : Boolean(props.chapterId && props.chapterRevision !== null);
     if (
       !createIntent.current &&
-      (!definition || !policy || !catalogReady || !targetReady || !legalKinds.includes(taskKind) || !instruction.trim() || [...instruction.trim()].length > 8000)
+      (!definition || !policy || !catalogReady || !targetReady || !legalKinds.includes(taskKind) || !promptText || [...promptText].length > 8000)
     ) return;
+
+    if (!createIntent.current && run && terminalRun(activeRunStatus ?? run.status)) {
+      const prevTitle =
+        catalog.workflows.find((w) => w.id === (run.workflow_id || effectiveWorkflowId))?.title ||
+        definition?.title ||
+        '智能体编排';
+      setConversationTurns((prev) => [
+        ...prev,
+        {
+          id: run.id,
+          prompt: activePrompt || run.prompt || `${taskKind || 'agent_run'} · ${run.id.slice(0, 8)}`,
+          status: activeRunStatus ?? run.status,
+          errorCode: run.error_code,
+          workflowTitle: prevTitle,
+          nodes,
+          reasoningSummary: snapshot?.reasoningSummary ?? '',
+          completedTools: completedTools.map((tool) => {
+            const remembered = seenToolsRef.current.get(tool.invocation_id);
+            return {
+              ...tool,
+              tool_key: tool.tool_key ?? remembered?.key,
+              tool_title: tool.tool_title ?? remembered?.title,
+            };
+          }),
+          textBuffer: snapshot?.textBuffer ?? '',
+          artifacts,
+        },
+      ]);
+      state.clear();
+      state.setError(null);
+      setViewingNodeId(null);
+      seenToolsRef.current.clear();
+      refreshedRunIdRef.current = null;
+    }
+
     createLock.current = true;
     setCreating(true);
     state.setError(null);
     try {
+      const runOverrides: Record<string, AgentModelOverride> = {};
+      for (const [defKey, ov] of Object.entries(prefs.agentModelPrefs ?? {})) {
+        if (!ov) continue;
+        const item: AgentModelOverride = {};
+        if (ov.modelId) item.model_id = ov.modelId;
+        if (ov.thinkingEffort) {
+          item.reasoning_effort = ov.thinkingEffort;
+          item.thinking_enabled = ov.thinkingEffort !== 'off';
+        }
+        if (ov.serviceTier) {
+          item.service_tier = ov.serviceTier;
+          item.fast_mode = ov.serviceTier === 'fast' || ov.serviceTier === 'ultrafast';
+        }
+        if (Object.keys(item).length > 0) {
+          runOverrides[defKey] = item;
+        }
+      }
+      const hasRunOverrides = Object.keys(runOverrides).length > 0;
+
       if (!createIntent.current) {
         if (isNovelTask) {
           setSourceSnapshot('');
@@ -702,20 +1108,26 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
             body: {
               task_kind: taskKind,
               task_policy_version_id: policy!.policy_version_id,
-              resource: {
-                resource_id: props.novelId,
-                resource_type: 'novel',
-                source_revision: props.novelRevision!,
-                novel_id: props.novelId,
-              },
-              instruction: instruction.trim(),
+              ...(props.novelId
+                ? {
+                    resource: {
+                      resource_id: props.novelId,
+                      resource_type: 'novel',
+                      source_revision: props.novelRevision!,
+                      novel_id: props.novelId,
+                    },
+                  }
+                : {}),
+              instruction: promptText,
               definition_id: definition!.id,
-              ...(workflowId ? { workflow_id: workflowId } : {}),
+              ...(effectiveWorkflowId ? { workflow_id: effectiveWorkflowId } : {}),
               model_id: selectedModel!.id,
-              thinking_enabled: prefs.thinkingEffort !== 'off',
-              reasoning_effort: prefs.thinkingEffort as CreateRunInput['reasoning_effort'],
-              service_tier: prefs.serviceTier,
-              fast_mode: prefs.serviceTier === 'fast' || prefs.serviceTier === 'ultrafast',
+              thinking_enabled: activeThinking !== 'off',
+              reasoning_effort: activeThinking as CreateRunInput['reasoning_effort'],
+              service_tier: activeTier,
+              fast_mode: activeTier === 'fast' || activeTier === 'ultrafast',
+              ...(hasRunOverrides ? { agent_overrides: runOverrides } : {}),
+              approval_mode: approvalMode,
             },
           };
         } else {
@@ -746,14 +1158,16 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                     }
                   : {}),
               },
-              instruction: instruction.trim(),
+              instruction: promptText,
               definition_id: definition!.id,
-              ...(workflowId ? { workflow_id: workflowId } : {}),
+              ...(effectiveWorkflowId ? { workflow_id: effectiveWorkflowId } : {}),
               model_id: selectedModel!.id,
-              thinking_enabled: prefs.thinkingEffort !== 'off',
-              reasoning_effort: prefs.thinkingEffort as CreateRunInput['reasoning_effort'],
-              service_tier: prefs.serviceTier,
-              fast_mode: prefs.serviceTier === 'fast' || prefs.serviceTier === 'ultrafast',
+              thinking_enabled: activeThinking !== 'off',
+              reasoning_effort: activeThinking as CreateRunInput['reasoning_effort'],
+              service_tier: activeTier,
+              fast_mode: activeTier === 'fast' || activeTier === 'ultrafast',
+              ...(hasRunOverrides ? { agent_overrides: runOverrides } : {}),
+              approval_mode: approvalMode,
             },
           };
         }
@@ -766,6 +1180,8 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
       setVerifiedRunId(created.id);
       setScopeUnknown(false);
       setViewingNodeId(null);
+      setActivePrompt(promptText);
+      setInstruction('');
       state.adopt(created);
       createIntent.current = null;
       setUncertain(false);
@@ -784,6 +1200,54 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
       setCreating(false);
     }
   };
+
+  const submit = (event: React.FormEvent) => {
+    event.preventDefault();
+    void executeSubmit();
+  };
+
+  const autoStartedRef = useRef(false);
+  useEffect(() => {
+    if (!props.open || !props.autoStart) {
+      autoStartedRef.current = false;
+      return;
+    }
+    if (
+      autoStartedRef.current ||
+      run ||
+      creating ||
+      uncertain ||
+      offline ||
+      state.denied ||
+      !catalogReady ||
+      !definition ||
+      !policy ||
+      !legalKinds.includes(taskKind) ||
+      !selectedModel ||
+      selectionInvalid ||
+      noModelsAvailable ||
+      modelMissing ||
+      visionMismatch ||
+      !instruction.trim()
+    ) {
+      return;
+    }
+    const isNovelTask = NOVEL_TASK_KINDS.includes(taskKind as (typeof NOVEL_TASK_KINDS)[number]);
+    const targetReady = isNovelTask
+      ? !props.novelId || props.novelRevision !== null
+      : Boolean(props.chapterId && props.chapterRevision !== null);
+    if (!targetReady) return;
+    if (
+      props.initialWorkflowId &&
+      catalog.workflows.some((wf) => wf.id === props.initialWorkflowId) &&
+      workflowId !== props.initialWorkflowId
+    ) {
+      return;
+    }
+    autoStartedRef.current = true;
+    props.onConsumeLaunch?.();
+    void executeSubmit();
+  });
 
   const cancel = async () => {
     if (!run || terminalRun(run.status) || cancelLock.current || offline) return;
@@ -815,6 +1279,16 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
 
   useEffect(() => {
     if (!run?.resource) return;
+    if (run.resource.resource_type === 'workspace') {
+      setScopeUnknown(false);
+      setSourceUnavailable(false);
+      setSourceSnapshot('');
+      setSourceHash('');
+      setSourceVerified(true);
+      setVerifiedRunId(run.id);
+      setSourceSelection(null);
+      return;
+    }
     if (run.resource.resource_type === 'novel') {
       if (verifiedRunId === run.id && sourceVerified) return;
       if (props.novelRevision === null || run.resource.source_revision !== props.novelRevision) {
@@ -891,36 +1365,119 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
   }, [run?.id, props.novelId, props.novelRevision, props.chapterId, props.chapterRevision, api, sourceHash, sourceVerified, sourceRefresh, verifiedRunId, state.handleError]);
 
   const panelStyle: React.CSSProperties | undefined = isDesktop
-    ? { width: `${drawerWidth}px` }
-    : !isDesktop && (isSheetDragging || sheetDragOffset > 0)
+    ? props.open
+      ? { width: `${drawerWidth}px`, maxWidth: 'min(780px, 55vw)' }
+      : undefined
+    : isSheetDragging || sheetDragOffset > 0
       ? { transform: `translateY(${sheetDragOffset}px)`, transition: isSheetDragging ? 'none' : 'transform 220ms var(--ease-fluid)' }
       : undefined;
 
   const activeRunStatus = status ?? run?.status ?? null;
   const isRunActive = Boolean(activeRunStatus && !terminalRun(activeRunStatus));
-  const runStatusBadgeVariant =
-    activeRunStatus === 'succeeded' || activeRunStatus === 'completed'
-      ? 'success'
-      : activeRunStatus === 'failed' || activeRunStatus === 'cancelled'
-        ? 'danger'
-        : activeRunStatus === 'waiting_approval' || activeRunStatus === 'waiting_clarification'
-          ? 'warning'
-          : 'info';
+  const activeApprovalMode: AgentApprovalMode =
+    isRunActive && run?.approval_mode ? run.approval_mode : approvalMode;
+  const activeResourceRevision =
+    run?.resource?.resource_type === 'workspace'
+      ? run.resource.source_revision
+      : run?.resource?.resource_type === 'novel'
+        ? (props.novelRevision ?? run.resource.source_revision)
+        : props.chapterRevision;
 
-  const nodes = useMemo(() => {
-    if (snapshot && snapshot.nodeStates.size > 0) return Array.from(snapshot.nodeStates.values());
-    return run?.nodes ?? [];
-  }, [snapshot, run?.nodes]);
+  useEffect(() => {
+    seenToolsRef.current.clear();
+  }, [run?.id]);
 
-  const viewingNode = viewingNodeId
-    ? nodes.find((n) => ('node_id' in n ? n.node_id : n.id) === viewingNodeId) ?? null
-    : null;
+  useEffect(() => {
+    if (!snapshot?.activeTools) return;
+    for (const [id, tool] of snapshot.activeTools.entries()) {
+      seenToolsRef.current.set(id, { key: tool.toolKey ?? tool.toolName, title: tool.toolTitle });
+    }
+  }, [snapshot?.activeTools]);
+
+  useEffect(() => {
+    if (!run?.id) {
+      refreshedRunIdRef.current = null;
+      return;
+    }
+    if (
+      (activeRunStatus === 'succeeded' || activeRunStatus === 'completed') &&
+      refreshedRunIdRef.current !== run.id
+    ) {
+      refreshedRunIdRef.current = run.id;
+      onRefreshWorkspaceRef.current?.();
+    }
+  }, [run?.id, activeRunStatus]);
+
+  const activeToolCount = snapshot?.activeTools.size ?? 0;
+  const hasReasoningSummary = Boolean(snapshot?.reasoningSummary);
+
+  const nodes = useMemo<WorkbenchNodeItem[]>(() => {
+    const baseNodes = run?.nodes ?? [];
+    const liveMap = snapshot?.nodeStates;
+    const inferPhase = (nodeStatus: string) =>
+      nodeStatus === 'running'
+        ? activeToolCount > 0
+          ? 'act'
+          : hasReasoningSummary
+            ? 'think'
+            : undefined
+        : undefined;
+
+    const merged: WorkbenchNodeItem[] = baseNodes.map((n) => {
+      const live = liveMap?.get(n.id);
+      const nextStatus = live?.status ?? n.status;
+      return {
+        id: n.id,
+        node_key: n.node_key,
+        role: n.role,
+        definition_key: n.definition_key,
+        model_id: n.model_id,
+        reasoning_effort: n.reasoning_effort,
+        service_tier: n.service_tier,
+        status: nextStatus,
+        phase: inferPhase(nextStatus),
+      };
+    });
+    if (liveMap) {
+      for (const live of liveMap.values()) {
+        if (!merged.some((item) => item.id === live.node_id)) {
+          merged.push({
+            id: live.node_id,
+            role: 'supervisor',
+            definition_key: definition?.definition_key,
+            model_id: selectedModel?.id ?? null,
+            reasoning_effort: activeThinking,
+            status: live.status,
+            phase: inferPhase(live.status),
+          });
+        }
+      }
+    }
+    return merged;
+  }, [run?.nodes, snapshot?.nodeStates, activeToolCount, hasReasoningSummary, definition?.definition_key, selectedModel?.id, activeThinking]);
+
+  const leadNode = useMemo(
+    () => nodes.find((n) => n.role === 'supervisor') ?? nodes[0] ?? null,
+    [nodes]
+  );
+  const subagentNodes = useMemo(
+    () => (leadNode ? nodes.filter((n) => n.id !== leadNode.id) : []),
+    [nodes, leadNode]
+  );
 
   const pendingQuestions = run?.pending_questions ?? [];
   const safeQuestionIdx = Math.min(activeQuestionTab, Math.max(0, pendingQuestions.length - 1));
   const currentQuestion = pendingQuestions[safeQuestionIdx] ?? null;
   const activeTools = snapshot ? Array.from(snapshot.activeTools.entries()) : [];
   const completedTools = snapshot?.completedTools ?? [];
+  const guardDecisions = snapshot?.guardDecisions ?? [];
+  const touchedChapters =
+    completedTools.some(
+      (tool) =>
+        tool.success &&
+        (tool.tool_key ?? seenToolsRef.current.get(tool.invocation_id)?.key) === 'novel_chapters'
+    ) ||
+    guardDecisions.some((d) => d.tool_key === 'novel_chapters' && d.verdict !== 'reject');
   const usage = snapshot?.usage;
   const totalSteps = completedTools.length + activeTools.length;
   const streamElapsedSec =
@@ -932,29 +1489,26 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
       ? (usage.output_tokens / streamElapsedSec).toFixed(1)
       : null;
 
-  const workbenchOverlay = (
-    <div
+  const workbenchPanel = (
+    <section
+      ref={panel}
       hidden={!props.open}
       aria-hidden={!props.open || undefined}
-      className={props.open ? 'fixed inset-0 z-40 flex items-end sm:items-stretch sm:justify-end' : 'hidden'}
-      role='presentation'
+      tabIndex={isDesktop ? undefined : -1}
+      style={panelStyle}
+      className={cn(
+        isDesktop
+          ? props.open
+            ? 'relative flex h-full min-h-0 min-w-0 shrink-0 flex-col border-l border-[var(--border-decorative)] bg-[var(--bg-surface)] text-[var(--text-primary)] overflow-hidden select-text focus:outline-none'
+            : 'hidden'
+          : 'relative z-10 flex w-full min-w-0 flex-col bg-[var(--bg-surface)] text-[var(--text-primary)] border-[var(--border-decorative)] shadow-[0_24px_64px_-12px_rgba(20,25,21,0.28)] overflow-hidden select-text focus:outline-none max-h-[88dvh] rounded-t-2xl border-t border-x',
+        shake && 'inklore-shake'
+      )}
+      role={isDesktop ? 'complementary' : 'dialog'}
+      aria-modal={isDesktop ? undefined : 'true'}
+      aria-labelledby='agent-workbench-title'
     >
-      <div className='fixed inset-0 bg-[var(--overlay-backdrop)] backdrop-blur-xs inklore-backdrop-enter' onClick={attemptClose} aria-hidden='true' />
-
-      <section
-        ref={panel}
-        tabIndex={-1}
-        style={panelStyle}
-        className={cn(
-          'relative z-10 flex w-full min-w-0 flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)] border-[var(--border-decorative)] shadow-[0_24px_64px_-12px_rgba(20,25,21,0.28)] overflow-hidden focus:outline-none',
-          'max-h-[88dvh] rounded-t-2xl border-t border-x',
-          'sm:h-full sm:max-h-none sm:rounded-none sm:rounded-l-2xl sm:border-t-0 sm:border-r-0 sm:border-l',
-          shake && 'inklore-shake'
-        )}
-        role='dialog'
-        aria-modal='true'
-        aria-labelledby='agent-workbench-title'
-      >
+      {isDesktop ? (
         <div
           role='separator'
           aria-orientation='vertical'
@@ -966,76 +1520,24 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
           title={t('workbench.resizeTitle', drawerWidth, DEFAULT_WORKBENCH_WIDTH)}
           onPointerDown={handleSplitterPointerDown}
           onDoubleClick={handleSplitterDoubleClick}
-          className='hidden sm:flex group absolute left-0 top-0 bottom-0 z-20 w-[6px] cursor-col-resize items-center justify-center select-none focus-visible:outline-none'
+          onKeyDown={handleSplitterKeyDown}
+          className='group absolute left-0 top-0 bottom-0 z-20 flex w-[6px] cursor-col-resize items-center justify-center select-none focus-visible:outline-none'
         >
-          <span aria-hidden='true' className={cn('h-full w-[2px] transition-colors', isResizing ? 'bg-[var(--action-primary)]' : 'bg-transparent group-hover:bg-[var(--action-primary)]')} />
+          <span aria-hidden='true' className={cn('h-full w-[2px] transition-colors', isResizing ? 'bg-[var(--action-primary)]' : 'bg-transparent group-hover:bg-[var(--action-primary)] group-focus-visible:bg-[var(--action-primary)]')} />
         </div>
-
-        <div onPointerDown={(e) => startSheetDrag(e, true)} className='sm:hidden flex items-center justify-center pt-2.5 pb-1 shrink-0 cursor-grab active:cursor-grabbing touch-none select-none'>
+      ) : (
+        <div onPointerDown={(e) => startSheetDrag(e, true)} className='flex items-center justify-center pt-2.5 pb-1 shrink-0 cursor-grab active:cursor-grabbing touch-none select-none'>
           <span aria-hidden='true' className='block w-[36px] h-[4px] rounded-full bg-[var(--border-decorative)]' />
         </div>
+      )}
 
-        <header className='flex h-11 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-4'>
+      <header className={cn('flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4', isDesktop ? 'h-10' : 'h-11')}>
           <div className='flex min-w-0 items-center gap-2'>
             <h2 id='agent-workbench-title' className='truncate text-xs font-bold text-[var(--text-primary)]'>
               {t('agentWorkbench.title')}
             </h2>
-            {activeRunStatus ? <Badge size='sm' variant={runStatusBadgeVariant}>{t(`agentState.${activeRunStatus}`)}</Badge> : null}
-            {isDesktop && props.chapterRevision !== null ? <span className='font-mono text-[10.5px] tabular-nums text-[var(--text-muted)]'>rev.{props.chapterRevision}</span> : null}
           </div>
           <div className='flex items-center gap-1'>
-            <button
-              type='button'
-              onClick={() => openSettings('billing')}
-              title={
-                state.wallet
-                  ? `${t('agentWorkbench.walletBalance')}: ${formatUsdFromNano(state.wallet.wallet.balance_nano_usd)} · ${state.wallet.wallet.group_code} (${state.wallet.group_ratio}x)`
-                  : state.walletError != null
-                    ? t('agentWorkbench.walletLoadFailed')
-                    : t('agentWorkbench.walletLoading')
-              }
-              className={cn(
-                'inline-flex h-6 items-center gap-1 rounded-md border px-2 text-[10.5px] font-semibold tabular-nums transition-colors',
-                state.walletError != null && !state.wallet
-                  ? 'border-[var(--status-danger)]/40 bg-[var(--status-danger-bg)] text-[var(--status-danger)]'
-                  : state.wallet?.wallet.status === 'frozen'
-                    ? 'border-[var(--status-warning)]/40 bg-[var(--status-warning-bg)] text-[var(--status-warning)]'
-                    : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-control)] hover:text-[var(--text-primary)]'
-              )}
-            >
-              <Wallet size={11} aria-hidden='true' />
-              {state.walletLoading && !state.wallet ? (
-                <span>{t('agentWorkbench.walletHeaderLoading')}</span>
-              ) : state.wallet ? (
-                <>
-                  <span className='font-mono text-[var(--text-primary)]'>
-                    {formatUsdFromNano(state.wallet.wallet.balance_nano_usd)}
-                  </span>
-                  <span className='hidden md:inline text-[var(--text-muted)]'>
-                    · {state.wallet.wallet.group_code} ({state.wallet.group_ratio}x)
-                  </span>
-                </>
-              ) : state.walletError != null ? (
-                <span>{t('agentWorkbench.walletHeaderError')}</span>
-              ) : (
-                <span>{t('agentWorkbench.walletBalance')}</span>
-              )}
-            </button>
-            {run && terminalRun(activeRunStatus ?? run.status) ? (
-              <Button
-                type='button'
-                variant='ghost'
-                size='sm'
-                icon={<RefreshCw size={13} />}
-                onClick={() => {
-                  state.clear(); state.setError(null); setSourceHash(''); setSourceVerified(false); setSourceSnapshot('');
-                  setSourceSelection(null); setVerifiedRunId(null); setScopeUnknown(false);
-                  setViewingNodeId(null); cancelIntent.current = null;
-                }}
-              >
-                {t('agentWorkbench.newRun')}
-              </Button>
-            ) : null}
             <Button type='button' variant='ghost' size='icon' onClick={() => openSettings('layout')} aria-label='工作台设置' title='工作台设置与动效方案'>
               <Settings size={15} />
             </Button>
@@ -1044,18 +1546,6 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
             </Button>
           </div>
         </header>
-
-        {viewingNode ? (
-          <div className='flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--accent-gold-subtle)]/55 px-4 py-1.5'>
-            <button type='button' className='inline-flex items-center gap-1.5 rounded-md border border-[var(--border-decorative)] bg-[var(--bg-surface)] px-2 py-0.5 text-[11px] font-semibold text-[var(--text-primary)]' onClick={() => setViewingNodeId(null)}>
-              <ArrowLeft size={12} />
-              <span>返回主控会话</span>
-            </button>
-            <span className='text-[11px] font-semibold text-[var(--action-primary)]'>
-              {'node_id' in viewingNode ? viewingNode.node_id : viewingNode.role || viewingNode.id} · {viewingNode.status}
-            </span>
-          </div>
-        ) : null}
 
         {confirmingDiscard ? (
           <div role='alert' className='flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--status-warning)]/40 bg-[var(--bg-subtle)] px-4 py-2.5'>
@@ -1091,7 +1581,7 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
           {catalogError != null ? <ErrorPresenter error={catalogError} variant='inline' onRetry={() => void loadCatalog()} /> : null}
 
           {!run && !state.denied && !state.restoring && recoveringCreate ? (
-            <section className='space-y-2.5 rounded-xl bg-[var(--bg-surface)]/80 p-3.5 text-xs'>
+            <section className='space-y-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3.5 text-xs'>
               <p className='text-[var(--text-secondary)]'>{t('agentQuestion.restoreCreate')}</p>
               <div className='flex flex-wrap gap-2'>
                 <Button size='sm' variant='outline' disabled={offline} onClick={() => void restoreHistory()}>{t('common.refresh')}</Button>
@@ -1107,7 +1597,57 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
             </section>
           ) : null}
 
-          {!run && !state.denied && !state.restoring && !recoveringCreate ? (
+          {conversationTurns.map((turn) => {
+            const turnFail = turn.status === 'failed' ? describeRunFailure(turn.errorCode) : null;
+            return (
+              <div key={turn.id} className='space-y-3 border-b border-[var(--border-subtle)]/70 pb-4 opacity-85'>
+                <div className='flex justify-end'>
+                  <div className='max-w-[88%] rounded-2xl rounded-br-sm bg-[var(--action-primary)] px-3.5 py-2 text-xs leading-relaxed text-[var(--action-on-primary)]'>
+                    {turn.prompt}
+                  </div>
+                </div>
+                <div className='space-y-2 pt-1 text-xs'>
+                  <div className='flex items-center justify-between gap-2'>
+                    <span className='flex items-center gap-1.5 font-semibold text-[var(--text-primary)]'>
+                      {renderNodeRoleIcon(
+                        turn.nodes[0] ?? {
+                          definition_key: definition?.definition_key,
+                          role: 'supervisor',
+                          task_kinds: definition?.task_kinds,
+                        },
+                        18
+                      )}
+                      <span>{turn.workflowTitle}</span>
+                    </span>
+                    <Badge size='sm' variant={turn.status === 'succeeded' || turn.status === 'completed' ? 'success' : 'danger'}>
+                      {t(`agentState.${turn.status}`)}
+                    </Badge>
+                  </div>
+                  {turn.completedTools.length > 0 ? (
+                    <ToolExecutionTimeline
+                      activeTools={[]}
+                      completedTools={turn.completedTools}
+                      animPack={prefs.animPack}
+                      resolveToolLabel={resolveToolLabel}
+                      defaultCollapsed
+                    />
+                  ) : null}
+                  {turn.textBuffer ? (
+                    <div className='inklore-brand-serif max-h-40 overflow-auto whitespace-pre-wrap text-xs leading-relaxed text-[var(--text-secondary)]'>
+                      {turn.textBuffer}
+                    </div>
+                  ) : null}
+                  {turnFail ? (
+                    <div className='rounded-lg bg-[var(--status-danger-bg)]/80 px-2.5 py-1.5 text-[11px] text-[var(--status-danger)]'>
+                      {turnFail.title}：{turnFail.hint}
+                    </div>
+                  ) : null}
+                </div>
+              </div>
+            );
+          })}
+
+          {!run && !state.denied && !state.restoring && !recoveringCreate && conversationTurns.length === 0 ? (
             <div className='flex flex-col gap-3 py-6 text-xs text-[var(--text-secondary)]'>
               <div className='text-sm font-semibold text-[var(--text-primary)]'>{t('agentWorkbench.description')}</div>
               {catalogLoading ? <p>{t('agentWorkbench.loadingCatalog')}</p> : null}
@@ -1118,7 +1658,7 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
           ) : null}
 
           {run ? (
-            <div className='space-y-4'>
+            <div className='space-y-3.5'>
               {scopeUnknown || (sourceUnavailable && !sourceHash) ? (
                 <div role='alert' className='flex items-center justify-between gap-2 rounded-lg bg-[var(--status-warning-bg)] px-3 py-2 text-xs text-[var(--status-warning)]'>
                   <span>{t('agentQuestion.sourceUnavailable')}</span>
@@ -1128,78 +1668,295 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
 
               <div className='flex justify-end'>
                 <div className='max-w-[88%] rounded-2xl rounded-br-sm bg-[var(--action-primary)] px-3.5 py-2 text-xs leading-relaxed text-[var(--action-on-primary)]'>
-                  {instruction.trim() || `${taskKind || 'agent_run'} · ${run.id.slice(0, 8)}`}
+                  {activePrompt || run.prompt || instruction.trim() || `${taskKind || 'agent_run'} · ${run.id.slice(0, 8)}`}
                 </div>
               </div>
 
-              {snapshot?.reasoningSummary || isRunActive ? (
-                <div className='flex flex-col'>
-                  <button type='button' className='flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs hover:bg-[var(--bg-subtle)]/60' onClick={() => setThinkOpen((v) => !v)}>
-                    <span className='flex items-center gap-2 font-semibold text-[var(--text-primary)]'>
-                      <AgentMotionIcon kind='think' pack={prefs.animPack} />
-                      <span className={isRunActive ? 'ink-shimmer-text' : ''}>{isRunActive ? '主控代理思考与编排中…' : '主控代理思考过程'}</span>
+              <div className='space-y-2.5 pt-0.5'>
+                {/* Lead Agent Header - blended into conversation flow */}
+                <div className='flex items-center justify-between gap-2'>
+                  <div className='flex min-w-0 items-center gap-2'>
+                    <span className='flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--bg-subtle)]/75 p-1'>
+                      <AgentAvatarIcon
+                        definitionKey={leadNode?.definition_key ?? definition?.definition_key}
+                        taskKinds={definition?.task_kinds}
+                        role={leadNode?.role ?? 'supervisor'}
+                        nodeKey={leadNode?.node_key}
+                        size={20}
+                        animated={isRunActive}
+                      />
                     </span>
-                    <span className='inline-flex items-center gap-1 text-[11px] text-[var(--text-muted)]'>{thinkOpen ? <ChevronUp size={12} /> : <ChevronDown size={12} />}</span>
-                  </button>
-                  {thinkOpen && snapshot?.reasoningSummary ? (
-                    <div className='pl-6 pt-1 text-xs leading-relaxed text-[var(--text-secondary)]'>
-                      <div className='rounded-lg bg-[var(--bg-surface)]/75 px-3 py-2 whitespace-pre-wrap'>{snapshot.reasoningSummary}</div>
-                    </div>
-                  ) : null}
-                </div>
-              ) : null}
-
-              {nodes.length > 0 ? (
-                <div className='flex flex-wrap items-center gap-1.5'>
-                  {nodes.map((node) => {
-                    const nid = 'node_id' in node ? String(node.node_id) : String(node.id);
-                    const label = 'role' in node && node.role ? String(node.role) : nid;
-                    const st = node.status;
-                    const isSel = viewingNodeId === nid;
-                    return (
-                      <button
-                        key={nid}
-                        type='button'
-                        onClick={() => setViewingNodeId(isSel ? null : nid)}
-                        className={cn(
-                          'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold transition-colors',
-                          isSel ? 'bg-[var(--action-primary)]/14 text-[var(--action-primary)]' : st === 'running' ? 'bg-[var(--accent-gold-subtle)] text-[var(--accent-gold-text)]' : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                        )}
-                      >
-                        {st === 'running' ? <AgentMotionIcon kind='run' pack={prefs.animPack} /> : null}
-                        {st === 'pending' || st === 'ready' ? <AgentMotionIcon kind='spawn' pack={prefs.animPack} /> : null}
-                        {st === 'succeeded' ? <Check size={11} className='text-[var(--status-success)]' /> : null}
-                        <span>{label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              ) : null}
-
-              {activeTools.length > 0 || completedTools.length > 0 ? (
-                <div className='flex flex-col gap-1.5'>
-                  {activeTools.map(([id, tool]) => (
-                    <div key={id} className='flex flex-col gap-1 py-1'>
-                      <div className='flex items-center justify-between gap-2 text-xs'>
-                        <span className='flex items-center gap-2 font-semibold text-[var(--text-primary)]'>
-                          <AgentMotionIcon kind='radar' pack={prefs.animPack} />
-                          <span className='ink-shimmer-text'>{t('agentWorkbench.toolRunning', tool.toolName)}</span>
+                    <div className='min-w-0'>
+                      <div className='flex items-center gap-1.5 text-xs font-bold text-[var(--text-primary)]'>
+                        <span className='truncate'>
+                          {leadNode
+                            ? resolveNodeTitle(leadNode, catalog.definitions, definition, 0)
+                            : definition?.title || '主控代理'}
+                        </span>
+                        <span className='shrink-0 rounded-full bg-[var(--action-primary)]/12 px-1.5 py-0.5 text-[9.5px] font-semibold text-[var(--action-primary)]'>
+                          主控
                         </span>
                       </div>
-                      <div className='pl-5'><div className='ink-sweep-track'><div className='ink-sweep-bar' /></div></div>
-                    </div>
-                  ))}
-                  {completedTools.map((tool) => (
-                    <div key={tool.invocation_id} className='flex items-center justify-between gap-2 py-1 text-xs'>
-                      <span className='flex items-center gap-2 text-[var(--text-secondary)]'>
-                        <span aria-hidden='true' className={cn('h-1.5 w-1.5 rounded-full shrink-0', tool.success ? 'bg-[var(--status-success)]' : 'bg-[var(--status-danger)]')} />
-                        <span>
-                          {t('agentWorkbench.toolCompleted', tool.invocation_id, t(tool.success ? 'agentWorkbench.outcome.success' : 'agentWorkbench.outcome.error'))}
-                          {tool.error_code ? ` (${tool.error_code})` : ''}
+                      <div className={cn('flex items-center gap-1 text-[10.5px]', isRunActive ? 'font-semibold ink-shimmer-text' : 'text-[var(--text-muted)]')}>
+                        {isRunActive && leadNode && leadNode.status === 'running' ? (
+                          <AgentMotionIcon kind={activeTools.length > 0 ? 'radar' : 'orbit'} pack={prefs.animPack} />
+                        ) : activeRunStatus === 'failed' || activeRunStatus === 'cancelled' || leadNode?.status === 'failed' ? (
+                          <AlertTriangle size={11} className='shrink-0 text-[var(--status-danger)]' aria-hidden='true' />
+                        ) : activeRunStatus === 'succeeded' || activeRunStatus === 'completed' || leadNode?.status === 'succeeded' ? (
+                          <CheckCircle2 size={11} className='shrink-0 text-[var(--status-success)]' aria-hidden='true' />
+                        ) : null}
+                        <span className='truncate'>
+                          {!isRunActive && activeRunStatus
+                            ? t(`agentState.${activeRunStatus}`)
+                            : leadNode
+                              ? resolveNodePhaseText(leadNode.status, leadNode.phase)
+                              : activeRunStatus
+                                ? t(`agentState.${activeRunStatus}`)
+                                : '就绪'}
+                          {catalog.workflows.find((w) => w.id === (run.workflow_id || workflowId))
+                            ? ` · ${catalog.workflows.find((w) => w.id === (run.workflow_id || workflowId))!.title}`
+                            : ''}
                         </span>
-                      </span>
+                      </div>
                     </div>
-                  ))}
+                  </div>
+                  {selectedModel ? (
+                    <span className='inline-flex shrink-0 items-center gap-1 rounded-md bg-[var(--bg-subtle)]/75 px-2 py-0.5 text-[10px] font-medium text-[var(--text-secondary)]'>
+                      <ModelBrandIcon
+                        name={selectedModel.upstreamName || selectedModel.label}
+                        provider={selectedModel.provider}
+                        size={11}
+                      />
+                      <span className='max-w-[100px] truncate'>{selectedModel.label}</span>
+                    </span>
+                  ) : null}
+                </div>
+
+                {isRunActive ? (
+                  <div className='ink-sweep-track'><div className='ink-sweep-bar' /></div>
+                ) : null}
+
+                <div className='space-y-2.5'>
+                  {/* Reasoning Summary */}
+                  {snapshot?.reasoningSummary || isRunActive ? (
+                    <div className='flex flex-col'>
+                      <button type='button' className='flex w-full items-center justify-between gap-2 rounded-md px-1.5 py-1 text-left text-xs transition-colors hover:bg-[var(--bg-subtle)]/50' onClick={() => setThinkOpen((v) => !v)}>
+                        <span className='flex items-center gap-2 font-medium text-[var(--text-secondary)]'>
+                          <AgentMotionIcon kind='think' pack={prefs.animPack} />
+                          <span className={isRunActive ? 'ink-shimmer-text' : ''}>{isRunActive ? '主控代理思考与任务拆解中…' : '主控思考过程'}</span>
+                        </span>
+                        <span className='inline-flex items-center gap-1 text-[11px] text-[var(--text-muted)]'>{thinkOpen ? <ChevronUp size={12} /> : <ChevronDown size={12} />}</span>
+                      </button>
+                      {thinkOpen && snapshot?.reasoningSummary ? (
+                        <div className='ml-3 mt-1 border-l border-[var(--border-subtle)] pl-3 text-xs leading-relaxed text-[var(--text-secondary)] whitespace-pre-wrap'>
+                          {snapshot.reasoningSummary}
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : null}
+
+                  {/* Active & Completed Tools - blended flat timeline */}
+                  <ToolExecutionTimeline
+                    activeTools={activeTools}
+                    completedTools={completedTools}
+                    guardDecisions={guardDecisions}
+                    seenTools={seenToolsRef.current}
+                    animPack={prefs.animPack}
+                    resolveToolLabel={resolveToolLabel}
+                    formatGuardDecision={(verdict, confidencePct) =>
+                      t('agentWorkbench.guardDecision', verdict, confidencePct)
+                    }
+                  />
+
+                  {/* Subagent Delegation Thread */}
+                  {subagentNodes.length > 0 ? (
+                    <div className='space-y-1.5'>
+                      <div className='flex items-center justify-between text-[11px] font-semibold text-[var(--text-muted)]'>
+                        <span>子代理协作流水线</span>
+                        <span className='tabular-nums'>
+                          {subagentNodes.filter((n) => n.status === 'succeeded' || n.status === 'completed').length}/{subagentNodes.length}
+                        </span>
+                      </div>
+                      <div className='ml-2.5 space-y-1.5 border-l-2 border-[var(--border-subtle)] pl-3'>
+                        {subagentNodes.map((node, idx) => {
+                          const label = resolveNodeTitle(node, catalog.definitions, definition, idx + 1);
+                          const st = node.status;
+                          const phaseText = resolveNodePhaseText(st, node.phase);
+                          const isSel = viewingNodeId === node.id;
+                          const nodeModelSpec =
+                            (node.model_id ? modelSpecs.find((m) => m.id === node.model_id) : undefined) ??
+                            selectedModel;
+                          const nodeEffort = node.reasoning_effort
+                            ? THINK_LABELS[node.reasoning_effort as keyof typeof THINK_LABELS] ?? node.reasoning_effort
+                            : '';
+                          const isNodeRunning = st === 'running';
+                          const isNodeDone = st === 'succeeded' || st === 'completed';
+                          const isNodeWarn = st === 'waiting_approval' || st === 'waiting_clarification';
+                          const isNodeFail = st === 'failed' || st === 'cancelled';
+                          const nodeArtifacts = artifacts.filter((a) => a.node_id === node.id);
+
+                          return (
+                            <div
+                              key={node.id}
+                              className={cn(
+                                'overflow-hidden rounded-xl border transition-colors',
+                                isSel
+                                  ? 'border-[var(--action-primary)]/40 bg-[var(--action-primary)]/6'
+                                  : isNodeRunning
+                                    ? 'border-[var(--accent-gold)]/45 bg-[var(--accent-gold-subtle)]/35'
+                                    : 'border-[var(--border-subtle)] bg-[var(--bg-surface)]'
+                              )}
+                            >
+                              <button
+                                type='button'
+                                onClick={() => setViewingNodeId(isSel ? null : node.id)}
+                                className='flex w-full items-center justify-between gap-2 px-2.5 py-2 text-left hover:bg-[var(--bg-subtle)]/50'
+                              >
+                                <span className='flex min-w-0 items-center gap-2'>
+                                  <span className='flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)]'>
+                                    {isNodeRunning ? (
+                                      <AgentMotionIcon
+                                        kind={node.phase === 'act' ? 'radar' : node.phase === 'think' ? 'think' : 'run'}
+                                        pack={prefs.animPack}
+                                      />
+                                    ) : st === 'pending' || st === 'ready' ? (
+                                      <AgentMotionIcon kind='spawn' pack={prefs.animPack} />
+                                    ) : isNodeDone ? (
+                                      <CheckCircle2 size={13} className='text-[var(--status-success)]' aria-hidden='true' />
+                                    ) : isNodeWarn ? (
+                                      <AgentMotionIcon kind='warn' pack={prefs.animPack} />
+                                    ) : isNodeFail ? (
+                                      <AlertTriangle size={13} className='text-[var(--status-danger)]' aria-hidden='true' />
+                                    ) : (
+                                      renderNodeRoleIcon(node, 18)
+                                    )}
+                                  </span>
+                                  <span className='min-w-0'>
+                                    <span className='flex items-center gap-1.5 text-[11.5px] font-semibold text-[var(--text-primary)]'>
+                                      {renderNodeRoleIcon(node, 16)}
+                                      <span className='truncate'>{label}</span>
+                                      <span className='shrink-0 rounded bg-[var(--bg-subtle)] px-1 py-0.5 text-[9.5px] font-medium text-[var(--text-muted)]'>
+                                        子代理
+                                      </span>
+                                    </span>
+                                    <span className={cn('block text-[10px]', isNodeRunning ? 'font-semibold ink-shimmer-text' : 'text-[var(--text-muted)]')}>
+                                      {phaseText}
+                                    </span>
+                                  </span>
+                                </span>
+                                {nodeModelSpec ? (
+                                  <span className='inline-flex shrink-0 items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-secondary)]'>
+                                    <ModelBrandIcon
+                                      name={nodeModelSpec.upstreamName || nodeModelSpec.label}
+                                      provider={nodeModelSpec.provider}
+                                      size={11}
+                                    />
+                                    <span className='max-w-[90px] truncate'>{nodeModelSpec.label}</span>
+                                    {nodeEffort ? <span className='opacity-70'>· {nodeEffort}</span> : null}
+                                  </span>
+                                ) : null}
+                              </button>
+                              {isSel ? (
+                                <div className='border-t border-[var(--border-subtle)]/70 bg-[var(--bg-paper)]/85 px-3 py-2 text-[11px] text-[var(--text-secondary)]'>
+                                  {nodeArtifacts.length > 0 ? (
+                                    <div className='space-y-1.5'>
+                                      {nodeArtifacts.map((art) => (
+                                        <div key={art.id} className='whitespace-pre-wrap leading-relaxed text-[var(--text-primary)]'>
+                                          {art.text_content}
+                                        </div>
+                                      ))}
+                                    </div>
+                                  ) : (
+                                    <span>
+                                      角色：{NODE_ROLE_LABELS[node.role] || node.role} · 状态：{phaseText}
+                                    </span>
+                                  )}
+                                </div>
+                              ) : null}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ) : null}
+
+                  {/* Streamed Prose Response */}
+                  {snapshot?.textBuffer ? (
+                    <div className='inklore-brand-serif whitespace-pre-wrap pt-1 text-sm leading-8 text-[var(--text-primary)]'>
+                      {snapshot.textBuffer}
+                      {isRunActive ? <span className='ml-1 inline-block h-4 w-0.5 animate-pulse bg-[var(--accent-gold)] align-middle' /> : null}
+                    </div>
+                  ) : null}
+
+                  {/* Run Failure Diagnostic Card */}
+                  {activeRunStatus === 'failed' ? (() => {
+                    const failInfo = describeRunFailure(run.error_code);
+                    const retryText = activePrompt || run.prompt || '';
+                    return (
+                      <div role='alert' className='space-y-2 rounded-xl border border-[var(--status-danger)]/35 bg-[var(--status-danger-bg)] p-3 text-xs'>
+                        <div className='flex items-start justify-between gap-2'>
+                          <div className='flex items-start gap-2 text-[var(--status-danger)]'>
+                            <AlertTriangle size={15} className='mt-0.5 shrink-0' aria-hidden='true' />
+                            <div>
+                              <div className='font-bold'>{failInfo.title}</div>
+                              <p className='mt-0.5 text-[11.5px] leading-relaxed opacity-90'>{failInfo.hint}</p>
+                            </div>
+                          </div>
+                          {run.error_code ? (
+                            <span className='shrink-0 rounded border border-[var(--status-danger)]/30 bg-[var(--bg-surface)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--status-danger)]'>
+                              {run.error_code}
+                            </span>
+                          ) : null}
+                        </div>
+                        {retryText ? (
+                          <div className='flex justify-end'>
+                            <Button
+                              type='button'
+                              size='sm'
+                              variant='outline'
+                              icon={<RotateCcw size={12} />}
+                              disabled={offline || creating}
+                              onClick={() => void executeSubmit(retryText)}
+                            >
+                              重试本次指令
+                            </Button>
+                          </div>
+                        ) : null}
+                      </div>
+                    );
+                  })() : null}
+                </div>
+              </div>
+
+              {props.chapterId && touchedChapters && (props.onOpenChapterDiff || props.onRollbackChapter) ? (
+                <div className='flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-canvas)] px-3 py-2 text-xs'>
+                  <span className='text-[11px] font-medium text-[var(--text-secondary)]'>
+                    {t('editor.diffModalTitle')}
+                  </span>
+                  <div className='flex items-center gap-1.5'>
+                    {props.onOpenChapterDiff ? (
+                      <Button
+                        type='button'
+                        size='sm'
+                        variant='outline'
+                        icon={<GitCompare size={12} />}
+                        onClick={props.onOpenChapterDiff}
+                      >
+                        {t('editor.versionDiffBtn')}
+                      </Button>
+                    ) : null}
+                    {props.onRollbackChapter ? (
+                      <Button
+                        type='button'
+                        size='sm'
+                        variant='ghost'
+                        icon={<History size={12} />}
+                        onClick={props.onRollbackChapter}
+                      >
+                        {t('editor.rollbackPrevBtn')}
+                      </Button>
+                    ) : null}
+                  </div>
                 </div>
               ) : null}
 
@@ -1218,7 +1975,7 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                     key={currentQuestion.id}
                     question={currentQuestion}
                     disabled={offline || run.status !== 'waiting_clarification'}
-                    sourceChanged={currentQuestion.source_revision !== props.chapterRevision}
+                    sourceChanged={currentQuestion.source_revision !== activeResourceRevision}
                     onRefresh={() => state.refresh()}
                     onDenied={state.handleError}
                   />
@@ -1230,18 +1987,11 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                   <RunApprovals
                     runId={run.id}
                     runRevision={run.revision}
-                    sourceRevision={props.chapterRevision}
+                    sourceRevision={activeResourceRevision}
                     disabled={offline}
                     onRefresh={() => state.refresh()}
                     onDenied={state.handleError}
                   />
-                </div>
-              ) : null}
-
-              {snapshot?.textBuffer ? (
-                <div className='inklore-brand-serif whitespace-pre-wrap text-sm leading-8 text-[var(--text-primary)]'>
-                  {snapshot.textBuffer}
-                  {isRunActive ? <span className='ml-1 inline-block h-4 w-0.5 animate-pulse bg-[var(--accent-gold)] align-middle' /> : null}
                 </div>
               ) : null}
 
@@ -1251,7 +2001,7 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                   artifact.kind === 'worldview_suggestion' ||
                   artifact.target_resource_id === props.novelId;
                 return (
-                  <div key={artifact.id} className='space-y-2 rounded-xl bg-[var(--bg-surface)]/80 p-3'>
+                  <div key={artifact.id} className='space-y-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3'>
                     <div className='flex items-center justify-between gap-2 text-xs'>
                       <span className='font-semibold text-[var(--text-primary)]'>
                         {isNovelArtifact ? '作品策划产物' : '章节草稿产物'} · {artifact.kind}
@@ -1295,10 +2045,10 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
           ) : null}
         </div>
 
-        <div className='shrink-0 bg-[var(--bg-canvas)] px-3.5 pb-2 pt-1.5'>
+        <div className='shrink-0 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-2.5'>
           <form
             onSubmit={submit}
-            className='flex flex-col rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-surface)] transition-colors focus-within:border-[var(--action-primary)]'
+            className='flex flex-col rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-paper)] transition-colors focus-within:border-[var(--action-primary)] focus-within:ring-2 focus-within:ring-[var(--focus-ring)]/20'
             onKeyDown={(event) => {
               if (event.key === 'Enter' && ime.shouldBlockKeyAction(event)) { event.preventDefault(); event.stopPropagation(); }
             }}
@@ -1414,40 +2164,91 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
               />
             </div>
 
-            <div className='flex flex-wrap items-center justify-between gap-1.5 border-t border-[var(--border-subtle)] px-2 py-1.5'>
-              <div className='flex flex-wrap items-center gap-1.5'>
-                <select
-                  aria-label={t('agentWorkbench.definition')}
-                  value={definitionId}
-                  disabled={creating || uncertain || isRunActive || catalog.definitions.length === 0}
-                  onChange={(e) => { setDefinitionId(e.target.value); setSelectorTouched(true); setDraftTouched(true); }}
-                  className='h-6 max-w-[128px] truncate rounded-md border border-[var(--border-subtle)] bg-[var(--bg-paper)] px-2 text-[11px] font-semibold text-[var(--text-primary)] outline-none'
-                >
-                  {catalog.definitions.map((d) => <option key={d.id} value={d.id}>{d.title}</option>)}
-                </select>
-
-                <select
-                  aria-label={t('agentQuestion.policy')}
-                  value={policyVersionId}
-                  disabled={creating || uncertain || isRunActive || policies.length === 0}
-                  onChange={(e) => { setPolicyVersionId(e.target.value); setSelectorTouched(true); setDraftTouched(true); }}
-                  className='h-6 max-w-[120px] truncate rounded-md bg-[var(--action-primary)]/10 px-2 text-[11px] font-semibold text-[var(--action-primary)] outline-none'
-                >
-                  {policies.map((p) => <option key={p.policy_version_id} value={p.policy_version_id}>{p.title}</option>)}
-                </select>
-
-                <select
-                  aria-label={t('agentWorkbench.taskKind')}
-                  value={taskKind}
-                  disabled={creating || uncertain || isRunActive || legalKinds.length === 0}
-                  onChange={(e) => { setTaskKind(e.target.value); setSelectorTouched(true); setDraftTouched(true); }}
-                  className='h-6 max-w-[110px] truncate rounded-md bg-[var(--bg-subtle)] px-2 text-[11px] font-semibold text-[var(--text-secondary)] outline-none'
-                >
-                  {legalKinds.map((k) => <option key={k} value={k}>{taskKindLabel(k)}</option>)}
-                </select>
+            <div className='flex flex-wrap items-center justify-between gap-1.5 border-t border-[var(--border-subtle)] px-2.5 py-2'>
+              <div className='flex min-w-0 flex-wrap items-center gap-1.5'>
+                <WorkbenchOrchestratorDropdown
+                  definitions={catalog.definitions}
+                  workflows={catalog.workflows}
+                  mode={orchestrationMode}
+                  definitionId={definition?.id ?? definitionId}
+                  workflowId={effectiveWorkflowId}
+                  models={modelSpecs}
+                  agentModelPrefs={prefs.agentModelPrefs}
+                  hasChapterResource={hasChapterResource}
+                  preferredPlacement='up'
+                  disabled={creating || uncertain || isRunActive}
+                  onSelectAutoMode={() => {
+                    setOrchestrationMode('auto');
+                    setWorkflowId('');
+                    if (autoOrchestrator) setDefinitionId(autoOrchestrator.id);
+                    setSelectorTouched(true);
+                    setDraftTouched(true);
+                  }}
+                  onSelectDefinition={(id) => {
+                    setOrchestrationMode('manual');
+                    setWorkflowId('');
+                    setDefinitionId(id);
+                    setSelectorTouched(true);
+                    setDraftTouched(true);
+                  }}
+                  onSelectWorkflow={(id) => {
+                    if (!id) {
+                      setOrchestrationMode('auto');
+                      setWorkflowId('');
+                    } else {
+                      setOrchestrationMode('workflow');
+                      setWorkflowId(id);
+                    }
+                    setSelectorTouched(true);
+                    setDraftTouched(true);
+                  }}
+                />
+                <HomeApprovalModeDropdown
+                  approvalMode={activeApprovalMode}
+                  onSelectApprovalMode={(mode) => {
+                    setApprovalMode(mode);
+                    setSelectorTouched(true);
+                    const nextUrl = new URL(window.location.href);
+                    nextUrl.searchParams.set('approvalMode', mode);
+                    window.history.replaceState({}, '', `${nextUrl.pathname}${nextUrl.search}${nextUrl.hash}`);
+                  }}
+                  disabled={creating || uncertain || isRunActive}
+                  preferredPlacement='up'
+                />
+                <ModelCapabilityCascade
+                  models={modelSpecs}
+                  selectedModelId={activeModelId}
+                  selectedThinking={activeThinking}
+                  selectedTier={activeTier}
+                  thinkTitle='思考强度'
+                  tierTitle='响应速度'
+                  thinkLabels={THINK_LABELS}
+                  tierLabels={TIER_LABELS}
+                  selectionInvalid={selectionInvalid}
+                  loading={props.modelsLoaded === false}
+                  disabled={creating || uncertain || isRunActive}
+                  preferredPlacement='up'
+                  onOpenAgentSettings={() => openSettings('agent')}
+                  onSelect={(next) => {
+                    if (definitionId && prefs.agentModelPrefs?.[definitionId]) {
+                      updatePrefs({
+                        agentModelPrefs: {
+                          ...prefs.agentModelPrefs,
+                          [definitionId]: {
+                            modelId: next.modelId,
+                            thinkingEffort: next.thinkingEffort,
+                            serviceTier: next.serviceTier,
+                          },
+                        },
+                      });
+                    } else {
+                      updatePrefs(next);
+                    }
+                  }}
+                />
               </div>
 
-              <div className='flex items-center gap-1.5'>
+              <div className='flex shrink-0 items-center gap-1.5'>
                 <button
                   type='button'
                   disabled={!supportsVision || offline || creating || uncertain || isRunActive}
@@ -1467,30 +2268,16 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                         : t('agentWorkbench.attachImageTip')
                   }
                   className={cn(
-                    'inline-flex h-6 items-center gap-1 rounded-md border px-1.5 text-[11px] font-semibold transition-colors',
+                    'inline-flex h-7 w-7 items-center justify-center rounded-lg border text-[11px] font-semibold transition-colors',
                     supportsVision
-                      ? 'border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[var(--text-primary)] hover:border-[var(--border-control)]'
+                      ? 'border-[var(--border-subtle)] bg-[var(--bg-paper)] text-[var(--text-primary)] hover:border-[var(--border-control)] hover:bg-[var(--bg-surface)]'
                       : 'cursor-not-allowed border-[var(--border-subtle)] bg-[var(--bg-paper)] text-[var(--text-muted)] opacity-50'
                   )}
                 >
-                  <ImagePlus size={12} aria-hidden='true' />
+                  <ImagePlus size={13} aria-hidden='true' />
                 </button>
-                <ModelCapabilityCascade
-                  models={modelSpecs}
-                  selectedModelId={activeModelId}
-                  selectedThinking={prefs.thinkingEffort}
-                  selectedTier={prefs.serviceTier}
-                  thinkTitle='思考强度'
-                  tierTitle='响应速度'
-                  thinkLabels={THINK_LABELS}
-                  tierLabels={TIER_LABELS}
-                  selectionInvalid={selectionInvalid}
-                  loading={props.modelsLoaded === false}
-                  disabled={creating || uncertain || isRunActive}
-                  onSelect={(next) => updatePrefs(next)}
-                />
                 {isRunActive ? (
-                  <button type='button' disabled={cancelling || offline} onClick={() => void cancel()} aria-label={t('agentWorkbench.cancelRun')} className='grid h-6 w-6 place-items-center rounded-md bg-[var(--status-danger)] text-white hover:opacity-90 disabled:opacity-50'>
+                  <button type='button' disabled={cancelling || offline} onClick={() => void cancel()} aria-label={t('agentWorkbench.cancelRun')} className='grid h-7 w-7 place-items-center rounded-lg bg-[var(--status-danger)] text-white hover:opacity-90 disabled:opacity-50'>
                     <Square size={11} />
                   </button>
                 ) : (
@@ -1509,83 +2296,19 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                           !policy ||
                           !instruction.trim() ||
                           (NOVEL_TASK_KINDS.includes(taskKind as (typeof NOVEL_TASK_KINDS)[number])
-                            ? props.novelRevision === null
+                            ? Boolean(props.novelId) && props.novelRevision === null
                             : !props.chapterId || props.chapterRevision === null)))
                     }
                     aria-label={t('agentWorkbench.createRun')}
-                    className='grid h-6 w-6 place-items-center rounded-md bg-[var(--action-primary)] text-[var(--action-on-primary)] hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40'
+                    className='grid h-7 w-7 place-items-center rounded-lg bg-[var(--action-primary)] text-[var(--action-on-primary)] hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40'
                   >
                     <ArrowUp size={13} />
                   </button>
                 )}
               </div>
             </div>
-            {selectedModel ? (
-              <div className='flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)]/60 px-2.5 py-1 text-[10px] tabular-nums text-[var(--text-muted)]'>
-                <span>
-                  {t(
-                    'agentWorkbench.tokenSpecsSummary',
-                    formatTokenCount(selectedModel.maxInputTokens),
-                    formatTokenCount(selectedModel.maxOutputTokens),
-                    formatTokenCount(selectedModel.contextWindow)
-                  )}
-                </span>
-                <span className='inline-flex items-center gap-1'>
-                  {selectedModel.supportsVision ? (
-                    <>
-                      <Eye size={10} className='text-[var(--action-primary)]' aria-hidden='true' />
-                      <span>{t('agentWorkbench.visionSupported')}</span>
-                    </>
-                  ) : (
-                    <>
-                      <EyeOff size={10} aria-hidden='true' />
-                      <span>{t('agentWorkbench.attachImageNoVision', selectedModel.label)}</span>
-                    </>
-                  )}
-                </span>
-              </div>
-            ) : null}
           </form>
         </div>
-
-        <footer className='flex h-7 shrink-0 items-center justify-between gap-2 border-t border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3.5 text-[10.5px] tabular-nums text-[var(--text-muted)]'>
-          <div className='flex min-w-0 items-center gap-2'>
-            <span className='inline-flex shrink-0 items-center gap-1.5 font-semibold text-[var(--text-primary)]'>
-              {isRunActive ? <AgentMotionIcon kind={activeTools.length > 0 ? 'radar' : 'orbit'} pack={prefs.animPack} /> : activeRunStatus === 'waiting_approval' || activeRunStatus === 'waiting_clarification' ? <AgentMotionIcon kind='warn' pack={prefs.animPack} /> : <Check size={12} className='text-[var(--status-success)]' />}
-              <span className={isRunActive ? 'ink-shimmer-text' : ''}>{activeRunStatus ? t(`agentState.${activeRunStatus}`) : '就绪'}</span>
-            </span>
-            {usage || totalSteps > 0 ? (
-              <span className='truncate'>
-                {[
-                  usage ? `输入 ${usage.input_tokens.toLocaleString()}` : null,
-                  usage ? `输出 ${usage.output_tokens.toLocaleString()}` : null,
-                  usage?.cached_tokens ? `缓存 ${usage.cached_tokens.toLocaleString()}` : null,
-                  tokensPerSec ? `${tokensPerSec} tok/s` : null,
-                  totalSteps > 0 ? `${totalSteps} 步` : null,
-                ]
-                  .filter(Boolean)
-                  .join(' · ')}
-              </span>
-            ) : state.wallet?.recent_receipts?.[0] ? (
-              <button
-                type='button'
-                onClick={() => openSettings('billing')}
-                className='truncate text-left hover:text-[var(--text-primary)]'
-              >
-                {[
-                  state.wallet.recent_receipts[0].matched_tier
-                    ? `${t('agentWorkbench.receiptTier')} ${state.wallet.recent_receipts[0].matched_tier}`
-                    : null,
-                  formatUsdFromNano(state.wallet.recent_receipts[0].cost_nano_usd),
-                  formatCnyFromMicros(state.wallet.recent_receipts[0].cost_micros),
-                ]
-                  .filter(Boolean)
-                  .join(' · ')}
-              </button>
-            ) : null}
-          </div>
-          <span className='font-mono text-[10px]'>{drawerWidth}px</span>
-        </footer>
 
         <WorkbenchSettingsModal
           open={settingsOpen}
@@ -1594,6 +2317,13 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
           models={modelSpecs}
           selectedModel={selectedModel}
           selectionInvalid={selectionInvalid}
+          definitions={catalog.definitions}
+          workflows={catalog.workflows}
+          agentPrefsLoading={agentPrefsLoading}
+          agentPrefsSaving={agentPrefsSaving}
+          agentPrefsSaved={agentPrefsSaved}
+          agentPrefsError={agentPrefsError}
+          onSaveAgentPrefs={saveAgentPreferences}
           wallet={state.wallet}
           walletLoading={state.walletLoading}
           walletError={state.walletError}
@@ -1618,10 +2348,29 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
           />
         ) : null}
       </section>
+  );
+
+  if (isDesktop) {
+    return workbenchPanel;
+  }
+
+  const mobileOverlay = (
+    <div
+      hidden={!props.open}
+      aria-hidden={!props.open || undefined}
+      className={props.open ? 'fixed inset-0 z-40 flex items-end' : 'hidden'}
+      role='presentation'
+    >
+      <div
+        className='fixed inset-0 bg-[var(--overlay-backdrop)] backdrop-blur-xs inklore-backdrop-enter'
+        onClick={attemptClose}
+        aria-hidden='true'
+      />
+      {workbenchPanel}
     </div>
   );
 
   return typeof document !== 'undefined'
-    ? createPortal(workbenchOverlay, document.body)
-    : workbenchOverlay;
+    ? createPortal(mobileOverlay, document.body)
+    : mobileOverlay;
 }

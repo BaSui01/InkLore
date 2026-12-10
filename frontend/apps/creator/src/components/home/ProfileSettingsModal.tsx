@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Languages, Moon, Sun, Upload, User } from "lucide-react";
+import { ChevronRight, Languages, Moon, SlidersHorizontal, Sun, Upload, User } from "lucide-react";
 import { Button, Input, Modal, useTheme, useToast } from "@inklore/ui";
 import { useI18n } from "@inklore/i18n";
 import { safeErrorText } from "@inklore/transport";
@@ -9,9 +9,10 @@ import { HomeNotice } from "./HomeNotice";
 export interface ProfileSettingsModalProps {
   open: boolean;
   onClose: () => void;
+  onOpenAgentSettings?: () => void;
 }
 
-export function ProfileSettingsModal({ open, onClose }: ProfileSettingsModalProps) {
+export function ProfileSettingsModal({ open, onClose, onOpenAgentSettings }: ProfileSettingsModalProps) {
   const { t, locale, setLocale } = useI18n();
   const { mode, setMode } = useTheme();
   const toast = useToast();
@@ -209,22 +210,101 @@ export function ProfileSettingsModal({ open, onClose }: ProfileSettingsModalProp
             <h2 className="inklore-brand-serif text-base font-semibold text-[var(--text-primary)]">
               {t("home.profile.settings")}
             </h2>
+            <p className="mt-0.5 text-[11.5px] font-normal text-[var(--text-muted)]">
+              {t("home.profile.subtitle")}
+            </p>
           </div>
         </div>
       }
-      footer={
-        <div className="flex w-full items-center justify-end gap-2">
-          <Button type="button" variant="outline" onClick={onClose} disabled={saving}>
-            {t("home.cancel")}
-          </Button>
-          <Button type="submit" form="creator-profile-form" variant="primary" loading={saving}>
-            {t("home.profile.save")}
-          </Button>
+      footer={({ requestClose }) => (
+        <div className="flex w-full items-center justify-between gap-2">
+          <span className="text-[11px] text-[var(--text-muted)]">
+            {!isDirty && !saving ? t("home.profile.noChanges") : ""}
+          </span>
+          <div className="flex items-center gap-2">
+            <Button type="button" variant="outline" onClick={requestClose} disabled={saving}>
+              {t("home.cancel")}
+            </Button>
+            <Button
+              type="submit"
+              form="creator-profile-form"
+              variant="primary"
+              loading={saving}
+              disabled={!isDirty || uploading}
+            >
+              {t("home.profile.save")}
+            </Button>
+          </div>
         </div>
-      }
+      )}
     >
       <form id="creator-profile-form" onSubmit={handleSubmit} className="space-y-4">
         {error != null && <HomeNotice error={error} />}
+
+        <div className="flex items-center gap-3.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] p-3">
+          <span className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-2xl border border-[var(--border-decorative)] bg-[var(--bg-subtle)] text-base font-bold text-[var(--action-primary)]">
+            {avatarUrl.trim() && !avatarBroken ? (
+              <img
+                src={avatarUrl.trim()}
+                alt={displayName || t("home.author")}
+                className="h-full w-full object-cover"
+                onError={() => setAvatarBroken(true)}
+              />
+            ) : (
+              initialChar
+            )}
+          </span>
+          <div className="min-w-0 flex-1 space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={saving || uploading}
+                onClick={() => fileInputRef.current?.click()}
+                icon={<Upload size={14} aria-hidden="true" />}
+              >
+                {uploading ? `${uploadPct}%` : t("home.profile.avatarUpload")}
+              </Button>
+              {avatarUrl.trim() ? (
+                <button
+                  type="button"
+                  disabled={saving || uploading}
+                  className="rounded-lg px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+                  onClick={() => {
+                    setAvatarUrl("");
+                    setAvatarBroken(false);
+                  }}
+                >
+                  {t("home.profile.avatarClear")}
+                </button>
+              ) : null}
+            </div>
+            {uploading ? (
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
+                <div
+                  className="h-full rounded-full bg-[var(--action-primary)] transition-[width] duration-150"
+                  style={{ width: `${uploadPct}%` }}
+                />
+              </div>
+            ) : (
+              <p className="truncate text-[11px] text-[var(--text-muted)]">
+                {t("home.profile.avatarPlaceholder")}
+              </p>
+            )}
+          </div>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/png,image/jpeg,image/webp,image/gif"
+            className="hidden"
+            onChange={(e) => {
+              const picked = e.target.files?.[0];
+              e.target.value = "";
+              if (picked) void handleAvatarFile(picked);
+            }}
+          />
+        </div>
 
         {profile?.email ? (
           <div className="space-y-1">
@@ -254,92 +334,132 @@ export function ProfileSettingsModal({ open, onClose }: ProfileSettingsModalProp
         </div>
 
         <div className="space-y-1.5">
-          <div className="flex items-center justify-between gap-2">
-            <label htmlFor="profile-avatar-url" className="block text-xs font-medium text-[var(--text-primary)]">
-              {t("home.profile.avatarUrl")}
-            </label>
-            {avatarUrl.trim() ? (
-              <button
-                type="button"
-                className="text-[11px] font-medium text-[var(--action-primary)] hover:underline"
-                onClick={() => {
-                  setAvatarUrl("");
-                  setAvatarBroken(false);
-                }}
-              >
-                {t("home.profile.avatarClear")}
-              </button>
-            ) : null}
-          </div>
-          <div className="flex items-center gap-2">
-            <Input
-              id="profile-avatar-url"
-              value={avatarUrl}
-              disabled={saving || uploading}
-              maxLength={500}
-              onChange={(e) => {
-                setAvatarUrl(e.target.value);
-                setAvatarBroken(false);
-              }}
-              placeholder={t("home.profile.avatarPlaceholder")}
-            />
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="image/png,image/jpeg,image/webp,image/gif"
-              className="hidden"
-              onChange={(e) => {
-                const picked = e.target.files?.[0];
-                e.target.value = "";
-                if (picked) void handleAvatarFile(picked);
-              }}
-            />
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={saving || uploading}
-              onClick={() => fileInputRef.current?.click()}
-              icon={<Upload size={14} aria-hidden="true" />}
-              className="shrink-0"
-            >
-              {uploading ? `${uploadPct}%` : t("home.profile.avatarUpload")}
-            </Button>
-          </div>
+          <label htmlFor="profile-avatar-url" className="block text-xs font-medium text-[var(--text-primary)]">
+            {t("home.profile.avatarUrl")}
+          </label>
+          <Input
+            id="profile-avatar-url"
+            value={avatarUrl}
+            disabled={saving || uploading}
+            maxLength={500}
+            onChange={(e) => {
+              setAvatarUrl(e.target.value);
+              setAvatarBroken(false);
+            }}
+            placeholder={t("home.profile.avatarPlaceholder")}
+          />
         </div>
 
-        <div className="space-y-2 border-t border-[var(--border-subtle)] pt-3">
+        <div className="space-y-2.5 border-t border-[var(--border-subtle)] pt-3">
           <span className="block text-xs font-medium text-[var(--text-primary)]">
             {t("home.profile.preferences")}
           </span>
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            <button
-              type="button"
-              onClick={() => setMode(mode === "light" ? "dark" : "light")}
-              className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-paper)] px-3 py-2 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
-            >
-              <span className="flex items-center gap-2">
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-paper)] px-3 py-2">
+              <span className="flex items-center gap-1.5 text-xs text-[var(--text-primary)]">
                 {mode === "light" ? <Moon size={14} aria-hidden="true" /> : <Sun size={14} aria-hidden="true" />}
                 <span>{t("home.profile.theme")}</span>
               </span>
-              <span className="font-medium text-[var(--text-secondary)]">
-                {t(mode === "light" ? "theme.lightShort" : "theme.darkShort")}
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setLocale(locale === "zh-CN" ? "en-US" : "zh-CN")}
-              className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-paper)] px-3 py-2 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
-            >
-              <span className="flex items-center gap-2">
+              <div
+                role="radiogroup"
+                aria-label={t("home.profile.theme")}
+                className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-0.5 text-[11px]"
+              >
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={mode === "light"}
+                  onClick={() => setMode("light")}
+                  className={`rounded-md px-2 py-0.5 font-medium transition-colors cursor-pointer ${
+                    mode === "light"
+                      ? "bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs"
+                      : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  {t("theme.lightShort")}
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={mode === "dark"}
+                  onClick={() => setMode("dark")}
+                  className={`rounded-md px-2 py-0.5 font-medium transition-colors cursor-pointer ${
+                    mode === "dark"
+                      ? "bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs"
+                      : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  {t("theme.darkShort")}
+                </button>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-paper)] px-3 py-2">
+              <span className="flex items-center gap-1.5 text-xs text-[var(--text-primary)]">
                 <Languages size={14} aria-hidden="true" />
                 <span>{t("home.profile.language")}</span>
               </span>
-              <span className="font-mono font-medium text-[var(--text-secondary)]">
-                {locale === "zh-CN" ? "简体中文" : "English"}
-              </span>
-            </button>
+              <div
+                role="radiogroup"
+                aria-label={t("home.profile.language")}
+                className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-0.5 text-[11px]"
+              >
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={locale === "zh-CN"}
+                  onClick={() => setLocale("zh-CN")}
+                  className={`rounded-md px-2 py-0.5 font-medium transition-colors cursor-pointer ${
+                    locale === "zh-CN"
+                      ? "bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs"
+                      : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  中文
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={locale === "en-US"}
+                  onClick={() => setLocale("en-US")}
+                  className={`rounded-md px-2 py-0.5 font-medium transition-colors cursor-pointer ${
+                    locale === "en-US"
+                      ? "bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs"
+                      : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  EN
+                </button>
+              </div>
+            </div>
           </div>
+
+          {onOpenAgentSettings ? (
+            <button
+              type="button"
+              disabled={isDirty || saving || uploading}
+              onClick={() => {
+                onClose();
+                onOpenAgentSettings();
+              }}
+              className="flex w-full items-center justify-between gap-3 rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-paper)] px-3.5 py-2.5 text-left transition-colors hover:border-[var(--border-control)] hover:bg-[var(--bg-subtle)] disabled:cursor-not-allowed disabled:opacity-55 cursor-pointer"
+            >
+              <span className="flex min-w-0 items-center gap-2.5">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--action-primary)]">
+                  <SlidersHorizontal size={15} aria-hidden="true" />
+                </span>
+                <span className="min-w-0">
+                  <span className="block truncate text-xs font-semibold text-[var(--text-primary)]">
+                    {t("agentWorkbench.openAgentSettings")}
+                  </span>
+                  <span className="block truncate text-[11px] text-[var(--text-muted)]">
+                    {t("home.profile.openAgentSettingsDesc")}
+                  </span>
+                </span>
+              </span>
+              <ChevronRight size={15} className="shrink-0 text-[var(--text-muted)]" aria-hidden="true" />
+            </button>
+          ) : null}
         </div>
       </form>
     </Modal>

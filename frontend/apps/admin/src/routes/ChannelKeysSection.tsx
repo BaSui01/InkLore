@@ -1,10 +1,8 @@
-import { useEffect, useMemo, useState } from "react";
-import { Edit3, Eye, EyeOff, Lock, Plus, Trash2 } from "lucide-react";
+import { forwardRef, useEffect, useImperativeHandle, useMemo, useState } from "react";
+import { Check, Edit3, Eye, EyeOff, Plus, Trash2 } from "lucide-react";
 import { Button, ConfirmDialog, Input, ModelBrandIcon, useToast } from "@inklore/ui";
 import { safeErrorText } from "@inklore/transport";
 import { useTranslation } from "@inklore/i18n";
-import { StatusBadge } from "../components/StatusBadge";
-import { IconSelect } from "../components/IconSelect";
 import type {
   ChannelProtocol,
   CreateKeyPayload,
@@ -17,19 +15,32 @@ import { useLlmProtocols } from "../hooks/useLlmProtocols";
 import { normalizeProtocolId } from "../utils/protocolPresets";
 import { parseExplicitModelType } from "../utils/modelCapabilities";
 
-export function ChannelKeysSection({
-  channel,
-  keys,
-  models = [],
-  liveBoundBindings,
-  onSaved,
-}: {
-  channel: LlmChannel;
-  keys: LlmKey[];
-  models?: LlmModel[];
-  liveBoundBindings?: Array<{ canonicalName: string; protocol: ChannelProtocol }>;
-  onSaved: () => Promise<void>;
-}) {
+export interface ChannelKeysSectionHandle {
+  hasPendingDraft: () => boolean;
+  saveDraft: () => Promise<boolean>;
+}
+
+export const ChannelKeysSection = forwardRef<
+  ChannelKeysSectionHandle,
+  {
+    channel: LlmChannel;
+    keys: LlmKey[];
+    models?: LlmModel[];
+    liveBoundBindings?: Array<{ modelId?: string; canonicalName: string; protocol: ChannelProtocol }>;
+    onDraftDirtyChange?: (dirty: boolean) => void;
+    onSaved: () => Promise<void>;
+  }
+>(function ChannelKeysSection(
+  {
+    channel,
+    keys,
+    models = [],
+    liveBoundBindings,
+    onDraftDirtyChange,
+    onSaved,
+  },
+  ref
+) {
   const { t } = useTranslation();
   const toast = useToast();
   const {
@@ -37,12 +48,30 @@ export function ChannelKeysSection({
     getCompatibleChannelProtocols,
     formatProtocolLabel,
   } = useLlmProtocols();
+
+  const channelActiveProtocols = useMemo<ChannelProtocol[]>(() => {
+    const channelDefaultProto = normalizeProtocolId(channel.protocol) || "openai";
+    const set = new Set<ChannelProtocol>();
+    if (liveBoundBindings && liveBoundBindings.length > 0) {
+      liveBoundBindings.forEach((b) => {
+        if (b.protocol) set.add(b.protocol);
+      });
+    } else {
+      (channel.models || []).forEach((bm) => {
+        const bp = normalizeProtocolId(bm.protocol) || channelDefaultProto;
+        if (bp) set.add(bp);
+      });
+    }
+    if (set.size === 0) {
+      set.add(channelDefaultProto);
+    }
+    return Array.from(set);
+  }, [channel.protocol, channel.models, liveBoundBindings]);
+
   const [editing, setEditing] = useState<LlmKey | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [title, setTitle] = useState("");
-  const [protocol, setProtocol] = useState<ChannelProtocol>(
-    normalizeProtocolId(channel.protocol) || "openai"
-  );
+  const [selectedProtocols, setSelectedProtocols] = useState<ChannelProtocol[]>(channelActiveProtocols);
   const [scopeMode, setScopeMode] = useState<"all" | "custom">("all");
   const [selectedModelIds, setSelectedModelIds] = useState<string[]>([]);
   const [apiKey, setApiKey] = useState("");
@@ -55,6 +84,7 @@ export function ChannelKeysSection({
   const [error, setError] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<LlmKey | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [draftBaseline, setDraftBaseline] = useState<string>("");
 
   const channelKeys = useMemo(
     () => keys.filter((key) => key.channel_id === channel.id),
@@ -67,25 +97,42 @@ export function ChannelKeysSection({
     return map;
   }, [models]);
 
+  const getKeyProtocols = (key: LlmKey): ChannelProtocol[] => {
+    const normalized = (key.protocols || [])
+      .map((p) => normalizeProtocolId(p))
+      .filter((p): p is ChannelProtocol => Boolean(p));
+    return Array.from(new Set(normalized));
+  };
+
+  const orderedProtocolOptions = useMemo(() => {
+    const activeSet = new Set(channelActiveProtocols);
+    return [...channelProtocols].sort((a, b) => {
+      const aActive = activeSet.has(a.id) ? 0 : 1;
+      const bActive = activeSet.has(b.id) ? 0 : 1;
+      return aActive - bActive;
+    });
+  }, [channelProtocols, channelActiveProtocols]);
+
   const channelProtocolModels = useMemo(() => {
     const channelDefaultProto = normalizeProtocolId(channel.protocol) || "openai";
+    const protoSet = new Set(selectedProtocols);
     const boundIds = new Set<string>();
     if (liveBoundBindings && liveBoundBindings.length > 0) {
       const modelByName = new Map(models.map((m) => [m.upstream_name, m.id]));
       liveBoundBindings.forEach((b) => {
-        if (b.protocol === protocol) {
-          const mid = modelByName.get(b.canonicalName);
+        if (protoSet.has(b.protocol)) {
+          const mid = b.modelId || modelByName.get(b.canonicalName);
           if (mid) boundIds.add(mid);
         }
       });
     } else {
       (channel.models || []).forEach((bm) => {
         const bmProto = normalizeProtocolId(bm.protocol) || channelDefaultProto;
-        if (bmProto === protocol) {
+        if (protoSet.has(bmProto)) {
           boundIds.add(bm.model_id);
         }
       });
-      if (boundIds.size === 0 && protocol === channelDefaultProto) {
+      if (boundIds.size === 0 && protoSet.has(channelDefaultProto)) {
         (channel.model_ids || []).forEach((id) => boundIds.add(id));
         if (channel.model_id) boundIds.add(channel.model_id);
       }
@@ -98,54 +145,154 @@ export function ChannelKeysSection({
         boundList.push(m);
       } else {
         const mt = parseExplicitModelType(m.model_type);
-        if (!mt || getCompatibleChannelProtocols(mt).includes(protocol)) {
+        if (!mt || getCompatibleChannelProtocols(mt).some((p) => protoSet.has(p))) {
           compatibleOthers.push(m);
         }
       }
     });
     return { boundList, compatibleOthers, boundIds };
-  }, [channel, models, protocol, liveBoundBindings, getCompatibleChannelProtocols]);
+  }, [channel, models, selectedProtocols, liveBoundBindings, getCompatibleChannelProtocols]);
+
+  const serializeDraft = (opts: {
+    title: string;
+    protocols: ChannelProtocol[];
+    scopeMode: "all" | "custom";
+    modelIds: string[];
+    weight: string;
+    rpm: string;
+    concurrency: string;
+    enabled: boolean;
+  }) =>
+    JSON.stringify({
+      title: opts.title,
+      protocols: [...opts.protocols].sort(),
+      scopeMode: opts.scopeMode,
+      modelIds: opts.scopeMode === "custom" ? [...opts.modelIds].sort() : [],
+      weight: opts.weight,
+      rpm: opts.rpm,
+      concurrency: opts.concurrency,
+      enabled: opts.enabled,
+    });
+
+  const currentDraftSignature = useMemo(
+    () =>
+      serializeDraft({
+        title,
+        protocols: selectedProtocols,
+        scopeMode,
+        modelIds: selectedModelIds,
+        weight,
+        rpm,
+        concurrency,
+        enabled,
+      }),
+    [title, selectedProtocols, scopeMode, selectedModelIds, weight, rpm, concurrency, enabled]
+  );
+
+  const isDraftDirty = useMemo(() => {
+    if (!formOpen) return false;
+    return Boolean(apiKey.trim()) || currentDraftSignature !== draftBaseline;
+  }, [formOpen, apiKey, currentDraftSignature, draftBaseline]);
+
+  useEffect(() => {
+    onDraftDirtyChange?.(isDraftDirty);
+  }, [isDraftDirty, onDraftDirtyChange]);
 
   useEffect(() => {
     setEditing(null);
     setFormOpen(false);
+    setApiKey("");
     setError(null);
     setDeleteTarget(null);
     setDeleteError(null);
   }, [channel.id]);
 
   const beginCreate = () => {
-    const defProto = normalizeProtocolId(channel.protocol) || "openai";
+    const nextTitle = `${channel.title}-key`;
+    const nextProtocols = [...channelActiveProtocols];
+    const nextWeight = String(channel.weight ?? 50);
+    const nextRpm = String(channel.rpm ?? 600);
+    const nextConcurrency = String(channel.concurrency ?? 20);
     setEditing(null);
-    setTitle(`${channel.title}-${defProto}-key`);
-    setProtocol(defProto);
+    setTitle(nextTitle);
+    setSelectedProtocols(nextProtocols);
     setScopeMode("all");
     setSelectedModelIds([]);
     setApiKey("");
     setShowKey(false);
-    setWeight(String(channel.weight ?? 50));
-    setRpm(String(channel.rpm ?? 600));
-    setConcurrency(String(channel.concurrency ?? 20));
+    setWeight(nextWeight);
+    setRpm(nextRpm);
+    setConcurrency(nextConcurrency);
     setEnabled(true);
+    setDraftBaseline(
+      serializeDraft({
+        title: nextTitle,
+        protocols: nextProtocols,
+        scopeMode: "all",
+        modelIds: [],
+        weight: nextWeight,
+        rpm: nextRpm,
+        concurrency: nextConcurrency,
+        enabled: true,
+      })
+    );
     setError(null);
     setFormOpen(true);
   };
 
   const beginEdit = (key: LlmKey) => {
+    const nextProtocols = getKeyProtocols(key);
+    const hasScopedModels = Boolean(key.model_ids && key.model_ids.length > 0);
+    const nextScope: "all" | "custom" = hasScopedModels ? "custom" : "all";
+    const nextModelIds = key.model_ids ? [...key.model_ids] : [];
+    const nextWeight = String(key.weight);
+    const nextRpm = String(key.rpm);
+    const nextConcurrency = String(key.concurrency);
     setEditing(key);
     setTitle(key.title);
-    setProtocol(normalizeProtocolId(key.protocol || channel.protocol) || "openai");
-    const hasScopedModels = Boolean(key.model_ids && key.model_ids.length > 0);
-    setScopeMode(hasScopedModels ? "custom" : "all");
-    setSelectedModelIds(key.model_ids ? [...key.model_ids] : []);
+    setSelectedProtocols(nextProtocols);
+    setScopeMode(nextScope);
+    setSelectedModelIds(nextModelIds);
     setApiKey("");
     setShowKey(false);
-    setWeight(String(key.weight));
-    setRpm(String(key.rpm));
-    setConcurrency(String(key.concurrency));
+    setWeight(nextWeight);
+    setRpm(nextRpm);
+    setConcurrency(nextConcurrency);
     setEnabled(key.enabled);
+    setDraftBaseline(
+      serializeDraft({
+        title: key.title,
+        protocols: nextProtocols,
+        scopeMode: nextScope,
+        modelIds: nextModelIds,
+        weight: nextWeight,
+        rpm: nextRpm,
+        concurrency: nextConcurrency,
+        enabled: key.enabled,
+      })
+    );
     setError(null);
     setFormOpen(true);
+  };
+
+  const toggleProtocolSelection = (proto: ChannelProtocol) => {
+    setSelectedProtocols((prev) => {
+      const next = prev.includes(proto) ? prev.filter((item) => item !== proto) : [...prev, proto];
+      if (!prev.includes(proto)) {
+        return next;
+      }
+      const nextSet = new Set(next);
+      setSelectedModelIds((prevIds) =>
+        prevIds.filter((id) => {
+          const m = modelMap.get(id);
+          if (!m) return false;
+          const mt = parseExplicitModelType(m.model_type);
+          if (!mt) return next.length > 0;
+          return getCompatibleChannelProtocols(mt).some((p) => nextSet.has(p));
+        })
+      );
+      return next;
+    });
   };
 
   const toggleModelSelection = (modelId: string) => {
@@ -154,14 +301,23 @@ export function ChannelKeysSection({
     );
   };
 
-  const save = async () => {
-    if (busy) return;
+  const save = async (silent = false): Promise<boolean> => {
+    if (busy) return false;
     const parsedWeight = Number(weight);
     const parsedRpm = Number(rpm);
     const parsedConcurrency = Number(concurrency);
     const trimmedApiKey = apiKey.trim();
     const isExistingKeep =
       Boolean(editing) && editing?.secret_ref.kind === "secret_store" && !trimmedApiKey;
+
+    if (selectedProtocols.length === 0) {
+      setError(t("admin.channel_keys.protocols_required"));
+      return false;
+    }
+    if (scopeMode === "custom" && selectedModelIds.length === 0) {
+      setError(t("admin.channel_keys.custom_models_required"));
+      return false;
+    }
 
     if (
       !title.trim() ||
@@ -178,7 +334,7 @@ export function ChannelKeysSection({
       (!trimmedApiKey && !isExistingKeep)
     ) {
       setError(t("admin.channel_keys.validation"));
-      return;
+      return false;
     }
 
     setBusy(true);
@@ -186,8 +342,8 @@ export function ChannelKeysSection({
     try {
       const payload: CreateKeyPayload = {
         channel_id: channel.id,
-        protocol,
-        model_ids: selectedModelIds,
+        protocols: selectedProtocols,
+        model_ids: scopeMode === "custom" ? selectedModelIds : [],
         title: title.trim(),
         weight: parsedWeight,
         rpm: parsedRpm,
@@ -209,16 +365,35 @@ export function ChannelKeysSection({
       } else {
         await createLlmKey(payload);
       }
-      toast.success(t("common.success"));
+      if (!silent) {
+        toast.success(t("common.success"));
+      }
       await onSaved();
       setFormOpen(false);
       setEditing(null);
+      setApiKey("");
+      return true;
     } catch (cause) {
       setError(safeErrorText(cause, t));
+      return false;
     } finally {
       setBusy(false);
     }
   };
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      hasPendingDraft: () => isDraftDirty,
+      saveDraft: async () => {
+        if (!isDraftDirty) {
+          return true;
+        }
+        return save(true);
+      },
+    }),
+    [isDraftDirty, save]
+  );
 
   const removeKey = async () => {
     if (!deleteTarget || busy) return;
@@ -236,13 +411,11 @@ export function ChannelKeysSection({
     }
   };
 
-  const formatKeySummary = (key: LlmKey) =>
-    key.fingerprint ? `sha256:${key.fingerprint.slice(0, 12)}` : "encrypted";
-
   const candidateModelChoices = [
     ...channelProtocolModels.boundList,
     ...channelProtocolModels.compatibleOthers,
   ];
+  const channelActiveSet = useMemo(() => new Set(channelActiveProtocols), [channelActiveProtocols]);
 
   return (
     <div className="space-y-3">
@@ -272,10 +445,6 @@ export function ChannelKeysSection({
             <h3 className="font-semibold text-xs text-[var(--text-primary)]">
               {t(editing ? "admin.channel_keys.edit_title" : "admin.channel_keys.create_title")}
             </h3>
-            <span className="inline-flex items-center gap-1 rounded-full bg-[var(--action-primary)]/10 px-2 py-0.5 text-[10px] font-medium text-[var(--action-primary)]">
-              <Lock size={11} />
-              AES-256-GCM DB
-            </span>
           </div>
 
           {error && (
@@ -288,7 +457,7 @@ export function ChannelKeysSection({
           )}
 
           <div className="grid gap-3 sm:grid-cols-2">
-            <label className="space-y-1 text-xs">
+            <label className="space-y-1 text-xs sm:col-span-2">
               <span className="text-[var(--text-secondary)]">{t("admin.channel_keys.name")}</span>
               <Input
                 value={title}
@@ -297,33 +466,64 @@ export function ChannelKeysSection({
               />
             </label>
 
-            <div className="space-y-1 text-xs">
-              <span className="text-[var(--text-secondary)] block">{t("admin.channel_keys.protocol")}</span>
-              <IconSelect
-                value={protocol}
-                onChange={(val) => {
-                  const next = normalizeProtocolId(val) || "openai";
-                  setProtocol(next);
-                }}
-                disabled={busy}
-                ariaLabel={t("admin.channel_keys.protocol")}
-                size="md"
-                className="w-full"
-                options={channelProtocols.map((opt) => ({
-                  value: opt.id,
-                  label: formatProtocolLabel(opt.id, t),
-                  icon: (
-                    <ModelBrandIcon
-                      protocol={opt.id}
-                      provider={"providerCode" in opt ? (opt.providerCode as string | undefined) : undefined}
-                      size={14}
-                    />
-                  ),
-                }))}
-              />
-              <span className="block text-[10px] text-[var(--text-muted)]">
-                {t("admin.channel_keys.protocol_hint")}
-              </span>
+            {/* 多选绑定协议（1把密钥可覆盖单/多协议） */}
+            <div className="space-y-1.5 text-xs sm:col-span-2">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="text-[var(--text-secondary)] font-medium">
+                  {t("admin.channel_keys.protocols")}
+                </span>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setSelectedProtocols(channelActiveProtocols)}
+                  className="text-[11px] font-medium text-[var(--action-primary)] hover:underline cursor-pointer"
+                >
+                  {t("admin.channel_keys.protocols_select_channel")} ({channelActiveProtocols.length})
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-1.5 rounded-lg border border-[var(--border-decorative)] bg-[var(--bg-canvas)] p-2">
+                {orderedProtocolOptions.map((opt) => {
+                  const checked = selectedProtocols.includes(opt.id);
+                  const isActiveOnChannel = channelActiveSet.has(opt.id);
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      disabled={busy}
+                      onClick={() => toggleProtocolSelection(opt.id)}
+                      className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-mono transition-colors cursor-pointer ${
+                        checked
+                          ? "border-[var(--action-primary)] bg-[var(--action-primary)]/12 text-[var(--action-primary)] font-semibold"
+                          : isActiveOnChannel
+                          ? "border-[var(--border-decorative)] bg-[var(--bg-paper)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
+                          : "border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      <span
+                        className={`w-3.5 h-3.5 rounded flex items-center justify-center border shrink-0 ${
+                          checked
+                            ? "bg-[var(--action-primary)] border-[var(--action-primary)] text-[var(--action-on-primary)]"
+                            : "border-[var(--border-control)] bg-[var(--bg-paper)]"
+                        }`}
+                      >
+                        {checked && <Check size={10} strokeWidth={2.5} />}
+                      </span>
+                      <ModelBrandIcon
+                        protocol={opt.id}
+                        provider={"providerCode" in opt ? (opt.providerCode as string | undefined) : undefined}
+                        size={13}
+                      />
+                      <span>{formatProtocolLabel(opt.id, t)}</span>
+                      {isActiveOnChannel && (
+                        <span
+                          aria-hidden="true"
+                          className="w-1.5 h-1.5 rounded-full bg-[var(--status-success)] shrink-0"
+                        />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             <div className="space-y-1 text-xs sm:col-span-2">
@@ -355,7 +555,7 @@ export function ChannelKeysSection({
               />
             </div>
 
-            {/* 按模型对应的 Key 绑定范围：默认跟随渠道全部模型，按需展开指定 */}
+            {/* 按模型作用域绑定 */}
             <div className="space-y-1.5 text-xs sm:col-span-2">
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <span className="text-[var(--text-secondary)] font-medium">
@@ -375,7 +575,7 @@ export function ChannelKeysSection({
                         : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                     }`}
                   >
-                    {t("admin.channel_keys.models_all_in_protocol")}
+                    {t("admin.channel_keys.models_scope_all")}
                   </button>
                   <button
                     type="button"
@@ -389,7 +589,7 @@ export function ChannelKeysSection({
                   >
                     {selectedModelIds.length > 0
                       ? t("admin.channel_keys.models_count_short", String(selectedModelIds.length))
-                      : t("admin.channels.models_select_all").slice(0, 4)}
+                      : t("admin.channel_keys.models_scope_custom")}
                   </button>
                 </div>
               </div>
@@ -423,9 +623,6 @@ export function ChannelKeysSection({
                   })}
                 </div>
               )}
-              <p className="text-[10px] text-[var(--text-muted)]">
-                {t("admin.channel_keys.models_scope_hint")}
-              </p>
             </div>
 
             <div className="grid grid-cols-3 gap-2 sm:col-span-2">
@@ -477,10 +674,6 @@ export function ChannelKeysSection({
             </label>
           </div>
 
-          <p className="text-[11px] text-[var(--text-muted)]">
-            {t("admin.channels.secret_api_key_save_hint")}
-          </p>
-
           <div className="flex justify-end gap-2 border-t border-[var(--border-decorative)] pt-2.5">
             <Button
               type="button"
@@ -495,7 +688,7 @@ export function ChannelKeysSection({
             >
               {t("common.cancel")}
             </Button>
-            <Button type="button" size="sm" variant="primary" loading={busy} onClick={save}>
+            <Button type="button" size="sm" variant="primary" loading={busy} onClick={() => void save()}>
               {t("admin.channel_keys.save")}
             </Button>
           </div>
@@ -505,7 +698,7 @@ export function ChannelKeysSection({
       {channelKeys.length > 0 && (
         <div className="divide-y divide-[var(--border-subtle)] rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-canvas)] overflow-hidden">
           {channelKeys.map((key) => {
-            const keyProto = key.protocol || channel.protocol || "-";
+            const keyProtos = getKeyProtocols(key);
             const scopedIds = key.model_ids || [];
             const scopedNames = scopedIds
               .map((mid) => modelMap.get(mid)?.upstream_name || mid.slice(0, 8))
@@ -516,50 +709,34 @@ export function ChannelKeysSection({
                 key={key.id}
                 className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs hover:bg-[var(--bg-subtle)]/40 transition-colors"
               >
-                <div className="min-w-0 flex-1 space-y-0.5">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="font-medium text-[var(--text-primary)] truncate">
-                      {key.title}
-                    </span>
-                    <span className="px-1.5 py-0.5 rounded border border-[var(--border-decorative)] bg-[var(--bg-subtle)] font-mono text-[10px] text-[var(--text-secondary)]">
-                      {keyProto}
-                    </span>
+                <div className="min-w-0 flex-1 flex items-center gap-1.5 flex-wrap">
+                  <span className="font-medium text-[var(--text-primary)] truncate">
+                    {key.title}
+                  </span>
+                  {keyProtos.map((kp) => (
                     <span
-                      title={scopedNames || t("admin.channel_keys.models_all_in_protocol")}
-                      className={`px-1.5 py-0.5 rounded text-[10px] ${
-                        scopedIds.length > 0
-                          ? "bg-[var(--action-primary)]/10 text-[var(--action-primary)] font-mono"
-                          : "bg-[var(--bg-subtle)] text-[var(--text-muted)]"
-                      }`}
+                      key={kp}
+                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-[var(--border-decorative)] bg-[var(--bg-subtle)] font-mono text-[10px] text-[var(--text-secondary)]"
                     >
-                      {scopedIds.length === 0
-                        ? t("admin.channel_keys.models_all_in_protocol")
-                        : scopedIds.length <= 2
+                      <ModelBrandIcon protocol={kp} size={11} />
+                      <span>{kp}</span>
+                    </span>
+                  ))}
+                  {scopedIds.length > 0 && (
+                    <span
+                      title={scopedNames}
+                      className="px-1.5 py-0.5 rounded text-[10px] bg-[var(--action-primary)]/10 text-[var(--action-primary)] font-mono"
+                    >
+                      {scopedIds.length <= 2
                         ? scopedNames
                         : t("admin.channel_keys.models_count_short", String(scopedIds.length))}
                     </span>
-                    <StatusBadge
-                      status={
-                        key.enabled
-                          ? key.health === "healthy"
-                            ? "healthy"
-                            : key.health === "degraded" || key.health === "unknown"
-                            ? "cooling"
-                            : "open"
-                          : "disabled"
-                      }
-                      label={t(`admin.channel_keys.health_${key.health}`)}
-                    />
-                  </div>
-                  <div className="flex items-center gap-2 flex-wrap font-mono text-[10px] text-[var(--text-muted)] tabular-nums">
-                    <span className="inline-flex items-center rounded border border-[var(--border-decorative)] bg-[var(--bg-subtle)] px-1 py-0.5 font-sans uppercase text-[var(--action-primary)]">
-                      AES-256-GCM
+                  )}
+                  {!key.enabled && (
+                    <span className="px-1.5 py-0.5 rounded text-[10px] bg-[var(--bg-subtle)] text-[var(--text-muted)] border border-[var(--border-subtle)]">
+                      {t("admin.components.status_disabled")}
                     </span>
-                    <span>{formatKeySummary(key)}</span>
-                    <span>· W:{key.weight}</span>
-                    <span>· RPM:{key.rpm}</span>
-                    <span>· C:{key.concurrency}</span>
-                  </div>
+                  )}
                 </div>
 
                 <div className="flex items-center gap-1 shrink-0">
@@ -617,4 +794,4 @@ export function ChannelKeysSection({
       />
     </div>
   );
-}
+});

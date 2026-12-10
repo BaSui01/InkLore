@@ -14,11 +14,12 @@ import React, { useState, useEffect, useCallback } from "react";
 import { useTranslation } from "@inklore/i18n";
 import { Input } from "./Input";
 import { Button } from "./Button";
-import { formatAuthError } from "./authError";
+import { useApiErrorNotifier } from "./authError";
+import { useToast } from "./Toast";
 import { AuthPageLayout } from "./AuthPageLayout";
 import { GithubIcon, GoogleIcon, WeChatIcon } from "./AuthSocialIcons";
 import { GraphicCaptcha } from "./GraphicCaptcha";
-import { LegalModal, LegalTab } from "./LegalModal";
+import { LegalModal, LegalTab, LegalReadState } from "./LegalModal";
 import {
   Mail,
   Lock,
@@ -27,7 +28,6 @@ import {
   EyeOff,
   Check,
   CheckCircle2,
-  AlertCircle,
   ArrowLeft,
   Info,
   Terminal,
@@ -35,6 +35,17 @@ import {
   KeyRound,
   ShieldCheck,
 } from "lucide-react";
+
+type AuthErrorField =
+  | "email"
+  | "penName"
+  | "verifyCode"
+  | "password"
+  | "confirmPassword"
+  | "newPassword"
+  | "confirmNewPassword"
+  | "captcha"
+  | "terms";
 
 export type AuthMode = "login" | "register" | "forgot-password";
 export type LoginMethod = "password" | "code";
@@ -112,18 +123,19 @@ export function AuthView({
   className,
 }: AuthViewProps) {
   const { t } = useTranslation();
+  const toast = useToast();
+  const notifyApiError = useApiErrorNotifier();
 
   // 模式与登录子方式控制
   const [internalMode, setInternalMode] = useState<AuthMode>(controlledMode || initialMode);
   const activeMode = controlledMode || internalMode;
   const [loginMethod, setLoginMethod] = useState<LoginMethod>("password");
+  const [errorField, setErrorField] = useState<AuthErrorField | null>(null);
 
   const changeMode = useCallback(
     (newMode: AuthMode) => {
       setInternalMode(newMode);
-      setErrorMsg(null);
-      setSuccessNotice(null);
-      setOauthNotice(null);
+      setErrorField(null);
       onNavigateMode?.(newMode);
     },
     [onNavigateMode]
@@ -132,9 +144,7 @@ export function AuthView({
   useEffect(() => {
     if (controlledMode) {
       setInternalMode(controlledMode);
-      setErrorMsg(null);
-      setSuccessNotice(null);
-      setOauthNotice(null);
+      setErrorField(null);
     }
   }, [controlledMode]);
 
@@ -163,6 +173,21 @@ export function AuthView({
   }, []);
   const [isLegalModalOpen, setIsLegalModalOpen] = useState(false);
   const [legalTab, setLegalTab] = useState<LegalTab>("terms");
+  const [legalReadState, setLegalReadState] = useState<LegalReadState>({
+    terms: false,
+    privacy: false,
+  });
+  const hasCompletedLegalRead = legalReadState.terms && legalReadState.privacy;
+
+  const openLegalReader = useCallback(
+    (preferredTab?: LegalTab) => {
+      const nextTab =
+        preferredTab || (!legalReadState.terms ? "terms" : "privacy");
+      setLegalTab(nextTab);
+      setIsLegalModalOpen(true);
+    },
+    [legalReadState.terms]
+  );
 
   // 监听 URL Hash 自动唤起服务条款与隐私政策
   useEffect(() => {
@@ -187,30 +212,78 @@ export function AuthView({
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [showConfirmNewPassword, setShowConfirmNewPassword] = useState(false);
 
-  // 加载与提示状态
+  // 加载与错误字段高亮状态（通知统一由右上角可关闭 Toast 弹出）
   const [loading, setLoading] = useState(false);
   const [sendingCode, setSendingCode] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [successNotice, setSuccessNotice] = useState<string | null>(null);
-  const [oauthNotice, setOauthNotice] = useState<string | null>(null);
   const [codeCooldown, setCodeCooldown] = useState(0);
   const [emailCodeEnabled, setEmailCodeEnabled] = useState(false);
   const canUseEmailCodes = Boolean(emailCodeEnabled && onSendVerificationCode);
+
+  const pushValidationError = useCallback(
+    (field: AuthErrorField, message: string) => {
+      setErrorField(field);
+      toast.error({ title: message, durationMs: 4800 });
+    },
+    [toast]
+  );
+
+  const handleRemoteError = useCallback(
+    (err: any) => {
+      const resolved = notifyApiError(err);
+      switch (resolved.field) {
+        case "captcha_code":
+        case "captcha_id":
+          setErrorField("captcha");
+          break;
+        case "password":
+        case "new_password":
+          setErrorField(activeMode === "forgot-password" ? "newPassword" : "password");
+          break;
+        case "email":
+        case "username":
+          setErrorField("email");
+          break;
+        case "pen_name":
+          setErrorField("penName");
+          break;
+        case "code":
+        case "challenge_id":
+          setErrorField("verifyCode");
+          break;
+        default:
+          if (resolved.code === "auth.invalid_credentials") {
+            if (activeMode === "forgot-password" || activeMode === "register" || loginMethod === "code") {
+              setErrorField("verifyCode");
+            } else {
+              setErrorField("password");
+            }
+          } else {
+            setErrorField(null);
+          }
+      }
+    },
+    [notifyApiError, activeMode, loginMethod]
+  );
+
+  const fieldErrorStyle = (field: AuthErrorField) =>
+    errorField === field
+      ? "!border-[var(--status-danger)] focus:!border-[var(--status-danger)] ring-2 ring-[var(--status-danger)]/20"
+      : "";
 
   useEffect(() => {
     let alive = true;
     setEmailCodeEnabled(false);
     getEmailCapabilities?.().then((result) => { if (alive) setEmailCodeEnabled(result.enabled); })
-      .catch((error) => { if (alive) setErrorMsg(formatAuthError(error, t)); });
+      .catch((error) => { if (alive) notifyApiError(error); });
     return () => { alive = false; };
-  }, [getEmailCapabilities, t]);
+  }, [getEmailCapabilities, notifyApiError]);
 
   useEffect(() => {
     setVerifyCode("");
     setCodeCooldown(getEmailCooldown?.(email) || 0);
   }, [email, activeMode, getEmailCooldown]);
 
-  useEffect(() => { if (!canUseEmailCodes) setLoginMethod("password"); }, [canUseEmailCodes]);
+  const canSendCodeTrigger = Boolean(onSendVerificationCode);
 
   useEffect(() => {
     if (codeCooldown <= 0) return;
@@ -235,16 +308,16 @@ export function AuthView({
 
   const validateCaptcha = (): boolean => {
     if (!captchaId) {
-      setErrorMsg(t("auth.captcha_unavailable"));
+      pushValidationError("captcha", t("auth.captcha_unavailable"));
       return false;
     }
     const trimmed = captchaInput.trim();
     if (!trimmed) {
-      setErrorMsg(t("auth.captcha_required"));
+      pushValidationError("captcha", t("auth.captcha_required"));
       return false;
     }
     if (trimmed.length !== 4) {
-      setErrorMsg(t("auth.captcha_mismatch"));
+      pushValidationError("captcha", t("auth.captcha_mismatch"));
       return false;
     }
     return true;
@@ -252,26 +325,25 @@ export function AuthView({
 
   // 发送邮箱验证码
   const handleSendCode = async (purpose: "login" | "register" | "reset") => {
-    setErrorMsg(null);
-    setSuccessNotice(null);
+    setErrorField(null);
 
     const trimmedEmail = email.trim();
     if (!trimmedEmail || !validateEmail(trimmedEmail)) {
-      setErrorMsg(t("auth.email_required"));
+      pushValidationError("email", t("auth.email_required"));
       return;
     }
 
     if (!canUseEmailCodes) {
-      setErrorMsg(t("auth.email_code_unavailable"));
+      toast.warning({ title: t("auth.email_code_unavailable"), durationMs: 4800 });
       return;
     }
     setSendingCode(true);
     try {
       const result = await onSendVerificationCode!(trimmedEmail, purpose);
-      setSuccessNotice(t("auth.send_code_success"));
+      toast.success({ title: t("auth.send_code_success"), durationMs: 5000 });
       setCodeCooldown(result?.retry_after_seconds || 60);
     } catch (err: any) {
-      setErrorMsg(formatAuthError(err, t));
+      handleRemoteError(err);
       setCodeCooldown(getEmailCooldown?.(trimmedEmail) || 0);
     } finally {
       setSendingCode(false);
@@ -281,24 +353,34 @@ export function AuthView({
   // 登录提交
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    setErrorMsg(null);
-    setSuccessNotice(null);
-    setOauthNotice(null);
+    setErrorField(null);
 
     const trimmedEmail = email.trim();
-    if (!trimmedEmail || !validateLoginIdentifier(trimmedEmail)) {
-      setErrorMsg(t(allowUsername ? "auth.login_identifier_required" : "auth.email_required"));
+    if (loginMethod === "code") {
+      if (!trimmedEmail || !validateEmail(trimmedEmail)) {
+        pushValidationError("email", t("auth.email_required"));
+        return;
+      }
+    } else if (!trimmedEmail || !validateLoginIdentifier(trimmedEmail)) {
+      pushValidationError(
+        "email",
+        t(allowUsername ? "auth.login_identifier_required" : "auth.email_required")
+      );
       return;
     }
 
     if (loginMethod === "password") {
-      if (!password || Array.from(password).length < 6 || new TextEncoder().encode(password).length > 72) {
-        setErrorMsg(t("auth.password_required"));
+      if (!password || Array.from(password).length < 6) {
+        pushValidationError("password", t("auth.password_required"));
+        return;
+      }
+      if (new TextEncoder().encode(password).length > 72) {
+        pushValidationError("password", t("auth.password_too_long"));
         return;
       }
     } else {
       if (!/^[0-9]{6}$/.test(verifyCode.trim())) {
-        setErrorMsg(t("auth.verify_code_required"));
+        pushValidationError("verifyCode", t("auth.verify_code_required"));
         return;
       }
     }
@@ -323,7 +405,7 @@ export function AuthView({
       }
       onSuccess?.("login");
     } catch (err: any) {
-      setErrorMsg(formatAuthError(err, t));
+      handleRemoteError(err);
       refreshCaptcha();
     } finally {
       setLoading(false);
@@ -333,38 +415,45 @@ export function AuthView({
   // 注册提交
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
-    setErrorMsg(null);
-    setSuccessNotice(null);
-    setOauthNotice(null);
+    setErrorField(null);
 
     const trimmedEmail = email.trim();
     const trimmedPenName = penName.trim();
 
     if (!trimmedEmail || !validateEmail(trimmedEmail)) {
-      setErrorMsg(t("auth.email_required"));
+      pushValidationError("email", t("auth.email_required"));
       return;
     }
     if (!trimmedPenName) {
-      setErrorMsg(t("auth.pen_name_required"));
+      pushValidationError("penName", t("auth.pen_name_required"));
       return;
     }
     if (verifyCode.trim() && !/^[0-9]{6}$/.test(verifyCode.trim())) {
-      setErrorMsg(t("auth.verify_code_required"));
+      pushValidationError("verifyCode", t("auth.verify_code_required"));
       return;
     }
-    if (!password || Array.from(password).length < 6 || new TextEncoder().encode(password).length > 72) {
-      setErrorMsg(t("auth.password_required"));
+    if (!password || Array.from(password).length < 6) {
+      pushValidationError("password", t("auth.password_required"));
+      return;
+    }
+    if (new TextEncoder().encode(password).length > 72) {
+      pushValidationError("password", t("auth.password_too_long"));
       return;
     }
     if (password !== confirmPassword) {
-      setErrorMsg(t("auth.password_mismatch"));
+      pushValidationError("confirmPassword", t("auth.password_mismatch"));
       return;
     }
     if (!validateCaptcha()) {
       return;
     }
+    if (!hasCompletedLegalRead) {
+      pushValidationError("terms", t("auth.legal_read_required"));
+      openLegalReader();
+      return;
+    }
     if (!agreeTerms) {
-      setErrorMsg(t("auth.terms_required"));
+      pushValidationError("terms", t("auth.terms_required"));
       return;
     }
 
@@ -384,7 +473,7 @@ export function AuthView({
       }
       onSuccess?.("register");
     } catch (err: any) {
-      setErrorMsg(formatAuthError(err, t));
+      handleRemoteError(err);
       refreshCaptcha();
     } finally {
       setLoading(false);
@@ -394,25 +483,27 @@ export function AuthView({
   // 找回密码提交
   const handleForgotPassword = async (e: React.FormEvent) => {
     e.preventDefault();
-    setErrorMsg(null);
-    setSuccessNotice(null);
-    setOauthNotice(null);
+    setErrorField(null);
 
     const trimmedEmail = email.trim();
     if (!trimmedEmail || !validateEmail(trimmedEmail)) {
-      setErrorMsg(t("auth.email_required"));
+      pushValidationError("email", t("auth.email_required"));
       return;
     }
     if (!/^[0-9]{6}$/.test(verifyCode.trim())) {
-      setErrorMsg(t("auth.verify_code_required"));
+      pushValidationError("verifyCode", t("auth.verify_code_required"));
       return;
     }
-    if (!newPassword || Array.from(newPassword).length < 6 || new TextEncoder().encode(newPassword).length > 72) {
-      setErrorMsg(t("auth.password_required"));
+    if (!newPassword || Array.from(newPassword).length < 6) {
+      pushValidationError("newPassword", t("auth.password_required"));
+      return;
+    }
+    if (new TextEncoder().encode(newPassword).length > 72) {
+      pushValidationError("newPassword", t("auth.password_too_long"));
       return;
     }
     if (newPassword !== confirmNewPassword) {
-      setErrorMsg(t("auth.password_mismatch"));
+      pushValidationError("confirmNewPassword", t("auth.password_mismatch"));
       return;
     }
     if (!validateCaptcha()) {
@@ -435,10 +526,11 @@ export function AuthView({
       setNewPassword("");
       setConfirmNewPassword("");
       setVerifyCode("");
-      setSuccessNotice(t("auth.reset_success"));
+      refreshCaptcha();
+      toast.success({ title: t("auth.reset_success"), durationMs: 5000 });
       onSuccess?.("forgot-password");
     } catch (err: any) {
-      setErrorMsg(formatAuthError(err, t));
+      handleRemoteError(err);
       refreshCaptcha();
     } finally {
       setLoading(false);
@@ -446,7 +538,7 @@ export function AuthView({
   };
 
   const handleOAuth = (provider: OAuthProvider) => {
-    setErrorMsg(null);
+    setErrorField(null);
     if (onOAuthClick) {
       onOAuthClick(provider);
       return;
@@ -456,7 +548,7 @@ export function AuthView({
       google: "Google",
       wechat: t("auth.oauth_wechat"),
     };
-    setOauthNotice(t("auth.oauth_coming_soon", providerNames[provider]));
+    toast.info({ title: t("auth.oauth_coming_soon", providerNames[provider]), durationMs: 4200 });
   };
 
   const isCreator = audience === "creator";
@@ -467,24 +559,24 @@ export function AuthView({
       <div className="auth-heading-mark">
         {!isCreator ? <Terminal className="w-5 h-5" /> : <Feather className="w-5 h-5" />}
       </div>
-      <h3 className="text-2xl font-semibold text-[var(--text-primary)] leading-tight">
-        {!isCreator
+      <h3 className="text-[25px] font-semibold tracking-tight text-[var(--text-primary)] leading-tight">
+        {activeMode === "forgot-password"
+          ? t("auth.forgot_title")
+          : !isCreator
           ? t("auth.admin_login_title")
           : activeMode === "login"
           ? t("auth.login_title")
-          : activeMode === "register"
-          ? t("auth.register_title")
-          : t("auth.forgot_title")}
+          : t("auth.register_title")}
       </h3>
-      <p className="text-sm text-[var(--text-secondary)] mt-2 font-normal">
+      <p className="text-[13.5px] text-[var(--text-secondary)] mt-1.5 font-normal leading-relaxed">
         {subtitle ||
-          (!isCreator
+          (activeMode === "forgot-password"
+            ? t("auth.forgot_subtitle")
+            : !isCreator
             ? t("auth.admin_login_subtitle")
             : activeMode === "login"
             ? t("auth.login_subtitle")
-            : activeMode === "register"
-            ? t("auth.register_subtitle")
-            : t("auth.forgot_subtitle"))}
+            : t("auth.register_subtitle"))}
       </p>
     </div>
   );
@@ -492,94 +584,49 @@ export function AuthView({
   // 表单主体内容
   const formContent = (
     <div className="space-y-4">
-      {/* 1. 状态提示条（错误 / 成功 / 第三方渠道） */}
-      {errorMsg && (
-        <div className="flex items-start gap-2.5 p-3 rounded-xl bg-[var(--diff-remove-bg)] border border-[var(--status-danger)]/30 text-[var(--status-danger)] text-xs animate-in fade-in duration-200">
-          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-          <span className="flex-1 leading-relaxed font-medium">{errorMsg}</span>
+      {(activeMode === "forgot-password" || (activeMode === "login" && loginMethod === "code")) && !canUseEmailCodes && (
+        <div role="status" className="flex items-start gap-2.5 p-3 rounded-[15px] bg-[var(--auth-glass-input,var(--bg-subtle))] border border-[var(--auth-glass-border,var(--border-decorative))] text-[var(--text-secondary)] text-xs backdrop-blur-md">
+          <Info className="w-4 h-4 shrink-0 mt-0.5 text-[var(--action-primary)]" />
+          <span className="flex-1 leading-relaxed">{t("auth.email_code_unavailable")}</span>
         </div>
       )}
 
-      {successNotice && (
-        <div className="flex items-start gap-2.5 p-3 rounded-xl bg-[var(--diff-add-bg)] border border-[var(--status-success)]/30 text-[var(--status-success)] text-xs animate-in fade-in duration-200">
-          <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
-          <span className="flex-1 leading-relaxed font-medium">{successNotice}</span>
-        </div>
-      )}
-
-      {oauthNotice && (
-        <div className="flex items-start gap-2.5 p-3 rounded-xl bg-[var(--bg-subtle)] border border-[var(--status-warning)]/30 text-[var(--status-warning)] text-xs animate-in fade-in duration-200">
-          <Info className="w-4 h-4 shrink-0 mt-0.5 text-[var(--status-warning)]" />
-          <span className="flex-1 leading-relaxed font-medium">{oauthNotice}</span>
-        </div>
-      )}
-
-      {!canUseEmailCodes && <p className="text-xs text-[var(--text-muted)]" role="status">{t("auth.email_code_unavailable")}</p>}
-      {/* 2. 登录模式 (Login Mode) */}
+      {/* 2. 登录模式 (Login Mode - 无 Tab 单流表单) */}
       {activeMode === "login" && (
-        <form onSubmit={handleLogin} className="space-y-3.5">
-          {/* 登录子方式切换（密码登录 vs 验证码登录） */}
-          <div className="p-1 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-decorative)] flex items-center gap-1 mb-2">
-            <button
-              type="button"
-              onClick={() => {
-                setLoginMethod("password");
-                setErrorMsg(null);
-              }}
-              className={`flex-1 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-                loginMethod === "password"
-                  ? "bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs font-bold"
-                  : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-              }`}
-            >
-              {t("auth.tab_pwd_login")}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setLoginMethod("code");
-                setErrorMsg(null);
-              }}
-              disabled={!canUseEmailCodes}
-              title={!canUseEmailCodes ? t("auth.email_code_unavailable") : undefined}
-              className={`flex-1 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
-                loginMethod === "code"
-                  ? "bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs font-bold"
-                  : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-              }`}
-            >
-              {t("auth.tab_code_login")}
-            </button>
-          </div>
+        <form onSubmit={handleLogin} noValidate className="space-y-4">
 
           {/* 邮箱输入 */}
           <div>
-            <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
-              {allowUsername ? t("auth.login_identifier") : t("auth.email")}
+            <label className="block text-[12px] font-medium tracking-wide text-[var(--text-secondary)] mb-1.5">
+              {allowUsername && loginMethod === "password" ? t("auth.login_identifier") : t("auth.email")}
             </label>
             <div className="relative">
               <Input
-                type={allowUsername ? "text" : "email"}
+                type={allowUsername && loginMethod === "password" ? "text" : "email"}
                 value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder={allowUsername ? t("auth.login_identifier_ph") : t("auth.email_ph")}
-                className="pl-9 text-sm h-10.5 rounded-xl"
-                autoComplete={allowUsername ? "username" : "email"}
+                onChange={(e) => {
+                  setEmail(e.target.value);
+                  if (errorField === "email") setErrorField(null);
+                }}
+                placeholder={allowUsername && loginMethod === "password" ? t("auth.login_identifier_ph") : t("auth.email_ph")}
+                className={`pl-10 text-sm h-[46px] rounded-[15px] ${fieldErrorStyle("email")}`}
+                aria-invalid={errorField === "email" || undefined}
+                autoComplete={allowUsername && loginMethod === "password" ? "username" : "email"}
                 autoFocus
                 required
               />
-              <Mail className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Mail className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             </div>
           </div>
 
           {/* 密码登录方式：密码输入 */}
           {loginMethod === "password" && (
             <div>
-              <div className="flex items-center justify-between mb-1">
-                <label className="text-xs font-medium text-[var(--text-secondary)]">
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="text-[12px] font-medium tracking-wide text-[var(--text-secondary)]">
                   {t("auth.password")}
                 </label>
-                {allowForgotPassword && canUseEmailCodes && (
+                {allowForgotPassword && (
                   <button
                     type="button"
                     onClick={() => changeMode("forgot-password")}
@@ -593,16 +640,20 @@ export function AuthView({
                 <Input
                   type={showPassword ? "text" : "password"}
                   value={password}
-                  onChange={(e) => setPassword(e.target.value)}
+                  onChange={(e) => {
+                    setPassword(e.target.value);
+                    if (errorField === "password") setErrorField(null);
+                  }}
                   placeholder={t("auth.password_ph")}
-                  className="pl-9 pr-10 text-sm h-10.5 rounded-xl"
+                  className={`pl-10 pr-10 text-sm h-[46px] rounded-[15px] ${fieldErrorStyle("password")}`}
+                  aria-invalid={errorField === "password" || undefined}
                   required
                 />
-                <Lock className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <Lock className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <button
                   type="button"
                   onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] transition-colors p-1 rounded-md cursor-pointer"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] transition-colors p-1.5 rounded-lg cursor-pointer"
                   title={showPassword ? t("auth.hide_password") : t("auth.show_password")}
                 >
                   {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -614,11 +665,11 @@ export function AuthView({
           {/* 验证码登录方式：邮箱验证码输入 */}
           {loginMethod === "code" && (
             <div>
-              <div className="flex items-center justify-between mb-1">
-                <label className="text-xs font-medium text-[var(--text-secondary)]">
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="text-[12px] font-medium tracking-wide text-[var(--text-secondary)]">
                   {t("auth.verify_code")}
                 </label>
-                {allowForgotPassword && canUseEmailCodes && (
+                {allowForgotPassword && (
                   <button
                     type="button"
                     onClick={() => changeMode("forgot-password")}
@@ -628,24 +679,29 @@ export function AuthView({
                   </button>
                 )}
               </div>
-              <div className="flex gap-2">
+              <div className="flex gap-2.5">
                 <div className="relative flex-1">
                   <Input
                     type="text"
                     value={verifyCode}
-                    onChange={(e) => setVerifyCode(e.target.value)}
+                    onChange={(e) => {
+                      setVerifyCode(e.target.value);
+                      if (errorField === "verifyCode") setErrorField(null);
+                    }}
                     placeholder={t("auth.verify_code_ph")}
-                    className="pl-9 text-sm h-10.5 rounded-xl font-mono"
+                    className={`pl-10 text-sm h-[46px] rounded-[15px] font-mono tracking-widest ${fieldErrorStyle("verifyCode")}`}
+                    aria-invalid={errorField === "verifyCode" || undefined}
                     maxLength={6}
                     required
                   />
-                  <KeyRound className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <KeyRound className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 </div>
                 <Button
                   type="button"
                   variant="outline"
-                  className="h-10.5 px-3 text-xs font-semibold rounded-xl shrink-0 cursor-pointer"
+                  className="auth-glass-outline-btn h-[46px] px-3.5 text-xs font-semibold rounded-[15px] shrink-0 cursor-pointer tabular-nums"
                   disabled={!canUseEmailCodes || codeCooldown > 0 || sendingCode}
+                  title={!canUseEmailCodes ? t("auth.email_code_unavailable") : undefined}
                   onClick={() => handleSendCode("login")}
                 >
                   {codeCooldown > 0
@@ -660,21 +716,27 @@ export function AuthView({
 
           {/* 图形防刷验证码 */}
           <div>
-            <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+            <label className="block text-[12px] font-medium tracking-wide text-[var(--text-secondary)] mb-1.5">
               {t("auth.captcha")}
             </label>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2.5">
               <div className="relative flex-1">
                 <Input
                   type="text"
                   value={captchaInput}
-                  onChange={(e) => setCaptchaInput(e.target.value.toUpperCase())}
+                  onChange={(e) => {
+                    setCaptchaInput(e.target.value);
+                    if (errorField === "captcha") setErrorField(null);
+                  }}
                   placeholder={t("auth.captcha_ph")}
-                  className="pl-9 text-sm h-10.5 rounded-xl font-mono uppercase tracking-widest"
+                  className={`pl-10 text-sm h-[46px] rounded-[15px] font-mono tracking-[0.22em] ${fieldErrorStyle("captcha")}`}
+                  aria-invalid={errorField === "captcha" || undefined}
+                  autoComplete="off"
+                  spellCheck={false}
                   maxLength={4}
                   required
                 />
-                <ShieldCheck className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <ShieldCheck className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               </div>
               <GraphicCaptcha
                 key={captchaRefreshKey}
@@ -685,8 +747,8 @@ export function AuthView({
             </div>
           </div>
 
-          {/* 记住登录状态 */}
-          <div className="flex items-center text-xs pt-0.5">
+          {/* 记住登录状态 & 可选邮箱验证码切换 */}
+          <div className="flex items-center justify-between text-xs pt-1">
             <label className="inline-flex items-center gap-2 cursor-pointer select-none text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors group">
               <div className="relative flex items-center justify-center">
                 <input
@@ -705,12 +767,24 @@ export function AuthView({
               </div>
               <span className="font-medium">{t("auth.remember_me")}</span>
             </label>
+            {canSendCodeTrigger && (
+              <button
+                type="button"
+                onClick={() => {
+                  setLoginMethod(loginMethod === "password" ? "code" : "password");
+                  setErrorField(null);
+                }}
+                className="text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--action-primary)] transition-colors cursor-pointer"
+              >
+                {loginMethod === "password" ? t("auth.tab_code_login") : t("auth.tab_pwd_login")}
+              </button>
+            )}
           </div>
 
           <Button
             type="submit"
             variant="primary"
-            className="w-full h-11 text-sm font-semibold rounded-xl cursor-pointer active:scale-[0.99] transition-all shadow-sm"
+            className="w-full h-[46px] text-sm font-semibold rounded-[15px] cursor-pointer mt-1"
             loading={loading}
           >
             {loading ? t("auth.submitting") : t("auth.submit_login")}
@@ -720,66 +794,78 @@ export function AuthView({
 
       {/* 3. 注册模式 (Register Mode) */}
       {activeMode === "register" && (
-        <form onSubmit={handleRegister} className="space-y-3">
+        <form onSubmit={handleRegister} noValidate className="space-y-3.5">
           {/* 邮箱 */}
           <div>
-            <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+            <label className="block text-[12px] font-medium tracking-wide text-[var(--text-secondary)] mb-1.5">
               {t("auth.email")}
             </label>
             <div className="relative">
               <Input
                 type="email"
                 value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                onChange={(e) => {
+                  setEmail(e.target.value);
+                  if (errorField === "email") setErrorField(null);
+                }}
                 placeholder={t("auth.email_ph")}
-                className="pl-9 text-sm h-10 rounded-xl"
+                className={`pl-10 text-sm h-[46px] rounded-[15px] ${fieldErrorStyle("email")}`}
+                aria-invalid={errorField === "email" || undefined}
                 autoFocus
                 required
               />
-              <Mail className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Mail className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             </div>
           </div>
 
           {/* 昵称/笔名 */}
           <div>
-            <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+            <label className="block text-[12px] font-medium tracking-wide text-[var(--text-secondary)] mb-1.5">
               {t("auth.pen_name")}
             </label>
             <div className="relative">
               <Input
                 type="text"
                 value={penName}
-                onChange={(e) => setPenName(e.target.value)}
+                onChange={(e) => {
+                  setPenName(e.target.value);
+                  if (errorField === "penName") setErrorField(null);
+                }}
                 placeholder={t("auth.pen_name_ph")}
-                className="pl-9 text-sm h-10 rounded-xl"
+                className={`pl-10 text-sm h-[46px] rounded-[15px] ${fieldErrorStyle("penName")}`}
+                aria-invalid={errorField === "penName" || undefined}
                 required
               />
-              <User className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <User className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             </div>
           </div>
 
           {/* 仅在真实邮件验证码后端接通时展示 */}
           {canUseEmailCodes && (
             <div>
-            <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+            <label className="block text-[12px] font-medium tracking-wide text-[var(--text-secondary)] mb-1.5">
               {t("auth.verify_code_optional")}
             </label>
-            <div className="flex gap-2">
+            <div className="flex gap-2.5">
               <div className="relative flex-1">
                 <Input
                   type="text"
                   value={verifyCode}
-                  onChange={(e) => setVerifyCode(e.target.value)}
+                  onChange={(e) => {
+                    setVerifyCode(e.target.value);
+                    if (errorField === "verifyCode") setErrorField(null);
+                  }}
                   placeholder={t("auth.verify_code_ph")}
-                  className="pl-9 text-sm h-10 rounded-xl font-mono"
+                  className={`pl-10 text-sm h-[46px] rounded-[15px] font-mono tracking-widest ${fieldErrorStyle("verifyCode")}`}
+                  aria-invalid={errorField === "verifyCode" || undefined}
                   maxLength={6}
                 />
-                <KeyRound className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <KeyRound className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               </div>
               <Button
                 type="button"
                 variant="outline"
-                className="h-10 px-3 text-xs font-semibold rounded-xl shrink-0 cursor-pointer"
+                className="auth-glass-outline-btn h-[46px] px-3.5 text-xs font-semibold rounded-[15px] shrink-0 cursor-pointer tabular-nums"
                 disabled={!canUseEmailCodes || codeCooldown > 0 || sendingCode}
                 onClick={() => handleSendCode("register")}
               >
@@ -795,23 +881,27 @@ export function AuthView({
 
           {/* 密码 */}
           <div>
-            <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+            <label className="block text-[12px] font-medium tracking-wide text-[var(--text-secondary)] mb-1.5">
               {t("auth.password")}
             </label>
             <div className="relative">
               <Input
                 type={showPassword ? "text" : "password"}
                 value={password}
-                onChange={(e) => setPassword(e.target.value)}
+                onChange={(e) => {
+                  setPassword(e.target.value);
+                  if (errorField === "password") setErrorField(null);
+                }}
                 placeholder={t("auth.password_ph")}
-                className="pl-9 pr-10 text-sm h-10 rounded-xl"
+                className={`pl-10 pr-10 text-sm h-[46px] rounded-[15px] ${fieldErrorStyle("password")}`}
+                aria-invalid={errorField === "password" || undefined}
                 required
               />
-              <Lock className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Lock className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <button
                 type="button"
                 onClick={() => setShowPassword(!showPassword)}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] transition-colors p-1 rounded-md cursor-pointer"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] transition-colors p-1.5 rounded-lg cursor-pointer"
                 title={showPassword ? t("auth.hide_password") : t("auth.show_password")}
               >
                 {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -821,23 +911,27 @@ export function AuthView({
 
           {/* 确认密码 */}
           <div>
-            <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+            <label className="block text-[12px] font-medium tracking-wide text-[var(--text-secondary)] mb-1.5">
               {t("auth.password_confirm")}
             </label>
             <div className="relative">
               <Input
                 type={showConfirmPassword ? "text" : "password"}
                 value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
+                onChange={(e) => {
+                  setConfirmPassword(e.target.value);
+                  if (errorField === "confirmPassword") setErrorField(null);
+                }}
                 placeholder={t("auth.password_confirm_ph")}
-                className="pl-9 pr-10 text-sm h-10 rounded-xl"
+                className={`pl-10 pr-10 text-sm h-[46px] rounded-[15px] ${fieldErrorStyle("confirmPassword")}`}
+                aria-invalid={errorField === "confirmPassword" || undefined}
                 required
               />
-              <Lock className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Lock className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <button
                 type="button"
                 onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] transition-colors p-1 rounded-md cursor-pointer"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] transition-colors p-1.5 rounded-lg cursor-pointer"
                 title={showConfirmPassword ? t("auth.hide_password") : t("auth.show_password")}
               >
                 {showConfirmPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -847,21 +941,27 @@ export function AuthView({
 
           {/* 图形防刷验证码 */}
           <div>
-            <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+            <label className="block text-[12px] font-medium tracking-wide text-[var(--text-secondary)] mb-1.5">
               {t("auth.captcha")}
             </label>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2.5">
               <div className="relative flex-1">
                 <Input
                   type="text"
                   value={captchaInput}
-                  onChange={(e) => setCaptchaInput(e.target.value.toUpperCase())}
+                  onChange={(e) => {
+                    setCaptchaInput(e.target.value);
+                    if (errorField === "captcha") setErrorField(null);
+                  }}
                   placeholder={t("auth.captcha_ph")}
-                  className="pl-9 text-sm h-10 rounded-xl font-mono uppercase"
+                  className={`pl-10 text-sm h-[46px] rounded-[15px] font-mono tracking-[0.22em] ${fieldErrorStyle("captcha")}`}
+                  aria-invalid={errorField === "captcha" || undefined}
+                  autoComplete="off"
+                  spellCheck={false}
                   maxLength={4}
                   required
                 />
-                <ShieldCheck className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <ShieldCheck className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               </div>
               <GraphicCaptcha
                 key={captchaRefreshKey}
@@ -872,14 +972,22 @@ export function AuthView({
             </div>
           </div>
 
-          {/* 服务条款 */}
-          <div className="text-xs pt-0.5">
+          {/* 服务条款与隐私政策（必须先阅读完整两份文档方可勾选） */}
+          <div className="text-xs pt-0.5 space-y-1.5">
             <label className="inline-flex items-start gap-2.5 cursor-pointer select-none text-[var(--text-secondary)] leading-relaxed group">
               <div className="relative flex items-center justify-center mt-0.5 shrink-0">
                 <input
                   type="checkbox"
                   checked={agreeTerms}
-                  onChange={(e) => setAgreeTerms(e.target.checked)}
+                  onChange={(e) => {
+                    if (!hasCompletedLegalRead) {
+                      setErrorField(null);
+                      openLegalReader();
+                      return;
+                    }
+                    setAgreeTerms(e.target.checked);
+                    if (errorField === "terms") setErrorField(null);
+                  }}
                   className="sr-only peer"
                 />
                 <div className={`w-4 h-4 rounded-md border transition-all flex items-center justify-center ${
@@ -896,8 +1004,7 @@ export function AuthView({
                   type="button"
                   onClick={(e) => {
                     e.preventDefault();
-                    setLegalTab("terms");
-                    setIsLegalModalOpen(true);
+                    openLegalReader("terms");
                   }}
                   className="text-[var(--action-primary)] hover:text-[var(--action-hover)] hover:underline font-semibold cursor-pointer"
                 >
@@ -908,8 +1015,7 @@ export function AuthView({
                   type="button"
                   onClick={(e) => {
                     e.preventDefault();
-                    setLegalTab("privacy");
-                    setIsLegalModalOpen(true);
+                    openLegalReader("privacy");
                   }}
                   className="text-[var(--action-primary)] hover:text-[var(--action-hover)] hover:underline font-semibold cursor-pointer"
                 >
@@ -917,12 +1023,28 @@ export function AuthView({
                 </button>
               </span>
             </label>
+            <div className="pl-6.5">
+              {hasCompletedLegalRead ? (
+                <span className="inline-flex items-center gap-1 text-[11px] text-[var(--status-success)] font-medium">
+                  <CheckCircle2 className="w-3 h-3 shrink-0" />
+                  <span>{t("auth.legal_read_completed")}</span>
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => openLegalReader()}
+                  className="text-[11px] text-[var(--text-muted)] hover:text-[var(--action-primary)] transition-colors cursor-pointer underline-offset-2 hover:underline"
+                >
+                  {t("auth.legal_click_to_read")}
+                </button>
+              )}
+            </div>
           </div>
 
           <Button
             type="submit"
             variant="primary"
-            className="w-full h-11 text-sm font-semibold rounded-xl cursor-pointer active:scale-[0.99] transition-all shadow-sm"
+            className="w-full h-[46px] text-sm font-semibold rounded-[15px] cursor-pointer mt-1"
             loading={loading}
           >
             {loading ? t("auth.submitting") : t("auth.submit_register")}
@@ -932,49 +1054,58 @@ export function AuthView({
 
       {/* 4. 找回密码模式 (Forgot Password Mode) */}
       {activeMode === "forgot-password" && (
-        <form onSubmit={handleForgotPassword} className="space-y-3.5">
+        <form onSubmit={handleForgotPassword} noValidate className="space-y-4">
           {/* 邮箱 */}
           <div>
-            <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+            <label className="block text-[12px] font-medium tracking-wide text-[var(--text-secondary)] mb-1.5">
               {t("auth.email")}
             </label>
             <div className="relative">
               <Input
                 type="email"
                 value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                onChange={(e) => {
+                  setEmail(e.target.value);
+                  if (errorField === "email") setErrorField(null);
+                }}
                 placeholder={t("auth.email_ph")}
-                className="pl-9 text-sm h-10.5 rounded-xl"
+                className={`pl-10 text-sm h-[46px] rounded-[15px] ${fieldErrorStyle("email")}`}
+                aria-invalid={errorField === "email" || undefined}
                 autoFocus
                 required
               />
-              <Mail className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Mail className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             </div>
           </div>
 
           {/* 邮箱安全验证码 */}
           <div>
-            <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+            <label className="block text-[12px] font-medium tracking-wide text-[var(--text-secondary)] mb-1.5">
               {t("auth.verify_code")}
             </label>
-            <div className="flex gap-2">
+            <div className="flex gap-2.5">
               <div className="relative flex-1">
                 <Input
                   type="text"
                   value={verifyCode}
-                  onChange={(e) => setVerifyCode(e.target.value)}
+                  onChange={(e) => {
+                    setVerifyCode(e.target.value);
+                    if (errorField === "verifyCode") setErrorField(null);
+                  }}
                   placeholder={t("auth.verify_code_ph")}
-                  className="pl-9 text-sm h-10.5 rounded-xl font-mono"
+                  className={`pl-10 text-sm h-[46px] rounded-[15px] font-mono tracking-widest ${fieldErrorStyle("verifyCode")}`}
+                  aria-invalid={errorField === "verifyCode" || undefined}
                   maxLength={6}
                   required
                 />
-                <KeyRound className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <KeyRound className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               </div>
               <Button
                 type="button"
                 variant="outline"
-                className="h-10.5 px-3 text-xs font-semibold rounded-xl shrink-0 cursor-pointer"
+                className="auth-glass-outline-btn h-[46px] px-3.5 text-xs font-semibold rounded-[15px] shrink-0 cursor-pointer tabular-nums"
                 disabled={!canUseEmailCodes || codeCooldown > 0 || sendingCode}
+                title={!canUseEmailCodes ? t("auth.email_code_unavailable") : undefined}
                 onClick={() => handleSendCode("reset")}
               >
                 {codeCooldown > 0
@@ -988,23 +1119,27 @@ export function AuthView({
 
           {/* 设置新密码 */}
           <div>
-            <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+            <label className="block text-[12px] font-medium tracking-wide text-[var(--text-secondary)] mb-1.5">
               {t("auth.new_password")}
             </label>
             <div className="relative">
               <Input
                 type={showNewPassword ? "text" : "password"}
                 value={newPassword}
-                onChange={(e) => setNewPassword(e.target.value)}
+                onChange={(e) => {
+                  setNewPassword(e.target.value);
+                  if (errorField === "newPassword") setErrorField(null);
+                }}
                 placeholder={t("auth.new_password_ph")}
-                className="pl-9 pr-10 text-sm h-10.5 rounded-xl"
+                className={`pl-10 pr-10 text-sm h-[46px] rounded-[15px] ${fieldErrorStyle("newPassword")}`}
+                aria-invalid={errorField === "newPassword" || undefined}
                 required
               />
-              <Lock className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Lock className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <button
                 type="button"
                 onClick={() => setShowNewPassword(!showNewPassword)}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] transition-colors p-1 rounded-md cursor-pointer"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] transition-colors p-1.5 rounded-lg cursor-pointer"
                 title={showNewPassword ? t("auth.hide_password") : t("auth.show_password")}
               >
                 {showNewPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -1014,23 +1149,27 @@ export function AuthView({
 
           {/* 确认新密码 */}
           <div>
-            <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+            <label className="block text-[12px] font-medium tracking-wide text-[var(--text-secondary)] mb-1.5">
               {t("auth.new_password_confirm")}
             </label>
             <div className="relative">
               <Input
                 type={showConfirmNewPassword ? "text" : "password"}
                 value={confirmNewPassword}
-                onChange={(e) => setConfirmNewPassword(e.target.value)}
+                onChange={(e) => {
+                  setConfirmNewPassword(e.target.value);
+                  if (errorField === "confirmNewPassword") setErrorField(null);
+                }}
                 placeholder={t("auth.new_password_confirm_ph")}
-                className="pl-9 pr-10 text-sm h-10.5 rounded-xl"
+                className={`pl-10 pr-10 text-sm h-[46px] rounded-[15px] ${fieldErrorStyle("confirmNewPassword")}`}
+                aria-invalid={errorField === "confirmNewPassword" || undefined}
                 required
               />
-              <Lock className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Lock className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <button
                 type="button"
                 onClick={() => setShowConfirmNewPassword(!showConfirmNewPassword)}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] transition-colors p-1 rounded-md cursor-pointer"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] transition-colors p-1.5 rounded-lg cursor-pointer"
                 title={showConfirmNewPassword ? t("auth.hide_password") : t("auth.show_password")}
               >
                 {showConfirmNewPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -1040,21 +1179,27 @@ export function AuthView({
 
           {/* 图形防刷验证码 */}
           <div>
-            <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+            <label className="block text-[12px] font-medium tracking-wide text-[var(--text-secondary)] mb-1.5">
               {t("auth.captcha")}
             </label>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2.5">
               <div className="relative flex-1">
                 <Input
                   type="text"
                   value={captchaInput}
-                  onChange={(e) => setCaptchaInput(e.target.value.toUpperCase())}
+                  onChange={(e) => {
+                    setCaptchaInput(e.target.value);
+                    if (errorField === "captcha") setErrorField(null);
+                  }}
                   placeholder={t("auth.captcha_ph")}
-                  className="pl-9 text-sm h-10.5 rounded-xl font-mono uppercase tracking-widest"
+                  className={`pl-10 text-sm h-[46px] rounded-[15px] font-mono tracking-[0.22em] ${fieldErrorStyle("captcha")}`}
+                  aria-invalid={errorField === "captcha" || undefined}
+                  autoComplete="off"
+                  spellCheck={false}
                   maxLength={4}
                   required
                 />
-                <ShieldCheck className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <ShieldCheck className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               </div>
               <GraphicCaptcha
                 key={captchaRefreshKey}
@@ -1068,7 +1213,7 @@ export function AuthView({
           <Button
             type="submit"
             variant="primary"
-            className="w-full h-11 text-sm font-semibold rounded-xl cursor-pointer active:scale-[0.99] transition-all shadow-sm"
+            className="w-full h-[46px] text-sm font-semibold rounded-[15px] cursor-pointer mt-1"
             loading={loading}
           >
             {loading ? t("auth.submitting") : t("auth.submit_reset")}
@@ -1078,7 +1223,7 @@ export function AuthView({
             <button
               type="button"
               onClick={() => changeMode("login")}
-              className="inline-flex items-center gap-1.5 text-xs text-[var(--text-secondary)] hover:text-[var(--action-primary)] transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--action-primary)] transition-colors cursor-pointer"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               <span>{t("auth.back_to_login")}</span>
@@ -1131,11 +1276,11 @@ export function AuthView({
         </div>
       )}
 
-      {/* 6. 底部账号状态切换辅助链接 */}
-      <div className="pt-2 text-center text-xs text-[var(--text-muted)]">
+      {/* 6. 底部账号状态切换与协议入口 */}
+      <div className="pt-2 space-y-2 text-center text-xs text-[var(--text-muted)]">
         {activeMode === "login" ? (
           allowRegister && (
-            <span>
+            <div>
               {t("auth.no_account")}{" "}
               <button
                 type="button"
@@ -1144,10 +1289,10 @@ export function AuthView({
               >
                 {t("auth.sign_up_now")}
               </button>
-            </span>
+            </div>
           )
         ) : activeMode === "register" ? (
-          <span>
+          <div>
             {t("auth.has_account")}{" "}
             <button
               type="button"
@@ -1156,8 +1301,34 @@ export function AuthView({
             >
               {t("auth.sign_in_now")}
             </button>
-          </span>
+          </div>
         ) : null}
+
+        {variant === "page" && activeMode !== "register" && (
+          <div className="flex items-center justify-center gap-2 text-[11px] text-[var(--text-muted)]/90">
+            <button
+              type="button"
+              onClick={() => {
+                setLegalTab("terms");
+                setIsLegalModalOpen(true);
+              }}
+              className="hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+            >
+              {t("auth.terms_service")}
+            </button>
+            <span aria-hidden="true">·</span>
+            <button
+              type="button"
+              onClick={() => {
+                setLegalTab("privacy");
+                setIsLegalModalOpen(true);
+              }}
+              className="hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+            >
+              {t("auth.privacy_policy")}
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -1179,7 +1350,17 @@ export function AuthView({
         open={isLegalModalOpen}
         onClose={() => setIsLegalModalOpen(false)}
         defaultTab={legalTab}
-        onAgree={() => setAgreeTerms(true)}
+        requireReadComplete={activeMode === "register"}
+        readState={legalReadState}
+        onReadStateChange={setLegalReadState}
+        onAgree={
+          activeMode === "register"
+            ? () => {
+                setAgreeTerms(true);
+                setErrorField(null);
+              }
+            : undefined
+        }
       />
     </>
   );

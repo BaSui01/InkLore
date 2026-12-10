@@ -210,10 +210,18 @@ export class ApiClient {
 
     // 检查 401 未认证状态 -> 触发单飞刷新并同 Key 重放
     if (res.status === 401 && !config.skipAuth) {
+      if (this.session.getSessionEpoch() !== initialEpoch) {
+        throw new ApiError({
+          httpStatus: 409,
+          code: "auth.session_epoch_mismatch",
+          message_key: "errors.auth.session_epoch_mismatch",
+          details: {},
+        });
+      }
       try {
         await this.session.refresh();
       } catch {
-        if (this.onSessionInvalid) {
+        if (this.session.getSessionEpoch() === initialEpoch && this.onSessionInvalid) {
           this.onSessionInvalid();
         }
         const errEnvelope = await this.parseErrorResponse(res);

@@ -1,6 +1,6 @@
 export type HomePageView = "home" | "books" | "features" | "workflow" | "docs" | "faq";
 
-export type NavView = HomePageView | "editor" | "outline" | "worldview" | "analysis";
+export type NavView = HomePageView | "editor" | "outline" | "worldview" | "analysis" | "knowledge";
 
 export type CreatorView = NavView | "login" | "register" | "forgot-password";
 
@@ -19,10 +19,11 @@ const VIEWS: CreatorView[] = [
   "outline",
   "worldview",
   "analysis",
+  "knowledge",
   ...AUTH_VIEWS,
 ];
 
-const NOVEL_SCOPED_VIEWS: CreatorView[] = ["editor", "outline", "worldview", "analysis"];
+const NOVEL_SCOPED_VIEWS: CreatorView[] = ["editor", "outline", "worldview", "analysis", "knowledge"];
 const NAVIGATION_EVENT = "creator:navigate";
 
 export function isHomeShellView(view: CreatorView): view is HomePageView {

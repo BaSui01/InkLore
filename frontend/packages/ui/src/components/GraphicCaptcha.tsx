@@ -1,5 +1,4 @@
 import { useRef, useEffect, useState, useCallback } from "react";
-import { RotateCw } from "lucide-react";
 
 export interface GraphicCaptchaProps {
   onCaptchaChange?: (captcha: { id: string }) => void;
@@ -12,34 +11,47 @@ export interface GraphicCaptchaProps {
 
 export function GraphicCaptcha({
   onCaptchaChange,
-  width = 108,
-  height = 36,
+  width = 128,
+  height = 44,
   className = "",
   refreshTitle = "点击更换验证码",
   unavailableTitle = "验证码加载失败",
 }: GraphicCaptchaProps) {
   const [serverSvg, setServerSvg] = useState<string | null>(null);
-  const [isSpinning, setIsSpinning] = useState(false);
+  const [isLoading, setIsLoading] = useState(false);
   const onCaptchaChangeRef = useRef(onCaptchaChange);
+  const abortRef = useRef<AbortController | null>(null);
+  const seqRef = useRef(0);
+  const mountedRef = useRef(true);
 
   useEffect(() => {
     onCaptchaChangeRef.current = onCaptchaChange;
   });
 
-  // 对 SVG 实施主题适配（防御性保证：即使用户的后端服务未重启仍返回旧版深色 SVG，前端也能动态清洗重绘成与浅色底纹完全融合的样式）
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      abortRef.current?.abort();
+    };
+  }, []);
+
+  // 对 SVG 实施主题适配，并保持透明底纹以无缝融入液态玻璃容器
   const adaptSvg = useCallback((rawSvg: string): string => {
     let svg = rawSvg;
     svg = svg.replace(/<svg\s+([^>]*?)>/i, (_, attrs) => {
-      let cleaned = attrs
+      const cleaned = attrs
         .replace(/width="[^"]*"/g, 'width="100%"')
         .replace(/height="[^"]*"/g, 'height="100%"')
-        .replace(/style="[^"]*"/g, 'style="background:transparent;border-radius:8px;user-select:none;display:block;"');
+        .replace(/style="[^"]*"/g, 'style="background:transparent;user-select:none;display:block;"');
       return `<svg ${cleaned}>`;
     });
 
+    svg = svg.replace(/\.c-bg\{[^}]*\}/gi, ".c-bg{fill:transparent;}");
+
     const palette: Record<string, string> = {
-      "#eeeae1": "var(--bg-subtle, #edf0ec)",
-      "#273449": "var(--bg-subtle, #303a33)",
+      "#eeeae1": "transparent",
+      "#273449": "transparent",
       "#6b7280": "var(--border-control, #98a69b)",
       "#94a3b8": "var(--border-control, #718076)",
       "#526071": "var(--text-muted, #6b766e)",
@@ -63,29 +75,39 @@ export function GraphicCaptcha({
     return svg;
   }, []);
 
-  // 图形验证码只允许使用服务端签发的一次性挑战。
+  // 图形验证码只允许使用服务端签发的一次性挑战，点击验证码本身即可刷新。
   const refresh = useCallback(async () => {
+    const seq = ++seqRef.current;
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+
     onCaptchaChangeRef.current?.({ id: "" });
     setServerSvg(null);
-    setIsSpinning(true);
+    setIsLoading(true);
     try {
       const res = await fetch("/v1/auth/captcha", {
         method: "GET",
         headers: { Accept: "application/json" },
         cache: "no-store",
+        signal: controller.signal,
       });
       if (!res.ok) throw new Error("captcha unavailable");
       const body = await res.json();
+      if (!mountedRef.current || seq !== seqRef.current) return;
       if (typeof body?.data?.svg !== "string" || typeof body?.data?.captcha_id !== "string") {
         throw new Error("invalid captcha response");
       }
       setServerSvg(adaptSvg(body.data.svg));
       onCaptchaChangeRef.current?.({ id: body.data.captcha_id });
     } catch {
+      if (!mountedRef.current || seq !== seqRef.current) return;
       // API 不可用时禁止本地伪造挑战与绕过校验。
       setServerSvg(null);
     } finally {
-      setIsSpinning(false);
+      if (mountedRef.current && seq === seqRef.current) {
+        setIsLoading(false);
+      }
     }
   }, [adaptSvg]);
 
@@ -98,28 +120,25 @@ export function GraphicCaptcha({
       type="button"
       onClick={() => { void refresh(); }}
       title={refreshTitle}
-      className={`flex items-center justify-between p-1 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-decorative)] hover:border-[var(--border-control)] transition-all cursor-pointer shadow-xs shrink-0 select-none group overflow-hidden ${className}`}
+      aria-label={refreshTitle}
+      className={`h-[46px] flex items-center justify-center rounded-[15px] bg-[var(--auth-glass-input,var(--bg-paper))] border border-[var(--auth-glass-border,var(--border-control))] hover:border-[var(--focus-ring)] hover:bg-[var(--auth-glass-input-hover,var(--bg-surface))] active:scale-[0.98] backdrop-blur-xl shadow-[var(--control-glass-shadow,0_1px_2px_rgba(0,0,0,0.05))] transition-all cursor-pointer shrink-0 select-none overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${className}`}
+      style={{ width }}
     >
       {serverSvg ? (
         <div
-          className="rounded-lg overflow-hidden pointer-events-none flex items-center justify-center w-full h-full"
+          className="pointer-events-none flex items-center justify-center w-full h-full"
           style={{ width, height }}
           dangerouslySetInnerHTML={{ __html: serverSvg }}
         />
       ) : (
         <div
           role="status"
-          className="rounded-lg text-center text-[10px] leading-tight text-[var(--text-muted)] flex items-center justify-center"
+          className="px-2 text-center text-[10px] leading-tight text-[var(--text-muted)] flex items-center justify-center"
           style={{ width, height }}
         >
-          {isSpinning ? refreshTitle : unavailableTitle}
+          {isLoading ? refreshTitle : unavailableTitle}
         </div>
       )}
-      <div className="px-1.5 text-[var(--text-muted)] group-hover:text-[var(--text-primary)] transition-colors flex items-center justify-center">
-        <RotateCw
-          className={`w-3.5 h-3.5 transition-transform duration-300 ${isSpinning ? "rotate-180" : ""}`}
-        />
-      </div>
     </button>
   );
 }

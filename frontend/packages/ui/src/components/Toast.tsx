@@ -154,7 +154,7 @@ function ToastCard({ item, dismissLabel, onDismiss }: ToastCardProps) {
       role={item.variant === "error" ? "alert" : "status"}
       aria-live={item.variant === "error" ? "assertive" : "polite"}
       className={cn(
-        "pointer-events-auto inklore-toast-enter inklore-glass relative overflow-hidden rounded-xl border bg-[var(--bg-surface)]/88 backdrop-blur-md shadow-[0_14px_36px_-10px_rgba(20,25,21,0.24)] text-[var(--text-primary)]",
+        "pointer-events-auto inklore-toast-enter inklore-glass relative overflow-hidden rounded-2xl border bg-[var(--bg-surface)]/92 backdrop-blur-2xl saturate-150 shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_18px_44px_-12px_rgba(0,0,0,0.34)] text-[var(--text-primary)]",
         "border-[var(--border-decorative)]",
         variantStyle.borderAccent
       )}

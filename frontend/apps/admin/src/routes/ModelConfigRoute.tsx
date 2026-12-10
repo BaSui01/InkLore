@@ -11,12 +11,14 @@ import {
   Cpu,
   Edit3,
   Eye,
+  Info,
   LayoutGrid,
   List,
   Loader2,
   Plus,
   RefreshCw,
   Trash2,
+  X,
 } from "lucide-react";
 import {
   Badge,
@@ -203,6 +205,18 @@ export function ModelConfigRoute() {
   const [viewModel, setViewModel] = useState<"grid" | "table">(() => {
     return (localStorage.getItem("inklore_admin_models_view_v2") as "grid" | "table") || "grid";
   });
+  const [rolesHintDismissed, setRolesHintDismissed] = useState<boolean>(() => {
+    return localStorage.getItem("inklore_admin_llm_roles_hint_dismissed") === "1";
+  });
+
+  const handleDismissRolesHint = () => {
+    setRolesHintDismissed(true);
+    try {
+      localStorage.setItem("inklore_admin_llm_roles_hint_dismissed", "1");
+    } catch {
+      // ignore storage errors
+    }
+  };
 
   const handleToggleViewModel = (mode: "grid" | "table") => {
     setViewModel(mode);
@@ -784,6 +798,13 @@ export function ModelConfigRoute() {
     modelChannelsMap,
   ]);
 
+  useEffect(() => {
+    const totalPages = Math.max(1, Math.ceil(filteredModels.length / modelPageSize));
+    if (modelPage > totalPages) {
+      setModelPage(totalPages);
+    }
+  }, [filteredModels.length, modelPageSize, modelPage]);
+
   const paginatedModels = useMemo(() => {
     const start = (modelPage - 1) * modelPageSize;
     return filteredModels.slice(start, start + modelPageSize);
@@ -948,7 +969,32 @@ export function ModelConfigRoute() {
       />
 
       <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-        <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 space-y-4">
+        <div className="flex-1 min-h-0 overflow-y-auto p-5 sm:p-6 space-y-5">
+          {!rolesHintDismissed && (
+            <div
+              role="note"
+              className="inklore-glass-card rounded-2xl border border-[var(--status-info)]/30 bg-[var(--status-info)]/8 px-4 py-3 flex items-start gap-3"
+            >
+              <Info className="w-4 h-4 text-[var(--status-info)] shrink-0 mt-0.5" aria-hidden="true" />
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <p className="text-xs font-semibold text-[var(--text-primary)]">
+                  {t("admin.llm.workspace_roles_hint_title")}
+                </p>
+                <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                  {t("admin.llm.workspace_roles_hint_desc")}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleDismissRolesHint}
+                aria-label={t("common.close")}
+                className="shrink-0 rounded-lg p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+              >
+                <X className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          )}
+
           <FilterToolbar
             searchQuery={modelSearchQuery}
             onSearchChange={(val) => {
@@ -1004,7 +1050,7 @@ export function ModelConfigRoute() {
             ]}
             showReset={hasModelFilters}
             onReset={handleResetModelFilters}
-            className="p-3 bg-[var(--bg-surface)] border border-[var(--border-decorative)] rounded-xl shadow-[0_1px_2px_rgba(24,32,26,0.03)]"
+            className="inklore-glass-card p-3.5 bg-[var(--bg-surface)] border border-[var(--border-decorative)] rounded-2xl"
           />
 
           {paginatedModels.length === 0 ? (
@@ -1030,7 +1076,7 @@ export function ModelConfigRoute() {
               />
             </div>
           ) : viewModel === "grid" ? (
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
               {paginatedModels.map((m) => {
                 const prov = providerMap.get(m.provider_id);
                 const vendorCode = m.vendor || prov?.code || "";
@@ -1046,13 +1092,13 @@ export function ModelConfigRoute() {
                 return (
                   <div
                     key={m.id}
-                    className={`inklore-glass-card group rounded-2xl bg-[var(--bg-surface)] border transition-all duration-150 flex flex-col justify-between overflow-hidden shadow-[0_1px_2px_rgba(24,32,26,0.03)] hover:shadow-[0_8px_24px_-8px_rgba(24,32,26,0.1)] ${
+                    className={`inklore-glass-card group rounded-2xl bg-[var(--bg-surface)] border transition-all duration-200 ease-out flex flex-col justify-between overflow-hidden ${
                       m.enabled
                         ? "border-[var(--border-decorative)] hover:border-[var(--action-primary)]/45"
                         : "border-[var(--border-decorative)]/80 hover:border-[var(--border-control)]"
                     }`}
                   >
-                    <div className="px-4 py-3.5 border-b border-[var(--border-subtle)] bg-[var(--bg-paper)]/65 flex items-start justify-between gap-3">
+                    <div className="px-4 py-3.5 border-b border-[var(--border-subtle)] bg-[var(--table-head-bg)] flex items-start justify-between gap-3">
                       <div className="flex items-start gap-3 min-w-0">
                         <ModelBrandIcon
                           name={m.upstream_name}
@@ -1115,7 +1161,7 @@ export function ModelConfigRoute() {
                         ))}
                       </div>
 
-                      <div className="grid grid-cols-3 divide-x divide-[var(--border-subtle)] rounded-xl bg-[var(--bg-canvas)]/75 border border-[var(--border-subtle)] text-center tabular-nums">
+                      <div className="grid grid-cols-3 divide-x divide-[var(--border-subtle)] rounded-xl bg-[var(--input-bg,var(--bg-subtle))] border border-[var(--border-subtle)] text-center tabular-nums">
                         <div className="py-2 px-2">
                           <span className="text-[10px] text-[var(--text-muted)] block truncate">
                             {t("admin.models.col_context_window")}
@@ -1193,7 +1239,7 @@ export function ModelConfigRoute() {
                       </div>
                     </div>
 
-                    <div className="px-4 py-2.5 bg-[var(--bg-paper)] border-t border-[var(--border-subtle)] flex items-center justify-end gap-1.5">
+                    <div className="px-4 py-2.5 bg-[var(--table-head-bg)] border-t border-[var(--border-subtle)] flex items-center justify-end gap-1.5">
                       <Button
                         size="sm"
                         variant="outline"
@@ -1217,22 +1263,22 @@ export function ModelConfigRoute() {
               })}
             </div>
           ) : (
-            <div className="rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-surface)] overflow-hidden shadow-[0_1px_2px_rgba(24,32,26,0.03)]">
+            <div className="inklore-glass-card rounded-2xl border border-[var(--border-decorative)] bg-[var(--bg-surface)] overflow-hidden">
               <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse text-xs">
-                  <thead className="sticky top-0 bg-[var(--bg-subtle)]/80 border-b border-[var(--border-decorative)] text-[var(--text-secondary)] font-semibold z-10 font-mono">
+                <table className="admin-table w-full text-left border-collapse text-xs">
+                  <thead className="sticky top-0 z-10 backdrop-blur-md">
                     <tr>
-                      <th className="p-3.5 whitespace-nowrap min-w-[190px]">{t("admin.models.col_title")}</th>
-                      <th className="p-3.5 whitespace-nowrap min-w-[120px]">{t("admin.models.col_provider")}</th>
-                      <th className="p-3.5 whitespace-nowrap min-w-[120px]">{t("admin.models.col_type")}</th>
-                      <th className="p-3.5 whitespace-nowrap min-w-[170px]">{t("admin.models.col_pricing")}</th>
-                      <th className="p-3.5 whitespace-nowrap min-w-[110px]">{t("admin.models.col_channels")}</th>
-                      <th className="p-3.5 whitespace-nowrap min-w-[130px]">
+                      <th className="p-3.5 min-w-[190px]">{t("admin.models.col_title")}</th>
+                      <th className="p-3.5 min-w-[120px]">{t("admin.models.col_provider")}</th>
+                      <th className="p-3.5 min-w-[120px]">{t("admin.models.col_type")}</th>
+                      <th className="p-3.5 min-w-[170px]">{t("admin.models.col_pricing")}</th>
+                      <th className="p-3.5 min-w-[110px]">{t("admin.models.col_channels")}</th>
+                      <th className="p-3.5 min-w-[130px]">
                         {t("admin.models.col_context_window")}
                       </th>
-                      <th className="p-3.5 whitespace-nowrap min-w-[95px]">{t("admin.models.col_readiness")}</th>
-                      <th className="p-3.5 whitespace-nowrap min-w-[80px]">{t("admin.models.col_status")}</th>
-                      <th className="p-3.5 text-right whitespace-nowrap min-w-[90px]">{t("admin.models.col_actions")}</th>
+                      <th className="p-3.5 min-w-[95px]">{t("admin.models.col_readiness")}</th>
+                      <th className="p-3.5 min-w-[80px]">{t("admin.models.col_status")}</th>
+                      <th className="p-3.5 !text-right min-w-[90px]">{t("admin.models.col_actions")}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[var(--border-subtle)]">
@@ -1251,7 +1297,7 @@ export function ModelConfigRoute() {
                       return (
                         <tr
                           key={m.id}
-                          className="hover:bg-[var(--bg-subtle)]/50 transition-colors group"
+                          className="hover:bg-[var(--table-row-hover)] transition-colors duration-150 group"
                         >
                           <td className="p-3.5">
                             <div className="flex items-start gap-2.5">
@@ -1402,7 +1448,7 @@ export function ModelConfigRoute() {
             setModelPageSize(size);
             setModelPage(1);
           }}
-          className="px-4 sm:px-6 border-t border-[var(--border-decorative)] bg-[var(--bg-surface)]/95 shrink-0 mt-auto transition-colors"
+          className="px-5 sm:px-6 border-t border-[var(--border-subtle)] bg-[var(--glass-header-bg,var(--bg-surface))] backdrop-blur-xl shrink-0 mt-auto transition-colors"
         />
       </div>
 

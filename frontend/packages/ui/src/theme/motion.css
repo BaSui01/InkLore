@@ -408,8 +408,7 @@
   border-color: color-mix(in srgb, var(--action-primary) 34%, var(--glass-border, var(--border-decorative)));
 }
 
-[data-surface="glass"] .inklore-glass-modal,
-[data-surface="glass"] .inklore-glass-popover {
+[data-surface="glass"] .inklore-glass-modal {
   background-color: var(--glass-bg, var(--bg-surface)) !important;
   backdrop-filter: blur(28px) saturate(190%);
   -webkit-backdrop-filter: blur(28px) saturate(190%);
@@ -417,6 +416,14 @@
   box-shadow:
     inset 0 1px 0 var(--glass-highlight, transparent),
     0 26px 64px -16px rgba(15, 22, 18, 0.34);
+}
+
+[data-surface="glass"] .inklore-glass-popover {
+  background-color: var(--bg-surface) !important;
+  border-color: var(--border-decorative);
+  box-shadow:
+    inset 0 1px 0 var(--glass-highlight, transparent),
+    0 24px 56px -14px rgba(15, 22, 18, 0.28);
 }
 
 /* Admin Obsidian Glass Precision Overrides */
@@ -455,8 +462,7 @@
   border-color: var(--glass-border-hover);
 }
 
-[data-audience="admin"][data-surface="glass"] .inklore-glass-modal,
-[data-audience="admin"][data-surface="glass"] .inklore-glass-popover {
+[data-audience="admin"][data-surface="glass"] .inklore-glass-modal {
   background-color: var(--glass-bg) !important;
   backdrop-filter: blur(40px) saturate(175%);
   -webkit-backdrop-filter: blur(40px) saturate(175%);
@@ -464,6 +470,14 @@
   box-shadow:
     inset 0 1px 0 0 var(--glass-highlight),
     0 28px 64px -16px rgba(0, 0, 0, 0.58);
+}
+
+[data-audience="admin"][data-surface="glass"] .inklore-glass-popover {
+  background-color: var(--bg-surface) !important;
+  border-color: var(--border-decorative);
+  box-shadow:
+    inset 0 1px 0 0 var(--glass-highlight),
+    0 28px 64px -16px rgba(0, 0, 0, 0.45);
 }
 
 [data-audience="admin"].dark .inklore-skeleton {
@@ -474,4 +488,122 @@
     rgba(255, 255, 255, 0.03) 75%
   );
   background-size: 200% 100%;
+}
+
+/* Holographic Prism Agent Icon Animations (GPU-composited transform/opacity/dash) */
+.inklore-agent-float {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: inkloreAgentFloat 3.6s ease-in-out infinite;
+}
+.inklore-agent-float-delay {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: inkloreAgentFloat 3.6s ease-in-out 0.9s infinite;
+}
+.inklore-agent-float-delay2 {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: inkloreAgentFloat 3.6s ease-in-out 1.8s infinite;
+}
+.inklore-agent-spin {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: inkloreAgentSpin 12s linear infinite;
+}
+.inklore-agent-spin-rev {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: inkloreAgentSpinRev 16s linear infinite;
+}
+.inklore-agent-pulse {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: inkloreAgentPulse 2.8s ease-in-out infinite;
+}
+.inklore-agent-twinkle {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: inkloreAgentTwinkle 2.4s ease-in-out infinite;
+}
+.inklore-agent-twinkle-2 {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: inkloreAgentTwinkle 2.4s ease-in-out 1.1s infinite;
+}
+.inklore-agent-wiggle {
+  transform-box: fill-box;
+  transform-origin: 35% 75%;
+  animation: inkloreAgentWiggle 3.2s ease-in-out infinite;
+}
+.inklore-agent-compass {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: inkloreAgentCompass 4.5s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+}
+.inklore-agent-dash {
+  animation: inkloreAgentDash 2.6s linear infinite;
+}
+
+@keyframes inkloreAgentFloat {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-2.2px); }
+}
+@keyframes inkloreAgentSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+@keyframes inkloreAgentSpinRev {
+  from { transform: rotate(360deg); }
+  to { transform: rotate(0deg); }
+}
+@keyframes inkloreAgentPulse {
+  0%, 100% { transform: scale(1); opacity: 0.88; }
+  50% { transform: scale(1.1); opacity: 1; }
+}
+@keyframes inkloreAgentTwinkle {
+  0%, 100% { transform: scale(0.78) rotate(0deg); opacity: 0.55; }
+  50% { transform: scale(1.15) rotate(18deg); opacity: 1; }
+}
+@keyframes inkloreAgentWiggle {
+  0%, 100% { transform: rotate(-3deg) translateY(0px); }
+  50% { transform: rotate(4deg) translateY(-1.8px); }
+}
+@keyframes inkloreAgentCompass {
+  0%, 100% { transform: rotate(-8deg); }
+  35% { transform: rotate(10deg); }
+  65% { transform: rotate(-3deg); }
+}
+@keyframes inkloreAgentDash {
+  to { stroke-dashoffset: -28; }
+}
+
+html[data-anim="reduced"] .inklore-agent-float,
+html[data-anim="reduced"] .inklore-agent-float-delay,
+html[data-anim="reduced"] .inklore-agent-float-delay2,
+html[data-anim="reduced"] .inklore-agent-spin,
+html[data-anim="reduced"] .inklore-agent-spin-rev,
+html[data-anim="reduced"] .inklore-agent-pulse,
+html[data-anim="reduced"] .inklore-agent-twinkle,
+html[data-anim="reduced"] .inklore-agent-twinkle-2,
+html[data-anim="reduced"] .inklore-agent-wiggle,
+html[data-anim="reduced"] .inklore-agent-compass,
+html[data-anim="reduced"] .inklore-agent-dash {
+  animation: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .inklore-agent-float,
+  .inklore-agent-float-delay,
+  .inklore-agent-float-delay2,
+  .inklore-agent-spin,
+  .inklore-agent-spin-rev,
+  .inklore-agent-pulse,
+  .inklore-agent-twinkle,
+  .inklore-agent-twinkle-2,
+  .inklore-agent-wiggle,
+  .inklore-agent-compass,
+  .inklore-agent-dash {
+    animation: none !important;
+  }
 }

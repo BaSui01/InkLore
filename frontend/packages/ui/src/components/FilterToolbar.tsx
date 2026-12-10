@@ -16,6 +16,7 @@ export interface FilterOption {
   label: string;
   value: string;
   count?: number;
+  icon?: React.ReactNode;
 }
 
 export interface FilterItem {
@@ -87,9 +88,20 @@ function FilterPopover({ filter }: FilterPopoverProps) {
     align: "left",
     openUpward: false,
   });
+  const [desktopCoords, setDesktopCoords] = useState<{
+    top?: number;
+    bottom?: number;
+    left?: number;
+    right?: number;
+    minWidth: number;
+    maxHeight: number;
+    align: "left" | "right";
+    openUpward: boolean;
+  } | null>(null);
   const popover = usePopoverPresence(open);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const desktopPopoverRef = useRef<HTMLDivElement | null>(null);
   const optionSearchRef = useRef<HTMLInputElement | null>(null);
   const mobileSheetRef = useRef<HTMLDivElement | null>(null);
   const ime = useImeComposition();
@@ -105,22 +117,54 @@ function FilterPopover({ filter }: FilterPopoverProps) {
     return () => mq.removeEventListener("change", onChange);
   }, []);
 
-  useLayoutEffect(() => {
-    if (!open || !isDesktop || !triggerRef.current || typeof window === "undefined") return;
+  const computeDesktopCoords = useCallback(() => {
+    if (!triggerRef.current || typeof window === "undefined") return;
     const rect = triggerRef.current.getBoundingClientRect();
     const spaceRight = window.innerWidth - rect.left;
     const spaceLeft = rect.right;
-    const spaceBelow = window.innerHeight - rect.bottom;
-    const spaceAbove = rect.top;
-    setPlacement({
-      align: spaceRight < 220 && spaceLeft > spaceRight ? "right" : "left",
-      openUpward: spaceBelow < 220 && spaceAbove > spaceBelow,
+    const spaceBelow = window.innerHeight - rect.bottom - 12;
+    const spaceAbove = rect.top - 12;
+    const align: "left" | "right" = spaceRight < 220 && spaceLeft > spaceRight ? "right" : "left";
+    const openUpward = spaceBelow < 220 && spaceAbove > spaceBelow;
+    const minWidth = Math.max(rect.width, 168);
+    const maxHeight = Math.max(120, Math.min(300, openUpward ? spaceAbove : spaceBelow));
+
+    setPlacement({ align, openUpward });
+    setDesktopCoords({
+      ...(openUpward
+        ? { bottom: Math.max(12, window.innerHeight - rect.top + 6) }
+        : { top: Math.max(12, rect.bottom + 6) }),
+      ...(align === "right"
+        ? { right: Math.max(12, window.innerWidth - rect.right) }
+        : { left: Math.max(12, Math.min(rect.left, window.innerWidth - minWidth - 12)) }),
+      minWidth,
+      maxHeight,
+      align,
+      openUpward,
     });
-  }, [open, isDesktop]);
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!open || !isDesktop) return;
+    computeDesktopCoords();
+    const handleScroll = (e: Event) => {
+      if (desktopPopoverRef.current && e.target instanceof Node && desktopPopoverRef.current.contains(e.target)) {
+        return;
+      }
+      computeDesktopCoords();
+    };
+    const handleResize = () => computeDesktopCoords();
+    window.addEventListener("scroll", handleScroll, true);
+    window.addEventListener("resize", handleResize);
+    return () => {
+      window.removeEventListener("scroll", handleScroll, true);
+      window.removeEventListener("resize", handleResize);
+    };
+  }, [open, isDesktop, computeDesktopCoords]);
 
   const selectedSet = useMemo(() => {
     if (filter.multiple) {
-      return new Set((filter.values ?? []).filter((v) => v !== "all"));
+      return new Set((filter.values ?? []).filter((v) => v !== "all" && v !== ""));
     }
     return new Set(filter.value ? [filter.value] : []);
   }, [filter.multiple, filter.values, filter.value]);
@@ -149,6 +193,11 @@ function FilterPopover({ filter }: FilterPopoverProps) {
     return matched?.label ?? filter.value;
   }, [filter.multiple, filter.values, filter.value, filter.options, filter.label]);
 
+  const selectedOption = useMemo(() => {
+    if (filter.multiple) return undefined;
+    return filter.options.find((o) => o.value === filter.value);
+  }, [filter.multiple, filter.options, filter.value]);
+
   const filteredOptions = useMemo(() => {
     const q = optionQuery.trim().toLowerCase();
     if (!q) return filter.options;
@@ -163,6 +212,7 @@ function FilterPopover({ filter }: FilterPopoverProps) {
     const handlePointerDown = (e: PointerEvent) => {
       if (
         !containerRef.current?.contains(e.target as Node) &&
+        !desktopPopoverRef.current?.contains(e.target as Node) &&
         !mobileSheetRef.current?.contains(e.target as Node)
       ) {
         setOpen(false);
@@ -195,11 +245,11 @@ function FilterPopover({ filter }: FilterPopoverProps) {
 
   const handleOptionSelect = (optValue: string) => {
     if (filter.multiple) {
-      if (optValue === "all") {
+      if (optValue === "all" || optValue === "") {
         filter.onChangeMultiple?.([]);
         return;
       }
-      const current = new Set((filter.values ?? []).filter((v) => v !== "all"));
+      const current = new Set((filter.values ?? []).filter((v) => v !== "all" && v !== ""));
       if (current.has(optValue)) {
         current.delete(optValue);
       } else {
@@ -214,11 +264,11 @@ function FilterPopover({ filter }: FilterPopoverProps) {
 
   const desktopOriginClass = placement.openUpward
     ? placement.align === "right"
-      ? "right-0 bottom-full mb-1.5 inklore-popover-bottom-right"
-      : "left-0 bottom-full mb-1.5 inklore-popover-bottom-left"
+      ? "inklore-popover-bottom-right"
+      : "inklore-popover-bottom-left"
     : placement.align === "right"
-      ? "right-0 top-full mt-1.5 inklore-popover-top-right"
-      : "left-0 top-full mt-1.5 inklore-popover-top-left";
+      ? "inklore-popover-top-right"
+      : "inklore-popover-top-left";
 
   const optionSearchSection = showOptionSearch && (
     <div className="px-3 sm:px-2.5 py-2 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)]/45 flex items-center gap-2 shrink-0">
@@ -280,7 +330,12 @@ function FilterPopover({ filter }: FilterPopoverProps) {
                   : "text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
               )}
             >
-              <span className="truncate">{opt.label}</span>
+              <span className="inline-flex items-center gap-2 min-w-0 flex-1">
+                {opt.icon && (
+                  <span className="shrink-0 inline-flex items-center">{opt.icon}</span>
+                )}
+                <span className="truncate">{opt.label}</span>
+              </span>
               <span className="flex items-center gap-1.5 shrink-0">
                 {opt.count !== undefined && (
                   <span className="text-[11px] font-mono tabular-nums text-[var(--text-muted)]">
@@ -321,6 +376,9 @@ function FilterPopover({ filter }: FilterPopoverProps) {
             {filter.label}
           </span>
         )}
+        {selectedOption?.icon && (
+          <span className="shrink-0 inline-flex items-center">{selectedOption.icon}</span>
+        )}
         <span className="truncate max-w-[140px]">{displayValue}</span>
         <ChevronDown
           className={cn(
@@ -337,20 +395,39 @@ function FilterPopover({ filter }: FilterPopoverProps) {
 
       {popover.rendered &&
         (isDesktop ? (
-          <div
-            role="listbox"
-            data-state={popover.state}
-            aria-multiselectable={filter.multiple || undefined}
-            aria-label={filter.ariaLabel || filter.label}
-            aria-hidden={popover.state === "closed" || undefined}
-            className={cn(
-              "inklore-glass-popover inklore-popover absolute z-50 min-w-[max(100%,168px)] w-max max-w-[260px] max-h-[300px] rounded-xl bg-[var(--bg-surface)] border border-[var(--border-decorative)] shadow-[0_10px_28px_-6px_rgba(20,25,21,0.12),0_2px_6px_-1px_rgba(20,25,21,0.05)] text-[var(--text-primary)] flex flex-col overflow-hidden",
-              desktopOriginClass
-            )}
-          >
-            {optionSearchSection}
-            {optionsListSection}
-          </div>
+          desktopCoords &&
+          (() => {
+            const desktopMenu = (
+              <div
+                ref={desktopPopoverRef}
+                role="listbox"
+                data-state={popover.state}
+                aria-multiselectable={filter.multiple || undefined}
+                aria-label={filter.ariaLabel || filter.label}
+                aria-hidden={popover.state === "closed" || undefined}
+                style={{
+                  position: "fixed",
+                  top: desktopCoords.top,
+                  bottom: desktopCoords.bottom,
+                  left: desktopCoords.left,
+                  right: desktopCoords.right,
+                  minWidth: desktopCoords.minWidth,
+                  maxHeight: desktopCoords.maxHeight,
+                  zIndex: 80,
+                }}
+                className={cn(
+                  "inklore-glass-popover inklore-popover w-max max-w-[260px] rounded-xl bg-[var(--bg-surface)] border border-[var(--border-decorative)] shadow-[0_10px_28px_-6px_rgba(20,25,21,0.12),0_2px_6px_-1px_rgba(20,25,21,0.05)] text-[var(--text-primary)] flex flex-col overflow-hidden",
+                  desktopOriginClass
+                )}
+              >
+                {optionSearchSection}
+                {optionsListSection}
+              </div>
+            );
+            return typeof document !== "undefined"
+              ? createPortal(desktopMenu, document.body)
+              : desktopMenu;
+          })()
         ) : (
           (() => {
             const mobileOverlay = (

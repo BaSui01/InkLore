@@ -12,7 +12,12 @@ function runPointer(id: string | null, chapterId?: string) {
   window.history.replaceState(window.history.state, "", url);
 }
 
-export function useAgentRun(open: boolean, novelId: string, chapterId: string) {
+export function useAgentRun(
+  open: boolean,
+  novelId: string,
+  chapterId: string,
+  onNovelBound?: (novelId: string) => void
+) {
   const api = getApiSDK();
   const [run, setRun] = useState<AgentRun | null>(null);
   const [status, setStatus] = useState<AgentRun["status"] | null>(null);
@@ -37,6 +42,9 @@ export function useAgentRun(open: boolean, novelId: string, chapterId: string) {
   const walletGeneration = useRef(0);
   const walletAbort = useRef<AbortController | null>(null);
   const settledWalletRunId = useRef<string | null>(null);
+  const onNovelBoundRef = useRef(onNovelBound);
+  onNovelBoundRef.current = onNovelBound;
+  const boundNovelRef = useRef<string | null>(null);
 
   const refreshWallet = useCallback(async () => {
     const currentGen = ++walletGeneration.current;
@@ -71,8 +79,15 @@ export function useAgentRun(open: boolean, novelId: string, chapterId: string) {
       Boolean(novelId) &&
       value.resource?.resource_type === "novel" &&
       value.resource.resource_id === novelId;
-    if (!value.resource || (!matchesChapter && !matchesNovel)) {
+    const matchesWorkspace =
+      value.resource?.resource_type === "workspace" &&
+      (!novelId || !value.resource.novel_id || value.resource.novel_id === novelId);
+    if (!value.resource || (!matchesChapter && !matchesNovel && !matchesWorkspace)) {
       throw new ApiError({ httpStatus: 403, code: "auth.forbidden" });
+    }
+    if (!novelId && value.resource.novel_id && boundNovelRef.current !== value.resource.novel_id) {
+      boundNovelRef.current = value.resource.novel_id;
+      onNovelBoundRef.current?.(value.resource.novel_id);
     }
     if (active.current?.id === value.id && value.revision < active.current.revision) return;
     if (active.current?.id !== value.id) { cursor.current = 0; eventBuffer.current = new RunEventBuffer(value.id); setSnapshot(null); setArtifacts([]); }
@@ -80,7 +95,7 @@ export function useAgentRun(open: boolean, novelId: string, chapterId: string) {
   }, [chapterId, novelId]);
   const clear = useCallback(() => {
     generation.current++; subscription.current?.getBuffer().clear(); subscription.current?.unsubscribe(); subscription.current = null;
-    active.current = null; eventBuffer.current?.clear(); eventBuffer.current = null; cursor.current = 0; setRestoreId(null); setRun(null); setStatus(null); setSnapshot(null); setArtifacts([]); setStale(false); setRestoring(false); setConnection("closed"); settledWalletRunId.current = null; runPointer(null);
+    active.current = null; eventBuffer.current?.clear(); eventBuffer.current = null; cursor.current = 0; boundNovelRef.current = null; setRestoreId(null); setRun(null); setStatus(null); setSnapshot(null); setArtifacts([]); setStale(false); setRestoring(false); setConnection("closed"); settledWalletRunId.current = null; runPointer(null);
   }, []);
   const handleError = useCallback((cause: unknown) => {
     if (isApiError(cause) && [401, 403, 404].includes(cause.httpStatus)) { clear(); setDenied(true); }
@@ -137,7 +152,7 @@ export function useAgentRun(open: boolean, novelId: string, chapterId: string) {
   }, [open, denied, refreshWallet]);
 
   useEffect(() => {
-    if (!open || (!chapterId && !novelId) || active.current || denied) return;
+    if (!open || active.current || denied) return;
     const id = new URL(window.location.href).searchParams.get("agentRun");
     if (!id) return;
     const currentGeneration = generation.current;
@@ -163,7 +178,12 @@ export function useAgentRun(open: boolean, novelId: string, chapterId: string) {
         if (event.event === "run.started") setStatus("running");
         if (event.event === "approval.required") setStatus("waiting_approval");
         if (event.event === "question.required") setStatus("waiting_clarification");
-        if (["question.required", "question.answered", "approval.required"].includes(event.event)) void refresh(run.id).catch(() => {});
+        if (
+          ["question.required", "question.answered", "approval.required"].includes(event.event) ||
+          (!novelId && event.event === "tool.completed")
+        ) {
+          void refresh(run.id).catch(() => {});
+        }
       },
       onConnection: value => { if (alive) setConnection(value); },
       onError: cause => { if (alive) handleError(cause); },

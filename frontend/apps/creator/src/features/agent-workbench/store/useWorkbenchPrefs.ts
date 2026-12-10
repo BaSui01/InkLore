@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
-import type { AgentMotionPack, ServiceTier, ThinkingEffort, ToolPermissionPolicy } from "../types";
+import type { CreatorAgentPreference } from "@inklore/contracts";
+import type { AgentMotionPack, ModelCapabilitySpec, ServiceTier, ThinkingEffort, ToolPermissionPolicy } from "../types";
+
+export interface AgentModelOverridePref {
+  modelId: string;
+  thinkingEffort: ThinkingEffort | "";
+  serviceTier: ServiceTier | "";
+}
 
 export interface WorkbenchPrefs {
   navWidth: number;
@@ -16,6 +23,7 @@ export interface WorkbenchPrefs {
   modelId: string;
   thinkingEffort: ThinkingEffort;
   serviceTier: ServiceTier;
+  agentModelPrefs: Record<string, AgentModelOverridePref>;
   autoCompact: boolean;
   dark: boolean;
   lang: "zh" | "en";
@@ -49,6 +57,7 @@ export const DEFAULT_WORKBENCH_PREFS: WorkbenchPrefs = {
   modelId: "",
   thinkingEffort: "medium",
   serviceTier: "standard",
+  agentModelPrefs: {},
   autoCompact: true,
   dark: false,
   lang: "zh",
@@ -56,6 +65,102 @@ export const DEFAULT_WORKBENCH_PREFS: WorkbenchPrefs = {
 
 function clampWidth(val: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, Math.round(val)));
+}
+
+function sanitizeAgentModelPrefs(
+  raw: unknown
+): Record<string, AgentModelOverridePref> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const result: Record<string, AgentModelOverridePref> = {};
+  for (const [defId, val] of Object.entries(raw as Record<string, unknown>)) {
+    if (!defId || !val || typeof val !== "object" || Array.isArray(val)) continue;
+    const item = val as Partial<AgentModelOverridePref>;
+    const modelId = typeof item.modelId === "string" ? item.modelId : "";
+    const thinkingEffort =
+      typeof item.thinkingEffort === "string" &&
+      VALID_THINKING_EFFORTS.has(item.thinkingEffort as ThinkingEffort)
+        ? (item.thinkingEffort as ThinkingEffort)
+        : "";
+    const serviceTier =
+      item.serviceTier === "standard" ||
+      item.serviceTier === "fast" ||
+      item.serviceTier === "ultrafast"
+        ? item.serviceTier
+        : "";
+    if (!modelId && !thinkingEffort && !serviceTier) continue;
+    result[defId] = { modelId, thinkingEffort, serviceTier };
+  }
+  return result;
+}
+
+export function mergeServerAgentPrefs(
+  items: CreatorAgentPreference[]
+): Record<string, AgentModelOverridePref> {
+  const next: Record<string, AgentModelOverridePref> = {};
+  for (const item of items) {
+    if (!item?.definition_id) continue;
+    const modelId = typeof item.model_id === "string" ? item.model_id : "";
+    const rawEffort = item.reasoning_effort ?? "";
+    const thinkingEffort = VALID_THINKING_EFFORTS.has(rawEffort as ThinkingEffort)
+      ? (rawEffort as ThinkingEffort)
+      : item.thinking_enabled === false
+        ? "off"
+        : "";
+    const serviceTier =
+      item.service_tier === "standard" ||
+      item.service_tier === "fast" ||
+      item.service_tier === "ultrafast"
+        ? item.service_tier
+        : "";
+    if (!modelId && !thinkingEffort && !serviceTier) continue;
+    next[item.definition_id] = { modelId, thinkingEffort, serviceTier };
+  }
+  return next;
+}
+
+export function resolveEffectiveAgentModel(
+  prefs: Pick<WorkbenchPrefs, "modelId" | "thinkingEffort" | "serviceTier" | "agentModelPrefs">,
+  definitionId: string,
+  models: ModelCapabilitySpec[]
+): {
+  model: ModelCapabilitySpec | null;
+  modelId: string;
+  thinkingEffort: ThinkingEffort;
+  serviceTier: ServiceTier;
+  isCustomModel: boolean;
+  isCustomThinking: boolean;
+} {
+  const custom = definitionId ? prefs.agentModelPrefs?.[definitionId] : undefined;
+  const candidateModelId = custom?.modelId || prefs.modelId;
+  const model = models.find((m) => m.id === candidateModelId) ?? null;
+  const desiredThinking = (custom?.thinkingEffort || prefs.thinkingEffort || "medium") as ThinkingEffort;
+  const desiredTier = (custom?.serviceTier || prefs.serviceTier || "standard") as ServiceTier;
+  const thinkingEffort = model
+    ? model.supportedThinkingEfforts.includes(desiredThinking)
+      ? desiredThinking
+      : model.defaultThinkingEffort &&
+          model.supportedThinkingEfforts.includes(model.defaultThinkingEffort)
+        ? model.defaultThinkingEffort
+        : model.supportedThinkingEfforts.includes("medium")
+          ? "medium"
+          : (model.supportedThinkingEfforts[0] ?? "off")
+    : desiredThinking;
+  const serviceTier = model
+    ? model.supportedServiceTiers.includes(desiredTier)
+      ? desiredTier
+      : model.defaultServiceTier &&
+          model.supportedServiceTiers.includes(model.defaultServiceTier)
+        ? model.defaultServiceTier
+        : (model.supportedServiceTiers[0] ?? "standard")
+    : desiredTier;
+  return {
+    model,
+    modelId: model?.id ?? candidateModelId,
+    thinkingEffort,
+    serviceTier,
+    isCustomModel: Boolean(custom?.modelId),
+    isCustomThinking: Boolean(custom?.thinkingEffort),
+  };
 }
 
 function readInitialPrefs(): WorkbenchPrefs {
@@ -71,8 +176,9 @@ function readInitialPrefs(): WorkbenchPrefs {
       thinkingEffort: VALID_THINKING_EFFORTS.has(parsed.thinkingEffort as ThinkingEffort)
         ? (parsed.thinkingEffort as ThinkingEffort)
         : DEFAULT_WORKBENCH_PREFS.thinkingEffort,
+      agentModelPrefs: sanitizeAgentModelPrefs(parsed.agentModelPrefs),
       navWidth: clampWidth(parsed.navWidth ?? DEFAULT_WORKBENCH_PREFS.navWidth, 210, 380),
-      sideWidth: clampWidth(parsed.sideWidth ?? DEFAULT_WORKBENCH_PREFS.sideWidth, 320, 680),
+      sideWidth: clampWidth(parsed.sideWidth ?? DEFAULT_WORKBENCH_PREFS.sideWidth, 360, 780),
     };
   } catch {
     return DEFAULT_WORKBENCH_PREFS;
@@ -114,7 +220,7 @@ export function useWorkbenchPrefs() {
         ...prev,
         ...patch,
         navWidth: patch.navWidth !== undefined ? clampWidth(patch.navWidth, 210, 380) : prev.navWidth,
-        sideWidth: patch.sideWidth !== undefined ? clampWidth(patch.sideWidth, 320, 680) : prev.sideWidth,
+        sideWidth: patch.sideWidth !== undefined ? clampWidth(patch.sideWidth, 360, 780) : prev.sideWidth,
       };
       if (typeof window !== "undefined") {
         try {

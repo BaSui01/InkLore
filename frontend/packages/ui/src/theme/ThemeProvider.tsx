@@ -30,6 +30,7 @@ interface ThemeContextValue {
 const VALID_ACCENTS: readonly ThemeAccent[] = [
   "sage",
   "glacier",
+  "cyan",
   "amethyst",
   "rose",
   "amber",
@@ -82,6 +83,7 @@ export function ThemeProvider({
   });
 
   const [surface, setSurfaceState] = useState<ThemeSurface>(() => {
+    if (audience === "admin") return "glass";
     if (typeof localStorage !== "undefined") {
       const saved = localStorage.getItem(`inklore_${audience}_surface${keySuffix}`);
       if (saved === "glass" || saved === "solid") {
@@ -110,10 +112,11 @@ export function ThemeProvider({
   };
 
   const setSurface = (newSurface: ThemeSurface) => {
-    setSurfaceState(newSurface);
+    const nextSurface = audience === "admin" ? "glass" : newSurface;
+    setSurfaceState(nextSurface);
     if (typeof localStorage !== "undefined") {
       try {
-        localStorage.setItem(`inklore_${audience}_surface${keySuffix}`, newSurface);
+        localStorage.setItem(`inklore_${audience}_surface${keySuffix}`, nextSurface);
       } catch {}
     }
   };
@@ -182,6 +185,7 @@ export function ThemeProvider({
           `0 0 20px -5px color-mix(in srgb, ${tokens.actionPrimary} 45%, transparent)`
         );
         root.style.setProperty("--table-row-hover", "rgba(255, 255, 255, 0.04)");
+        root.style.setProperty("--table-head-bg", "rgba(255, 255, 255, 0.025)");
       } else {
         root.style.setProperty("--glass-bg", "rgba(255, 255, 255, 0.86)");
         root.style.setProperty("--glass-header-bg", "rgba(245, 247, 251, 0.76)");
@@ -201,6 +205,7 @@ export function ThemeProvider({
           `0 0 18px -5px color-mix(in srgb, ${tokens.actionPrimary} 35%, transparent)`
         );
         root.style.setProperty("--table-row-hover", "rgba(15, 23, 42, 0.03)");
+        root.style.setProperty("--table-head-bg", "rgba(15, 23, 42, 0.025)");
       }
     } else {
       if (mode === "dark") {
@@ -227,11 +232,13 @@ export function ThemeProvider({
       root.style.setProperty("--input-bg", tokens.bgPaper);
       root.style.setProperty("--accent-glow", "none");
       root.style.setProperty("--table-row-hover", tokens.bgSubtle);
+      root.style.setProperty("--table-head-bg", tokens.bgSubtle);
     }
 
     root.dataset.audience = audience;
     root.dataset.surface = surface;
     root.dataset.accent = accent;
+    root.style.colorScheme = mode;
 
     if (mode === "dark") {
       root.classList.add("dark");

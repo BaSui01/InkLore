@@ -8,6 +8,19 @@ import { HomeNotice } from "./HomeNotice";
 
 export type CreateNovelAgentRole = "architect" | "writer";
 
+function parseTagList(raw: string): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const part of raw.split(/[,，]/)) {
+    const tag = part.trim();
+    if (!tag || seen.has(tag)) continue;
+    seen.add(tag);
+    out.push(tag);
+    if (out.length >= 20) break;
+  }
+  return out;
+}
+
 export function CreateNovelDialog({
   open,
   summary,
@@ -32,6 +45,10 @@ export function CreateNovelDialog({
   const [title, setTitle] = useState("");
   const [category, setCategory] = useState("");
   const [description, setDescription] = useState(summary);
+  const [logline, setLogline] = useState("");
+  const [tagsInput, setTagsInput] = useState("");
+  const [tone, setTone] = useState("");
+  const [narrativePov, setNarrativePov] = useState("");
   const [target, setTarget] = useState("");
   const [completionDate, setCompletionDate] = useState("");
   const [selectedRole, setSelectedRole] = useState<CreateNovelAgentRole>(defaultRole);
@@ -55,6 +72,10 @@ export function CreateNovelDialog({
   const isDirty = Boolean(
     title.trim() ||
       category.trim() ||
+      logline.trim() ||
+      tagsInput.trim() ||
+      tone.trim() ||
+      narrativePov.trim() ||
       target.trim() ||
       completionDate ||
       description.trim() !== summary.trim()
@@ -81,18 +102,27 @@ export function CreateNovelDialog({
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
     if (lock.current || offline) return;
+    const parsedTags = parseTagList(tagsInput);
     const input: CreateNovelInput = {
       title: title.trim(),
       summary: description.trim(),
       category: category.trim(),
       target_words: target === "" ? 0 : Number(target),
       target_completion_date: completionDate || null,
+      ...(logline.trim() ? { logline: logline.trim() } : {}),
+      ...(parsedTags.length > 0 ? { tags: parsedTags } : {}),
+      ...(tone.trim() ? { tone: tone.trim() } : {}),
+      ...(narrativePov.trim() ? { narrative_pov: narrativePov.trim() } : {}),
     };
     if (
       [...input.title].length < 1 ||
       [...input.title].length > 120 ||
       [...input.summary!].length > 2000 ||
       [...input.category!].length > 60 ||
+      [...(input.logline ?? "")].length > 300 ||
+      [...(input.tone ?? "")].length > 80 ||
+      [...(input.narrative_pov ?? "")].length > 60 ||
+      parsedTags.some((tag) => [...tag].length < 1 || [...tag].length > 40) ||
       !Number.isSafeInteger(input.target_words) ||
       input.target_words! < 0 ||
       input.target_words! > 100000000
@@ -145,6 +175,14 @@ export function CreateNovelDialog({
           reportSafeDiagnostic("creator.writer_bootstrap_chapter_failed", bootstrapErr);
         }
       }
+      setTitle("");
+      setCategory("");
+      setLogline("");
+      setTagsInput("");
+      setTone("");
+      setNarrativePov("");
+      setTarget("");
+      setCompletionDate("");
       onCreated(createdNovel, selectedRole, input.summary ?? "");
     } catch (cause) {
       setError(cause);
@@ -289,23 +327,94 @@ export function CreateNovelDialog({
           </div>
         </div>
 
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div className="space-y-1.5">
+            <label
+              htmlFor="home-completion-date"
+              className="block text-xs font-medium text-[var(--text-primary)]"
+            >
+              {t("writing.targetDate")}
+            </label>
+            <Input
+              id="home-completion-date"
+              type="date"
+              min="0001-01-01"
+              max="9999-12-31"
+              value={completionDate}
+              disabled={pending}
+              onChange={(e) => setCompletionDate(e.target.value)}
+              className="tabular-nums"
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <label
+              htmlFor="home-tags"
+              className="block text-xs font-medium text-[var(--text-primary)]"
+            >
+              {t("home.tags")}
+            </label>
+            <Input
+              id="home-tags"
+              value={tagsInput}
+              disabled={pending}
+              onChange={(e) => setTagsInput(e.target.value)}
+              placeholder={t("home.tagsPh")}
+            />
+          </div>
+        </div>
+
         <div className="space-y-1.5">
           <label
-            htmlFor="home-completion-date"
+            htmlFor="home-logline"
             className="block text-xs font-medium text-[var(--text-primary)]"
           >
-            {t("writing.targetDate")}
+            {t("home.logline")}
           </label>
           <Input
-            id="home-completion-date"
-            type="date"
-            min="0001-01-01"
-            max="9999-12-31"
-            value={completionDate}
+            id="home-logline"
+            value={logline}
             disabled={pending}
-            onChange={(e) => setCompletionDate(e.target.value)}
-            className="tabular-nums"
+            onChange={(e) => setLogline(e.target.value)}
+            placeholder={t("home.loglinePh")}
+            maxLength={300}
           />
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div className="space-y-1.5">
+            <label
+              htmlFor="home-tone"
+              className="block text-xs font-medium text-[var(--text-primary)]"
+            >
+              {t("home.tone")}
+            </label>
+            <Input
+              id="home-tone"
+              value={tone}
+              disabled={pending}
+              onChange={(e) => setTone(e.target.value)}
+              placeholder={t("home.tonePh")}
+              maxLength={80}
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <label
+              htmlFor="home-pov"
+              className="block text-xs font-medium text-[var(--text-primary)]"
+            >
+              {t("home.pov")}
+            </label>
+            <Input
+              id="home-pov"
+              value={narrativePov}
+              disabled={pending}
+              onChange={(e) => setNarrativePov(e.target.value)}
+              placeholder={t("home.povPh")}
+              maxLength={60}
+            />
+          </div>
         </div>
 
         <div className="space-y-1.5">
@@ -320,7 +429,7 @@ export function CreateNovelDialog({
           </label>
           <Textarea
             id="home-summary"
-            rows={5}
+            rows={4}
             value={description}
             disabled={pending}
             onChange={(e) => setDescription(e.target.value)}

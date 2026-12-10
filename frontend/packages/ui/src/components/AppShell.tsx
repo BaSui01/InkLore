@@ -691,7 +691,7 @@ export function AppShell({
 
         {/* Navigation Links */}
         <nav
-          aria-label={navSectionTitle || String(brandTitle)}
+          aria-label={navSectionTitle || (typeof brandTitle === "string" ? brandTitle : audience)}
           className={cn(
             "flex-1 py-3 overflow-y-auto overflow-x-hidden space-y-1",
             isCompact ? "px-2" : "px-2.5"
@@ -785,7 +785,7 @@ export function AppShell({
             return (
               <React.Fragment key={item.id}>
                 {showSectionHeader && (
-                  <div className="px-2.5 pt-2.5 pb-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                  <div className="px-2.5 pt-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                     {item.section}
                   </div>
                 )}
@@ -851,14 +851,14 @@ export function AppShell({
                     title={isCompact ? item.label : undefined}
                     aria-current={active ? "page" : undefined}
                     className={cn(
-                      "flex-1 min-w-0 flex items-center rounded-xl text-[13px] transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]",
+                      "flex-1 min-w-0 flex items-center rounded-xl text-[13px] transition-all duration-200 ease-out active:scale-[0.98] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]",
                       isCompact
                         ? "justify-center py-2.5 px-0 relative"
                         : isMobileDrawer
                         ? "gap-2.5 px-3 min-h-[44px] py-2"
                         : "gap-2.5 px-2.5 py-2",
                       active
-                        ? "bg-[var(--action-primary)]/10 border border-[var(--action-primary)]/25 text-[var(--action-primary)] font-semibold"
+                        ? "bg-[var(--action-primary)]/12 border border-[var(--action-primary)]/28 text-[var(--text-primary)] font-semibold shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
                         : "border border-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] font-medium"
                     )}
                   >
@@ -940,7 +940,7 @@ export function AppShell({
                 onClick={toggleCollapse}
                 aria-label={t("ui.navExpand")}
                 title={t("ui.navExpand")}
-                className="w-full p-2 rounded-lg bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-decorative)] transition-colors cursor-pointer flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                className="w-full p-2 rounded-xl bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-decorative)] transition-all duration-200 ease-out active:scale-[0.98] cursor-pointer flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
               >
                 <PanelLeftOpen className="w-4 h-4" />
               </button>
@@ -1051,7 +1051,7 @@ export function AppShell({
         {/* Main Viewport Column */}
         <div className="flex-1 min-w-0 flex flex-col min-h-screen">
           {/* Sticky Translucent Header */}
-          <header className="inklore-glass inklore-glass-header sticky top-0 z-30 min-h-14 px-3 sm:px-6 py-2 bg-[var(--bg-surface)]/85 backdrop-blur-md border-b border-[var(--border-subtle)] flex items-center justify-between gap-3">
+          <header className="inklore-glass inklore-glass-header sticky top-0 z-30 min-h-[60px] px-4 sm:px-6 py-2.5 bg-[var(--bg-surface)]/85 backdrop-blur-md border-b border-[var(--border-subtle)] flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
               <button
                 type="button"

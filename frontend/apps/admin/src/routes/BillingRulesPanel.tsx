@@ -38,6 +38,7 @@ import {
   updateLlmBudget,
 } from "../api/adminApi";
 import { useLlmProtocols } from "../hooks/useLlmProtocols";
+import { navigateAdmin } from "../navigation";
 import { WalletsAndGroupsPanel } from "./WalletsAndGroupsPanel";
 
 interface BillingTemplate {
@@ -428,7 +429,9 @@ export function BillingRulesPanel({
               {t("admin.users.budget_limit_label")}
             </div>
             <div className="text-xl font-bold font-mono text-[var(--text-primary)]">
-              ￥{budget ? (budget.daily_limit_micros / 1_000_000).toFixed(2) : "0.00"}
+              {budget && budget.daily_limit_micros === 0
+                ? t("admin.dashboard.budget_unlimited")
+                : `￥${budget ? (budget.daily_limit_micros / 1_000_000).toFixed(2) : "0.00"}`}
             </div>
           </div>
 
@@ -446,13 +449,16 @@ export function BillingRulesPanel({
               {t("admin.users.budget_remaining_label")}
             </div>
             <div className="text-xl font-bold font-mono text-[var(--status-success)]">
-              ￥
-              {budget
-                ? (
-                    Math.max(0, budget.daily_limit_micros - budget.spent_micros) /
-                    1_000_000
-                  ).toFixed(2)
-                : "0.00"}
+              {budget && budget.daily_limit_micros === 0
+                ? t("admin.users.budget_unlimited_badge")
+                : `￥${
+                    budget
+                      ? (
+                          Math.max(0, budget.daily_limit_micros - budget.spent_micros) /
+                          1_000_000
+                        ).toFixed(2)
+                      : "0.00"
+                  }`}
             </div>
           </div>
 
@@ -489,6 +495,9 @@ export function BillingRulesPanel({
               className="w-full text-xs font-mono"
               disabled={budgetSaving}
             />
+            <p className="text-[11px] text-[var(--text-muted)]">
+              {t("admin.users.budget_limit_unlimited_hint")}
+            </p>
           </div>
 
           <div className="space-y-1.5 w-44">
@@ -832,7 +841,14 @@ export function BillingRulesPanel({
       </div>
 
       {/* 计费分组与用户钱包面板 */}
-      <WalletsAndGroupsPanel members={members} onSuccess={onSuccess} />
+      <WalletsAndGroupsPanel
+        mode="embedded"
+        sectionOrder="groups-first"
+        members={members}
+        usdToCnyRate={budget?.usd_to_cny_rate}
+        onOpenStandalonePage={() => navigateAdmin("quotas")}
+        onSuccess={onSuccess}
+      />
 
       {/* 双层货币解耦机制说明卡片 */}
       <div className="p-5 bg-[var(--bg-surface)] border border-[var(--border-decorative)] rounded-xl shadow-[0_1px_2px_rgba(24,32,26,0.03)] space-y-3">

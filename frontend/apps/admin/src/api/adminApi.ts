@@ -4,12 +4,20 @@
  * 所有展示数据全部从真实后端 REST API 获取
  */
 
-import { AuthSession, ApiClient } from "@inklore/transport";
+import { AuthSession, ApiClient, getOrCreateSharedSession } from "@inklore/transport";
 import { PlatformTenantSummary } from "@inklore/contracts";
 
-// 全局单例管理端 Session 与 Client
-export const adminSession = new AuthSession({ audience: "admin" });
-export const adminClient = new ApiClient({ session: adminSession });
+// 全局单例管理端 Session 与 Client（Vite HMR 下复用，避免修改代码丢登录态）
+export const adminSession: AuthSession = getOrCreateSharedSession("admin");
+const ADMIN_CLIENT_KEY = "__inkloreAdminClient";
+const globalAdminStore = globalThis as Record<string, unknown>;
+export const adminClient: ApiClient =
+  (globalAdminStore[ADMIN_CLIENT_KEY] as ApiClient | undefined) ||
+  (() => {
+    const client = new ApiClient({ session: adminSession });
+    globalAdminStore[ADMIN_CLIENT_KEY] = client;
+    return client;
+  })();
 
 export async function fetchAdminTenants(): Promise<PlatformTenantSummary[]> {
   const result = await adminClient.request<undefined, PlatformTenantSummary[]>({
@@ -156,7 +164,7 @@ export interface LlmKey {
   id: string;
   revision: number;
   channel_id: string;
-  protocol?: ChannelProtocol;
+  protocols: ChannelProtocol[];
   model_ids?: string[];
   title: string;
   secret_ref: SecretRef;
@@ -220,6 +228,11 @@ export interface AgentDefinitionView {
   definition_key: string;
   title: string;
   enabled: boolean;
+  node_role?: string;
+  is_orchestrator?: boolean;
+  is_default_orchestrator?: boolean;
+  default_workflow_id?: string | null;
+  can_delegate?: boolean;
   system_instruction: string;
   tool_version_ids: string[];
   task_kinds: string[];
@@ -236,6 +249,8 @@ export interface AgentWorkflowView {
   workflow_key: string;
   title: string;
   enabled: boolean;
+  is_default?: boolean;
+  scene?: "general" | "workspace" | "chapter" | string;
   manifest: {
     nodes: Array<{
       node_key: string;
@@ -286,6 +301,86 @@ export interface AgentToolView {
   remote_tool_name?: string | null;
   current_version_id: string;
   version: number;
+}
+
+export interface CreateAgentToolPayload {
+  tool_key: string;
+  title: string;
+  side_effect: "read_only" | "transactional" | "external";
+  approval_required: boolean;
+  timeout_seconds: number;
+  enabled: boolean;
+  input_schema: unknown;
+  output_schema: unknown;
+}
+
+export type AgentSearchProviderType =
+  | "exa"
+  | "anysearch"
+  | "tavily"
+  | "jina"
+  | "bocha"
+  | "firecrawl"
+  | "serper"
+  | "brave"
+  | "searxng";
+
+export interface AgentSearchProviderView {
+  id: string;
+  revision: number;
+  created_at: string;
+  updated_at: string;
+  provider_type: AgentSearchProviderType;
+  title: string;
+  base_url: string;
+  key_count: number;
+  key_previews: string[];
+  has_keys: boolean;
+  priority: number;
+  enabled: boolean;
+}
+
+export interface CreateAgentSearchProviderPayload {
+  provider_type: AgentSearchProviderType;
+  title: string;
+  base_url: string;
+  api_keys: string[];
+  priority: number;
+  enabled: boolean;
+}
+
+export type UpdateAgentSearchProviderPayload = CreateAgentSearchProviderPayload & {
+  expected_revision: number;
+};
+
+export interface AgentSearchResultItem {
+  title: string;
+  snippet: string;
+  url: string;
+}
+
+export interface AgentSearchTestAttempt {
+  provider_type: string;
+  title: string;
+  ok: boolean;
+  result_count: number;
+  error?: string;
+}
+
+export interface AgentSearchTestResult {
+  ok: boolean;
+  query: string;
+  provider: string;
+  latency_ms: number;
+  results: AgentSearchResultItem[];
+  attempts: AgentSearchTestAttempt[];
+  error?: string;
+}
+
+export interface TestAgentSearchProviderPayload {
+  provider_id?: string;
+  query: string;
+  max_results?: number;
 }
 
 export type MCPServerMethod = "tools/list" | "tools/call" | "resources/list" | "resources/read";
@@ -393,6 +488,28 @@ export interface PlatformLogEntry {
 
 // --- 请求函数封装 ---
 
+async function collectAllCursorPages<T>(
+  fetchPage: (cursor?: string) => Promise<PagedItems<T>>,
+  maxPages = 50
+): Promise<T[]> {
+  const items: T[] = [];
+  const seen = new Set<string>();
+  let cursor: string | undefined;
+
+  for (let i = 0; i < maxPages; i++) {
+    const page = await fetchPage(cursor);
+    items.push(...(page.items || []));
+    const next = page.has_more && page.next_cursor ? page.next_cursor : undefined;
+    if (!next || seen.has(next)) {
+      break;
+    }
+    seen.add(next);
+    cursor = next;
+  }
+
+  return items;
+}
+
 export async function fetchLlmBudget(): Promise<LlmBudget | null> {
   const res = await adminClient.request<undefined, LlmBudget>({
     operationId: "admin.llm.getBudget",
@@ -403,53 +520,81 @@ export async function fetchLlmBudget(): Promise<LlmBudget | null> {
 }
 
 export async function fetchLlmProviders(): Promise<LlmProvider[]> {
-  const res = await adminClient.request<undefined, PagedItems<LlmProvider>>({
-    operationId: "admin.llm.listProviders",
-    method: "GET",
-    path: "/v1/llm/providers",
-    query: { limit: 100 },
+  return collectAllCursorPages(async (cursor) => {
+    const res = await adminClient.request<undefined, PagedItems<LlmProvider>>({
+      operationId: "admin.llm.listProviders",
+      method: "GET",
+      path: "/v1/llm/providers",
+      query: { limit: 100, ...(cursor ? { cursor } : {}) },
+    });
+    return res.data;
   });
-  return res.data.items;
 }
 
 export async function fetchLlmModels(): Promise<LlmModel[]> {
-  const res = await adminClient.request<undefined, PagedItems<LlmModel>>({
-    operationId: "admin.llm.listModels",
-    method: "GET",
-    path: "/v1/llm/models",
-    query: { limit: 100 },
+  return collectAllCursorPages(async (cursor) => {
+    const res = await adminClient.request<undefined, PagedItems<LlmModel>>({
+      operationId: "admin.llm.listModels",
+      method: "GET",
+      path: "/v1/llm/models",
+      query: { limit: 100, ...(cursor ? { cursor } : {}) },
+    });
+    return res.data;
   });
-  return res.data.items;
 }
 
 export async function fetchLlmChannels(): Promise<LlmChannel[]> {
-  const res = await adminClient.request<undefined, PagedItems<LlmChannel>>({
-    operationId: "admin.llm.listChannels",
-    method: "GET",
-    path: "/v1/llm/channels",
-    query: { limit: 100 },
+  return collectAllCursorPages(async (cursor) => {
+    const res = await adminClient.request<undefined, PagedItems<LlmChannel>>({
+      operationId: "admin.llm.listChannels",
+      method: "GET",
+      path: "/v1/llm/channels",
+      query: { limit: 100, ...(cursor ? { cursor } : {}) },
+    });
+    return res.data;
   });
-  return res.data.items;
 }
 
 export async function fetchLlmKeys(): Promise<LlmKey[]> {
-  const res = await adminClient.request<undefined, PagedItems<LlmKey>>({
-    operationId: "admin.llm.listKeys",
-    method: "GET",
-    path: "/v1/llm/keys",
-    query: { limit: 100 },
+  return collectAllCursorPages(async (cursor) => {
+    const res = await adminClient.request<undefined, PagedItems<LlmKey>>({
+      operationId: "admin.llm.listKeys",
+      method: "GET",
+      path: "/v1/llm/keys",
+      query: { limit: 100, ...(cursor ? { cursor } : {}) },
+    });
+    return res.data;
   });
-  return res.data.items;
 }
 
-export async function fetchLlmUsage(limit = 20): Promise<LlmUsage[]> {
-  const res = await adminClient.request<undefined, PagedItems<LlmUsage>>({
-    operationId: "admin.llm.listUsage",
-    method: "GET",
-    path: "/v1/llm/usage",
-    query: { limit },
-  });
-  return res.data.items;
+export interface FetchLlmUsageOptions {
+  limit?: number;
+  date_from?: string;
+  date_to?: string;
+  paginateAll?: boolean;
+}
+
+export async function fetchLlmUsage(limitOrOpts: number | FetchLlmUsageOptions = 20): Promise<LlmUsage[]> {
+  const opts: FetchLlmUsageOptions =
+    typeof limitOrOpts === "number" ? { limit: limitOrOpts } : limitOrOpts;
+  const safeLimit = Math.min(100, Math.max(1, Math.trunc(opts.limit ?? 20) || 20));
+  const fetchPage = async (cursor?: string) => {
+    const query: Record<string, string | number> = { limit: safeLimit };
+    if (opts.date_from) query.date_from = opts.date_from;
+    if (opts.date_to) query.date_to = opts.date_to;
+    if (cursor) query.cursor = cursor;
+    const res = await adminClient.request<undefined, PagedItems<LlmUsage>>({
+      operationId: "admin.llm.listUsage",
+      method: "GET",
+      path: "/v1/llm/usage",
+      query,
+    });
+    return res.data;
+  };
+  if (!opts.paginateAll) {
+    return (await fetchPage()).items;
+  }
+  return collectAllCursorPages(fetchPage, 20);
 }
 
 export interface CreateChannelPayload {
@@ -543,13 +688,29 @@ export interface ChannelTestInput {
   test_model?: string;
 }
 
+export interface ChannelTestUsage {
+  input_tokens?: number;
+  output_tokens?: number;
+  total_tokens?: number;
+}
+
 export interface ChannelTestResult {
   ok: boolean;
   status_code: number;
   latency_ms: number;
   endpoint: string;
+  method?: string;
   model?: string;
+  model_type?: string;
   protocol?: string;
+  key_title?: string;
+  key_source?: "stored_key" | "input_key" | "env_secret" | "none" | string;
+  response_model?: string;
+  response_preview?: string;
+  upstream_request_id?: string;
+  usage?: ChannelTestUsage;
+  diagnostic_hint?: string;
+  error_detail?: string;
   message: string;
 }
 
@@ -565,7 +726,7 @@ export async function testLlmChannel(payload: ChannelTestInput): Promise<Channel
 
 export interface CreateKeyPayload {
   channel_id: string;
-  protocol?: ChannelProtocol;
+  protocols: ChannelProtocol[];
   model_ids?: string[];
   title: string;
   secret_ref?: Omit<SecretRef, "kind"> & { kind: "secret_store" };
@@ -812,6 +973,10 @@ export interface CreateAgentDefinitionPayload {
   definition_key: string;
   title: string;
   enabled: boolean;
+  node_role?: string;
+  is_orchestrator?: boolean;
+  is_default_orchestrator?: boolean;
+  default_workflow_id?: string | null;
   system_instruction: string;
   tool_version_ids: string[];
   task_kinds: string[];
@@ -854,6 +1019,8 @@ export interface CreateAgentWorkflowPayload {
   workflow_key: string;
   title: string;
   enabled: boolean;
+  is_default?: boolean;
+  scene?: string;
   manifest: AgentWorkflowView["manifest"];
 }
 
@@ -923,6 +1090,70 @@ export async function fetchAgentTools(): Promise<AgentToolView[]> {
   }
 }
 
+export async function createAgentTool(payload: CreateAgentToolPayload): Promise<AgentToolView> {
+  const res = await adminClient.request<CreateAgentToolPayload, AgentToolView>({
+    operationId: "agent_create_tool",
+    method: "POST",
+    path: "/v1/agents/tools",
+    body: payload,
+  });
+  return res.data;
+}
+
+export async function fetchAgentSearchProviders(): Promise<AgentSearchProviderView[]> {
+  const res = await adminClient.request<undefined, { items: AgentSearchProviderView[] }>({
+    operationId: "agent_list_search_providers",
+    method: "GET",
+    path: "/v1/agents/search-providers",
+  });
+  return res.data.items ?? [];
+}
+
+export async function createAgentSearchProvider(
+  payload: CreateAgentSearchProviderPayload,
+): Promise<AgentSearchProviderView> {
+  const res = await adminClient.request<CreateAgentSearchProviderPayload, AgentSearchProviderView>({
+    operationId: "agent_create_search_provider",
+    method: "POST",
+    path: "/v1/agents/search-providers",
+    body: payload,
+  });
+  return res.data;
+}
+
+export async function updateAgentSearchProvider(
+  id: string,
+  payload: UpdateAgentSearchProviderPayload,
+): Promise<AgentSearchProviderView> {
+  const res = await adminClient.request<UpdateAgentSearchProviderPayload, AgentSearchProviderView>({
+    operationId: "agent_update_search_provider",
+    method: "PUT",
+    path: `/v1/agents/search-providers/${id}`,
+    body: payload,
+  });
+  return res.data;
+}
+
+export async function deleteAgentSearchProvider(id: string, expectedRevision: number): Promise<void> {
+  await adminClient.request<undefined, { id: string; deleted: boolean }>({
+    operationId: "agent_delete_search_provider",
+    method: "DELETE",
+    path: `/v1/agents/search-providers/${id}`,
+    query: { expected_revision: expectedRevision },
+  });
+}
+
+export async function testAgentSearchProvider(
+  payload: TestAgentSearchProviderPayload,
+): Promise<AgentSearchTestResult> {
+  const res = await adminClient.request<TestAgentSearchProviderPayload, AgentSearchTestResult>({
+    operationId: "agent_test_search_provider",
+    method: "POST",
+    path: "/v1/agents/search-providers/test",
+    body: payload,
+  });
+  return res.data;
+}
 export async function fetchMcpServers(): Promise<MCPServerView[]> {
   const items: MCPServerView[] = [];
   let cursor: string | undefined;
@@ -983,6 +1214,119 @@ export async function syncMcpServerTools(id: string, payload: MCPSyncToolsPayloa
     method: "POST",
     path: `/v1/agents/mcp-servers/${id}/sync-tools`,
     body: payload,
+  });
+  return res.data;
+}
+
+export interface PlatformMcpToolSummary {
+  name: string;
+  title: string;
+  description: string;
+  read_only_hint: boolean;
+  destructive_hint: boolean;
+}
+
+export interface PlatformMcpSettings {
+  enabled: boolean;
+  read_only: boolean;
+  routing_headers: boolean;
+  allowed_origins: string[];
+  revision: number;
+  updated_at?: string | null;
+  runtime_enabled: boolean;
+  runtime_read_only: boolean;
+  runtime_routing_headers: boolean;
+  runtime_allowed_origins: string[];
+  server_name: string;
+  server_version: string;
+  latest_protocol_version: string;
+  supported_protocol_versions: string[];
+  endpoints: string[];
+  tools: PlatformMcpToolSummary[];
+  resources: string[];
+}
+
+export interface UpdatePlatformMcpSettingsInput {
+  enabled: boolean;
+  read_only: boolean;
+  routing_headers: boolean;
+  allowed_origins: string[];
+  expected_revision: number;
+}
+
+export async function fetchPlatformMcpSettings(): Promise<PlatformMcpSettings> {
+  const res = await adminClient.request<undefined, PlatformMcpSettings>({
+    operationId: "platformGetMcpSettings",
+    method: "GET",
+    path: "/v1/platform/mcp-settings",
+  });
+  return res.data;
+}
+
+export async function updatePlatformMcpSettings(
+  payload: UpdatePlatformMcpSettingsInput,
+  idempotencyKey?: string
+): Promise<PlatformMcpSettings> {
+  const res = await adminClient.request<UpdatePlatformMcpSettingsInput, PlatformMcpSettings>({
+    operationId: "platformUpdateMcpSettings",
+    method: "PUT",
+    path: "/v1/platform/mcp-settings",
+    body: payload,
+    idempotencyKey,
+  });
+  return res.data;
+}
+
+export interface PlatformMcpApiKey {
+  id: string;
+  name: string;
+  key_prefix: string;
+  read_only: boolean;
+  user_id: string;
+  created_by_name?: string;
+  expires_at?: string | null;
+  last_used_at?: string | null;
+  revoked_at?: string | null;
+  created_at: string;
+}
+
+export interface CreatePlatformMcpKeyInput {
+  name: string;
+  read_only: boolean;
+  expires_in_days: number;
+}
+
+export interface CreatedPlatformMcpApiKey {
+  key: PlatformMcpApiKey;
+  api_key: string;
+}
+
+export async function fetchPlatformMcpKeys(): Promise<PlatformMcpApiKey[]> {
+  const res = await adminClient.request<undefined, { items: PlatformMcpApiKey[] }>({
+    operationId: "platformListMcpKeys",
+    method: "GET",
+    path: "/v1/platform/mcp-keys",
+  });
+  return res.data?.items ?? [];
+}
+
+export async function createPlatformMcpKey(
+  payload: CreatePlatformMcpKeyInput
+): Promise<CreatedPlatformMcpApiKey> {
+  const res = await adminClient.request<CreatePlatformMcpKeyInput, CreatedPlatformMcpApiKey>({
+    operationId: "platformCreateMcpKey",
+    method: "POST",
+    path: "/v1/platform/mcp-keys",
+    body: payload,
+  });
+  return res.data;
+}
+
+export async function revokePlatformMcpKey(id: string): Promise<{ revoked: boolean }> {
+  const res = await adminClient.request<undefined, { revoked: boolean }>({
+    operationId: "platformRevokeMcpKey",
+    method: "DELETE",
+    path: `/v1/platform/mcp-keys/${encodeURIComponent(id)}`,
   });
   return res.data;
 }
@@ -1110,25 +1454,61 @@ export async function exportPlatformLogsNDJSON(options?: Omit<PlatformLogQueryOp
   if (options?.from) params.set("from", options.from);
   if (options?.to) params.set("to", options.to);
 
-  const url = `/v1/platform/logs/export${params.toString() ? "?" + params.toString() : ""}`;
-  const token = adminSession.getAccessToken();
-  const headers: Record<string, string> = {
-    Accept: "application/x-ndjson, text/plain",
-  };
-  if (token) {
-    headers.Authorization = `Bearer ${token}`;
+  const initialEpoch = adminSession.getSessionEpoch();
+  const expiresAt = adminSession.getSnapshot().accessExpiresAt;
+  if (
+    adminSession.getStatus() === "authenticated" &&
+    (!adminSession.getAccessToken() || (expiresAt !== null && expiresAt <= Date.now() + 10_000))
+  ) {
+    try {
+      await adminSession.refresh();
+    } catch {
+      // Fall through to 401 handling below.
+    }
+    if (adminSession.getSessionEpoch() !== initialEpoch) {
+      throw new Error("auth.session_epoch_mismatch");
+    }
   }
 
-  const res = await fetch(url, {
-    method: "GET",
-    headers,
-    credentials: "same-origin",
-  });
+  const url = `/v1/platform/logs/export${params.toString() ? "?" + params.toString() : ""}`;
+  const runFetch = () => {
+    const token = adminSession.getAccessToken();
+    const headers: Record<string, string> = {
+      Accept: "application/x-ndjson, text/plain",
+    };
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+    return fetch(url, {
+      method: "GET",
+      headers,
+      credentials: "same-origin",
+    });
+  };
 
+  let res = await runFetch();
+  if (res.status === 401) {
+    if (adminSession.getSessionEpoch() !== initialEpoch) {
+      throw new Error("auth.session_epoch_mismatch");
+    }
+    await adminSession.refresh();
+    if (adminSession.getSessionEpoch() !== initialEpoch) {
+      throw new Error("auth.session_epoch_mismatch");
+    }
+    res = await runFetch();
+  }
+
+  if (adminSession.getSessionEpoch() !== initialEpoch) {
+    throw new Error("auth.session_epoch_mismatch");
+  }
   if (!res.ok) {
     throw new Error(`Export failed with status ${res.status}`);
   }
-  return res.text();
+  const text = await res.text();
+  if (adminSession.getSessionEpoch() !== initialEpoch) {
+    throw new Error("auth.session_epoch_mismatch");
+  }
+  return text;
 }
 
 // --- 租户成员与用户管理 API ---
@@ -1258,6 +1638,10 @@ export async function fetchPlatformMembers(limit = 50, cursor?: string): Promise
   return res.data;
 }
 
+export async function fetchAllPlatformMembers(): Promise<PlatformMember[]> {
+  return collectAllCursorPages((cursor) => fetchPlatformMembers(100, cursor));
+}
+
 export async function fetchPlatformMember(memberId: string): Promise<PlatformMember> {
   const res = await adminClient.request<undefined, PlatformMember>({
     operationId: "admin.platform.getMember",
@@ -1341,16 +1725,26 @@ export async function fetchLlmPricings(
   modelId?: string,
   channelId?: string
 ): Promise<LlmPricing[]> {
-  const query: Record<string, string | number> = { limit };
-  if (modelId) query.model_id = modelId;
-  if (channelId) query.channel_id = channelId;
-  const res = await adminClient.request<undefined, PagedItems<LlmPricing>>({
-    operationId: "admin.llm.listPricings",
-    method: "GET",
-    path: "/v1/llm/pricing",
-    query,
-  });
-  return res.data.items;
+  const safeLimit = Math.min(100, Math.max(1, Math.trunc(limit) || 100));
+  const items: LlmPricing[] = [];
+  let cursor: string | undefined;
+
+  do {
+    const query: Record<string, string | number> = { limit: safeLimit };
+    if (modelId) query.model_id = modelId;
+    if (channelId) query.channel_id = channelId;
+    if (cursor) query.cursor = cursor;
+    const res = await adminClient.request<undefined, PagedItems<LlmPricing>>({
+      operationId: "admin.llm.listPricings",
+      method: "GET",
+      path: "/v1/llm/pricing",
+      query,
+    });
+    items.push(...res.data.items);
+    cursor = res.data.has_more && res.data.next_cursor ? res.data.next_cursor : undefined;
+  } while (cursor);
+
+  return items;
 }
 
 export interface ProtocolMeta {
@@ -1402,6 +1796,10 @@ export async function listBillingGroups(limit = 100, cursor?: string): Promise<P
   return res.data;
 }
 
+export async function listAllBillingGroups(): Promise<BillingGroup[]> {
+  return collectAllCursorPages((cursor) => listBillingGroups(100, cursor));
+}
+
 export async function createBillingGroup(payload: BillingGroupInput): Promise<BillingGroup> {
   const res = await adminClient.request<BillingGroupInput, BillingGroup>({
     operationId: "admin.llm.createBillingGroup",
@@ -1437,6 +1835,10 @@ export async function listWallets(
     query,
   });
   return res.data;
+}
+
+export async function listAllWallets(userId?: string): Promise<UserWallet[]> {
+  return collectAllCursorPages((cursor) => listWallets(100, cursor, userId));
 }
 
 export async function listWalletTransactions(

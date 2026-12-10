@@ -20,6 +20,13 @@ export interface Novel {
   target_words: number;
   target_completion_date: string | null;
   word_count: number;
+  logline?: string;
+  tags?: string[];
+  tone?: string;
+  narrative_pov?: string;
+  target_audience?: string;
+  cover_file_id?: string | null;
+  cover_prompt?: string;
   revision: number;
   created_at: string;
   updated_at: string;
@@ -31,6 +38,13 @@ export interface CreateNovelInput {
   category?: string;
   target_words?: number;
   target_completion_date?: string | null;
+  logline?: string;
+  tags?: string[];
+  tone?: string;
+  narrative_pov?: string;
+  target_audience?: string;
+  cover_file_id?: string | null;
+  cover_prompt?: string;
 }
 
 export interface UpdateNovelInput {
@@ -40,6 +54,13 @@ export interface UpdateNovelInput {
   category: string;
   target_words: number;
   target_completion_date: string | null;
+  logline?: string;
+  tags?: string[];
+  tone?: string;
+  narrative_pov?: string;
+  target_audience?: string;
+  cover_file_id?: string | null;
+  cover_prompt?: string;
 }
 
 export interface WritingStatistics {
@@ -61,7 +82,9 @@ export interface Volume {
   id: string;
   novel_id: string;
   title: string;
+  summary?: string;
   order_index: number;
+  position?: number;
   revision: number;
   created_at: string;
   updated_at: string;
@@ -72,25 +95,148 @@ export interface CreateVolumeInput {
   summary: string;
 }
 
+export interface UpdateVolumeInput {
+  expected_revision: number;
+  title: string;
+  summary: string;
+}
+
 export interface Chapter {
   id: string;
   novel_id: string;
   volume_id: string | null;
   title: string;
   order_index: number;
+  position?: number;
   word_count: number;
   status?: string;
   confirmed_version: number;
   confirmed_version_id?: string | null;
   current_version_id?: string;
+  outline_summary?: string;
+  chapter_summary?: string;
+  story_time?: string;
   revision: number;
   created_at: string;
   updated_at: string;
 }
 
+export interface UpdateChapterInput {
+  expected_revision: number;
+  title: string;
+  outline_summary?: string;
+  chapter_summary?: string;
+  story_time?: string;
+}
+
+export interface ChapterVersionSummary {
+  id: string;
+  chapter_id: string;
+  novel_id: string;
+  chapter_revision: number;
+  title: string;
+  content_hash: string;
+  word_count: number;
+  source: string;
+  actor_id?: string | null;
+  restored_from_version_id?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ChapterDiffHunk {
+  kind: string;
+  old_start: number;
+  old_length: number;
+  new_start: number;
+  new_length: number;
+  text: string;
+}
+
+export interface ChapterDiff {
+  from_version_id: string;
+  to_version_id: string;
+  offset_unit: string;
+  hunks: ChapterDiffHunk[];
+  coarse: boolean;
+}
+
+export interface MediaAsset {
+  id: string;
+  novel_id: string;
+  chapter_id: string | null;
+  entity_id: string | null;
+  kind: "cover" | "illustration" | "character_portrait" | "scene_art" | string;
+  file_id: string;
+  prompt: string;
+  caption: string;
+  model_used: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export type KnowledgeCategory = "style_bible" | "research" | "world_doc" | "glossary" | "web_note";
+
+export interface KnowledgeDoc {
+  id: string;
+  novel_id: string | null;
+  category: KnowledgeCategory | string;
+  title: string;
+  content: string;
+  source_url: string;
+  file_id: string | null;
+  tags: string[];
+  pinned: boolean;
+  revision: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CreateKnowledgeDocInput {
+  novel_id?: string | null;
+  category: string;
+  title: string;
+  content: string;
+  source_url?: string;
+  file_id?: string | null;
+  tags?: string[];
+  pinned?: boolean;
+}
+
+export interface UpdateKnowledgeDocInput {
+  expected_revision: number;
+  category: string;
+  title: string;
+  content: string;
+  source_url?: string;
+  tags?: string[];
+  pinned?: boolean;
+}
+
+export interface KnowledgeSearchHit {
+  doc_id: string;
+  novel_id: string | null;
+  category: string;
+  title: string;
+  pinned: boolean;
+  chunk_index: number;
+  snippet: string;
+  score: number;
+  source: string;
+}
+
+export interface KnowledgeSearchResult {
+  query: string;
+  mode: string;
+  hits: KnowledgeSearchHit[];
+}
+
 export interface CreateChapterInput {
   volume_id: string;
   title: string;
+  outline_summary?: string;
+  chapter_summary?: string;
+  story_time?: string;
 }
 
 export interface ChapterBody {
@@ -144,40 +290,143 @@ export interface OutlineNode {
   id: string;
   novel_id: string;
   parent_id?: string | null;
+  target_id?: string;
   title: string;
-  synopsis: string;
-  level: "novel" | "volume" | "chapter";
-  order_index: number;
+  synopsis?: string;
+  summary?: string;
+  level: "novel" | "master" | "volume" | "chapter";
+  order_index?: number;
+  position?: number;
+  status?: "draft" | "ready" | "archived";
   revision: number;
   created_at: string;
+  updated_at?: string;
 }
 
 export interface CreateOutlineNodeInput {
   parent_id?: string | null;
+  target_id?: string;
   title: string;
   synopsis?: string;
-  level: "novel" | "volume" | "chapter";
+  summary?: string;
+  level: "novel" | "master" | "volume" | "chapter";
   order_index?: number;
+}
+
+export type OutlineBeatType = "setup" | "conflict" | "turn" | "climax" | "resolution";
+export type OutlineHookType = "none" | "danger" | "revelation" | "emotion";
+
+export interface OutlineBeat {
+  id: string;
+  novel_id: string;
+  node_id: string;
+  title: string;
+  description: string;
+  beat_type: OutlineBeatType | string;
+  hook_type: OutlineHookType | string;
+  tension: number;
+  expected_words: number;
+  position: number;
+  status: "planned" | "written" | string;
+  revision: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CreateBeatInput {
+  node_id: string;
+  title: string;
+  description: string;
+  beat_type: OutlineBeatType;
+  hook_type: OutlineHookType;
+  tension: number;
+  expected_words: number;
+}
+
+export interface UpdateBeatInput extends CreateBeatInput {
+  expected_revision: number;
+  status: "planned" | "written";
+}
+
+export type OutlineClueStatus =
+  | "planned"
+  | "planted"
+  | "developing"
+  | "revealed"
+  | "closed"
+  | "abandoned";
+
+export interface OutlineClue {
+  id: string;
+  novel_id: string;
+  title: string;
+  description: string;
+  status: OutlineClueStatus | string;
+  planted_node_id: string | null;
+  planned_reveal_node_id: string | null;
+  last_node_id: string | null;
+  reason: string | null;
+  revision: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CreateClueInput {
+  title: string;
+  description: string;
+  planned_reveal_node_id: string | null;
+}
+
+export interface UpdateClueInput {
+  expected_revision: number;
+  title: string;
+  description: string;
+  planned_reveal_node_id: string | null;
+}
+
+export interface TransitionClueInput {
+  expected_revision: number;
+  to_status: Exclude<OutlineClueStatus, "planned">;
+  node_id: string | null;
+  reason: string | null;
 }
 
 export interface Scene {
   id: string;
   novel_id: string;
   chapter_id: string;
+  node_id?: string;
   title: string;
   summary: string;
-  order_index: number;
-  word_count: number;
+  pov_entity_id?: string | null;
+  location_entity_id?: string | null;
+  order_index?: number;
+  position?: number;
+  status?: "planned" | "written";
+  word_count?: number;
   beats?: string;
+  revision?: number;
+  source_revision?: number | null;
+  source_hash?: string | null;
+  start_offset?: number | null;
+  end_offset?: number | null;
   created_at: string;
+  updated_at?: string;
 }
 
 export interface CreateSceneInput {
-  chapter_id: string;
+  chapter_id?: string;
+  node_id?: string;
   title: string;
   summary?: string;
+  pov_entity_id?: string | null;
+  location_entity_id?: string | null;
   order_index?: number;
   beats?: string;
+  source_revision?: number | null;
+  source_hash?: string | null;
+  start_offset?: number | null;
+  end_offset?: number | null;
 }
 
 export interface PacingPoint {
@@ -198,33 +447,126 @@ export interface PacingAnalysis {
 // ==========================================
 // 3. 设定与事实图谱域 (Worldview Domain)
 // ==========================================
+export interface CharacterProfile {
+  appearance?: string;
+  personality?: string;
+  speech_style?: string;
+  catchphrase?: string;
+  motivation?: string;
+  flaw?: string;
+  secret?: string;
+  abilities?: string;
+  faction?: string;
+  [key: string]: unknown;
+}
+
 export interface Character {
   id: string;
   novel_id: string;
   name: string;
-  role_type: "protagonist" | "antagonist" | "supporting" | "cameo";
+  role_type: "protagonist" | "antagonist" | "supporting" | "cameo" | string;
   gender?: string;
-  goals: string[];
-  summary: string;
+  goals?: string[];
+  summary?: string;
+  description?: string;
+  aliases?: string[];
+  life_status?: string;
+  realm_rank?: number;
+  status?: string;
+  portrait_file_id?: string | null;
+  profile?: CharacterProfile;
   avatar_url?: string;
   revision: number;
 }
 
 export interface CreateCharacterInput {
   name: string;
-  role_type: "protagonist" | "antagonist" | "supporting" | "cameo";
+  role_type: "protagonist" | "antagonist" | "supporting" | "cameo" | string;
   gender?: string;
   goals?: string[];
   summary?: string;
+  description?: string;
+  aliases?: string[];
+  portrait_file_id?: string | null;
+  profile?: CharacterProfile;
 }
+
+export interface UpdateCharacterInput {
+  expected_revision: number;
+  name: string;
+  description: string;
+  aliases: string[];
+  role_type: string;
+  status: string;
+  portrait_file_id?: string | null;
+  profile?: CharacterProfile;
+}
+
+export type LoreCategory = "faction" | "place" | "system" | "item" | "history" | "other";
 
 export interface LoreEntry {
   id: string;
   novel_id: string;
-  category: "power_system" | "geography" | "faction" | "item" | "history";
+  category: LoreCategory | "power_system" | "geography" | string;
   title: string;
-  content: string;
+  content?: string;
+  description?: string;
+  status?: string;
+  portrait_file_id?: string | null;
+  profile?: Record<string, unknown>;
   revision: number;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface CreateLoreInput {
+  title: string;
+  description: string;
+  category: LoreCategory;
+  portrait_file_id?: string | null;
+  profile?: Record<string, unknown>;
+}
+
+export interface UpdateLoreInput {
+  expected_revision: number;
+  title: string;
+  description: string;
+  category: LoreCategory;
+  status: "active" | "archived";
+  portrait_file_id?: string | null;
+  profile?: Record<string, unknown>;
+}
+
+export interface WorldRelation {
+  id: string;
+  novel_id: string;
+  subject_id: string;
+  predicate: string;
+  object_id: string;
+  description: string;
+  weight: number;
+  status: string;
+  revision: number;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface CreateRelationInput {
+  subject_id: string;
+  predicate: string;
+  object_id: string;
+  description: string;
+  weight: number;
+}
+
+export interface UpdateRelationInput {
+  expected_revision: number;
+  subject_id: string;
+  predicate: string;
+  object_id: string;
+  description: string;
+  weight: number;
+  status: string;
 }
 
 export interface GraphNode {
@@ -253,14 +595,29 @@ export interface WorldRevisionResponse {
 // ==========================================
 // 4. 智能体与工作流域 (Agent Domain)
 // ==========================================
+export type AgentApprovalMode = "decision_auto" | "yolo" | "high_risk_only" | "review_all";
+
+export interface AgentRunNode {
+  id: string;
+  node_key?: string;
+  role: string;
+  definition_key?: string;
+  model_id?: string | null;
+  thinking_enabled?: boolean | null;
+  reasoning_effort?: string;
+  service_tier?: string;
+  status: string;
+}
+
 export interface AgentRun {
   id: string;
   revision: number;
   workflow_id?: string;
   resource: AgentResourceRef | null;
   policy_version_id: string;
+  approval_mode?: AgentApprovalMode;
   pending_questions: AgentQuestion[];
-  nodes?: Array<{id: string; role: string; status: string}>;
+  nodes?: AgentRunNode[];
   status: "queued" | "pending" | "running" | "waiting_approval" | "waiting_clarification" | "cancelling" | "succeeded" | "completed" | "failed" | "cancelled";
   prompt?: string;
   context_assembly?: Record<string, unknown>;
@@ -291,20 +648,30 @@ export interface CancelRunInput {
   expected_revision: number;
 }
 
+export interface AgentModelOverride {
+  model_id?: string;
+  thinking_enabled?: boolean;
+  reasoning_effort?: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+  service_tier?: "standard" | "fast" | "ultrafast";
+  fast_mode?: boolean;
+}
+
 export interface CreateRunInput {
   task_kind: string;
   task_key?: string;
   task_policy_version_id?: string;
-  resource: AgentResourceRef;
+  resource?: AgentResourceRef;
   instruction: string;
   definition_id: string;
   workflow_id?: string;
   model_id?: string;
   model_key?: string;
   thinking_enabled?: boolean;
-  reasoning_effort?: "off" | "low" | "medium" | "high" | "xhigh";
+  reasoning_effort?: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
   service_tier?: "standard" | "fast" | "ultrafast";
   fast_mode?: boolean;
+  agent_overrides?: Record<string, AgentModelOverride>;
+  approval_mode?: AgentApprovalMode;
 }
 
 export type QuestionResponseSchema =
@@ -353,6 +720,7 @@ export interface AgentRunSummary {
   revision: number;
   task_kind: string;
   status: AgentRun["status"];
+  approval_mode?: AgentApprovalMode;
   resource: AgentResourceRef | null;
   created_at: string;
 }
@@ -373,15 +741,46 @@ export interface AgentAuditRun {
 
 export interface CatalogDefinition {
   id: string;
+  definition_key?: string;
   title: string;
   version_id: string;
   task_kinds: string[];
+  node_role?: string;
+  is_orchestrator?: boolean;
+  is_default_orchestrator?: boolean;
+  default_workflow_id?: string | null;
+  can_delegate?: boolean;
+}
+
+export interface CatalogWorkflowNode {
+  node_key: string;
+  role: string;
+  definition_id?: string;
+  definition_key?: string;
+  definition_title?: string;
+  depends_on: string[];
+  required: boolean;
 }
 
 export interface CatalogWorkflow {
   id: string;
+  workflow_key?: string;
   title: string;
   version_id: string;
+  node_count?: number;
+  is_default?: boolean;
+  scene?: "general" | "workspace" | "chapter" | string;
+  task_kinds?: string[];
+  nodes?: CatalogWorkflowNode[];
+}
+
+export interface CreatorAgentPreference {
+  definition_id: string;
+  model_id?: string | null;
+  thinking_enabled?: boolean | null;
+  reasoning_effort?: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "";
+  service_tier?: "standard" | "fast" | "ultrafast" | "";
+  updated_at?: string;
 }
 
 export interface ArtifactView {
@@ -416,18 +815,44 @@ export interface LlmModel {
   title?: string;
   upstream_name?: string;
   provider: string;
+  vendor?: string;
   model_type?: LlmModelType;
   capabilities?: string[];
-  supported_thinking_efforts?: Array<"off" | "low" | "medium" | "high" | "xhigh">;
+  supports_vision?: boolean;
+  supported_thinking_efforts?: Array<"off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max">;
   supported_service_tiers?: Array<"standard" | "fast" | "ultrafast">;
   default_thinking_effort?: string;
   default_service_tier?: string;
   context_window: number;
+  max_input_tokens?: number;
   max_output_tokens?: number;
   pricing_input_per_m: number;
   pricing_output_per_m: number;
   enabled?: boolean;
   status: "healthy" | "degraded" | "offline";
+}
+
+export interface LlmImageGenerationInput {
+  model_id?: string;
+  model?: string;
+  prompt: string;
+  negative_prompt?: string;
+  aspect_ratio?: string;
+  style?: string;
+  n?: number;
+  task_key?: string;
+}
+
+export interface LlmGeneratedImage {
+  file_id?: string;
+  b64_json?: string;
+  url?: string;
+  revised_prompt?: string;
+  mime_type?: string;
+}
+
+export interface LlmImageGenerationResponse {
+  images: LlmGeneratedImage[];
 }
 
 export interface KeyChannel {

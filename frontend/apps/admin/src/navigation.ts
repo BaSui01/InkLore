@@ -3,7 +3,7 @@
  * 严格遵循无 # 号普通路径契约与平滑自动迁移
  */
 
-export type AdminView = "dashboard" | "channels" | "models" | "users" | "agents" | "logs" | "mail-settings";
+export type AdminView = "dashboard" | "channels" | "models" | "users" | "quotas" | "agents" | "mcp-servers" | "logs" | "mail-settings";
 export type AdminAuthView = "login" | "forgot-password";
 export type AnyAdminView = AdminView | AdminAuthView;
 
@@ -12,7 +12,9 @@ export const VALID_ADMIN_VIEWS: AdminView[] = [
   "channels",
   "models",
   "users",
+  "quotas",
   "agents",
+  "mcp-servers",
   "logs",
   "mail-settings",
 ];
@@ -32,6 +34,9 @@ export function viewAt(rawPath: string): AnyAdminView | undefined {
   const segment = clean.replace(/^\//, "");
   if (segment === "audit" || segment === "project-logs") {
     return "logs";
+  }
+  if (segment === "wallets") {
+    return "quotas";
   }
   if (AUTH_ADMIN_VIEWS.includes(segment as AdminAuthView)) {
     return segment as AdminAuthView;

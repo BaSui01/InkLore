@@ -4,7 +4,7 @@
  * 接入真实后端 /v1/llm/channels 与 /v1/llm/keys 接口
  */
 
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import {
   Layers,
   Plus,
@@ -22,6 +22,7 @@ import {
   ConfirmDialog,
   CopyButton,
   FilterToolbar,
+  Modal,
   ModelBrandIcon,
   SegmentedControl,
   SkeletonCard,
@@ -36,10 +37,12 @@ import { useAdminSession } from "../context/AdminSessionContext";
 import { StatusBadge } from "../components/StatusBadge";
 import { EmptyState } from "../components/EmptyState";
 import { ChannelModal } from "./ChannelModal";
+import { ChannelProbeResultCard } from "./ChannelProbeResultCard";
 import { normalizeProtocolId } from "../utils/protocolPresets";
 import { parseExplicitModelType } from "../utils/modelCapabilities";
 import { useLlmProtocols } from "../hooks/useLlmProtocols";
 import {
+  ChannelTestResult,
   LlmChannel,
   LlmKey,
   LlmModel,
@@ -106,6 +109,7 @@ export function ChannelsRoute() {
   // Modal State (Create / Edit via ChannelModal)
   const [modalOpen, setModalOpen] = useState(false);
   const [editingChannel, setEditingChannel] = useState<LlmChannel | null>(null);
+  const [modalInitialTab, setModalInitialTab] = useState<"general" | "keys" | "models">("general");
 
   // Delete Confirm Dialog State
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
@@ -114,7 +118,11 @@ export function ChannelsRoute() {
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [togglingId, setTogglingId] = useState<string | null>(null);
   const [probingId, setProbingId] = useState<string | null>(null);
-  const [probeLatencyMap, setProbeLatencyMap] = useState<Record<string, { ok: boolean; ms: number; message?: string }>>({});
+  const [probeResultMap, setProbeResultMap] = useState<Record<string, ChannelTestResult>>({});
+  const [inspectProbe, setInspectProbe] = useState<{
+    channel: LlmChannel;
+    result: ChannelTestResult;
+  } | null>(null);
 
   const handleToggleChannelEnabled = async (ch: LlmChannel) => {
     if (togglingId === ch.id) return;
@@ -172,50 +180,116 @@ export function ChannelsRoute() {
     setProbingId(ch.id);
     try {
       const res = await testLlmChannel({ channel_id: ch.id });
-      setProbeLatencyMap((prev) => ({
+      setProbeResultMap((prev) => ({
         ...prev,
-        [ch.id]: { ok: res.ok, ms: res.latency_ms, message: res.message },
+        [ch.id]: res,
       }));
+      setInspectProbe((prev) => (prev && prev.channel.id === ch.id ? { channel: ch, result: res } : prev));
+
+      const modelProtoLabel = [
+        res.model,
+        res.protocol ? `(${res.protocol}${res.model_type ? ` / ${res.model_type}` : ""})` : "",
+      ]
+        .filter(Boolean)
+        .join(" ");
+
       if (res.ok) {
-        toast.success(`${ch.title} · HTTP ${res.status_code} · ${res.latency_ms}ms`);
+        const previewSnippet = res.response_preview
+          ? `${res.response_preview.slice(0, 72)}${res.response_preview.length > 72 ? "…" : ""}`
+          : "";
+        const descParts = [
+          modelProtoLabel,
+          res.key_title ? `${t("admin.channels.probe_field_key")}: ${res.key_title}` : "",
+          res.usage?.total_tokens ? `${res.usage.total_tokens} tokens` : "",
+          previewSnippet,
+        ].filter(Boolean);
+
+        toast.success(`${ch.title} · HTTP ${res.status_code} · ${res.latency_ms}ms`, {
+          description: descParts.join(" · ") || res.endpoint,
+          durationMs: 7000,
+          action: {
+            label: t("admin.channels.probe_view_detail"),
+            onClick: () => setInspectProbe({ channel: ch, result: res }),
+          },
+        });
       } else {
-        toast.error(`${ch.title} · HTTP ${res.status_code} · ${res.message}`);
+        const statusPart =
+          res.status_code > 0 ? `HTTP ${res.status_code}` : t("admin.channels.probe_not_sent");
+        const latencyPart = res.latency_ms > 0 ? ` · ${res.latency_ms}ms` : "";
+        const descParts = [modelProtoLabel, res.message, res.diagnostic_hint].filter(Boolean);
+
+        toast.error(`${ch.title} · ${statusPart}${latencyPart}`, {
+          description: descParts.join(" · "),
+          durationMs: 9000,
+          action: {
+            label: t("admin.channels.probe_view_detail"),
+            onClick: () => setInspectProbe({ channel: ch, result: res }),
+          },
+        });
       }
     } catch (err) {
       const msg = safeErrorText(err, t);
-      setProbeLatencyMap((prev) => ({
+      const fallbackRes: ChannelTestResult = {
+        ok: false,
+        status_code: 0,
+        latency_ms: 0,
+        endpoint: ch.base_url,
+        protocol: ch.protocol,
+        message: msg,
+      };
+      setProbeResultMap((prev) => ({
         ...prev,
-        [ch.id]: { ok: false, ms: 0, message: msg },
+        [ch.id]: fallbackRes,
       }));
-      toast.error(msg);
+      setInspectProbe((prev) =>
+        prev && prev.channel.id === ch.id ? { channel: ch, result: fallbackRes } : prev
+      );
+      toast.error(`${ch.title} · ${t("admin.channels.probe_status_fail")}`, {
+        description: msg,
+        durationMs: 8000,
+        action: {
+          label: t("admin.channels.probe_view_detail"),
+          onClick: () => setInspectProbe({ channel: ch, result: fallbackRes }),
+        },
+      });
     } finally {
       setProbingId(null);
     }
   };
 
-  const loadData = useCallback(async () => {
-    setLoading(true);
-    try {
-      const [c, k, p, m, pr] = await Promise.all([
-        fetchLlmChannels(),
-        fetchLlmKeys(),
-        fetchLlmProviders(),
-        fetchLlmModels(),
-        fetchLlmPricings(200),
-      ]);
-      setChannels(c);
-      setKeys(k);
-      setProviders(p);
-      setModels(m);
-      setPricings(pr);
-      setLoadedOnce(true);
-      setLoadError(null);
-    } catch (err) {
-      setNoticeSuccess(null);
-      setLoadError(err);
-    } finally {
-      setLoading(false);
+  const inflightLoadRef = useRef<Promise<void> | null>(null);
+
+  const loadData = useCallback(() => {
+    if (inflightLoadRef.current) {
+      return inflightLoadRef.current;
     }
+    const run = (async () => {
+      setLoading(true);
+      try {
+        const [c, k, p, m, pr] = await Promise.all([
+          fetchLlmChannels(),
+          fetchLlmKeys(),
+          fetchLlmProviders(),
+          fetchLlmModels(),
+          fetchLlmPricings(100),
+        ]);
+        setChannels(c);
+        setKeys(k);
+        setProviders(p);
+        setModels(m);
+        setPricings(pr);
+        setLoadedOnce(true);
+        setLoadError(null);
+      } catch (err) {
+        setNoticeSuccess(null);
+        setLoadError(err);
+      } finally {
+        setLoading(false);
+        inflightLoadRef.current = null;
+      }
+    })();
+    inflightLoadRef.current = run;
+    return run;
   }, []);
 
   useEffect(() => {
@@ -258,11 +332,16 @@ export function ChannelsRoute() {
 
   const handleOpenCreateModal = () => {
     setEditingChannel(null);
+    setModalInitialTab("general");
     setModalOpen(true);
   };
 
-  const handleOpenEditModal = (ch: LlmChannel) => {
+  const handleOpenEditModal = (
+    ch: LlmChannel,
+    tab: "general" | "keys" | "models" = "general"
+  ) => {
     setEditingChannel(ch);
+    setModalInitialTab(tab);
     setModalOpen(true);
   };
 
@@ -333,7 +412,7 @@ export function ChannelsRoute() {
         if (
           selectedStatusFilter === "cooling" &&
           ch.breaker_state !== "open" &&
-          ch.breaker_state !== "cooling"
+          ch.breaker_state !== "half_open"
         ) {
           return false;
         }
@@ -342,18 +421,41 @@ export function ChannelsRoute() {
     });
   }, [channels, searchQuery, selectedProviderFilter, selectedStatusFilter, providerMap, modelMap]);
 
+  useEffect(() => {
+    const totalPages = Math.max(1, Math.ceil(filteredChannels.length / pageSize));
+    if (page > totalPages) {
+      setPage(totalPages);
+    }
+  }, [filteredChannels.length, pageSize, page]);
+
   const paginatedChannels = useMemo(() => {
     const start = (page - 1) * pageSize;
     return filteredChannels.slice(start, start + pageSize);
   }, [filteredChannels, page, pageSize]);
 
   const providerFilterOptions = useMemo(() => {
-    const opts = [{ label: t("admin.channels.protocol_label"), value: "all" }];
+    const opts: Array<{ label: string; value: string; icon?: import("react").ReactNode }> = [
+      {
+        label: t("admin.channels.protocol_label"),
+        value: "all",
+        icon: <Layers className="w-3.5 h-3.5 text-[var(--action-primary)]" />,
+      },
+    ];
     channelProtocols.forEach((opt) => {
-      opts.push({ label: formatProtocolLabel(opt.id, t), value: opt.id });
+      opts.push({
+        label: formatProtocolLabel(opt.id, t),
+        value: opt.id,
+        icon: (
+          <ModelBrandIcon
+            protocol={opt.id}
+            provider={getProviderCode(opt.id) || undefined}
+            size={14}
+          />
+        ),
+      });
     });
     return opts;
-  }, [channelProtocols, formatProtocolLabel, t]);
+  }, [channelProtocols, formatProtocolLabel, getProviderCode, t]);
 
   const statusFilterOptions = useMemo(
     () => [
@@ -423,17 +525,8 @@ export function ChannelsRoute() {
     const prov = providerMap.get(ch.provider_id);
     const protoId = normalizeProtocolId(ch.protocol || prov?.protocol);
     const boundKeys = keyMap.get(ch.id) || [];
-    const probeStatus = probeLatencyMap[ch.id];
+    const probeStatus = probeResultMap[ch.id];
 
-    const modelBadges: {
-      id: string;
-      name: string;
-      upstream?: string;
-      vendor?: string;
-      protocol?: string;
-      endpointPath?: string;
-      resolvedUrl?: string;
-    }[] = [];
     const activeProtoSet = new Set<string>();
     const activeEndpointSet = new Set<string>();
     const resolvedUrlSet = new Set<string>();
@@ -447,18 +540,6 @@ export function ChannelsRoute() {
       if (bmProto) activeProtoSet.add(bmProto);
       if (epPath) activeEndpointSet.add(epPath);
       if (epUrl) resolvedUrlSet.add(epUrl);
-      modelBadges.push({
-        id: bm.id || `${bm.model_id}:${bmProto || "default"}`,
-        name: m?.title || bm.upstream_model || bm.model_id,
-        upstream:
-          bm.upstream_model && m && bm.upstream_model !== m.upstream_name
-            ? `${m.upstream_name} -> ${bm.upstream_model}`
-            : bm.upstream_model || m?.upstream_name,
-        vendor: m?.vendor || prov?.code,
-        protocol: bmProto,
-        endpointPath: epPath || undefined,
-        resolvedUrl: epUrl,
-      });
     });
 
     const activeProtocols = Array.from(activeProtoSet);
@@ -478,14 +559,14 @@ export function ChannelsRoute() {
     return (
       <div
         key={ch.id}
-        className={`inklore-glass-card group rounded-2xl bg-[var(--bg-surface)] border transition-all duration-150 flex flex-col justify-between overflow-hidden shadow-[0_1px_2px_rgba(24,32,26,0.03)] hover:shadow-[0_8px_24px_-8px_rgba(24,32,26,0.1)] ${
+        className={`inklore-glass-card group rounded-2xl bg-[var(--bg-surface)] border transition-all duration-200 ease-out flex flex-col justify-between overflow-hidden ${
           ch.enabled
             ? "border-[var(--border-decorative)] hover:border-[var(--action-primary)]/45"
             : "border-[var(--border-decorative)]/80 hover:border-[var(--border-control)]"
         }`}
       >
         {/* 卡片头部 */}
-        <div className="px-4 py-3.5 border-b border-[var(--border-subtle)] bg-[var(--bg-paper)]/65 flex items-start justify-between gap-3">
+        <div className="px-4 py-3.5 border-b border-[var(--border-subtle)] bg-[var(--table-head-bg)] flex items-start justify-between gap-3">
           <div className="flex items-start gap-3 min-w-0">
             <ModelBrandIcon
               name={ch.title}
@@ -503,9 +584,14 @@ export function ChannelsRoute() {
                   activeProtocols.map((p) => (
                     <span
                       key={p}
-                      className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-mono font-medium bg-[var(--bg-subtle)] text-[var(--text-secondary)] border border-[var(--border-decorative)]"
+                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-mono font-medium bg-[var(--bg-subtle)] text-[var(--text-secondary)] border border-[var(--border-decorative)]"
                     >
-                      {formatProtocolLabel(p, t)}
+                      <ModelBrandIcon
+                        protocol={p}
+                        provider={getProviderCode(p) || undefined}
+                        size={11}
+                      />
+                      <span>{formatProtocolLabel(p, t)}</span>
                     </span>
                   ))
                 ) : (
@@ -514,16 +600,22 @@ export function ChannelsRoute() {
                   </span>
                 )}
                 {probeStatus && (
-                  <span
-                    title={probeStatus.message}
-                    className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-mono font-medium ${
+                  <button
+                    type="button"
+                    onClick={() => setInspectProbe({ channel: ch, result: probeStatus })}
+                    title={`${probeStatus.message} (${t("admin.channels.probe_view_detail")})`}
+                    className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-mono font-medium cursor-pointer transition-opacity hover:opacity-85 ${
                       probeStatus.ok
                         ? "bg-[var(--status-success)]/12 text-[var(--status-success)]"
                         : "bg-[var(--status-danger)]/12 text-[var(--status-danger)]"
                     }`}
                   >
-                    {probeStatus.ok ? `${probeStatus.ms}ms` : "ERR"}
-                  </span>
+                    {probeStatus.ok
+                      ? `HTTP ${probeStatus.status_code} · ${probeStatus.latency_ms}ms`
+                      : probeStatus.status_code > 0
+                      ? `HTTP ${probeStatus.status_code}`
+                      : "ERR"}
+                  </button>
                 )}
               </div>
             </div>
@@ -558,7 +650,7 @@ export function ChannelsRoute() {
                 )}
               </div>
             </div>
-            <div className="flex items-center justify-between gap-1.5 pl-2.5 pr-1 py-1 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-decorative)] font-mono text-[11px] text-[var(--text-secondary)]">
+            <div className="flex items-center justify-between gap-1.5 pl-2.5 pr-1 py-1 rounded-xl bg-[var(--input-bg,var(--bg-subtle))] border border-[var(--border-subtle)] font-mono text-[11px] text-[var(--text-secondary)]">
               <span className="truncate" title={resolvedEndpointsTitle}>
                 {ch.base_url}
               </span>
@@ -572,51 +664,8 @@ export function ChannelsRoute() {
             </div>
           </div>
 
-          {/* 绑定模型 */}
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)] font-medium">
-              <span>{t("admin.channels.col_model")}</span>
-              <span className="font-mono tabular-nums text-[var(--text-secondary)]">
-                {t("admin.channels.models_bound_count", String(modelBadges.length))}
-              </span>
-            </div>
-            <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto pr-1">
-              {modelBadges.length === 0 ? (
-                <span className="text-[11px] text-[var(--text-muted)] italic">
-                  {t("admin.models.no_channels")}
-                </span>
-              ) : (
-                modelBadges.slice(0, 4).map((b) => (
-                  <span
-                    key={b.id}
-                    title={b.resolvedUrl ? `${b.upstream || b.name} · ${b.resolvedUrl}` : b.upstream || b.name}
-                    className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[11px] font-medium bg-[var(--action-primary)]/10 text-[var(--action-primary)] border border-[var(--action-primary)]/20"
-                  >
-                    <ModelBrandIcon
-                      name={b.upstream || b.name}
-                      provider={b.vendor || getProviderCode(b.protocol)}
-                      protocol={b.protocol}
-                      size={13}
-                    />
-                    <span>{b.name}</span>
-                    {b.protocol && (
-                      <span className="font-mono text-[10px] opacity-80">
-                        {b.endpointPath ? `${b.protocol} · ${b.endpointPath}` : b.protocol}
-                      </span>
-                    )}
-                  </span>
-                ))
-              )}
-              {modelBadges.length > 4 && (
-                <span className="inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-mono bg-[var(--bg-subtle)] text-[var(--text-muted)] border border-[var(--border-decorative)]">
-                  +{modelBadges.length - 4}
-                </span>
-              )}
-            </div>
-          </div>
-
           {/* 调度指标条（单层分割容器，避免嵌套卡片） */}
-          <div className="grid grid-cols-3 divide-x divide-[var(--border-subtle)] rounded-xl bg-[var(--bg-canvas)]/75 border border-[var(--border-subtle)] text-center tabular-nums">
+          <div className="grid grid-cols-3 divide-x divide-[var(--border-subtle)] rounded-xl bg-[var(--input-bg,var(--bg-subtle))] border border-[var(--border-subtle)] text-center tabular-nums">
             <div className="py-2 px-2">
               <span className="text-[10px] text-[var(--text-muted)] block">
                 {t("admin.channels.col_weight")}
@@ -645,10 +694,10 @@ export function ChannelsRoute() {
         </div>
 
         {/* 卡片底部操作栏 */}
-        <div className="px-4 py-2.5 bg-[var(--bg-paper)] border-t border-[var(--border-subtle)] flex items-center justify-between gap-2">
+        <div className="px-4 py-2.5 bg-[var(--table-head-bg)] border-t border-[var(--border-subtle)] flex items-center justify-between gap-2">
           <button
             type="button"
-            onClick={() => handleOpenEditModal(ch)}
+            onClick={() => handleOpenEditModal(ch, "keys")}
             className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-lg text-[11px] font-medium transition-colors cursor-pointer ${
               boundKeys.length > 0
                 ? "text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]"
@@ -764,7 +813,7 @@ export function ChannelsRoute() {
 
       {/* 渠道工作区 */}
       <div className="flex-1 min-h-0 flex flex-col">
-        <div className="flex-1 p-4 sm:p-6 space-y-4">
+        <div className="flex-1 p-5 sm:p-6 space-y-5">
           {/* 搜索与筛选控制栏 */}
           <FilterToolbar
             searchQuery={searchQuery}
@@ -794,11 +843,11 @@ export function ChannelsRoute() {
             ]}
             showReset={hasActiveFilters}
             onReset={handleResetFilters}
-            className="inklore-glass-card p-3 bg-[var(--bg-surface)] border border-[var(--border-decorative)] rounded-xl shadow-[0_1px_2px_rgba(24,32,26,0.03)]"
+            className="inklore-glass-card p-3.5 bg-[var(--bg-surface)] border border-[var(--border-decorative)] rounded-2xl"
           />
 
           {!loadedOnce && loading ? (
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
               {Array.from({ length: 6 }).map((_, idx) => (
                 <SkeletonCard key={idx} lines={3} showFooter />
               ))}
@@ -822,7 +871,7 @@ export function ChannelsRoute() {
             </div>
           ) : viewMode === "grid" ? (
             /* 卡片网格视图 */
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
               {paginatedChannels.map(renderChannelCard)}
             </div>
           ) : (
@@ -833,39 +882,36 @@ export function ChannelsRoute() {
               </div>
 
               {/* Desktop 表格视图 (>=640px) */}
-              <div className="inklore-glass-card hidden sm:block rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-surface)] overflow-hidden shadow-[0_1px_2px_rgba(24,32,26,0.03)]">
+              <div className="inklore-glass-card hidden sm:block rounded-2xl border border-[var(--border-decorative)] bg-[var(--bg-surface)] overflow-hidden">
                 <div className="overflow-x-auto">
-                  <table className="w-full min-w-[1080px] text-xs text-left">
-                    <thead className="bg-[var(--bg-subtle)]/80 text-[var(--text-secondary)] border-b border-[var(--border-decorative)] font-mono tracking-wider sticky top-0 z-10">
+                  <table className="admin-table w-full min-w-[1080px] text-xs text-left">
+                    <thead className="sticky top-0 z-10 backdrop-blur-md">
                       <tr>
-                        <th className="px-4 py-3 whitespace-nowrap font-semibold">
+                        <th className="px-4 py-3">
                           {t("admin.channels.col_provider")}
                         </th>
-                        <th className="px-4 py-3 whitespace-nowrap font-semibold">
+                        <th className="px-4 py-3">
                           {t("admin.channels.col_title")}
                         </th>
-                        <th className="px-4 py-3 whitespace-nowrap font-semibold">
-                          {t("admin.channels.col_model")}
-                        </th>
-                        <th className="px-4 py-3 whitespace-nowrap font-semibold">
+                        <th className="px-4 py-3">
                           {t("admin.channels.col_endpoint")}
                         </th>
-                        <th className="px-4 py-3 whitespace-nowrap font-semibold">
+                        <th className="px-4 py-3">
                           {t("admin.channels.col_weight")}
                         </th>
-                        <th className="px-4 py-3 whitespace-nowrap font-semibold">
+                        <th className="px-4 py-3">
                           {t("admin.channels.col_rpm")}
                         </th>
-                        <th className="px-4 py-3 whitespace-nowrap font-semibold">
+                        <th className="px-4 py-3">
                           {t("admin.channels.col_concurrency")}
                         </th>
-                        <th className="px-4 py-3 whitespace-nowrap font-semibold">
+                        <th className="px-4 py-3">
                           {t("admin.channels.col_breaker")}
                         </th>
-                        <th className="px-4 py-3 whitespace-nowrap font-semibold">
+                        <th className="px-4 py-3">
                           {t("admin.channels.col_status")}
                         </th>
-                        <th className="px-4 py-3 text-right whitespace-nowrap font-semibold">
+                        <th className="px-4 py-3 !text-right">
                           {t("admin.channels.col_actions")}
                         </th>
                       </tr>
@@ -875,8 +921,8 @@ export function ChannelsRoute() {
                         const prov = providerMap.get(ch.provider_id);
                         const protoId = normalizeProtocolId(ch.protocol || prov?.protocol);
                         const boundKeys = keyMap.get(ch.id) || [];
-                        const probeStatus = probeLatencyMap[ch.id];
-                        const isCooling = ch.breaker_state === "open" || ch.breaker_state === "cooling";
+                        const probeStatus = probeResultMap[ch.id];
+                        const isCooling = ch.breaker_state === "open" || ch.breaker_state === "half_open";
                         const breakerKey = "admin.dashboard.breaker_" + (ch.breaker_state || "closed");
 
                         const rowModels = ch.models || [];
@@ -887,25 +933,23 @@ export function ChannelsRoute() {
                         });
                         if (rowProtoSet.size === 0 && protoId) rowProtoSet.add(protoId);
                         const rowProtocols = Array.from(rowProtoSet);
-                        const primaryProto = rowProtocols[0] || protoId || undefined;
 
                         return (
-                          <tr key={ch.id} className="hover:bg-[var(--bg-subtle)]/50 transition-colors">
+                          <tr key={ch.id} className="hover:bg-[var(--table-row-hover)] transition-colors duration-150">
                             <td className="px-4 py-3.5">
                               <div className="flex items-center gap-1.5 flex-wrap">
-                                <ModelBrandIcon
-                                  name={ch.title}
-                                  provider={getProviderCode(primaryProto) || prov?.code}
-                                  protocol={primaryProto}
-                                  size={16}
-                                />
                                 {rowProtocols.length > 0 ? (
                                   rowProtocols.map((rp) => (
                                     <span
                                       key={rp}
-                                      className="px-1.5 py-0.5 rounded text-[11px] font-mono font-semibold bg-[var(--bg-subtle)] text-[var(--text-primary)] border border-[var(--border-decorative)]"
+                                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-mono font-semibold bg-[var(--bg-subtle)] text-[var(--text-primary)] border border-[var(--border-decorative)]"
                                     >
-                                      {formatProtocolLabel(rp, t)}
+                                      <ModelBrandIcon
+                                        protocol={rp}
+                                        provider={getProviderCode(rp) || undefined}
+                                        size={12}
+                                      />
+                                      <span>{formatProtocolLabel(rp, t)}</span>
                                     </span>
                                   ))
                                 ) : (
@@ -914,16 +958,22 @@ export function ChannelsRoute() {
                                   </span>
                                 )}
                                 {probeStatus && (
-                                  <span
-                                    title={probeStatus.message}
-                                    className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-medium ${
+                                  <button
+                                    type="button"
+                                    onClick={() => setInspectProbe({ channel: ch, result: probeStatus })}
+                                    title={`${probeStatus.message} (${t("admin.channels.probe_view_detail")})`}
+                                    className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-medium cursor-pointer transition-opacity hover:opacity-85 ${
                                       probeStatus.ok
                                         ? "bg-[var(--status-success)]/12 text-[var(--status-success)]"
                                         : "bg-[var(--status-danger)]/12 text-[var(--status-danger)]"
                                     }`}
                                   >
-                                    {probeStatus.ok ? `${probeStatus.ms}ms` : "ERR"}
-                                  </span>
+                                    {probeStatus.ok
+                                      ? `HTTP ${probeStatus.status_code} · ${probeStatus.latency_ms}ms`
+                                      : probeStatus.status_code > 0
+                                      ? `HTTP ${probeStatus.status_code}`
+                                      : "ERR"}
+                                  </button>
                                 )}
                               </div>
                             </td>
@@ -937,44 +987,6 @@ export function ChannelsRoute() {
                                   </span>
                                 )}
                               </div>
-                            </td>
-                            <td className="px-4 py-3.5">
-                              {rowModels.length > 0 ? (
-                                <div className="flex flex-wrap gap-1 max-w-xs">
-                                  {rowModels.slice(0, 3).map((bm) => {
-                                    const m = modelMap.get(bm.model_id);
-                                    const bmProto = normalizeProtocolId(bm.protocol) || protoId || undefined;
-                                    const mt = parseExplicitModelType(m?.model_type);
-                                    const epPath = getEndpointPath(bmProto, mt);
-                                    const resolvedUrl = bmProto ? resolveChannelEndpoint(ch.base_url, bmProto, mt) : ch.base_url;
-                                    return (
-                                      <span
-                                        key={bm.id || `${bm.model_id}:${bmProto || "default"}`}
-                                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-mono bg-[var(--action-primary)]/10 text-[var(--action-primary)] border border-[var(--action-primary)]/20"
-                                        title={`${bm.upstream_model || m?.upstream_name || bm.model_id} · ${resolvedUrl}`}
-                                      >
-                                        <ModelBrandIcon
-                                          name={bm.upstream_model || m?.upstream_name}
-                                          provider={m?.vendor || getProviderCode(bmProto)}
-                                          protocol={bmProto}
-                                          size={12}
-                                        />
-                                        <span>{m?.title || bm.upstream_model || bm.model_id}</span>
-                                        {epPath && (
-                                          <span className="text-[10px] opacity-80">{epPath}</span>
-                                        )}
-                                      </span>
-                                    );
-                                  })}
-                                  {rowModels.length > 3 && (
-                                    <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-[var(--bg-canvas)] border border-[var(--border-decorative)] text-[var(--text-muted)]">
-                                      +{rowModels.length - 3}
-                                    </span>
-                                  )}
-                                </div>
-                              ) : (
-                                <span className="text-[var(--text-muted)]">-</span>
-                              )}
                             </td>
                             <td className="px-4 py-3.5 font-mono text-[var(--text-muted)] max-w-xs" title={ch.base_url}>
                               <div className="flex items-center gap-1.5">
@@ -1054,7 +1066,7 @@ export function ChannelsRoute() {
             setPage(1);
           }}
           pageSizeOptions={[12, 24, 48, 96]}
-          className="px-4 sm:px-6 border-t border-[var(--border-decorative)] bg-[var(--bg-surface)]/95 shrink-0 mt-auto transition-colors"
+          className="px-5 sm:px-6 border-t border-[var(--border-subtle)] bg-[var(--glass-header-bg,var(--bg-surface))] backdrop-blur-xl shrink-0 mt-auto transition-colors"
         />
       </div>
 
@@ -1067,12 +1079,39 @@ export function ChannelsRoute() {
             ? channels.find((c) => c.id === editingChannel.id) || editingChannel
             : null
         }
+        initialTab={modalInitialTab}
         providers={providers}
         models={models}
         keys={keys}
         pricings={pricings}
         onSuccess={loadData}
       />
+
+      {/* 快速探测详情弹窗 */}
+      <Modal
+        open={inspectProbe !== null}
+        onClose={() => setInspectProbe(null)}
+        title={t("admin.channels.probe_detail_title")}
+        maxWidth="lg"
+      >
+        {inspectProbe && (
+          <ChannelProbeResultCard
+            result={inspectProbe.result}
+            channelTitle={inspectProbe.channel.title}
+            onRetry={() => handleQuickTestChannel(inspectProbe.channel)}
+            retrying={probingId === inspectProbe.channel.id}
+            onConfigureKeys={
+              inspectProbe.result.key_source === "none"
+                ? () => {
+                    const target = inspectProbe.channel;
+                    setInspectProbe(null);
+                    handleOpenEditModal(target, "keys");
+                  }
+                : undefined
+            }
+          />
+        )}
+      </Modal>
 
       {/* 删除确认对话框 */}
       <ConfirmDialog

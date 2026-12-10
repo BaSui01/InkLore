@@ -5,12 +5,30 @@
  */
 
 import { useEffect, useState, useCallback, useMemo } from "react";
-import { Activity, Cpu, Database, Layers, Clock, Box, RefreshCw, ArrowUpRight } from "lucide-react";
+import {
+  Zap,
+  Network,
+  Wallet,
+  Boxes,
+  History,
+  Layers,
+  RefreshCw,
+  ArrowUpRight,
+  Clock,
+} from "lucide-react";
 import { Card, Badge, Button, ModelBrandIcon, Skeleton, SkeletonCard } from "@inklore/ui";
 import { useTranslation } from "@inklore/i18n";
 import { useAdminSession } from "../context/AdminSessionContext";
 import { AdminHeader } from "../components/AdminHeader";
 import { AdminNotice } from "../components/AdminNotice";
+import { StatusBadge } from "../components/StatusBadge";
+import {
+  AnimatedNumber,
+  ChannelDistributionChart,
+  GatewayThroughputChart,
+  RadialHealthRing,
+  SpotlightCard,
+} from "../components/DashboardCharts";
 import { navigateAdmin } from "../navigation";
 import {
   LlmBudget,
@@ -24,6 +42,23 @@ import {
   fetchLlmProviders,
   fetchLlmUsage,
 } from "../api/adminApi";
+
+function formatEndpointHost(rawUrl: string): string {
+  try {
+    return new URL(rawUrl).host || rawUrl;
+  } catch {
+    return rawUrl;
+  }
+}
+
+function todayBeijingDateOnly(): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Shanghai",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+}
 
 export function LlmDashboardRoute() {
   const { t } = useTranslation();
@@ -41,12 +76,13 @@ export function LlmDashboardRoute() {
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
+      const todayBeijing = todayBeijingDateOnly();
       const [b, c, m, p, u] = await Promise.all([
         fetchLlmBudget(),
         fetchLlmChannels(),
         fetchLlmModels(),
         fetchLlmProviders(),
-        fetchLlmUsage(20),
+        fetchLlmUsage({ date_from: todayBeijing, date_to: todayBeijing, limit: 100, paginateAll: true }),
       ]);
       setBudget(b);
       setChannels(c);
@@ -148,63 +184,42 @@ export function LlmDashboardRoute() {
       />
 
       {!loadedOnce && loading ? (
-        <div className="flex-1 p-4 sm:p-6 space-y-5">
-          <Skeleton className="h-11 w-full rounded-xl" />
-          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
+        <div className="flex-1 p-5 sm:p-6 space-y-6">
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
             {Array.from({ length: 4 }).map((_, idx) => (
               <SkeletonCard key={idx} lines={2} />
             ))}
           </div>
-          <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
+            <Skeleton className="h-64 rounded-2xl xl:col-span-7" />
+            <Skeleton className="h-64 rounded-2xl xl:col-span-5" />
+          </div>
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
             <SkeletonCard lines={6} showFooter={false} />
             <SkeletonCard lines={6} showFooter={false} />
           </div>
         </div>
       ) : (
-        <div className="flex-1 p-4 sm:p-6 space-y-5">
-          {/* 实时网关状态指示条 */}
-          <div className="px-4 py-2.5 rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-surface)] flex flex-wrap items-center justify-between gap-3 sm:gap-4 shadow-[0_1px_2px_rgba(24,32,26,0.03)]">
-            <div className="flex items-center gap-2.5">
-              <span className="relative flex h-2.5 w-2.5 shrink-0">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[var(--status-success)] opacity-60" />
-                <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-[var(--status-success)]" />
-              </span>
-              <span className="font-semibold text-xs text-[var(--text-primary)]">
-                {t("admin.dashboard.realtime_overview")}
-              </span>
-            </div>
-            <div className="flex flex-wrap items-center gap-4 sm:gap-6 text-xs font-mono tabular-nums">
-              <div className="flex items-center gap-1.5">
-                <span className="text-[var(--text-muted)]">{t("admin.dashboard.health_rate")}:</span>
-                <span className="font-bold text-[var(--status-success)]">{healthRate}%</span>
-              </div>
-              <div className="flex items-center gap-1.5">
-                <span className="text-[var(--text-muted)]">{t("admin.dashboard.avg_latency")}:</span>
-                <span className="font-bold text-[var(--text-primary)]">{avgDuration}ms</span>
-              </div>
-              <div className="flex items-center gap-1.5">
-                <span className="text-[var(--text-muted)]">{t("admin.dashboard.total_calls")}:</span>
-                <span className="font-bold text-[var(--action-primary)]">{totalCalls}</span>
-              </div>
-            </div>
-          </div>
-
-          {/* 4 大核心 KPI 仪表卡 */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
-            {/* Token Consumption */}
-            <Card className="p-4 space-y-2.5">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-medium text-[var(--text-secondary)]">
-                  {t("admin.dashboard.stat_tokens_today")}
-                </span>
-                <div className="w-8 h-8 rounded-xl bg-[var(--action-primary)]/12 text-[var(--action-primary)] flex items-center justify-center shrink-0">
-                  <Activity className="w-4 h-4" />
+        <div className="flex-1 p-5 sm:p-6 space-y-5">
+          {/* 4 大核心 KPI 仪表卡 (Bento Spotlight Grid) */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
+            {/* 1. Hero Card: Token Consumption + Calls & Latency */}
+            <SpotlightCard hero className="p-5 flex flex-col justify-between gap-4 rounded-2xl">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <span className="text-xs font-medium text-[var(--text-secondary)] block">
+                    {t("admin.dashboard.stat_tokens_today")}
+                  </span>
+                  <div className="text-[28px] leading-tight font-bold font-mono tabular-nums tracking-tight text-[var(--text-primary)] mt-1.5">
+                    <AnimatedNumber value={totalTokensConsumed} />
+                  </div>
+                </div>
+                <div className="w-9 h-9 rounded-xl bg-[var(--action-primary)]/14 border border-[var(--action-primary)]/25 text-[var(--action-primary)] flex items-center justify-center shrink-0 shadow-xs">
+                  <Zap className="w-4 h-4" />
                 </div>
               </div>
-              <div className="text-2xl font-bold font-mono tabular-nums tracking-tight text-[var(--text-primary)]">
-                {totalTokensConsumed.toLocaleString()}
-              </div>
-              <div className="space-y-1.5 pt-1">
+
+              <div className="space-y-2">
                 <div className="w-full bg-[var(--bg-subtle)] h-1.5 rounded-full overflow-hidden flex">
                   <div
                     className="bg-[var(--action-primary)] h-full transition-all duration-500"
@@ -224,28 +239,24 @@ export function LlmDashboardRoute() {
                   </span>
                 </div>
               </div>
-            </Card>
+            </SpotlightCard>
 
-            {/* Active Channels */}
-            <Card className="p-4 space-y-2.5">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-medium text-[var(--text-secondary)]">
-                  {t("admin.dashboard.stat_active_channels")}
-                </span>
-                <div className="w-8 h-8 rounded-xl bg-[var(--status-success)]/12 text-[var(--status-success)] flex items-center justify-center shrink-0">
-                  <Layers className="w-4 h-4" />
+            {/* 2. Active Channels + Radial Health Gauge */}
+            <SpotlightCard className="p-5 flex flex-col justify-between gap-4 rounded-2xl">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <span className="text-xs font-medium text-[var(--text-secondary)] block">
+                    {t("admin.dashboard.stat_active_channels")}
+                  </span>
+                  <div className="text-[28px] leading-tight font-bold font-mono tabular-nums tracking-tight text-[var(--text-primary)] flex items-baseline gap-1.5 mt-1.5">
+                    <AnimatedNumber value={enabledChannelsCount} />
+                    <span className="text-xs text-[var(--text-muted)] font-normal">/ {channels.length}</span>
+                  </div>
                 </div>
+                <RadialHealthRing percent={healthRate} />
               </div>
-              <div className="flex items-baseline justify-between gap-2 tabular-nums">
-                <div className="text-2xl font-bold font-mono tracking-tight text-[var(--text-primary)] flex items-baseline gap-1.5">
-                  <span>{enabledChannelsCount}</span>
-                  <span className="text-xs text-[var(--text-muted)] font-normal">/ {channels.length}</span>
-                </div>
-                <span className="text-xs font-mono font-semibold text-[var(--status-success)]">
-                  {channelCapacityPct}%
-                </span>
-              </div>
-              <div className="space-y-1.5 pt-1">
+
+              <div className="space-y-2">
                 <div className="w-full bg-[var(--bg-subtle)] h-1.5 rounded-full overflow-hidden">
                   <div
                     className="bg-[var(--status-success)] h-full transition-all duration-500 rounded-full"
@@ -253,33 +264,36 @@ export function LlmDashboardRoute() {
                   />
                 </div>
                 <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-[var(--text-muted)]">
-                  <span>{t("admin.dashboard.health_rate")}: {healthRate}%</span>
+                  <span>{t("admin.dashboard.health_rate")}: <strong className="text-[var(--status-success)]">{healthRate}%</strong></span>
                   <span>
                     {activeChannelsCount}/{totalChannelsCount}
                   </span>
                 </div>
               </div>
-            </Card>
+            </SpotlightCard>
 
-            {/* Budget Spend */}
-            <Card className="p-4 space-y-2.5">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-medium text-[var(--text-secondary)]">
-                  {t("admin.dashboard.stat_budget_spent")}
-                </span>
-                <div className="w-8 h-8 rounded-xl bg-[var(--status-warning)]/12 text-[var(--status-warning)] flex items-center justify-center shrink-0">
-                  <Database className="w-4 h-4" />
+            {/* 3. Daily Budget Spend */}
+            <SpotlightCard className="p-5 flex flex-col justify-between gap-4 rounded-2xl">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <span className="text-xs font-medium text-[var(--text-secondary)] block">
+                    {t("admin.dashboard.stat_budget_spent")}
+                  </span>
+                  <div className="flex items-baseline gap-1.5 mt-1.5">
+                    <span className="text-xs font-mono font-semibold text-[var(--text-muted)]">
+                      {currency}
+                    </span>
+                    <span className="text-[26px] leading-tight font-bold font-mono tabular-nums tracking-tight text-[var(--text-primary)]">
+                      <AnimatedNumber value={totalCost} decimals={4} formatLocale={false} />
+                    </span>
+                  </div>
+                </div>
+                <div className="w-9 h-9 rounded-xl bg-[var(--status-warning)]/12 border border-[var(--status-warning)]/25 text-[var(--status-warning)] flex items-center justify-center shrink-0">
+                  <Wallet className="w-4 h-4" />
                 </div>
               </div>
-              <div className="flex items-baseline justify-between gap-2 tabular-nums">
-                <div className="text-2xl font-bold font-mono tracking-tight text-[var(--text-primary)]">
-                  {currency} {totalCost.toFixed(4)}
-                </div>
-                <span className="text-xs font-mono font-semibold text-[var(--text-secondary)]">
-                  {budgetPct}%
-                </span>
-              </div>
-              <div className="space-y-1.5 pt-1">
+
+              <div className="space-y-2">
                 <div className="w-full bg-[var(--bg-subtle)] h-1.5 rounded-full overflow-hidden">
                   <div
                     className={`${budgetBarColor} h-full transition-all duration-500 rounded-full`}
@@ -288,29 +302,39 @@ export function LlmDashboardRoute() {
                 </div>
                 <div className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-[var(--text-muted)]">
                   <span className="truncate">
-                    {t("admin.dashboard.stat_budget_limit")}: {currency} {dailyLimit.toFixed(2)}
+                    {dailyLimit > 0
+                      ? `${t("admin.dashboard.stat_budget_limit")}: ${currency} ${dailyLimit.toFixed(2)}`
+                      : t("admin.dashboard.budget_unlimited")}
                   </span>
-                  <span className="truncate">
-                    {t("admin.dashboard.stat_budget_remaining")}: {currency} {remainingBudget.toFixed(2)}
+                  <span className="truncate font-semibold text-[var(--text-secondary)]">
+                    {dailyLimit > 0
+                      ? `${budgetPct}%`
+                      : t("admin.users.budget_unlimited_badge")}
                   </span>
                 </div>
               </div>
-            </Card>
+            </SpotlightCard>
 
-            {/* Registered Models */}
-            <Card className="p-4 space-y-2.5">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-medium text-[var(--text-secondary)]">
-                  {t("admin.dashboard.stat_total_models")}
-                </span>
-                <div className="w-8 h-8 rounded-xl bg-[var(--status-info)]/12 text-[var(--status-info)] flex items-center justify-center shrink-0">
-                  <Box className="w-4 h-4" />
+            {/* 4. Registered Models */}
+            <SpotlightCard className="p-5 flex flex-col justify-between gap-4 rounded-2xl">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <span className="text-xs font-medium text-[var(--text-secondary)] block">
+                    {t("admin.dashboard.stat_total_models")}
+                  </span>
+                  <div className="text-[28px] leading-tight font-bold font-mono tabular-nums tracking-tight text-[var(--text-primary)] flex items-baseline gap-2 mt-1.5">
+                    <AnimatedNumber value={models.length} />
+                    <span className="text-[11px] font-sans font-normal text-[var(--text-muted)]">
+                      {t("admin.dashboard.providers_count").replace("{0}", String(providers.length))}
+                    </span>
+                  </div>
+                </div>
+                <div className="w-9 h-9 rounded-xl bg-[var(--status-info)]/12 border border-[var(--status-info)]/25 text-[var(--status-info)] flex items-center justify-center shrink-0">
+                  <Boxes className="w-4 h-4" />
                 </div>
               </div>
-              <div className="text-2xl font-bold font-mono tabular-nums tracking-tight text-[var(--text-primary)]">
-                {models.length}
-              </div>
-              <div className="flex items-center flex-wrap gap-1.5 text-[11px] pt-2 border-t border-[var(--border-subtle)] min-h-[26px]">
+
+              <div className="flex items-center flex-wrap gap-1.5 text-[11px] pt-2 border-t border-[var(--border-subtle)] min-h-[28px]">
                 {uniqueCapabilities.length > 0 ? (
                   uniqueCapabilities.slice(0, 4).map((cap) => (
                     <Badge key={cap} variant="secondary" size="sm">
@@ -328,35 +352,41 @@ export function LlmDashboardRoute() {
                   </button>
                 )}
               </div>
-            </Card>
+            </SpotlightCard>
           </div>
 
-          {/* 下方双栏：拓扑健康度与最新调用记录 */}
-          <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+          {/* 数据可视化图表区：吞吐趋势图 + 通道权重环图 */}
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
+            <div className="xl:col-span-7">
+              <GatewayThroughputChart
+                usages={usages}
+                modelMap={modelMap}
+                totalCalls={totalCalls}
+                avgDuration={avgDuration}
+              />
+            </div>
+            <div className="xl:col-span-5">
+              <ChannelDistributionChart
+                channels={channels}
+                providerMap={providerMap}
+                healthRate={healthRate}
+              />
+            </div>
+          </div>
+
+          {/* 下方双栏：核心厂商通道拓扑与最新调用记录 */}
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
             {/* Provider & Channel Topology */}
-            <Card className="flex flex-col overflow-hidden min-h-[340px]">
-              <div className="px-4 sm:px-5 py-3.5 border-b border-[var(--border-subtle)] bg-[var(--bg-paper)] flex items-center justify-between gap-2">
+            <Card className="flex flex-col overflow-hidden min-h-[320px] rounded-2xl">
+              <div className="px-5 py-4 border-b border-[var(--border-subtle)] bg-[var(--table-head-bg)] flex items-center justify-between gap-2">
                 <div className="font-semibold text-xs text-[var(--text-primary)] flex items-center gap-2">
-                  <Cpu className="w-4 h-4 text-[var(--action-primary)] shrink-0" />
+                  <Network className="w-4 h-4 text-[var(--action-primary)] shrink-0" />
                   <span className="truncate">{t("admin.dashboard.topology_title")}</span>
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <Badge variant="secondary" size="sm" className="font-mono tabular-nums">
-                    {channels.length}
-                  </Badge>
-                  <button
-                    type="button"
-                    onClick={() => navigateAdmin("channels")}
-                    className="inline-flex items-center gap-0.5 text-xs text-[var(--action-primary)] hover:underline cursor-pointer"
-                  >
-                    <span>{t("admin.sidebar.nav_channels")}</span>
-                    <ArrowUpRight className="w-3 h-3" />
-                  </button>
                 </div>
               </div>
 
               {channels.length === 0 ? (
-                <div className="flex-1 flex flex-col items-center justify-center gap-3 px-6 py-16 text-center text-xs text-[var(--text-muted)]">
+                <div className="flex-1 flex flex-col items-center justify-center gap-3 px-6 py-14 text-center text-xs text-[var(--text-muted)]">
                   <Layers className="w-7 h-7 text-[var(--text-muted)]/60" />
                   <span>{loading ? t("common.loading") : t("admin.dashboard.empty_channels")}</span>
                   {!loading && (
@@ -372,9 +402,7 @@ export function LlmDashboardRoute() {
                     {channels.map((ch) => {
                       const prov = providerMap.get(ch.provider_id);
                       const mdl = ch.model_id ? modelMap.get(ch.model_id) : undefined;
-                      const isCooling = ch.breaker_state === "open" || ch.breaker_state === "cooling";
-                      const isLive = ch.enabled && !isCooling;
-                      const statusVariant = !ch.enabled ? "secondary" : isCooling ? "warning" : "success";
+                      const isCooling = ch.breaker_state === "open" || ch.breaker_state === "half_open";
                       const statusLabel = !ch.enabled
                         ? t("admin.dashboard.status_disabled")
                         : isCooling
@@ -384,7 +412,7 @@ export function LlmDashboardRoute() {
                       const breakerVariant =
                         ch.breaker_state === "open"
                           ? "danger"
-                          : ch.breaker_state === "cooling"
+                          : ch.breaker_state === "half_open"
                           ? "warning"
                           : "success";
                       const modelDisplay =
@@ -400,16 +428,13 @@ export function LlmDashboardRoute() {
                           <div className="flex items-start justify-between gap-2">
                             <div className="min-w-0">
                               <div className="flex items-center gap-2">
-                                {isLive && (
-                                  <span className="relative flex h-2 w-2 shrink-0">
-                                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[var(--status-success)] opacity-60" />
-                                    <span className="relative inline-flex rounded-full h-2 w-2 bg-[var(--status-success)]" />
-                                  </span>
-                                )}
                                 <ModelBrandIcon
+                                  name={prov?.title}
                                   provider={prov?.code}
                                   protocol={prov?.protocol}
-                                  size={15}
+                                  size={14}
+                                  withTile
+                                  tileClassName="w-6 h-6 rounded-lg"
                                 />
                                 <span className="font-semibold text-[var(--text-primary)] truncate">
                                   {prov?.title || prov?.code || ch.provider_id}
@@ -422,9 +447,10 @@ export function LlmDashboardRoute() {
                                 {modelDisplay}
                               </p>
                             </div>
-                            <Badge variant={statusVariant} size="sm">
-                              {statusLabel}
-                            </Badge>
+                            <StatusBadge
+                              status={!ch.enabled ? "disabled" : isCooling ? "cooling" : "healthy"}
+                              label={statusLabel}
+                            />
                           </div>
                           <div className="text-[11px] font-mono text-[var(--text-muted)] truncate">
                             {ch.base_url}
@@ -447,41 +473,28 @@ export function LlmDashboardRoute() {
                     })}
                   </div>
 
-                  {/* Desktop Table (>=640px) */}
-                  <div className="hidden sm:block flex-1 overflow-auto">
-                    <table className="w-full text-xs text-left">
-                      <thead className="bg-[var(--bg-subtle)]/75 text-[var(--text-secondary)] border-b border-[var(--border-decorative)] font-mono tracking-wider sticky top-0 z-10">
+                  {/* Desktop Table (>=640px) — Compact columns without horizontal overflow */}
+                  <div className="hidden sm:block flex-1 overflow-y-auto overflow-x-auto">
+                    <table className="admin-table w-full text-xs text-left">
+                      <thead className="sticky top-0 z-10 backdrop-blur-md">
                         <tr>
-                          <th className="px-5 py-2.5 whitespace-nowrap font-semibold">{t("admin.dashboard.col_provider")}</th>
-                          <th className="px-3 py-2.5 whitespace-nowrap font-semibold">{t("admin.dashboard.col_model")}</th>
-                          <th className="px-3 py-2.5 whitespace-nowrap font-semibold">{t("admin.dashboard.col_protocol")}</th>
-                          <th className="px-3 py-2.5 whitespace-nowrap font-semibold">{t("admin.dashboard.col_endpoint")}</th>
-                          <th className="px-3 py-2.5 whitespace-nowrap font-semibold">{t("admin.dashboard.col_weight")}</th>
-                          <th className="px-3 py-2.5 whitespace-nowrap font-semibold">{t("admin.dashboard.col_rpm")}</th>
-                          <th className="px-3 py-2.5 whitespace-nowrap font-semibold">{t("admin.dashboard.col_breaker")}</th>
-                          <th className="px-5 py-2.5 whitespace-nowrap font-semibold">{t("admin.dashboard.col_status")}</th>
+                          <th className="pl-5 pr-2 py-3">{t("admin.dashboard.col_provider")}</th>
+                          <th className="px-2 py-3">{t("admin.dashboard.col_model")}</th>
+                          <th className="px-2 py-3">{t("admin.dashboard.col_endpoint")}</th>
+                          <th className="px-2 py-3">{t("admin.dashboard.col_rpm")}</th>
+                          <th className="pl-2 pr-5 py-3 text-right">{t("admin.dashboard.col_status")}</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[var(--border-subtle)] text-[var(--text-secondary)]">
                         {channels.map((ch) => {
                           const prov = providerMap.get(ch.provider_id);
                           const mdl = ch.model_id ? modelMap.get(ch.model_id) : undefined;
-                          const isCooling = ch.breaker_state === "open" || ch.breaker_state === "cooling";
-                          const isLive = ch.enabled && !isCooling;
-                          const statusVariant = !ch.enabled ? "secondary" : isCooling ? "warning" : "success";
+                          const isCooling = ch.breaker_state === "open" || ch.breaker_state === "half_open";
                           const statusLabel = !ch.enabled
                             ? t("admin.dashboard.status_disabled")
                             : isCooling
                             ? t("admin.dashboard.status_cooling")
                             : t("admin.dashboard.status_healthy");
-
-                          const breakerKey = `admin.dashboard.breaker_${ch.breaker_state || "closed"}`;
-                          const breakerVariant =
-                            ch.breaker_state === "open"
-                              ? "danger"
-                              : ch.breaker_state === "cooling"
-                              ? "warning"
-                              : "success";
 
                           const modelDisplay =
                             ch.models && ch.models.length > 0
@@ -492,52 +505,49 @@ export function LlmDashboardRoute() {
                               : mdl?.title || ch.upstream_model || mdl?.upstream_name || ch.model_id || "-";
 
                           return (
-                            <tr key={ch.id} className="hover:bg-[var(--bg-subtle)]/45 transition-colors">
-                              <td className="px-5 py-3 font-semibold text-[var(--text-primary)] whitespace-nowrap">
-                                <div className="flex items-center gap-2">
-                                  {isLive && (
-                                    <span className="relative flex h-2 w-2 shrink-0">
-                                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[var(--status-success)] opacity-60" />
-                                      <span className="relative inline-flex rounded-full h-2 w-2 bg-[var(--status-success)]" />
-                                    </span>
-                                  )}
+                            <tr key={ch.id} className="hover:bg-[var(--table-row-hover)] transition-colors duration-150">
+                              <td className="pl-5 pr-2 py-3 font-semibold text-[var(--text-primary)] whitespace-nowrap">
+                                <div className="flex items-center gap-2.5">
                                   <ModelBrandIcon
+                                    name={prov?.title}
                                     provider={prov?.code}
                                     protocol={prov?.protocol}
                                     size={15}
+                                    withTile
+                                    tileClassName="w-7 h-7 rounded-lg"
                                   />
-                                  <span>{prov?.title || prov?.code || ch.provider_id}</span>
+                                  <div className="min-w-0">
+                                    <div className="truncate max-w-[130px]">
+                                      {prov?.title || prov?.code || ch.provider_id}
+                                    </div>
+                                    <div className="text-[10px] font-mono font-normal text-[var(--text-muted)]">
+                                      {prov?.protocol || t("admin.dashboard.protocol_unknown")} · w:{ch.weight}
+                                    </div>
+                                  </div>
                                 </div>
                               </td>
                               <td
-                                className="px-3 py-3 font-mono text-[var(--text-primary)] font-medium whitespace-nowrap"
+                                className="px-2 py-3 font-mono text-[var(--text-primary)] font-medium"
                                 title={modelDisplay}
                               >
-                                <span className="max-w-[200px] truncate block">{modelDisplay}</span>
+                                <span className="max-w-[140px] truncate block">{modelDisplay}</span>
                               </td>
-                              <td className="px-3 py-3 whitespace-nowrap">
-                                <Badge variant="secondary" size="sm" className="font-mono">
-                                  {prov?.protocol || t("admin.dashboard.protocol_unknown")}
-                                </Badge>
+                              <td
+                                className="px-2 py-3 font-mono text-[var(--text-muted)]"
+                                title={ch.base_url}
+                              >
+                                <span className="max-w-[130px] truncate block">
+                                  {formatEndpointHost(ch.base_url)}
+                                </span>
                               </td>
-                              <td className="px-3 py-3 font-mono text-[var(--text-muted)] max-w-xs truncate" title={ch.base_url}>
-                                {ch.base_url}
-                              </td>
-                              <td className="px-3 py-3 font-mono tabular-nums font-semibold whitespace-nowrap">
-                                {ch.weight}
-                              </td>
-                              <td className="px-3 py-3 font-mono tabular-nums whitespace-nowrap">
+                              <td className="px-2 py-3 font-mono tabular-nums whitespace-nowrap">
                                 {ch.rpm} req/m
                               </td>
-                              <td className="px-3 py-3 whitespace-nowrap">
-                                <Badge variant={breakerVariant} size="sm">
-                                  {t(breakerKey)}
-                                </Badge>
-                              </td>
-                              <td className="px-5 py-3 whitespace-nowrap">
-                                <Badge variant={statusVariant} size="sm">
-                                  {statusLabel}
-                                </Badge>
+                              <td className="pl-2 pr-5 py-3 whitespace-nowrap text-right">
+                                <StatusBadge
+                                  status={!ch.enabled ? "disabled" : isCooling ? "cooling" : "healthy"}
+                                  label={statusLabel}
+                                />
                               </td>
                             </tr>
                           );
@@ -550,10 +560,10 @@ export function LlmDashboardRoute() {
             </Card>
 
             {/* Recent Dispatches */}
-            <Card className="flex flex-col overflow-hidden min-h-[340px]">
-              <div className="px-4 sm:px-5 py-3.5 border-b border-[var(--border-subtle)] bg-[var(--bg-paper)] flex items-center justify-between gap-2">
+            <Card className="flex flex-col overflow-hidden min-h-[320px] rounded-2xl">
+              <div className="px-5 py-4 border-b border-[var(--border-subtle)] bg-[var(--table-head-bg)] flex items-center justify-between gap-2">
                 <div className="font-semibold text-xs text-[var(--text-primary)] flex items-center gap-2">
-                  <Clock className="w-4 h-4 text-[var(--status-success)] shrink-0" />
+                  <History className="w-4 h-4 text-[var(--status-success)] shrink-0" />
                   <span className="truncate">{t("admin.dashboard.recent_usage_title")}</span>
                 </div>
                 <Badge variant="secondary" size="sm" className="font-mono tabular-nums shrink-0">
@@ -562,7 +572,7 @@ export function LlmDashboardRoute() {
               </div>
 
               {usages.length === 0 ? (
-                <div className="flex-1 flex flex-col items-center justify-center gap-2.5 px-6 py-16 text-center text-xs text-[var(--text-muted)]">
+                <div className="flex-1 flex flex-col items-center justify-center gap-2.5 px-6 py-14 text-center text-xs text-[var(--text-muted)]">
                   <Clock className="w-7 h-7 text-[var(--text-muted)]/60" />
                   <span>{loading ? t("common.loading") : t("admin.dashboard.empty_usage")}</span>
                 </div>
@@ -587,8 +597,9 @@ export function LlmDashboardRoute() {
                               {t(outcomeKey, u.status)}
                             </Badge>
                           </div>
-                          <div className="font-medium text-[var(--text-primary)] truncate">
-                            {mdl?.title || u.model_id}
+                          <div className="font-medium text-[var(--text-primary)] truncate flex items-center gap-1.5">
+                            <ModelBrandIcon name={mdl?.title || u.model_id} size={14} />
+                            <span>{mdl?.title || u.model_id}</span>
                           </div>
                           <div className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-[var(--text-muted)]">
                             <span>
@@ -605,16 +616,16 @@ export function LlmDashboardRoute() {
 
                   {/* Desktop Table (>=640px) */}
                   <div className="hidden sm:block flex-1 overflow-auto">
-                    <table className="w-full text-xs text-left">
-                      <thead className="bg-[var(--bg-subtle)]/75 text-[var(--text-secondary)] border-b border-[var(--border-decorative)] font-mono tracking-wider sticky top-0 z-10">
+                    <table className="admin-table w-full text-xs text-left">
+                      <thead className="sticky top-0 z-10 backdrop-blur-md">
                         <tr>
-                          <th className="px-5 py-2.5 whitespace-nowrap font-semibold">{t("admin.dashboard.col_invocation_id")}</th>
-                          <th className="px-3 py-2.5 whitespace-nowrap font-semibold">{t("admin.dashboard.col_model")}</th>
-                          <th className="px-3 py-2.5 whitespace-nowrap font-semibold">{t("admin.dashboard.col_input_tokens")}</th>
-                          <th className="px-3 py-2.5 whitespace-nowrap font-semibold">{t("admin.dashboard.col_output_tokens")}</th>
-                          <th className="px-3 py-2.5 whitespace-nowrap font-semibold">{t("admin.dashboard.col_cost")}</th>
-                          <th className="px-3 py-2.5 whitespace-nowrap font-semibold">{t("admin.dashboard.col_duration")}</th>
-                          <th className="px-5 py-2.5 whitespace-nowrap font-semibold">{t("admin.dashboard.col_status")}</th>
+                          <th className="pl-5 pr-2 py-3">{t("admin.dashboard.col_invocation_id")}</th>
+                          <th className="px-2 py-3">{t("admin.dashboard.col_model")}</th>
+                          <th className="px-2 py-3">{t("admin.dashboard.col_input_tokens")}</th>
+                          <th className="px-2 py-3">{t("admin.dashboard.col_output_tokens")}</th>
+                          <th className="px-2 py-3">{t("admin.dashboard.col_cost")}</th>
+                          <th className="px-2 py-3">{t("admin.dashboard.col_duration")}</th>
+                          <th className="pl-2 pr-5 py-3 text-right">{t("admin.dashboard.col_status")}</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[var(--border-subtle)] text-[var(--text-secondary)] font-mono tabular-nums">
@@ -626,26 +637,29 @@ export function LlmDashboardRoute() {
                           const outcomeKey = `admin.audit.outcome_${u.status.toLowerCase()}`;
 
                           return (
-                            <tr key={u.id} className="hover:bg-[var(--bg-subtle)]/45 transition-colors">
-                              <td className="px-5 py-3 text-[var(--action-primary)] font-medium whitespace-nowrap">
+                            <tr key={u.id} className="hover:bg-[var(--table-row-hover)] transition-colors duration-150">
+                              <td className="pl-5 pr-2 py-3 text-[var(--action-primary)] font-medium whitespace-nowrap">
                                 {(u.invocation_id || u.id).slice(0, 8)}...
                               </td>
-                              <td className="px-3 py-3 font-sans text-[var(--text-primary)] whitespace-nowrap">
-                                {mdl?.title || u.model_id}
+                              <td className="px-2 py-3 font-sans text-[var(--text-primary)] whitespace-nowrap">
+                                <span className="inline-flex items-center gap-1.5">
+                                  <ModelBrandIcon name={mdl?.title || u.model_id} size={14} />
+                                  <span className="truncate max-w-[120px]">{mdl?.title || u.model_id}</span>
+                                </span>
                               </td>
-                              <td className="px-3 py-3 text-[var(--text-muted)] whitespace-nowrap">
+                              <td className="px-2 py-3 text-[var(--text-muted)] whitespace-nowrap">
                                 {u.input_tokens.toLocaleString()}
                               </td>
-                              <td className="px-3 py-3 text-[var(--text-muted)] whitespace-nowrap">
+                              <td className="px-2 py-3 text-[var(--text-muted)] whitespace-nowrap">
                                 {u.output_tokens.toLocaleString()}
                               </td>
-                              <td className="px-3 py-3 text-[var(--text-primary)] font-semibold whitespace-nowrap">
+                              <td className="px-2 py-3 text-[var(--text-primary)] font-semibold whitespace-nowrap">
                                 {u.currency} {(u.cost_micros / 1000000).toFixed(6)}
                               </td>
-                              <td className="px-3 py-3 text-[var(--text-muted)] whitespace-nowrap">
+                              <td className="px-2 py-3 text-[var(--text-muted)] whitespace-nowrap">
                                 {u.duration_ms}ms
                               </td>
-                              <td className="px-5 py-3 whitespace-nowrap font-sans">
+                              <td className="pl-2 pr-5 py-3 whitespace-nowrap font-sans text-right">
                                 <Badge variant={statusVariant} size="sm">
                                   {t(outcomeKey, u.status)}
                                 </Badge>

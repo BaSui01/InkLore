@@ -14,7 +14,13 @@ import {
   WifiOff,
   X,
 } from "lucide-react";
-import { type CatalogDefinition, type LlmModel } from "@inklore/contracts";
+import {
+  type AgentApprovalMode,
+  type CatalogDefinition,
+  type CatalogWorkflow,
+  type LlmModel,
+  type Novel,
+} from "@inklore/contracts";
 import { getApiSDK } from "@inklore/transport";
 import { Button, SkeletonCard, isImeComposing, useImeComposition } from "@inklore/ui";
 import { useI18n } from "@inklore/i18n";
@@ -33,7 +39,14 @@ import { HomeWorkspaceHub } from "../components/home/HomeWorkspaceHub";
 import { HomeDocsPage } from "../components/home/HomeDocsPage";
 import { HomeFooter } from "../components/home/HomeFooter";
 import { CreateNovelDialog, type CreateNovelAgentRole } from "../components/home/CreateNovelDialog";
+import { NovelSettingsModal } from "../components/home/NovelSettingsModal";
 import { useCreatorSession } from "../context/CreatorSessionContext";
+import {
+  isWorkspaceCapableDefinition,
+  resolveDefaultOrchestrator,
+  resolveDefaultWorkflow,
+  type OrchestrationSelectionMode,
+} from "../features/agent-workbench";
 import { type HomePageView } from "../navigation";
 import "../components/home/home.css";
 
@@ -44,9 +57,17 @@ export interface HomeRouteProps {
   onIdeaChange: (idea: string) => void;
   onOpenNovel: (
     novelId: string,
-    agentLaunch?: { role: CreateNovelAgentRole; instruction?: string; definitionId?: string }
+    agentLaunch?: {
+      role: CreateNovelAgentRole;
+      instruction?: string;
+      definitionId?: string;
+      workflowId?: string;
+      approvalMode?: AgentApprovalMode;
+      autoStart?: boolean;
+    }
   ) => void;
-  onNavigate: (view: "outline" | "worldview" | "analysis", novelId?: string) => void;
+  onNavigate: (view: "outline" | "worldview" | "analysis" | "knowledge", novelId?: string) => void;
+  onOpenAgentSettings?: () => void;
 }
 
 const IDEA_DRAFT_KEY = "inklore.creator.home.idea_draft";
@@ -78,6 +99,7 @@ function HomePage({
   onNavigate,
   idea,
   onIdeaChange,
+  onOpenAgentSettings,
 }: HomeRouteProps) {
   const { t, locale } = useI18n();
   const queryClient = useQueryClient();
@@ -99,7 +121,12 @@ function HomePage({
   const [homeModelsLoaded, setHomeModelsLoaded] = useState(false);
   const [homeModelsError, setHomeModelsError] = useState<unknown>(null);
   const [homeDefinitions, setHomeDefinitions] = useState<CatalogDefinition[]>([]);
+  const [homeWorkflows, setHomeWorkflows] = useState<CatalogWorkflow[]>([]);
+  const [orchestrationMode, setOrchestrationMode] = useState<OrchestrationSelectionMode>("auto");
   const [selectedDefinitionId, setSelectedDefinitionId] = useState("");
+  const [selectedWorkflowId, setSelectedWorkflowId] = useState("");
+  const [approvalMode, setApprovalMode] = useState<AgentApprovalMode>("decision_auto");
+  const [editingNovel, setEditingNovel] = useState<Novel | null>(null);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const searchIme = useImeComposition();
@@ -115,7 +142,10 @@ function HomePage({
       setHomeModelsLoaded(false);
       setHomeModelsError(null);
       setHomeDefinitions([]);
+      setHomeWorkflows([]);
+      setOrchestrationMode("auto");
       setSelectedDefinitionId("");
+      setSelectedWorkflowId("");
       return;
     }
     let cancelled = false;
@@ -125,7 +155,8 @@ function HomePage({
     void Promise.allSettled([
       api.llm.listModels({ limit: 50 }),
       api.agent.listCatalogDefinitions(),
-    ]).then(([modelsRes, defsRes]) => {
+      api.agent.listCatalogWorkflows(),
+    ]).then(([modelsRes, defsRes, workflowsRes]) => {
       if (cancelled) return;
       if (modelsRes.status === "fulfilled") {
         setHomeModels(modelsRes.value);
@@ -137,7 +168,14 @@ function HomePage({
         const defs = defsRes.value;
         setHomeDefinitions(defs);
         setSelectedDefinitionId((prev) =>
-          prev && defs.some((item) => item.id === prev) ? prev : defs[0]?.id ?? ""
+          prev && defs.some((item) => item.id === prev) ? prev : ""
+        );
+      }
+      if (workflowsRes.status === "fulfilled") {
+        const wfs = workflowsRes.value;
+        setHomeWorkflows(wfs);
+        setSelectedWorkflowId((prev) =>
+          prev && wfs.some((item) => item.id === prev) ? prev : ""
         );
       }
     });
@@ -229,6 +267,84 @@ function HomePage({
     setCreateDialogOpen(true);
   };
 
+  const startWorkspaceRun = () => {
+    if (offline) return;
+    if (!isAuthenticated) {
+      openAuthPage("login");
+      return;
+    }
+    const trimmedIdea = idea.trim();
+    const autoLeadDef = resolveDefaultOrchestrator(homeDefinitions, "workspace");
+    const autoInceptionWorkflow = resolveDefaultWorkflow(
+      homeWorkflows,
+      autoLeadDef,
+      "workspace"
+    );
+
+    if (orchestrationMode === "workflow" && selectedWorkflowId) {
+      const chosenWf = homeWorkflows.find((w) => w.id === selectedWorkflowId);
+      const isWorkspaceWf = !chosenWf?.scene || chosenWf.scene !== "chapter";
+      const targetNovelId = isWorkspaceWf ? "" : (latest?.id ?? "");
+      onOpenNovel(targetNovelId, {
+        role: isWorkspaceWf ? "architect" : "writer",
+        instruction: trimmedIdea || undefined,
+        definitionId: autoLeadDef?.id,
+        workflowId: selectedWorkflowId,
+        approvalMode,
+        autoStart: Boolean(trimmedIdea),
+      });
+      return;
+    }
+
+    const selectedDef =
+      orchestrationMode === "manual" && selectedDefinitionId
+        ? homeDefinitions.find((item) => item.id === selectedDefinitionId)
+        : undefined;
+
+    if (!selectedDef) {
+      onOpenNovel("", {
+        role: "architect",
+        instruction: trimmedIdea || undefined,
+        definitionId: autoLeadDef?.id,
+        workflowId: autoInceptionWorkflow?.id,
+        approvalMode,
+        autoStart: Boolean(trimmedIdea),
+      });
+      return;
+    }
+
+    if (isWorkspaceCapableDefinition(selectedDef)) {
+      onOpenNovel("", {
+        role: "architect",
+        instruction: trimmedIdea || undefined,
+        definitionId: selectedDef.id,
+        approvalMode,
+        autoStart: Boolean(trimmedIdea),
+      });
+      return;
+    }
+
+    if (latest) {
+      onOpenNovel(latest.id, {
+        role: "writer",
+        instruction: trimmedIdea || undefined,
+        definitionId: selectedDef.id,
+        approvalMode,
+        autoStart: Boolean(trimmedIdea),
+      });
+      return;
+    }
+
+    onOpenNovel("", {
+      role: "architect",
+      instruction: trimmedIdea || undefined,
+      definitionId: autoLeadDef?.id,
+      workflowId: autoInceptionWorkflow?.id,
+      approvalMode,
+      autoStart: Boolean(trimmedIdea),
+    });
+  };
+
   const startWriter = () => {
     if (offline) return;
     if (!isAuthenticated) {
@@ -236,22 +352,28 @@ function HomePage({
       return;
     }
     if (!idea.trim() && latest) {
+      const autoLeadDef = resolveDefaultOrchestrator(homeDefinitions, "chapter");
       onOpenNovel(latest.id, {
         role: "writer",
-        definitionId: selectedDefinitionId || undefined,
+        definitionId: selectedDefinitionId || autoLeadDef?.id,
+        workflowId: orchestrationMode === "workflow" ? selectedWorkflowId || undefined : undefined,
+        approvalMode,
       });
       return;
     }
-    openDirectCreate("writer");
+    startWorkspaceRun();
   };
 
-  const handleOpenTool = (view: "outline" | "worldview" | "analysis", targetNovelId?: string) => {
+  const handleOpenTool = (
+    view: "outline" | "worldview" | "analysis" | "knowledge",
+    targetNovelId?: string
+  ) => {
     if (!isAuthenticated) {
       openAuthPage("login");
       return;
     }
     const resolvedId = targetNovelId ?? latest?.id;
-    if (!resolvedId) {
+    if (!resolvedId && view !== "knowledge") {
       setToolGuardHint(true);
       if (!offline) {
         setCreateDialogOpen(true);
@@ -494,6 +616,7 @@ function HomePage({
                   view={compactRecent ? "grid" : viewMode}
                   onOpen={onOpenNovel}
                   onOpenTool={(id, view) => handleOpenTool(view, id)}
+                  onEditSettings={(targetNovel) => setEditingNovel(targetNovel)}
                 />
               </div>
             ))}
@@ -769,7 +892,7 @@ function HomePage({
           displayName={principal?.display_name || t("home.author")}
           idea={idea}
           onIdeaChange={handleIdeaChange}
-          onStartWriter={startWriter}
+          onStartWriter={startWorkspaceRun}
           onOpenDirectCreate={openDirectCreate}
           onOpenDocs={() => onSelectPage("docs")}
           latestNovel={latest}
@@ -785,8 +908,32 @@ function HomePage({
           modelsLoaded={homeModelsLoaded}
           modelsError={homeModelsError}
           definitions={homeDefinitions}
+          workflows={homeWorkflows}
+          orchestrationMode={orchestrationMode}
           selectedDefinitionId={selectedDefinitionId}
-          onSelectDefinition={setSelectedDefinitionId}
+          selectedWorkflowId={selectedWorkflowId}
+          onSelectAutoMode={() => {
+            setOrchestrationMode("auto");
+            setSelectedDefinitionId("");
+            setSelectedWorkflowId("");
+          }}
+          onSelectDefinition={(id) => {
+            setOrchestrationMode("manual");
+            setSelectedDefinitionId(id);
+            setSelectedWorkflowId("");
+          }}
+          onSelectWorkflow={(id) => {
+            if (!id) {
+              setOrchestrationMode("auto");
+              setSelectedWorkflowId("");
+            } else {
+              setOrchestrationMode("workflow");
+              setSelectedWorkflowId(id);
+            }
+          }}
+          approvalMode={approvalMode}
+          onSelectApprovalMode={setApprovalMode}
+          onOpenAgentSettings={onOpenAgentSettings}
         />
         {renderBookshelfContent(true)}
       </>
@@ -806,7 +953,11 @@ function HomePage({
         {t("home.skip")}
       </a>
 
-      <HomeHeader activePage={activePage} onSelectPage={onSelectPage} />
+      <HomeHeader
+        activePage={activePage}
+        onSelectPage={onSelectPage}
+        onOpenAgentSettings={onOpenAgentSettings}
+      />
 
       <main id="home-main" className="home-main-stage" tabIndex={-1}>
         {offline && (
@@ -842,7 +993,19 @@ function HomePage({
             role,
             instruction: summaryText.trim() || undefined,
             definitionId: selectedDefinitionId || undefined,
+            approvalMode,
           });
+        }}
+      />
+
+      <NovelSettingsModal
+        open={editingNovel !== null}
+        novel={editingNovel}
+        offline={offline}
+        onClose={() => setEditingNovel(null)}
+        onSaved={(updated) => {
+          setEditingNovel(updated);
+          void queryClient.invalidateQueries({ queryKey: ["creator-home-books"] });
         }}
       />
     </div>

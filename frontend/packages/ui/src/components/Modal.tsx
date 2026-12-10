@@ -11,7 +11,7 @@ export interface ModalProps {
   title?: React.ReactNode;
   subtitle?: React.ReactNode;
   children: React.ReactNode;
-  footer?: React.ReactNode;
+  footer?: React.ReactNode | ((actions: { requestClose: () => void }) => React.ReactNode);
   maxWidth?: "sm" | "md" | "lg" | "xl" | "2xl" | "4xl";
   className?: string;
   dirty?: boolean;
@@ -287,7 +287,7 @@ export function Modal({
 
         {footer && (
           <div className="flex items-center justify-end gap-2 px-4 py-3 sm:px-6 sm:py-3.5 border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 shrink-0">
-            {footer}
+            {typeof footer === "function" ? footer({ requestClose }) : footer}
           </div>
         )}
       </div>

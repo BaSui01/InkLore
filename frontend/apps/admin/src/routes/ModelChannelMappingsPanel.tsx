@@ -76,13 +76,12 @@ function countMatchingKeys(
   routeProtocol: ChannelProtocol,
   modelId: string
 ): number {
-  const chDefaultProto = normalizeProtocolId(channel.protocol) || "openai";
   const protoKeys = keys.filter((k) => {
     if (k.channel_id !== channel.id || !k.enabled || k.health === "invalid") {
       return false;
     }
-    const kp = normalizeProtocolId(k.protocol) || chDefaultProto;
-    return kp === routeProtocol;
+    const keyProtos = (k.protocols || []).map((p) => normalizeProtocolId(p)).filter(Boolean);
+    return keyProtos.includes(routeProtocol);
   });
   const modelDedicated = protoKeys.filter((k) =>
     (k.model_ids || []).includes(modelId)
@@ -221,7 +220,7 @@ export function ModelChannelMappingsPanel({
     actionKey: string,
     ch: LlmChannel,
     nextModels: ChannelModelBindingInput[]
-  ) => {
+  ): Promise<boolean> => {
     setBusyKey(actionKey);
     setError(null);
     try {
@@ -241,8 +240,10 @@ export function ModelChannelMappingsPanel({
       toast.success(t("admin.models.channels_binding_saved"));
       window.dispatchEvent(new CustomEvent("inklore:llm_catalog_changed"));
       await onUpdated();
+      return true;
     } catch (cause) {
       setError(safeErrorText(cause, t));
+      return false;
     } finally {
       setBusyKey(null);
     }
@@ -265,8 +266,10 @@ export function ModelChannelMappingsPanel({
         enabled: true,
       },
     ];
-    await submitChannelModels(routeKey(target.id, bindProtocol), target, nextModels);
-    setBindUpstreamAlias("");
+    const ok = await submitChannelModels(routeKey(target.id, bindProtocol), target, nextModels);
+    if (ok) {
+      setBindUpstreamAlias("");
+    }
   };
 
   const handleBindProtocolVariant = async (ch: LlmChannel, extraProto: ChannelProtocol) => {

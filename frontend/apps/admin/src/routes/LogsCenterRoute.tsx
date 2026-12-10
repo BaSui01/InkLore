@@ -70,6 +70,7 @@ const DOMAIN_OPTIONS = [
   "llm",
   "agent",
   "agents",
+  "mcp",
   "content",
   "outline",
   "worldview",
@@ -77,6 +78,33 @@ const DOMAIN_OPTIONS = [
   "compliance",
   "worker",
 ];
+
+function readInitialLogFilters(): {
+  source: "all" | "project" | "audit";
+  domain: string;
+  search: string;
+  applied: PlatformLogQueryOptions;
+} {
+  if (typeof window === "undefined") {
+    return { source: "all", domain: "", search: "", applied: {} };
+  }
+  const params = new URLSearchParams(window.location.search);
+  const rawSource = params.get("source");
+  const source: "all" | "project" | "audit" =
+    rawSource === "project" || rawSource === "audit" ? rawSource : "all";
+  const domain = params.get("domain")?.trim() || "";
+  const search = params.get("search")?.trim() || "";
+  return {
+    source,
+    domain,
+    search,
+    applied: {
+      source: source === "all" ? undefined : source,
+      domain: domain || undefined,
+      search: search || undefined,
+    },
+  };
+}
 
 export function LogsCenterRoute() {
   const { t, locale } = useTranslation();
@@ -100,13 +128,15 @@ export function LogsCenterRoute() {
 
   const [memberNames, setMemberNames] = useState<Record<string, string>>({});
 
+  const [initialFilterParams] = useState(readInitialLogFilters);
+
   // Draft filter inputs
-  const [filterSource, setFilterSource] = useState<"all" | "project" | "audit">("all");
+  const [filterSource, setFilterSource] = useState<"all" | "project" | "audit">(initialFilterParams.source);
   const [filterLevel, setFilterLevel] = useState("");
-  const [filterDomain, setFilterDomain] = useState("");
+  const [filterDomain, setFilterDomain] = useState(initialFilterParams.domain);
   const [filterOutcome, setFilterOutcome] = useState("");
   const [filterStatusMin, setFilterStatusMin] = useState("");
-  const [filterSearch, setFilterSearch] = useState("");
+  const [filterSearch, setFilterSearch] = useState(initialFilterParams.search);
   const [filterFrom, setFilterFrom] = useState("");
   const [filterTo, setFilterTo] = useState("");
   const [filterError, setFilterError] = useState("");
@@ -130,7 +160,7 @@ export function LogsCenterRoute() {
   const [confirmPurge, setConfirmPurge] = useState(false);
 
   // Applied filters & pagination cursors
-  const [appliedFilters, setAppliedFilters] = useState<PlatformLogQueryOptions>({});
+  const [appliedFilters, setAppliedFilters] = useState<PlatformLogQueryOptions>(initialFilterParams.applied);
   const [pageStarts, setPageStarts] = useState<{ scope: string; cursors: (string | undefined)[] }>({
     scope: "",
     cursors: [undefined],
@@ -445,7 +475,10 @@ export function LogsCenterRoute() {
         source: appliedFilters.source,
         level: appliedFilters.level,
         domain: appliedFilters.domain,
+        operation: appliedFilters.operation,
+        action: appliedFilters.action,
         outcome: appliedFilters.outcome,
+        status_min: appliedFilters.status_min,
         trace_id: appliedFilters.trace_id,
         request_id: appliedFilters.request_id,
         search: appliedFilters.search,
@@ -579,17 +612,17 @@ export function LogsCenterRoute() {
       />
 
       <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-        <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 space-y-4">
+        <div className="flex-1 min-h-0 overflow-y-auto p-5 sm:p-6 space-y-5">
           <form
             onSubmit={applyFilters}
-            className="p-2.5 sm:p-3 rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-surface)] shadow-[0_1px_2px_rgba(24,32,26,0.03)] space-y-2"
+            className="inklore-glass-card p-3.5 rounded-2xl border border-[var(--border-decorative)] bg-[var(--bg-surface)] space-y-2.5"
           >
             <div className="flex flex-wrap lg:flex-nowrap items-center gap-2">
               <div className="w-44 shrink-0">
                 <select
                   value={filterSource}
                   onChange={(e) => setFilterSource(e.target.value as "all" | "project" | "audit")}
-                  className="w-full h-8 px-2.5 text-xs rounded-lg bg-[var(--bg-paper)] border border-[var(--border-decorative)] text-[var(--text-primary)] hover:border-[var(--border-control)] focus:outline-none focus:border-[var(--action-primary)] cursor-pointer"
+                  className="w-full h-8 px-2.5 text-xs rounded-xl bg-[var(--input-bg,var(--bg-paper))] border border-[var(--border-decorative)] text-[var(--text-primary)] hover:border-[var(--border-control)] focus:outline-none focus:border-[var(--action-primary)] cursor-pointer"
                 >
                   <option value="all">{t("admin.logs.source_all")}</option>
                   <option value="project">{t("admin.logs.source_project")}</option>
@@ -600,7 +633,7 @@ export function LogsCenterRoute() {
                 <select
                   value={filterLevel}
                   onChange={(e) => setFilterLevel(e.target.value)}
-                  className="w-full h-8 px-2.5 text-xs rounded-lg bg-[var(--bg-paper)] border border-[var(--border-decorative)] text-[var(--text-primary)] hover:border-[var(--border-control)] focus:outline-none focus:border-[var(--action-primary)] cursor-pointer"
+                  className="w-full h-8 px-2.5 text-xs rounded-xl bg-[var(--input-bg,var(--bg-paper))] border border-[var(--border-decorative)] text-[var(--text-primary)] hover:border-[var(--border-control)] focus:outline-none focus:border-[var(--action-primary)] cursor-pointer"
                 >
                   <option value="">{t("admin.project_logs.all_levels")}</option>
                   {["DEBUG", "INFO", "WARN", "ERROR"].map((lvl) => (
@@ -614,7 +647,7 @@ export function LogsCenterRoute() {
                 <select
                   value={filterDomain}
                   onChange={(e) => setFilterDomain(e.target.value)}
-                  className="w-full h-8 px-2.5 text-xs rounded-lg bg-[var(--bg-paper)] border border-[var(--border-decorative)] text-[var(--text-primary)] hover:border-[var(--border-control)] focus:outline-none focus:border-[var(--action-primary)] cursor-pointer"
+                  className="w-full h-8 px-2.5 text-xs rounded-xl bg-[var(--input-bg,var(--bg-paper))] border border-[var(--border-decorative)] text-[var(--text-primary)] hover:border-[var(--border-control)] focus:outline-none focus:border-[var(--action-primary)] cursor-pointer"
                 >
                   <option value="">{t("admin.logs.all_domains")}</option>
                   {DOMAIN_OPTIONS.map((dom) => (
@@ -629,7 +662,7 @@ export function LogsCenterRoute() {
                   value={filterOutcome}
                   onChange={(e) => setFilterOutcome(e.target.value)}
                   disabled={filterSource === "project"}
-                  className="w-full h-8 px-2.5 text-xs rounded-lg bg-[var(--bg-paper)] border border-[var(--border-decorative)] text-[var(--text-primary)] hover:border-[var(--border-control)] focus:outline-none focus:border-[var(--action-primary)] cursor-pointer disabled:opacity-50"
+                  className="w-full h-8 px-2.5 text-xs rounded-xl bg-[var(--input-bg,var(--bg-paper))] border border-[var(--border-decorative)] text-[var(--text-primary)] hover:border-[var(--border-control)] focus:outline-none focus:border-[var(--action-primary)] cursor-pointer disabled:opacity-50"
                 >
                   <option value="">{t("admin.logs.all_outcomes")}</option>
                   {["succeeded", "denied", "failed"].map((o) => (
@@ -659,7 +692,7 @@ export function LogsCenterRoute() {
                     value={filterFrom}
                     onChange={(e) => setFilterFrom(e.target.value)}
                     aria-label={t("admin.audit.filter_from")}
-                    className="w-full h-8 px-2 text-xs rounded-lg bg-[var(--bg-paper)] border border-[var(--border-decorative)] text-[var(--text-primary)] hover:border-[var(--border-control)] focus:outline-none focus:border-[var(--action-primary)] cursor-pointer"
+                    className="w-full h-8 px-2 text-xs rounded-xl bg-[var(--input-bg,var(--bg-paper))] border border-[var(--border-decorative)] text-[var(--text-primary)] hover:border-[var(--border-control)] focus:outline-none focus:border-[var(--action-primary)] cursor-pointer"
                   />
                 </div>
                 <div className="w-[168px] shrink-0">
@@ -668,7 +701,7 @@ export function LogsCenterRoute() {
                     value={filterTo}
                     onChange={(e) => setFilterTo(e.target.value)}
                     aria-label={t("admin.audit.filter_to")}
-                    className="w-full h-8 px-2 text-xs rounded-lg bg-[var(--bg-paper)] border border-[var(--border-decorative)] text-[var(--text-primary)] hover:border-[var(--border-control)] focus:outline-none focus:border-[var(--action-primary)] cursor-pointer"
+                    className="w-full h-8 px-2 text-xs rounded-xl bg-[var(--input-bg,var(--bg-paper))] border border-[var(--border-decorative)] text-[var(--text-primary)] hover:border-[var(--border-control)] focus:outline-none focus:border-[var(--action-primary)] cursor-pointer"
                   />
                 </div>
                 <div className="w-32 shrink-0">
@@ -676,7 +709,7 @@ export function LogsCenterRoute() {
                     value={filterStatusMin}
                     onChange={(e) => setFilterStatusMin(e.target.value)}
                     disabled={filterSource === "audit"}
-                    className="w-full h-8 px-2.5 text-xs rounded-lg bg-[var(--bg-paper)] border border-[var(--border-decorative)] text-[var(--text-primary)] hover:border-[var(--border-control)] focus:outline-none focus:border-[var(--action-primary)] cursor-pointer disabled:opacity-50"
+                    className="w-full h-8 px-2.5 text-xs rounded-xl bg-[var(--input-bg,var(--bg-paper))] border border-[var(--border-decorative)] text-[var(--text-primary)] hover:border-[var(--border-control)] focus:outline-none focus:border-[var(--action-primary)] cursor-pointer disabled:opacity-50"
                   >
                     <option value="">{t("admin.logs.status_all")}</option>
                     <option value="400">{t("admin.logs.status_4xx")}</option>
@@ -702,6 +735,27 @@ export function LogsCenterRoute() {
                     </button>
                   </Badge>
                 )}
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={appliedFilters.search === "mcp" ? "secondary" : "outline"}
+                  onClick={() => {
+                    const nextMcp = appliedFilters.search !== "mcp";
+                    setFilterSearch(nextMcp ? "mcp" : "");
+                    setFilterDomain("");
+                    setFilterSource("all");
+                    requestSerial.current += 1;
+                    setEntries([]);
+                    setPageStarts({ scope: "", cursors: [undefined] });
+                    setNextCursor(null);
+                    setHasMore(false);
+                    setSelectedEntry(null);
+                    setAppliedFilters(nextMcp ? { search: "mcp" } : {});
+                    setRefreshToken((prev) => prev + 1);
+                  }}
+                >
+                  {t("admin.logs.filter_mcp_quick")}
+                </Button>
                 <Button type="button" size="sm" variant="ghost" onClick={resetAllFilters}>
                   {t("admin.logs.clear_filters")}
                 </Button>
@@ -726,7 +780,7 @@ export function LogsCenterRoute() {
               visibleEntries.map((entry) => (
                 <div
                   key={`${entry.source}:${entry.id}`}
-                  className="inklore-glass-card rounded-2xl border border-[var(--border-decorative)] bg-[var(--bg-surface)] p-4 space-y-2.5 text-xs shadow-[0_1px_2px_rgba(24,32,26,0.03)]"
+                  className="inklore-glass-card rounded-2xl border border-[var(--border-decorative)] bg-[var(--bg-surface)] p-4 space-y-2.5 text-xs"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5">
@@ -776,18 +830,18 @@ export function LogsCenterRoute() {
 
           {/* Desktop unified table (>=640px) */}
           <div
-            className="hidden sm:block rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-surface)] overflow-hidden shadow-[0_1px_2px_rgba(24,32,26,0.03)]"
+            className="inklore-glass-card hidden sm:block rounded-2xl border border-[var(--border-decorative)] bg-[var(--bg-surface)] overflow-hidden"
             aria-busy={loading}
           >
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[920px] text-left text-xs">
-                <thead className="bg-[var(--bg-subtle)]/90 text-[var(--text-secondary)] text-xs border-b border-[var(--border-decorative)] sticky top-0 z-10 font-mono">
+              <table className="admin-table w-full min-w-[920px] text-left text-xs">
+                <thead className="sticky top-0 z-10 backdrop-blur-md">
                   <tr>
-                    <th scope="col" className="px-4 py-3 font-semibold whitespace-nowrap">{t("admin.logs.col_time")}</th>
-                    <th scope="col" className="px-4 py-3 font-semibold whitespace-nowrap">{t("admin.logs.col_source_level")}</th>
-                    <th scope="col" className="px-4 py-3 font-semibold whitespace-nowrap">{t("admin.logs.col_event")}</th>
-                    <th scope="col" className="px-4 py-3 font-semibold whitespace-nowrap">{t("admin.logs.col_summary")}</th>
-                    <th scope="col" className="px-4 py-3 font-semibold whitespace-nowrap text-right">{t("admin.logs.col_trace")}</th>
+                    <th scope="col" className="px-4 py-3">{t("admin.logs.col_time")}</th>
+                    <th scope="col" className="px-4 py-3">{t("admin.logs.col_source_level")}</th>
+                    <th scope="col" className="px-4 py-3">{t("admin.logs.col_event")}</th>
+                    <th scope="col" className="px-4 py-3">{t("admin.logs.col_summary")}</th>
+                    <th scope="col" className="px-4 py-3 !text-right">{t("admin.logs.col_trace")}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--border-subtle)] tabular-nums">
@@ -799,7 +853,7 @@ export function LogsCenterRoute() {
                         <tr
                           key={`${entry.source}:${entry.id}`}
                           onClick={() => setSelectedEntry(entry)}
-                          className="hover:bg-[var(--bg-subtle)]/50 transition-colors cursor-pointer align-top"
+                          className="hover:bg-[var(--table-row-hover)] transition-colors duration-150 cursor-pointer align-top"
                         >
                           <td className="px-4 py-3 whitespace-nowrap text-[var(--text-secondary)] font-mono">
                             {formatTime(entry.created_at)}
@@ -941,7 +995,7 @@ export function LogsCenterRoute() {
             nextCursor &&
             void loadPage(nextCursor, [...visiblePages, nextCursor], appliedFilters, pageSize, scopeKey)
           }
-          className="px-4 sm:px-6 border-t border-[var(--border-decorative)] bg-[var(--bg-surface)]/95 shrink-0 mt-auto transition-colors"
+          className="px-5 sm:px-6 border-t border-[var(--border-subtle)] bg-[var(--glass-header-bg,var(--bg-surface))] backdrop-blur-xl shrink-0 mt-auto transition-colors"
         />
       </div>
 

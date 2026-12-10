@@ -1,0 +1,568 @@
+import React, { useMemo, useState } from "react";
+import { FileCode2, Image as ImageIcon, Pencil, Pin, Plus, Trash2 } from "lucide-react";
+import {
+  Badge,
+  Button,
+  ConfirmDialog,
+  Input,
+  Modal,
+  SegmentedControl,
+  Textarea,
+  cn,
+  useToast,
+} from "@inklore/ui";
+import { getApiSDK, reportSafeDiagnostic, safeErrorText } from "@inklore/transport";
+import { useTranslation } from "@inklore/i18n";
+import { KnowledgeCategory, KnowledgeDoc, MediaAsset } from "@inklore/contracts";
+
+export type DocsSubTab = "knowledge" | "media";
+
+export interface SidebarDocsTabProps {
+  effectiveNovelId: string;
+  docs: KnowledgeDoc[];
+  mediaAssets: MediaAsset[];
+  loading: boolean;
+  searchQuery: string;
+  onDocsChange: React.Dispatch<React.SetStateAction<KnowledgeDoc[]>>;
+  onMediaChange: React.Dispatch<React.SetStateAction<MediaAsset[]>>;
+}
+
+const DOC_CATEGORIES: Array<{ value: KnowledgeCategory; label: string }> = [
+  { value: "world_doc", label: "世界设定集 (world_doc)" },
+  { value: "style_bible", label: "文风圣经 (style_bible)" },
+  { value: "research", label: "考据资料 (research)" },
+  { value: "glossary", label: "术语表 (glossary)" },
+  { value: "web_note", label: "网页摘录 (web_note)" },
+];
+
+function categoryLabel(cat: string): string {
+  switch (cat) {
+    case "style_bible":
+      return "文风";
+    case "research":
+      return "考据";
+    case "world_doc":
+      return "设定集";
+    case "glossary":
+      return "术语";
+    case "web_note":
+      return "摘录";
+    default:
+      return cat;
+  }
+}
+
+function mediaKindLabel(kind: string): string {
+  switch (kind) {
+    case "cover":
+      return "封面";
+    case "character_portrait":
+      return "立绘";
+    case "scene_art":
+      return "场景";
+    case "illustration":
+      return "插图";
+    default:
+      return kind;
+  }
+}
+
+function parseTags(raw: string): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const part of raw.split(/[,，\n]+/)) {
+    const t = part.trim();
+    if (!t || seen.has(t)) continue;
+    seen.add(t);
+    out.push(t);
+  }
+  return out;
+}
+
+export function SidebarDocsTab({
+  effectiveNovelId,
+  docs,
+  mediaAssets,
+  loading,
+  searchQuery,
+  onDocsChange,
+  onMediaChange,
+}: SidebarDocsTabProps) {
+  const { t } = useTranslation();
+  const toast = useToast();
+  const api = getApiSDK();
+
+  const [subTab, setSubTab] = useState<DocsSubTab>("knowledge");
+
+  // Doc Modal State
+  const [docModalOpen, setDocModalOpen] = useState(false);
+  const [editingDoc, setEditingDoc] = useState<KnowledgeDoc | null>(null);
+  const [docTitle, setDocTitle] = useState("");
+  const [docCategory, setDocCategory] = useState<string>("world_doc");
+  const [docScope, setDocScope] = useState<"novel" | "global">("novel");
+  const [docPinned, setDocPinned] = useState(false);
+  const [docTags, setDocTags] = useState("");
+  const [docSourceUrl, setDocSourceUrl] = useState("");
+  const [docContent, setDocContent] = useState("");
+  const [savingDoc, setSavingDoc] = useState(false);
+  const [togglingPinId, setTogglingPinId] = useState<string | null>(null);
+  const [deletingDoc, setDeletingDoc] = useState<KnowledgeDoc | null>(null);
+  const [docDeleting, setDocDeleting] = useState(false);
+
+  // Media Preview / Delete
+  const [previewMedia, setPreviewMedia] = useState<MediaAsset | null>(null);
+  const [deletingMedia, setDeletingMedia] = useState<MediaAsset | null>(null);
+  const [mediaDeleting, setMediaDeleting] = useState(false);
+  const [failedMediaIds, setFailedMediaIds] = useState<Record<string, boolean>>({});
+
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+
+  const filteredDocs = useMemo(() => {
+    const ordered = [...docs].sort((a, b) => Number(b.pinned) - Number(a.pinned));
+    if (!normalizedQuery) return ordered;
+    return ordered.filter(
+      (d) =>
+        d.title.toLowerCase().includes(normalizedQuery) ||
+        d.content.toLowerCase().includes(normalizedQuery) ||
+        d.tags.some((tag) => tag.toLowerCase().includes(normalizedQuery))
+    );
+  }, [docs, normalizedQuery]);
+
+  const filteredMedia = useMemo(() => {
+    if (!normalizedQuery) return mediaAssets;
+    return mediaAssets.filter(
+      (m) =>
+        (m.caption || "").toLowerCase().includes(normalizedQuery) ||
+        (m.prompt || "").toLowerCase().includes(normalizedQuery) ||
+        m.kind.toLowerCase().includes(normalizedQuery)
+    );
+  }, [mediaAssets, normalizedQuery]);
+
+  const openCreateDoc = () => {
+    setEditingDoc(null);
+    setDocTitle("");
+    setDocCategory("world_doc");
+    setDocScope("novel");
+    setDocPinned(false);
+    setDocTags("");
+    setDocSourceUrl("");
+    setDocContent("");
+    setDocModalOpen(true);
+  };
+
+  const openEditDoc = (doc: KnowledgeDoc) => {
+    setEditingDoc(doc);
+    setDocTitle(doc.title);
+    setDocCategory(doc.category || "world_doc");
+    setDocScope(doc.novel_id ? "novel" : "global");
+    setDocPinned(Boolean(doc.pinned));
+    setDocTags((doc.tags || []).join(", "));
+    setDocSourceUrl(doc.source_url || "");
+    setDocContent(doc.content || "");
+    setDocModalOpen(true);
+  };
+
+  const handleSaveDoc = async () => {
+    if (!docTitle.trim() || !docContent.trim()) return;
+    setSavingDoc(true);
+    try {
+      const tags = parseTags(docTags);
+      if (editingDoc) {
+        const updated = await api.content.updateKnowledgeDoc(editingDoc.id, {
+          expected_revision: editingDoc.revision,
+          category: docCategory,
+          title: docTitle.trim(),
+          content: docContent,
+          source_url: docSourceUrl.trim(),
+          tags,
+          pinned: docPinned,
+        });
+        onDocsChange((prev) => prev.map((d) => (d.id === updated.id ? updated : d)));
+        toast.success(`已更新文档：${updated.title}`);
+      } else {
+        const created = await api.content.createKnowledgeDoc(
+          docScope === "novel" ? effectiveNovelId : null,
+          {
+            category: docCategory,
+            title: docTitle.trim(),
+            content: docContent,
+            source_url: docSourceUrl.trim() || undefined,
+            tags,
+            pinned: docPinned,
+          }
+        );
+        onDocsChange((prev) => [created, ...prev]);
+        toast.success(`已创建文档：${created.title}`);
+      }
+      setDocModalOpen(false);
+    } catch (err) {
+      reportSafeDiagnostic("creator.sidebar_save_doc_failed", err);
+      toast.error(safeErrorText(err, t));
+    } finally {
+      setSavingDoc(false);
+    }
+  };
+
+  const handleTogglePin = async (doc: KnowledgeDoc) => {
+    setTogglingPinId(doc.id);
+    try {
+      const updated = await api.content.updateKnowledgeDoc(doc.id, {
+        expected_revision: doc.revision,
+        category: doc.category,
+        title: doc.title,
+        content: doc.content,
+        source_url: doc.source_url,
+        tags: doc.tags,
+        pinned: !doc.pinned,
+      });
+      onDocsChange((prev) => prev.map((d) => (d.id === updated.id ? updated : d)));
+    } catch (err) {
+      reportSafeDiagnostic("creator.sidebar_toggle_pin_failed", err);
+      toast.error(safeErrorText(err, t));
+    } finally {
+      setTogglingPinId(null);
+    }
+  };
+
+  const handleDeleteDoc = async () => {
+    if (!deletingDoc) return;
+    setDocDeleting(true);
+    try {
+      await api.content.deleteKnowledgeDoc(deletingDoc.id, deletingDoc.revision);
+      onDocsChange((prev) => prev.filter((d) => d.id !== deletingDoc.id));
+      setDeletingDoc(null);
+      toast.success("知识文档已删除");
+    } catch (err) {
+      reportSafeDiagnostic("creator.sidebar_delete_doc_failed", err);
+      toast.error(safeErrorText(err, t));
+    } finally {
+      setDocDeleting(false);
+    }
+  };
+
+  const handleDeleteMedia = async () => {
+    if (!deletingMedia) return;
+    setMediaDeleting(true);
+    try {
+      await api.content.deleteMedia(effectiveNovelId, deletingMedia.id);
+      onMediaChange((prev) => prev.filter((m) => m.id !== deletingMedia.id));
+      if (previewMedia?.id === deletingMedia.id) setPreviewMedia(null);
+      setDeletingMedia(null);
+      toast.success("视觉素材已删除");
+    } catch (err) {
+      reportSafeDiagnostic("creator.sidebar_delete_media_failed", err);
+      toast.error(safeErrorText(err, t));
+    } finally {
+      setMediaDeleting(false);
+    }
+  };
+
+  return (
+    <div className="space-y-2.5">
+      <SegmentedControl
+        size="sm"
+        fullWidth
+        ariaLabel="文档与视觉素材分类"
+        value={subTab}
+        onChange={setSubTab}
+        options={[
+          { value: "knowledge", label: `知识文档 ${docs.length}` },
+          { value: "media", label: `视觉素材 ${mediaAssets.length}` },
+        ]}
+      />
+
+      {subTab === "knowledge" && (
+        <div className="space-y-2">
+          <div className="flex items-center justify-between px-1">
+            <span className="text-[11px] font-semibold text-[var(--text-muted)] tabular-nums">
+              作品与全局资料 ({filteredDocs.length})
+            </span>
+            <Button size="sm" variant="ghost" icon={<Plus className="w-3 h-3" />} onClick={openCreateDoc} className="h-6 px-2 text-[11px] text-[var(--action-primary)]">
+              新增文档
+            </Button>
+          </div>
+          {loading && docs.length === 0 ? (
+            <div className="p-4 text-center text-xs text-[var(--text-muted)]">{t("common.loading")}</div>
+          ) : filteredDocs.length === 0 ? (
+            <div className="p-5 text-center text-xs text-[var(--text-muted)] space-y-2">
+              <FileCode2 className="w-6 h-6 mx-auto text-[var(--text-muted)]/60" />
+              <p>暂无知识库文档</p>
+            </div>
+          ) : (
+            <div className="space-y-1.5">
+              {filteredDocs.map((doc) => (
+                <div
+                  key={doc.id}
+                  className="p-2 rounded-xl bg-[var(--bg-subtle)]/45 border border-[var(--border-decorative)] space-y-1"
+                >
+                  <div className="flex items-start justify-between gap-1.5">
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="flex items-center gap-1 min-w-0">
+                        <span className="font-semibold text-[var(--text-primary)] truncate">
+                          {doc.title}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1 flex-wrap">
+                        <Badge size="sm" variant="secondary">
+                          {categoryLabel(doc.category)}
+                        </Badge>
+                        <Badge size="sm" variant="outline">
+                          {doc.novel_id ? "本作" : "全局"}
+                        </Badge>
+                        {doc.pinned && (
+                          <Badge size="sm" variant="info">
+                            置顶注入
+                          </Badge>
+                        )}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-0.5 shrink-0">
+                      <button
+                        type="button"
+                        disabled={togglingPinId === doc.id}
+                        onClick={() => handleTogglePin(doc)}
+                        title={doc.pinned ? "取消置顶" : "置顶注入上下文"}
+                        aria-label={`${doc.pinned ? "取消置顶" : "置顶"} ${doc.title}`}
+                        className={cn(
+                          "p-1 rounded cursor-pointer",
+                          doc.pinned
+                            ? "text-[var(--action-primary)]"
+                            : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                        )}
+                      >
+                        <Pin className="w-3 h-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openEditDoc(doc)}
+                        aria-label={`编辑文档 ${doc.title}`}
+                        className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                      >
+                        <Pencil className="w-3 h-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDeletingDoc(doc)}
+                        aria-label={`删除文档 ${doc.title}`}
+                        className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--status-danger)] cursor-pointer"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    </div>
+                  </div>
+                  <p className="text-[11px] text-[var(--text-secondary)] line-clamp-2 leading-relaxed">
+                    {doc.content}
+                  </p>
+                  <div className="flex items-center justify-between text-[10px] text-[var(--text-muted)] font-mono tabular-nums">
+                    <span>{doc.content.length.toLocaleString()} 字</span>
+                    <span>rev.{doc.revision}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {subTab === "media" && (
+        <div className="space-y-2">
+          <div className="px-1 text-[11px] font-semibold text-[var(--text-muted)] tabular-nums">
+            视觉资产 ({filteredMedia.length})
+          </div>
+          {loading && mediaAssets.length === 0 ? (
+            <div className="p-4 text-center text-xs text-[var(--text-muted)]">{t("common.loading")}</div>
+          ) : filteredMedia.length === 0 ? (
+            <div className="p-5 text-center text-xs text-[var(--text-muted)] space-y-2">
+              <ImageIcon className="w-6 h-6 mx-auto text-[var(--text-muted)]/60" />
+              <p>暂无视觉素材</p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-2">
+              {filteredMedia.map((asset) => {
+                const imgUrl = `/v1/platform/files/${encodeURIComponent(asset.file_id)}/download`;
+                const failed = Boolean(failedMediaIds[asset.id]);
+                return (
+                  <div
+                    key={asset.id}
+                    className="group relative rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-subtle)]/40 overflow-hidden"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setPreviewMedia(asset)}
+                      className="block w-full aspect-[4/3] bg-[var(--bg-paper)] overflow-hidden cursor-pointer"
+                    >
+                      {failed ? (
+                        <div className="w-full h-full flex items-center justify-center text-[var(--text-muted)]">
+                          <ImageIcon className="w-5 h-5" />
+                        </div>
+                      ) : (
+                        <img
+                          src={imgUrl}
+                          alt={asset.caption || asset.kind}
+                          className="w-full h-full object-cover"
+                          onError={() => setFailedMediaIds((prev) => ({ ...prev, [asset.id]: true }))}
+                        />
+                      )}
+                    </button>
+                    <div className="p-1.5 flex items-center justify-between gap-1">
+                      <Badge size="sm" variant="secondary">
+                        {mediaKindLabel(asset.kind)}
+                      </Badge>
+                      <button
+                        type="button"
+                        onClick={() => setDeletingMedia(asset)}
+                        aria-label={`删除素材 ${asset.caption || asset.id}`}
+                        className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--status-danger)] cursor-pointer"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Doc Create / Edit Modal */}
+      <Modal
+        open={docModalOpen}
+        onClose={() => { if (!savingDoc) setDocModalOpen(false); }}
+        title={editingDoc ? "编辑知识库文档" : "新建知识库文档"}
+        maxWidth="lg"
+        footer={
+          <div className="flex w-full justify-end gap-2">
+            <Button variant="ghost" disabled={savingDoc} onClick={() => setDocModalOpen(false)}>
+              取消
+            </Button>
+            <Button
+              variant="primary"
+              loading={savingDoc}
+              disabled={!docTitle.trim() || !docContent.trim()}
+              onClick={handleSaveDoc}
+            >
+              {editingDoc ? "保存" : "创建"}
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-[var(--text-secondary)]">文档标题 *</label>
+              <Input value={docTitle} onChange={(e) => setDocTitle(e.target.value)} placeholder="文档标题" />
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-[var(--text-secondary)]">文档分类</label>
+              <select
+                value={docCategory}
+                onChange={(e) => setDocCategory(e.target.value)}
+                className="w-full h-9 rounded-lg border border-[var(--border-decorative)] bg-[var(--bg-paper)] px-2.5 text-sm text-[var(--text-primary)]"
+              >
+                {DOC_CATEGORIES.map((c) => (
+                  <option key={c.value} value={c.value}>
+                    {c.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+          {!editingDoc && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-[var(--text-secondary)]">归属范围</label>
+                <select
+                  value={docScope}
+                  onChange={(e) => setDocScope(e.target.value as "novel" | "global")}
+                  className="w-full h-9 rounded-lg border border-[var(--border-decorative)] bg-[var(--bg-paper)] px-2.5 text-sm text-[var(--text-primary)]"
+                >
+                  <option value="novel">当前作品专属</option>
+                  <option value="global">作者全局资料库</option>
+                </select>
+              </div>
+              <label className="flex items-center gap-2 pt-5 text-xs text-[var(--text-primary)] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={docPinned}
+                  onChange={(e) => setDocPinned(e.target.checked)}
+                />
+                <span>置顶常驻上下文（写作时自动引用）</span>
+              </label>
+            </div>
+          )}
+          {editingDoc && (
+            <label className="flex items-center gap-2 text-xs text-[var(--text-primary)] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={docPinned}
+                onChange={(e) => setDocPinned(e.target.checked)}
+              />
+              <span>置顶常驻上下文（写作时自动引用）</span>
+            </label>
+          )}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-[var(--text-secondary)]">标签（逗号分隔）</label>
+              <Input value={docTags} onChange={(e) => setDocTags(e.target.value)} placeholder="修仙体系, 宗门礼仪" />
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-[var(--text-secondary)]">来源链接（可选）</label>
+              <Input value={docSourceUrl} onChange={(e) => setDocSourceUrl(e.target.value)} placeholder="https://..." />
+            </div>
+          </div>
+          <div className="space-y-1">
+            <label className="text-xs font-medium text-[var(--text-secondary)]">正文内容 *</label>
+            <Textarea rows={7} value={docContent} onChange={(e) => setDocContent(e.target.value)} placeholder="写入参考资料、设定条文或文风规范..." />
+          </div>
+        </div>
+      </Modal>
+
+      {/* Media Preview Modal */}
+      <Modal
+        open={Boolean(previewMedia)}
+        onClose={() => setPreviewMedia(null)}
+        title={previewMedia ? `${mediaKindLabel(previewMedia.kind)}预览` : ""}
+        maxWidth="lg"
+      >
+        {previewMedia && (
+          <div className="space-y-3">
+            <div className="rounded-xl overflow-hidden border border-[var(--border-decorative)] bg-[var(--bg-paper)]">
+              <img
+                src={`/v1/platform/files/${encodeURIComponent(previewMedia.file_id)}/download`}
+                alt={previewMedia.caption || previewMedia.kind}
+                className="w-full max-h-[60vh] object-contain"
+              />
+            </div>
+            {previewMedia.caption && (
+              <p className="text-xs text-[var(--text-primary)]">{previewMedia.caption}</p>
+            )}
+            {previewMedia.prompt && (
+              <p className="text-[11px] text-[var(--text-muted)]">Prompt: {previewMedia.prompt}</p>
+            )}
+          </div>
+        )}
+      </Modal>
+
+      {/* Delete Confirms */}
+      <ConfirmDialog
+        open={Boolean(deletingDoc)}
+        onClose={() => { if (!docDeleting) setDeletingDoc(null); }}
+        onConfirm={handleDeleteDoc}
+        loading={docDeleting}
+        variant="danger"
+        title="确认删除知识文档？"
+        description={deletingDoc ? `将删除文档「${deletingDoc.title}」。` : undefined}
+      />
+      <ConfirmDialog
+        open={Boolean(deletingMedia)}
+        onClose={() => { if (!mediaDeleting) setDeletingMedia(null); }}
+        onConfirm={handleDeleteMedia}
+        loading={mediaDeleting}
+        variant="danger"
+        title="确认删除视觉素材？"
+        description={deletingMedia ? `将软删除素材（${mediaKindLabel(deletingMedia.kind)}）。` : undefined}
+      />
+    </div>
+  );
+}

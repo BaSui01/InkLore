@@ -5,7 +5,7 @@
  */
 
 import { ApiClient } from "../http/client";
-import { AuthSession } from "../http/session";
+import { AuthSession, getOrCreateSharedSession } from "../http/session";
 import {
   Novel,
   CreateNovelInput,
@@ -15,21 +15,43 @@ import {
   isValidRevision,
   Volume,
   CreateVolumeInput,
+  UpdateVolumeInput,
   Chapter,
+  ChapterDiff,
+  ChapterVersionSummary,
   CreateChapterInput,
+  UpdateChapterInput,
   ChapterBodyResponse,
   SaveBodyInput,
   SaveBodyResponse,
   ConfirmChapterInput,
   ConfirmChapterResponse,
+  MediaAsset,
+  KnowledgeDoc,
+  CreateKnowledgeDocInput,
+  UpdateKnowledgeDocInput,
+  KnowledgeSearchResult,
   OutlineNode,
   CreateOutlineNodeInput,
+  OutlineBeat,
+  CreateBeatInput,
+  UpdateBeatInput,
+  OutlineClue,
+  CreateClueInput,
+  UpdateClueInput,
+  TransitionClueInput,
   Scene,
   CreateSceneInput,
   PacingAnalysis,
   Character,
   CreateCharacterInput,
+  UpdateCharacterInput,
   LoreEntry,
+  CreateLoreInput,
+  UpdateLoreInput,
+  WorldRelation,
+  CreateRelationInput,
+  UpdateRelationInput,
   WorldviewGraph,
   WorldRevisionResponse,
   AgentRun,
@@ -43,8 +65,11 @@ import {
   CreateRunInput,
   CatalogDefinition,
   CatalogWorkflow,
+  CreatorAgentPreference,
   ArtifactView,
   LlmModel,
+  LlmImageGenerationInput,
+  LlmImageGenerationResponse,
   ComplianceReport,
   ComplianceIssue,
   CreateScanInput,
@@ -96,7 +121,8 @@ function requireApproval(value: AgentApproval, id?: string): AgentApproval {
 function requireRun(value: AgentRun, runId?: string): AgentRun {
   if (!value || typeof value.id !== "string" || (runId && value.id !== runId) || !isValidRevision(value.revision) ||
       !["queued", "pending", "running", "waiting_approval", "waiting_clarification", "cancelling", "succeeded", "completed", "failed", "cancelled"].includes(value.status) ||
-      !Array.isArray(value.pending_questions) || value.pending_questions.length > 1 || typeof value.policy_version_id !== "string" || !value.resource || typeof value.resource.resource_id !== "string") throw new NetworkError("Incomplete run response");
+      !Array.isArray(value.pending_questions) || value.pending_questions.length > 1 || typeof value.policy_version_id !== "string" ||
+      (value.resource !== null && typeof value.resource.resource_id !== "string")) throw new NetworkError("Incomplete run response");
   for (const question of value.pending_questions) requireQuestion(question, value.id, question?.id);
   return value;
 }
@@ -204,11 +230,11 @@ export class ApiSDK {
       return requireNovel(res.data, novelId);
     },
 
-    updateNovel: async (novelId: string, input: UpdateNovelInput, idempotencyKey: string): Promise<Novel> => {
+    updateNovel: async (novelId: string, input: UpdateNovelInput, idempotencyKey?: string): Promise<Novel> => {
       const res = await this.client.request<UpdateNovelInput, Novel>({
         operationId: "content_updateNovel", method: "PUT",
         path: "/v1/content/novels/:novel_id", pathParams: { novel_id: novelId },
-        body: input, idempotencyKey,
+        body: input, expectedRevision: input.expected_revision, idempotencyKey,
       });
       return requireNovel(res.data, novelId);
     },
@@ -231,12 +257,13 @@ export class ApiSDK {
     },
 
     /** 获取卷列表 (GET /v1/content/novels/:novel_id/volumes) */
-    listVolumes: async (novelId: string): Promise<Volume[]> => {
+    listVolumes: async (novelId: string, limit = 100): Promise<Volume[]> => {
       const res = await this.client.request<unknown, PagedList<Volume>>({
         operationId: "content_listVolumes",
         method: "GET",
         path: "/v1/content/novels/:novel_id/volumes",
         pathParams: { novel_id: novelId },
+        query: { limit },
       });
       return requirePagedItems(res.data);
     },
@@ -253,13 +280,41 @@ export class ApiSDK {
       return res.data;
     },
 
+    /** 更新卷元数据 (PUT /v1/content/volumes/:volume_id) */
+    updateVolume: async (volumeId: string, input: UpdateVolumeInput, idempotencyKey?: string): Promise<Volume> => {
+      const res = await this.client.request<UpdateVolumeInput, Volume>({
+        operationId: "content_updateVolume",
+        method: "PUT",
+        path: "/v1/content/volumes/:volume_id",
+        pathParams: { volume_id: volumeId },
+        body: input,
+        expectedRevision: input.expected_revision,
+        idempotencyKey,
+      });
+      return res.data;
+    },
+
+    /** 软删除卷 (DELETE /v1/content/volumes/:volume_id?expected_revision=...) */
+    deleteVolume: async (volumeId: string, expectedRevision: number, idempotencyKey?: string): Promise<Volume> => {
+      const res = await this.client.request<never, Volume>({
+        operationId: "content_deleteVolume",
+        method: "DELETE",
+        path: "/v1/content/volumes/:volume_id",
+        pathParams: { volume_id: volumeId },
+        expectedRevision,
+        idempotencyKey,
+      });
+      return res.data;
+    },
+
     /** 获取章节列表 (GET /v1/content/novels/:novel_id/chapters) */
-    listChapters: async (novelId: string): Promise<Chapter[]> => {
+    listChapters: async (novelId: string, limit = 100): Promise<Chapter[]> => {
       const res = await this.client.request<unknown, PagedList<Chapter>>({
         operationId: "content_listChapters",
         method: "GET",
         path: "/v1/content/novels/:novel_id/chapters",
         pathParams: { novel_id: novelId },
+        query: { limit },
       });
       return requirePagedItems(res.data);
     },
@@ -312,6 +367,183 @@ export class ApiSDK {
       });
       return res.data;
     },
+
+    /** 更新章节标题、章纲摘要、滚动摘要与故事时间锚点 (PUT /v1/content/chapters/:chapter_id) */
+    updateChapter: async (chapterId: string, input: UpdateChapterInput, idempotencyKey?: string): Promise<Chapter> => {
+      const res = await this.client.request<UpdateChapterInput, Chapter>({
+        operationId: "content_updateChapter",
+        method: "PUT",
+        path: "/v1/content/chapters/:chapter_id",
+        pathParams: { chapter_id: chapterId },
+        body: input,
+        expectedRevision: input.expected_revision,
+        idempotencyKey,
+      });
+      return res.data;
+    },
+
+    /** 软删除章节 (DELETE /v1/content/chapters/:chapter_id?expected_revision=...) */
+    deleteChapter: async (chapterId: string, expectedRevision: number, idempotencyKey?: string): Promise<Chapter> => {
+      const res = await this.client.request<never, Chapter>({
+        operationId: "content_deleteChapter",
+        method: "DELETE",
+        path: "/v1/content/chapters/:chapter_id",
+        pathParams: { chapter_id: chapterId },
+        expectedRevision,
+        idempotencyKey,
+      });
+      return res.data;
+    },
+
+    /** 列出章节版本历史 (GET /v1/content/chapters/:chapter_id/versions) */
+    listChapterVersions: async (chapterId: string, limit = 20): Promise<ChapterVersionSummary[]> => {
+      const res = await this.client.request<unknown, PagedList<ChapterVersionSummary>>({
+        operationId: "content_listVersions",
+        method: "GET",
+        path: "/v1/content/chapters/:chapter_id/versions",
+        pathParams: { chapter_id: chapterId },
+        query: { limit },
+      });
+      return requirePagedItems(res.data);
+    },
+
+    /** 对比任意两个章节版本 Diff (GET /v1/content/chapters/:chapter_id/diff) */
+    diffChapterVersions: async (chapterId: string, fromVersionId: string, toVersionId: string): Promise<ChapterDiff> => {
+      const res = await this.client.request<unknown, ChapterDiff>({
+        operationId: "content_diffVersions",
+        method: "GET",
+        path: "/v1/content/chapters/:chapter_id/diff",
+        pathParams: { chapter_id: chapterId },
+        query: { from_version_id: fromVersionId, to_version_id: toVersionId },
+      });
+      return res.data;
+    },
+
+    /** 回滚章节正文至指定历史版本 (POST /v1/content/chapters/:chapter_id/rollback) */
+    rollbackChapter: async (chapterId: string, expectedRevision: number, versionId: string, idempotencyKey?: string): Promise<Chapter> => {
+      const res = await this.client.request<{ expected_revision: number; version_id: string }, Chapter>({
+        operationId: "content_rollbackChapter",
+        method: "POST",
+        path: "/v1/content/chapters/:chapter_id/rollback",
+        pathParams: { chapter_id: chapterId },
+        body: { expected_revision: expectedRevision, version_id: versionId },
+        expectedRevision,
+        idempotencyKey,
+      });
+      return res.data;
+    },
+
+    /** 获取小说视觉素材列表 (GET /v1/content/novels/:novel_id/media) */
+    listMedia: async (novelId: string, params?: { kind?: string; limit?: number }): Promise<MediaAsset[]> => {
+      const res = await this.client.request<unknown, { items: MediaAsset[] }>({
+        operationId: "content_listMedia",
+        method: "GET",
+        path: "/v1/content/novels/:novel_id/media",
+        pathParams: { novel_id: novelId },
+        query: params,
+      });
+      return Array.isArray(res.data?.items) ? res.data.items : [];
+    },
+
+    /** 软删除小说视觉素材 (DELETE /v1/content/novels/:novel_id/media/:asset_id) */
+    deleteMedia: async (novelId: string, assetId: string): Promise<void> => {
+      await this.client.request<never, unknown>({
+        operationId: "content_deleteMedia",
+        method: "DELETE",
+        path: "/v1/content/novels/:novel_id/media/:asset_id",
+        pathParams: { novel_id: novelId, asset_id: assetId },
+      });
+    },
+
+    /** 列出本书或作者全局知识库文档 */
+    listKnowledgeDocs: async (params?: {
+      novelId?: string | null;
+      scope?: "all" | "novel" | "global";
+      category?: string;
+      pinned?: boolean;
+      q?: string;
+      limit?: number;
+    }): Promise<KnowledgeDoc[]> => {
+      const query: Record<string, string | number | boolean> = {};
+      if (params?.category) query.category = params.category;
+      if (params?.pinned !== undefined) query.pinned = params.pinned;
+      if (params?.q) query.q = params.q;
+      if (params?.limit) query.limit = params.limit;
+      if (params?.novelId && params?.scope) query.scope = params.scope;
+      const isNovel = Boolean(params?.novelId);
+      const res = await this.client.request<unknown, { items: KnowledgeDoc[] }>({
+        operationId: isNovel ? "content_listNovelKnowledge" : "content_listGlobalKnowledge",
+        method: "GET",
+        path: isNovel ? "/v1/content/novels/:novel_id/knowledge" : "/v1/content/knowledge",
+        ...(isNovel ? { pathParams: { novel_id: params!.novelId! } } : {}),
+        query,
+      });
+      return Array.isArray(res.data?.items) ? res.data.items : [];
+    },
+
+    /** 读取单篇知识库文档全文 */
+    getKnowledgeDoc: async (docId: string): Promise<KnowledgeDoc> => {
+      const res = await this.client.request<unknown, KnowledgeDoc>({
+        operationId: "content_getKnowledgeDoc",
+        method: "GET",
+        path: "/v1/content/knowledge/:doc_id",
+        pathParams: { doc_id: docId },
+      });
+      return res.data;
+    },
+
+    /** 创建本书或全局知识库文档 */
+    createKnowledgeDoc: async (novelId: string | null, input: CreateKnowledgeDocInput): Promise<KnowledgeDoc> => {
+      const isNovel = Boolean(novelId);
+      const res = await this.client.request<CreateKnowledgeDocInput, KnowledgeDoc>({
+        operationId: isNovel ? "content_createNovelKnowledge" : "content_createGlobalKnowledge",
+        method: "POST",
+        path: isNovel ? "/v1/content/novels/:novel_id/knowledge" : "/v1/content/knowledge",
+        ...(isNovel ? { pathParams: { novel_id: novelId! } } : {}),
+        body: { ...input, novel_id: novelId ?? null },
+      });
+      return res.data;
+    },
+
+    /** 更新知识库文档并触发增量重切片 (PUT /v1/content/knowledge/:doc_id) */
+    updateKnowledgeDoc: async (docId: string, input: UpdateKnowledgeDocInput): Promise<KnowledgeDoc> => {
+      const res = await this.client.request<UpdateKnowledgeDocInput, KnowledgeDoc>({
+        operationId: "content_updateKnowledgeDoc",
+        method: "PUT",
+        path: "/v1/content/knowledge/:doc_id",
+        pathParams: { doc_id: docId },
+        body: input,
+      });
+      return res.data;
+    },
+
+    /** 软删除知识库文档 (DELETE /v1/content/knowledge/:doc_id?expected_revision=...) */
+    deleteKnowledgeDoc: async (docId: string, expectedRevision: number): Promise<void> => {
+      await this.client.request<never, unknown>({
+        operationId: "content_deleteKnowledgeDoc",
+        method: "DELETE",
+        path: "/v1/content/knowledge/:doc_id",
+        pathParams: { doc_id: docId },
+        expectedRevision,
+      });
+    },
+
+    /** 知识库混合检索测试 (POST /v1/content/knowledge/search) */
+    searchKnowledge: async (input: {
+      novel_id?: string | null;
+      query: string;
+      category?: string;
+      pinned_only?: boolean;
+      limit?: number;
+    }): Promise<KnowledgeSearchResult> => {
+      const res = await this.client.request<typeof input, KnowledgeSearchResult>({
+        operationId: "content_searchKnowledge",
+        method: "POST",
+        path: "/v1/content/knowledge/search",
+        body: input,
+      });
+      return res.data;
+    },
   };
 
   // ==========================================
@@ -319,12 +551,13 @@ export class ApiSDK {
   // ==========================================
   readonly outline = {
     /** 获取作品大纲节点 (GET /v1/outline/novels/:novel_id/nodes) */
-    listNodes: async (novelId: string): Promise<OutlineNode[]> => {
+    listNodes: async (novelId: string, limit = 100): Promise<OutlineNode[]> => {
       const res = await this.client.request<unknown, PagedList<OutlineNode>>({
         operationId: "outline_listNodes",
         method: "GET",
         path: "/v1/outline/novels/:novel_id/nodes",
         pathParams: { novel_id: novelId },
+        query: { limit },
       });
       return requirePagedItems(res.data);
     },
@@ -403,13 +636,67 @@ export class ApiSDK {
       return res.data;
     },
 
-    /** 获取作品所有场景规划 (GET /v1/outline/novels/:novel_id/scenes) */
-    listScenes: async (novelId: string): Promise<Scene[]> => {
+    /** 获取指定章节节点下节拍列表 (GET /v1/outline/novels/:novel_id/beats?node_id=...) */
+    listBeats: async (novelId: string, nodeId: string, limit = 100): Promise<OutlineBeat[]> => {
+      const res = await this.client.request<unknown, PagedList<OutlineBeat>>({
+        operationId: "outline_listBeats",
+        method: "GET",
+        path: "/v1/outline/novels/:novel_id/beats",
+        pathParams: { novel_id: novelId },
+        query: { node_id: nodeId, limit },
+      });
+      return requirePagedItems(res.data);
+    },
+
+    /** 创建节拍 (POST /v1/outline/novels/:novel_id/beats) */
+    createBeat: async (novelId: string, input: CreateBeatInput): Promise<OutlineBeat> => {
+      const res = await this.client.request<CreateBeatInput, OutlineBeat>({
+        operationId: "outline_createBeat",
+        method: "POST",
+        path: "/v1/outline/novels/:novel_id/beats",
+        pathParams: { novel_id: novelId },
+        body: input,
+      });
+      return res.data;
+    },
+
+    /** 更新节拍 (PUT /v1/outline/beats/:beat_id) */
+    updateBeat: async (beatId: string, input: UpdateBeatInput, idempotencyKey?: string): Promise<OutlineBeat> => {
+      const res = await this.client.request<UpdateBeatInput, OutlineBeat>({
+        operationId: "outline_updateBeat",
+        method: "PUT",
+        path: "/v1/outline/beats/:beat_id",
+        pathParams: { beat_id: beatId },
+        body: input,
+        expectedRevision: input.expected_revision,
+        idempotencyKey,
+      });
+      return res.data;
+    },
+
+    /** 删除节拍 (DELETE /v1/outline/beats/:beat_id?expected_revision=...) */
+    deleteBeat: async (beatId: string, expectedRevision: number, idempotencyKey?: string): Promise<OutlineBeat> => {
+      const res = await this.client.request<never, OutlineBeat>({
+        operationId: "outline_deleteBeat",
+        method: "DELETE",
+        path: "/v1/outline/beats/:beat_id",
+        pathParams: { beat_id: beatId },
+        expectedRevision,
+        idempotencyKey,
+      });
+      return res.data;
+    },
+
+    /** 获取作品场景规划 (GET /v1/outline/novels/:novel_id/scenes?node_id=...) */
+    listScenes: async (novelId: string, nodeId?: string, limit = 100): Promise<Scene[]> => {
+      const query: Record<string, string | number> = { limit };
+      if (nodeId) query.node_id = nodeId;
       const res = await this.client.request<unknown, PagedList<Scene>>({
         operationId: "outline_listScenes",
         method: "GET",
         path: "/v1/outline/novels/:novel_id/scenes",
         pathParams: { novel_id: novelId },
+        query,
       });
       return requirePagedItems(res.data);
     },
@@ -467,6 +754,71 @@ export class ApiSDK {
       return res.data;
     },
 
+    /** 获取伏笔线索列表 (GET /v1/outline/novels/:novel_id/clues) */
+    listClues: async (novelId: string, limit = 100): Promise<OutlineClue[]> => {
+      const res = await this.client.request<unknown, PagedList<OutlineClue>>({
+        operationId: "outline_listClues",
+        method: "GET",
+        path: "/v1/outline/novels/:novel_id/clues",
+        pathParams: { novel_id: novelId },
+        query: { limit },
+      });
+      return requirePagedItems(res.data);
+    },
+
+    /** 创建伏笔线索 (POST /v1/outline/novels/:novel_id/clues) */
+    createClue: async (novelId: string, input: CreateClueInput): Promise<OutlineClue> => {
+      const res = await this.client.request<CreateClueInput, OutlineClue>({
+        operationId: "outline_createClue",
+        method: "POST",
+        path: "/v1/outline/novels/:novel_id/clues",
+        pathParams: { novel_id: novelId },
+        body: input,
+      });
+      return res.data;
+    },
+
+    /** 更新伏笔线索 (PUT /v1/outline/clues/:clue_id) */
+    updateClue: async (clueId: string, input: UpdateClueInput, idempotencyKey?: string): Promise<OutlineClue> => {
+      const res = await this.client.request<UpdateClueInput, OutlineClue>({
+        operationId: "outline_updateClue",
+        method: "PUT",
+        path: "/v1/outline/clues/:clue_id",
+        pathParams: { clue_id: clueId },
+        body: input,
+        expectedRevision: input.expected_revision,
+        idempotencyKey,
+      });
+      return res.data;
+    },
+
+    /** 推进伏笔状态 (POST /v1/outline/clues/:clue_id/transition) */
+    transitionClue: async (clueId: string, input: TransitionClueInput, idempotencyKey?: string): Promise<OutlineClue> => {
+      const res = await this.client.request<TransitionClueInput, OutlineClue>({
+        operationId: "outline_transitionClue",
+        method: "POST",
+        path: "/v1/outline/clues/:clue_id/transition",
+        pathParams: { clue_id: clueId },
+        body: input,
+        expectedRevision: input.expected_revision,
+        idempotencyKey,
+      });
+      return res.data;
+    },
+
+    /** 删除伏笔线索 (DELETE /v1/outline/clues/:clue_id?expected_revision=...) */
+    deleteClue: async (clueId: string, expectedRevision: number, idempotencyKey?: string): Promise<OutlineClue> => {
+      const res = await this.client.request<never, OutlineClue>({
+        operationId: "outline_deleteClue",
+        method: "DELETE",
+        path: "/v1/outline/clues/:clue_id",
+        pathParams: { clue_id: clueId },
+        expectedRevision,
+        idempotencyKey,
+      });
+      return res.data;
+    },
+
     /** 获取章节节奏与张力曲线诊断数据 (GET /v1/outline/novels/:novel_id/pacing) */
     getPacing: async (novelId: string): Promise<PacingAnalysis> => {
       const res = await this.client.request<unknown, PacingAnalysis>({
@@ -484,12 +836,13 @@ export class ApiSDK {
   // ==========================================
   readonly worldview = {
     /** 获取角色列表 (GET /v1/worldview/novels/:novel_id/characters) */
-    listCharacters: async (novelId: string): Promise<Character[]> => {
+    listCharacters: async (novelId: string, limit = 100): Promise<Character[]> => {
       const res = await this.client.request<unknown, PagedList<Character>>({
         operationId: "worldview_listCharacters",
         method: "GET",
         path: "/v1/worldview/novels/:novel_id/characters",
         pathParams: { novel_id: novelId },
+        query: { limit },
       });
       return requirePagedItems(res.data);
     },
@@ -506,15 +859,133 @@ export class ApiSDK {
       return res.data;
     },
 
+    /** 更新角色档案与立体资料卡 (PUT /v1/worldview/characters/:character_id) */
+    updateCharacter: async (characterId: string, input: UpdateCharacterInput, idempotencyKey?: string): Promise<Character> => {
+      const res = await this.client.request<UpdateCharacterInput, Character>({
+        operationId: "worldview_updateCharacter",
+        method: "PUT",
+        path: "/v1/worldview/characters/:character_id",
+        pathParams: { character_id: characterId },
+        body: input,
+        expectedRevision: input.expected_revision,
+        idempotencyKey,
+      });
+      return res.data;
+    },
+
+    /** 软删除角色 (DELETE /v1/worldview/characters/:character_id?expected_revision=...) */
+    deleteCharacter: async (characterId: string, expectedRevision: number, idempotencyKey?: string): Promise<Character> => {
+      const res = await this.client.request<never, Character>({
+        operationId: "worldview_deleteCharacter",
+        method: "DELETE",
+        path: "/v1/worldview/characters/:character_id",
+        pathParams: { character_id: characterId },
+        expectedRevision,
+        idempotencyKey,
+      });
+      return res.data;
+    },
+
+    /** 获取角色关系列表 (GET /v1/worldview/novels/:novel_id/relations) */
+    listRelations: async (novelId: string, limit = 100): Promise<WorldRelation[]> => {
+      const res = await this.client.request<unknown, PagedList<WorldRelation>>({
+        operationId: "worldview_listRelations",
+        method: "GET",
+        path: "/v1/worldview/novels/:novel_id/relations",
+        pathParams: { novel_id: novelId },
+        query: { limit },
+      });
+      return requirePagedItems(res.data);
+    },
+
+    /** 创建角色关系边 (POST /v1/worldview/novels/:novel_id/relations) */
+    createRelation: async (novelId: string, input: CreateRelationInput): Promise<WorldRelation> => {
+      const res = await this.client.request<CreateRelationInput, WorldRelation>({
+        operationId: "worldview_createRelation",
+        method: "POST",
+        path: "/v1/worldview/novels/:novel_id/relations",
+        pathParams: { novel_id: novelId },
+        body: input,
+      });
+      return res.data;
+    },
+
+    /** 更新角色关系边 (PUT /v1/worldview/relations/:relation_id) */
+    updateRelation: async (relationId: string, input: UpdateRelationInput, idempotencyKey?: string): Promise<WorldRelation> => {
+      const res = await this.client.request<UpdateRelationInput, WorldRelation>({
+        operationId: "worldview_updateRelation",
+        method: "PUT",
+        path: "/v1/worldview/relations/:relation_id",
+        pathParams: { relation_id: relationId },
+        body: input,
+        expectedRevision: input.expected_revision,
+        idempotencyKey,
+      });
+      return res.data;
+    },
+
+    /** 软删除关系边 (DELETE /v1/worldview/relations/:relation_id?expected_revision=...) */
+    deleteRelation: async (relationId: string, expectedRevision: number, idempotencyKey?: string): Promise<WorldRelation> => {
+      const res = await this.client.request<never, WorldRelation>({
+        operationId: "worldview_deleteRelation",
+        method: "DELETE",
+        path: "/v1/worldview/relations/:relation_id",
+        pathParams: { relation_id: relationId },
+        expectedRevision,
+        idempotencyKey,
+      });
+      return res.data;
+    },
+
     /** 获取世界观词条列表 (GET /v1/worldview/novels/:novel_id/lore) */
-    listLore: async (novelId: string): Promise<LoreEntry[]> => {
+    listLore: async (novelId: string, limit = 100): Promise<LoreEntry[]> => {
       const res = await this.client.request<unknown, PagedList<LoreEntry>>({
         operationId: "worldview_listLore",
         method: "GET",
         path: "/v1/worldview/novels/:novel_id/lore",
         pathParams: { novel_id: novelId },
+        query: { limit },
       });
       return requirePagedItems(res.data);
+    },
+
+    /** 创建世界观词条 (POST /v1/worldview/novels/:novel_id/lore) */
+    createLore: async (novelId: string, input: CreateLoreInput): Promise<LoreEntry> => {
+      const res = await this.client.request<CreateLoreInput, LoreEntry>({
+        operationId: "worldview_createLore",
+        method: "POST",
+        path: "/v1/worldview/novels/:novel_id/lore",
+        pathParams: { novel_id: novelId },
+        body: input,
+      });
+      return res.data;
+    },
+
+    /** 更新世界观词条 (PUT /v1/worldview/lore/:lore_id) */
+    updateLore: async (loreId: string, input: UpdateLoreInput, idempotencyKey?: string): Promise<LoreEntry> => {
+      const res = await this.client.request<UpdateLoreInput, LoreEntry>({
+        operationId: "worldview_updateLore",
+        method: "PUT",
+        path: "/v1/worldview/lore/:lore_id",
+        pathParams: { lore_id: loreId },
+        body: input,
+        expectedRevision: input.expected_revision,
+        idempotencyKey,
+      });
+      return res.data;
+    },
+
+    /** 软删除世界观词条 (DELETE /v1/worldview/lore/:lore_id?expected_revision=...) */
+    deleteLore: async (loreId: string, expectedRevision: number, idempotencyKey?: string): Promise<LoreEntry> => {
+      const res = await this.client.request<never, LoreEntry>({
+        operationId: "worldview_deleteLore",
+        method: "DELETE",
+        path: "/v1/worldview/lore/:lore_id",
+        pathParams: { lore_id: loreId },
+        expectedRevision,
+        idempotencyKey,
+      });
+      return res.data;
     },
 
     /** 获取世界观当前修订版本号 */
@@ -590,6 +1061,28 @@ export class ApiSDK {
         if (cursor) seen.add(cursor);
       } while (cursor);
       return items;
+    },
+
+    /** List creator's saved per-agent default model and thinking preferences. */
+    listPreferences: async (): Promise<CreatorAgentPreference[]> => {
+      const res = await this.client.request<unknown, { items?: CreatorAgentPreference[] }>({
+        operationId: "agent_listPreferences",
+        method: "GET",
+        path: "/v1/agents/preferences",
+      });
+      return Array.isArray(res.data?.items) ? res.data.items : [];
+    },
+
+    /** Persist creator's per-agent default model and thinking preferences. */
+    savePreferences: async (items: CreatorAgentPreference[], idempotencyKey?: string): Promise<CreatorAgentPreference[]> => {
+      const res = await this.client.request<{ items: CreatorAgentPreference[] }, { items?: CreatorAgentPreference[] }>({
+        operationId: "agent_savePreferences",
+        method: "PUT",
+        path: "/v1/agents/preferences",
+        body: { items },
+        idempotencyKey: idempotencyKey ?? crypto.randomUUID(),
+      });
+      return Array.isArray(res.data?.items) ? res.data.items : [];
     },
 
     listCatalogTaskPolicies: async (): Promise<CatalogTaskPolicy[]> => {
@@ -717,6 +1210,18 @@ export class ApiSDK {
       });
       return requirePagedItems(res.data);
     },
+
+    /** 调用管理端在册生图模型生成封面或立绘 (POST /v1/llm/images/generations) */
+    generateImage: async (input: LlmImageGenerationInput, idempotencyKey?: string): Promise<LlmImageGenerationResponse> => {
+      const res = await this.client.request<LlmImageGenerationInput, LlmImageGenerationResponse>({
+        operationId: "llm_generateImage",
+        method: "POST",
+        path: "/v1/llm/images/generations",
+        body: input,
+        idempotencyKey,
+      });
+      return res.data;
+    },
   };
 
   // ==========================================
@@ -771,20 +1276,23 @@ export class ApiSDK {
   };
 }
 
-/** 创建单例 API SDK */
-let defaultSDK: ApiSDK | null = null;
+/** 创建单例 API SDK (在 Vite HMR 下复用 globalThis 单例) */
+const DEFAULT_CREATOR_SDK_KEY = "__inkloreDefaultCreatorSDK";
 
 export function getApiSDK(client?: ApiClient, session?: AuthSession): ApiSDK {
   if (client) {
     return new ApiSDK(client, session);
   }
+  const g = globalThis as Record<string, unknown>;
+  let defaultSDK = g[DEFAULT_CREATOR_SDK_KEY] as ApiSDK | undefined;
   if (!defaultSDK) {
-    const defaultSession = new AuthSession({ audience: "creator" });
+    const defaultSession = getOrCreateSharedSession("creator", "");
     const defaultClient = new ApiClient({
       baseUrl: "",
       session: defaultSession,
     });
     defaultSDK = new ApiSDK(defaultClient, defaultSession);
+    g[DEFAULT_CREATOR_SDK_KEY] = defaultSDK;
   }
   return defaultSDK;
 }

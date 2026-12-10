@@ -16,20 +16,31 @@ import { useAdminSession } from "../context/AdminSessionContext";
 import { composeEndpointUrl } from "../utils/protocolPresets";
 
 let cachedMetadata: LlmCatalogMetadata | null = null;
+let cachedEpoch: number | null = null;
 let inflightRequest: Promise<LlmCatalogMetadata> | null = null;
 
-function loadMetadataCached(): Promise<LlmCatalogMetadata> {
-  if (cachedMetadata) {
+function loadMetadataCached(epoch: number): Promise<LlmCatalogMetadata> {
+  if (cachedMetadata && cachedEpoch === epoch) {
     return Promise.resolve(cachedMetadata);
   }
+  if (cachedEpoch !== epoch) {
+    cachedMetadata = null;
+    inflightRequest = null;
+    cachedEpoch = epoch;
+  }
   if (!inflightRequest) {
+    const reqEpoch = epoch;
     inflightRequest = fetchLlmProtocols()
       .then((data) => {
-        cachedMetadata = data;
+        if (cachedEpoch === reqEpoch) {
+          cachedMetadata = data;
+        }
         return data;
       })
       .finally(() => {
-        inflightRequest = null;
+        if (cachedEpoch === reqEpoch) {
+          inflightRequest = null;
+        }
       });
   }
   return inflightRequest;
@@ -37,6 +48,7 @@ function loadMetadataCached(): Promise<LlmCatalogMetadata> {
 
 export function clearLlmProtocolsCache() {
   cachedMetadata = null;
+  cachedEpoch = null;
   inflightRequest = null;
 }
 
@@ -60,23 +72,34 @@ export function getProtocolLabelKey(protocol: string): string {
 }
 
 export function useLlmProtocols() {
-  const { isAuthenticated } = useAdminSession();
-  const [metadata, setMetadata] = useState<LlmCatalogMetadata | null>(cachedMetadata);
+  const { isAuthenticated, snapshot } = useAdminSession();
+  const epoch = snapshot.sessionEpoch;
+  const [metadata, setMetadata] = useState<LlmCatalogMetadata | null>(() =>
+    cachedEpoch === epoch ? cachedMetadata : null
+  );
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<unknown>(null);
 
   useEffect(() => {
     if (!isAuthenticated) {
+      clearLlmProtocolsCache();
+      setMetadata(null);
+      setLoading(false);
       return;
     }
-    if (cachedMetadata) {
+    if (cachedMetadata && cachedEpoch === epoch) {
       setMetadata(cachedMetadata);
+      setLoading(false);
       return;
+    }
+    if (cachedEpoch !== epoch) {
+      clearLlmProtocolsCache();
+      setMetadata(null);
     }
     let cancelled = false;
     setLoading(true);
     setError(null);
-    loadMetadataCached()
+    loadMetadataCached(epoch)
       .then((data) => {
         if (!cancelled) {
           setMetadata(data);
@@ -95,7 +118,7 @@ export function useLlmProtocols() {
     return () => {
       cancelled = true;
     };
-  }, [isAuthenticated]);
+  }, [isAuthenticated, epoch]);
 
   const channelProtocols = useMemo<ProtocolMeta[]>(
     () => metadata?.channel_protocols ?? [],

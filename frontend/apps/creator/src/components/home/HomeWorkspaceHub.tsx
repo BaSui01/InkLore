@@ -8,19 +8,31 @@ import {
   Feather,
   Globe,
   Layers,
+  Library,
   Sparkles,
   X,
 } from "lucide-react";
-import { type CatalogDefinition, type LlmModel, type Novel } from "@inklore/contracts";
+import {
+  type AgentApprovalMode,
+  type CatalogDefinition,
+  type CatalogWorkflow,
+  type LlmModel,
+  type Novel,
+} from "@inklore/contracts";
 import { Button, isImeComposing } from "@inklore/ui";
 import { useI18n } from "@inklore/i18n";
 import {
   ModelCapabilityCascade,
+  resolveDefaultOrchestrator,
+  resolveEffectiveAgentModel,
   THINK_LABELS,
   TIER_LABELS,
   toModelCapabilitySpecs,
   useWorkbenchPrefs,
+  WorkbenchOrchestratorDropdown,
+  type OrchestrationSelectionMode,
 } from "../../features/agent-workbench";
+import { HomeApprovalModeDropdown } from "./HomeComposerDropdowns";
 
 export interface HomeWorkspaceHubProps {
   displayName: string;
@@ -37,13 +49,21 @@ export interface HomeWorkspaceHubProps {
   showChecklist: boolean;
   onToggleChecklist: (visible: boolean) => void;
   onOpenNovel: (novelId: string) => void;
-  onOpenTool: (view: "outline" | "worldview" | "analysis", novelId?: string) => void;
+  onOpenTool: (view: "outline" | "worldview" | "analysis" | "knowledge", novelId?: string) => void;
   models: LlmModel[];
   modelsLoaded?: boolean;
   modelsError?: unknown;
   definitions: CatalogDefinition[];
+  workflows?: CatalogWorkflow[];
+  orchestrationMode: OrchestrationSelectionMode;
   selectedDefinitionId: string;
+  selectedWorkflowId: string;
+  onSelectAutoMode: () => void;
   onSelectDefinition: (id: string) => void;
+  onSelectWorkflow: (id: string) => void;
+  approvalMode: AgentApprovalMode;
+  onSelectApprovalMode: (mode: AgentApprovalMode) => void;
+  onOpenAgentSettings?: () => void;
 }
 
 export function HomeWorkspaceHub({
@@ -66,16 +86,36 @@ export function HomeWorkspaceHub({
   modelsLoaded = true,
   modelsError = null,
   definitions,
+  workflows = [],
+  orchestrationMode,
   selectedDefinitionId,
+  selectedWorkflowId,
+  onSelectAutoMode,
   onSelectDefinition,
+  onSelectWorkflow,
+  approvalMode,
+  onSelectApprovalMode,
+  onOpenAgentSettings,
 }: HomeWorkspaceHubProps) {
   const { t, locale } = useI18n();
   const { prefs, updatePrefs } = useWorkbenchPrefs();
   const modelSpecs = toModelCapabilitySpecs(models);
-  const selectedModel = modelSpecs.find((m) => m.id === prefs.modelId) ?? null;
-  const effectiveModelId = selectedModel?.id ?? "";
+  const autoModelDef = resolveDefaultOrchestrator(definitions, "workspace");
+  const autoModelDefId = autoModelDef?.id ?? "";
+  const effectiveModelDefId =
+    orchestrationMode === "manual" && selectedDefinitionId
+      ? selectedDefinitionId
+      : autoModelDefId;
+  const effectiveSelection = resolveEffectiveAgentModel(
+    prefs,
+    effectiveModelDefId,
+    modelSpecs
+  );
+  const selectedModel = effectiveSelection.model;
+  const effectiveModelId = effectiveSelection.modelId;
   const noModelsAvailable = modelsLoaded && modelSpecs.length === 0;
-  const selectionInvalid = modelsLoaded && modelSpecs.length > 0 && Boolean(prefs.modelId) && !selectedModel;
+  const selectionInvalid =
+    modelsLoaded && modelSpecs.length > 0 && Boolean(effectiveSelection.modelId) && !selectedModel;
   const number = new Intl.NumberFormat(locale);
   const hasBook = novelsCount > 0;
   const pct =
@@ -124,38 +164,51 @@ export function HomeWorkspaceHub({
             />
             <div className="home-composer-footer">
               <div className="home-composer-controls">
-                <select
-                  className="home-composer-agent-select"
-                  value={selectedDefinitionId}
-                  onChange={(e) => onSelectDefinition(e.target.value)}
-                  disabled={offline || definitions.length === 0}
-                  aria-label={t("home.hub.agentSelect")}
-                  title={t("home.hub.agentSelect")}
-                >
-                  {definitions.length === 0 ? (
-                    <option value="">{t("home.hub.noAgents")}</option>
-                  ) : (
-                    definitions.map((item) => (
-                      <option key={item.id} value={item.id}>
-                        {item.title || item.id}
-                      </option>
-                    ))
-                  )}
-                </select>
+                <WorkbenchOrchestratorDropdown
+                  definitions={definitions}
+                  workflows={workflows}
+                  mode={orchestrationMode}
+                  definitionId={selectedDefinitionId || autoModelDefId}
+                  workflowId={selectedWorkflowId}
+                  models={modelSpecs}
+                  agentModelPrefs={prefs.agentModelPrefs}
+                  hasChapterResource={Boolean(latestNovel?.id)}
+                  preferredPlacement="down"
+                  disabled={offline}
+                  onSelectAutoMode={onSelectAutoMode}
+                  onSelectDefinition={onSelectDefinition}
+                  onSelectWorkflow={onSelectWorkflow}
+                />
+                <HomeApprovalModeDropdown
+                  approvalMode={approvalMode}
+                  onSelectApprovalMode={onSelectApprovalMode}
+                  disabled={offline}
+                />
                 <ModelCapabilityCascade
                   models={modelSpecs}
                   selectedModelId={effectiveModelId}
-                  selectedThinking={prefs.thinkingEffort}
-                  selectedTier={prefs.serviceTier}
-                  thinkTitle="思考深度"
+                  selectedThinking={effectiveSelection.thinkingEffort}
+                  selectedTier={effectiveSelection.serviceTier}
+                  thinkTitle="思考强度"
                   tierTitle="响应档位"
                   thinkLabels={THINK_LABELS}
                   tierLabels={TIER_LABELS}
                   selectionInvalid={selectionInvalid}
                   loading={!modelsLoaded && !modelsError}
-                  onSelect={({ modelId, thinkingEffort, serviceTier }) =>
-                    updatePrefs({ modelId, thinkingEffort, serviceTier })
-                  }
+                  preferredPlacement="down"
+                  onOpenAgentSettings={onOpenAgentSettings}
+                  onSelect={({ modelId, thinkingEffort, serviceTier }) => {
+                    if (effectiveModelDefId && prefs.agentModelPrefs?.[effectiveModelDefId]) {
+                      updatePrefs({
+                        agentModelPrefs: {
+                          ...prefs.agentModelPrefs,
+                          [effectiveModelDefId]: { modelId, thinkingEffort, serviceTier },
+                        },
+                      });
+                    } else {
+                      updatePrefs({ modelId, thinkingEffort, serviceTier });
+                    }
+                  }}
                 />
                 {noModelsAvailable ? (
                   <span className="text-[11px] font-medium text-[var(--status-warning)]" role="status">
@@ -186,7 +239,7 @@ export function HomeWorkspaceHub({
                   title={offline ? t("home.offlineActionTip") : t("home.newBookTip")}
                   icon={<Sparkles size={15} />}
                 >
-                  {t("home.newBook")}
+                  {t("home.startWorkspaceRun")}
                 </Button>
               </div>
             </div>
@@ -216,7 +269,7 @@ export function HomeWorkspaceHub({
             <>
               <div className="home-hub-resume-body">
                 <h2>{latestNovel.title}</h2>
-                <p>{latestNovel.summary || t("home.noSummary")}</p>
+                <p>{latestNovel.logline?.trim() || latestNovel.summary || t("home.noSummary")}</p>
               </div>
 
               <div className="home-hub-progress">
@@ -263,6 +316,14 @@ export function HomeWorkspaceHub({
                   >
                     <Globe size={14} aria-hidden="true" />
                     {t("home.tool.worldview")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onOpenTool("knowledge", latestNovel.id)}
+                    title={t("home.tool.knowledge")}
+                  >
+                    <Library size={14} aria-hidden="true" />
+                    {t("home.nav.knowledge")}
                   </button>
                   <button
                     type="button"

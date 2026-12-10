@@ -16,6 +16,7 @@ import {
   UsageUpdatedPayload,
   NodeUpdatedPayload,
   ToolCompletedPayload,
+  ToolGuardDecidedPayload,
   ApprovalRequiredPayload,
   ToolStartedPayload,
 } from "@inklore/contracts";
@@ -28,8 +29,20 @@ export interface AggregatedRunState {
   lastSeq: Seq | 0;
   textBuffer: string;
   reasoningSummary: string;
-  activeTools: Map<string, { toolName: string; startedAt: number; summary?: string }>;
+  activeTools: Map<
+    string,
+    {
+      toolName: string;
+      toolKey?: string;
+      toolTitle?: string;
+      startedAt: number;
+      summary?: string;
+      argumentsSummary?: string;
+      argumentsPreview?: Record<string, unknown>;
+    }
+  >;
   completedTools: ToolCompletedPayload[];
+  guardDecisions: ToolGuardDecidedPayload[];
   activeApproval: ApprovalRequiredPayload | null;
   pendingQuestionId: string | null;
   nodeStates: Map<string, NodeUpdatedPayload>;
@@ -50,8 +63,20 @@ export class RunEventBuffer {
 
   private textAccumulator = "";
   private reasoningSummary = "";
-  private activeTools = new Map<string, { toolName: string; startedAt: number; summary?: string }>();
+  private activeTools = new Map<
+    string,
+    {
+      toolName: string;
+      toolKey?: string;
+      toolTitle?: string;
+      startedAt: number;
+      summary?: string;
+      argumentsSummary?: string;
+      argumentsPreview?: Record<string, unknown>;
+    }
+  >();
   private completedTools: ToolCompletedPayload[] = [];
+  private guardDecisions: ToolGuardDecidedPayload[] = [];
   private activeApproval: ApprovalRequiredPayload | null = null;
   private pendingQuestionId: string | null = null;
   private nodeStates = new Map<string, NodeUpdatedPayload>();
@@ -124,8 +149,12 @@ export class RunEventBuffer {
         const p = payload as ToolStartedPayload;
         if (p?.invocation_id) {
           this.activeTools.set(p.invocation_id, {
-            toolName: p.tool_id,
+            toolName: p.tool_key || p.tool_id,
+            toolKey: p.tool_key,
+            toolTitle: p.tool_title,
             startedAt: Date.now(),
+            argumentsSummary: p.arguments_summary,
+            argumentsPreview: p.arguments_preview,
           });
         }
         break;
@@ -133,8 +162,22 @@ export class RunEventBuffer {
       case "tool.completed": {
         const p = payload as ToolCompletedPayload;
         if (p?.invocation_id) {
+          const active = this.activeTools.get(p.invocation_id);
           this.activeTools.delete(p.invocation_id);
-          this.completedTools.push(p);
+          this.completedTools.push({
+            ...p,
+            tool_key: p.tool_key ?? active?.toolKey ?? active?.toolName,
+            tool_title: p.tool_title ?? active?.toolTitle,
+            arguments_summary: p.arguments_summary ?? active?.argumentsSummary,
+            arguments_preview: p.arguments_preview ?? active?.argumentsPreview,
+          });
+        }
+        break;
+      }
+      case "tool.guard_decided": {
+        const p = payload as ToolGuardDecidedPayload;
+        if (p?.tool_key) {
+          this.guardDecisions.push(p);
         }
         break;
       }
@@ -173,6 +216,7 @@ export class RunEventBuffer {
       case "run.cancelled": {
         this.isCompleted = true;
         this.terminalEvent = event;
+        this.activeTools.clear();
         break;
       }
     }
@@ -191,7 +235,7 @@ export class RunEventBuffer {
       // Rebuild only retained display data. Dropping an event without dropping
       // its aggregate would leave unbounded text/tool memory behind.
       this.textAccumulator = ""; this.reasoningSummary = "";
-      this.activeTools.clear(); this.completedTools = []; this.nodeStates.clear();
+      this.activeTools.clear(); this.completedTools = []; this.guardDecisions = []; this.nodeStates.clear();
       this.usage = null; this.activeApproval = null; this.pendingQuestionId = null;
       for (const event of this.events) this.aggregate(event);
     }
@@ -223,6 +267,7 @@ export class RunEventBuffer {
       reasoningSummary: this.reasoningSummary,
       activeTools: new Map(this.activeTools),
       completedTools: [...this.completedTools],
+      guardDecisions: [...this.guardDecisions],
       activeApproval: this.activeApproval ? { ...this.activeApproval } : null,
       pendingQuestionId: this.pendingQuestionId,
       nodeStates: new Map(this.nodeStates),
@@ -244,6 +289,7 @@ export class RunEventBuffer {
     this.reasoningSummary = "";
     this.activeTools.clear();
     this.completedTools = [];
+    this.guardDecisions = [];
     this.activeApproval = null;
     this.pendingQuestionId = null;
     this.nodeStates.clear();

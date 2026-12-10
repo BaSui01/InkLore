@@ -30,6 +30,7 @@ import { safeErrorText } from "@inklore/transport";
 import { useTranslation } from "@inklore/i18n";
 import {
   ChannelProtocol,
+  ChannelTestResult,
   LlmChannel,
   LlmKey,
   LlmModel,
@@ -45,7 +46,8 @@ import {
 import { UpstreamModelPicker } from "./UpstreamModelPicker";
 import { BatchModelImportTable } from "./BatchModelImportTable";
 import { ChannelBindingSpecEditor } from "./ChannelBindingSpecEditor";
-import { ChannelKeysSection } from "./ChannelKeysSection";
+import { ChannelKeysSection, type ChannelKeysSectionHandle } from "./ChannelKeysSection";
+import { ChannelProbeResultCard } from "./ChannelProbeResultCard";
 import { IconSelect } from "../components/IconSelect";
 import {
   MODEL_TYPE_OPTIONS,
@@ -98,6 +100,7 @@ interface ChannelModalProps {
   open: boolean;
   onClose: () => void;
   editingChannel: LlmChannel | null;
+  initialTab?: "general" | "keys" | "models";
   providers: LlmProvider[];
   models: LlmModel[];
   keys?: LlmKey[];
@@ -109,6 +112,7 @@ export function ChannelModal({
   open,
   onClose,
   editingChannel,
+  initialTab = "general",
   providers,
   models,
   keys = [],
@@ -118,6 +122,7 @@ export function ChannelModal({
   const { t } = useTranslation();
   const toast = useToast();
   const {
+    loading: protocolsLoading,
     channelProtocols,
     getProtocolMeta,
     getCompatibleChannelProtocols,
@@ -126,6 +131,10 @@ export function ChannelModal({
     resolveChannelEndpoint,
     getProviderCode,
   } = useLlmProtocols();
+
+  const [createdChannelDraft, setCreatedChannelDraft] = useState<LlmChannel | null>(null);
+  const activeEditingChannel = editingChannel ?? createdChannelDraft;
+  const [keyDraftDirty, setKeyDraftDirty] = useState(false);
 
   // 本地模型目录镜像（批量导入后立即可用并通知父组件刷新）
   const [localModels, setLocalModels] = useState<LlmModel[]>(models);
@@ -161,6 +170,7 @@ export function ChannelModal({
   const [editingAliasKey, setEditingAliasKey] = useState<string | null>(null);
   const [editTab, setEditTab] = useState<"general" | "keys" | "models">("general");
   const catalogPickerRef = useRef<HTMLDivElement | null>(null);
+  const keySectionRef = useRef<ChannelKeysSectionHandle | null>(null);
 
   // 上游获取模型（拆分为已注册快捷选择 + 未注册显式批量导入确认表）
   const [fetchingUpstream, setFetchingUpstream] = useState(false);
@@ -175,7 +185,7 @@ export function ChannelModal({
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [testing, setTesting] = useState(false);
-  const [testResult, setTestResult] = useState<{ success: boolean; message: string } | null>(null);
+  const [testResult, setTestResult] = useState<ChannelTestResult | null>(null);
 
   const [initialSnapshot, setInitialSnapshot] = useState<ChannelFormSnapshot>({
     protocol: "openai",
@@ -210,9 +220,34 @@ export function ChannelModal({
   }, [localModels]);
 
   const channelKeysCount = useMemo(() => {
-    if (!editingChannel) return 0;
-    return keys.filter((k) => k.channel_id === editingChannel.id && k.enabled).length;
-  }, [keys, editingChannel]);
+    if (!activeEditingChannel) return 0;
+    return keys.filter((k) => k.channel_id === activeEditingChannel.id && k.enabled).length;
+  }, [keys, activeEditingChannel]);
+
+  const activeChannelProtocols = useMemo<ChannelProtocol[]>(() => {
+    const set = new Set<ChannelProtocol>();
+    selectedBindings.forEach((b) => {
+      if (b.protocol) set.add(b.protocol);
+    });
+    if (set.size === 0 && formProtocol) {
+      set.add(formProtocol);
+    }
+    return Array.from(set);
+  }, [selectedBindings, formProtocol]);
+
+  const countBindingMatchedKeys = (modelId: string, routeProto: ChannelProtocol): number => {
+    if (!activeEditingChannel) return 0;
+    const protoKeys = keys.filter((k) => {
+      if (k.channel_id !== activeEditingChannel.id || !k.enabled || k.health === "invalid") {
+        return false;
+      }
+      const keyProtos = (k.protocols || []).map((p) => normalizeProtocolId(p)).filter(Boolean);
+      return keyProtos.includes(routeProto);
+    });
+    const dedicated = protoKeys.filter((k) => (k.model_ids || []).includes(modelId));
+    if (dedicated.length > 0) return dedicated.length;
+    return protoKeys.filter((k) => (k.model_ids?.length || 0) === 0).length;
+  };
 
   const currentProtocolOption = useMemo(
     () => getProtocolMeta(formProtocol),
@@ -279,6 +314,8 @@ export function ChannelModal({
   useEffect(() => {
     if (!open) {
       initializedSessionRef.current = null;
+      setCreatedChannelDraft(null);
+      setKeyDraftDirty(false);
       setCatalogPickerOpen(false);
       setEditingAliasKey(null);
       setExpandedBindingKey(null);
@@ -291,7 +328,9 @@ export function ChannelModal({
       return;
     }
     initializedSessionRef.current = sessionKey;
-    setEditTab("general");
+    setCreatedChannelDraft(null);
+    setKeyDraftDirty(false);
+    setEditTab(editingChannel ? initialTab : "general");
     setCatalogPickerOpen(false);
     setEditingAliasKey(null);
     setExpandedBindingKey(null);
@@ -426,6 +465,7 @@ export function ChannelModal({
   const isDirty = useMemo(() => {
     if (!open) return false;
     return (
+      keyDraftDirty ||
       formProtocol !== initialSnapshot.protocol ||
       formTitle !== initialSnapshot.title ||
       formBaseUrl !== initialSnapshot.baseUrl ||
@@ -442,6 +482,7 @@ export function ChannelModal({
     );
   }, [
     open,
+    keyDraftDirty,
     formProtocol,
     formTitle,
     formBaseUrl,
@@ -750,27 +791,21 @@ export function ChannelModal({
     setTesting(true);
     try {
       const res = await testLlmChannel({
-        channel_id: editingChannel?.id,
+        channel_id: activeEditingChannel?.id,
         protocol: probeProtocol,
         base_url: baseUrl,
         api_key: formApiKey.trim() || undefined,
         test_model: probeModel || undefined,
       });
-
-      if (res.ok) {
-        setTestResult({
-          success: true,
-          message: `${t("admin.channels.test_result_ok", String(res.status_code), String(res.latency_ms))} · ${res.endpoint}`,
-        });
-      } else {
-        setTestResult({
-          success: false,
-          message: `${t("admin.channels.test_result_fail", String(res.status_code), res.message || res.endpoint)}`,
-        });
-      }
+      setTestResult(res);
     } catch (err: unknown) {
       setTestResult({
-        success: false,
+        ok: false,
+        status_code: 0,
+        latency_ms: 0,
+        endpoint: baseUrl,
+        protocol: probeProtocol,
+        model: probeModel || undefined,
         message: safeErrorText(err, t),
       });
     } finally {
@@ -779,12 +814,15 @@ export function ChannelModal({
   };
 
   const handleSubmit = async () => {
+    if (protocolsLoading && channelProtocols.length === 0) {
+      return;
+    }
     const title = formTitle.trim();
     const baseUrl = formBaseUrl.trim();
-    const priority = Math.max(0, Math.min(100, Number(formPriority) || 0));
-    const weight = Math.max(1, Math.min(1000, Number(formWeight) || 50));
-    const rpm = Math.max(1, Math.min(100000, Number(formRpm) || 600));
-    const concurrency = Math.max(1, Math.min(1000, Number(formConcurrency) || 20));
+    const priority = Math.max(0, Math.min(100, Math.round(Number(formPriority) || 0)));
+    const weight = Math.max(1, Math.min(1000, Math.round(Number(formWeight) || 50)));
+    const rpm = Math.max(1, Math.min(100000, Math.round(Number(formRpm) || 600)));
+    const concurrency = Math.max(1, Math.min(1000, Math.round(Number(formConcurrency) || 20)));
 
     if (!title) {
       setFormError(t("admin.channels.err_title_required"));
@@ -844,18 +882,27 @@ export function ChannelModal({
     setUpstreamNotice(null);
     setSubmitting(true);
 
+    let channelUpdated = false;
     try {
       const targetProtocol = providerProtocolForChannel(formProtocol);
       const resolvedProvider = await ensureProviderForProtocol(
         providers,
         targetProtocol,
-        editingChannel?.provider_id
+        activeEditingChannel?.provider_id
       );
 
       let savedChannel: LlmChannel;
-      if (editingChannel) {
-        savedChannel = await updateLlmChannel(editingChannel.id, {
-          expected_revision: editingChannel.revision,
+      if (activeEditingChannel) {
+        if (keySectionRef.current?.hasPendingDraft()) {
+          const draftSaved = await keySectionRef.current.saveDraft();
+          if (!draftSaved) {
+            setEditTab("keys");
+            return;
+          }
+        }
+
+        savedChannel = await updateLlmChannel(activeEditingChannel.id, {
+          expected_revision: activeEditingChannel.revision,
           provider_id: resolvedProvider.id,
           protocol: formProtocol,
           title,
@@ -867,6 +914,28 @@ export function ChannelModal({
           enabled: formEnabled,
           models: channelModels,
         });
+        channelUpdated = true;
+        if (createdChannelDraft) {
+          setCreatedChannelDraft(savedChannel);
+        }
+
+        const trimmedApiKey = formApiKey.trim();
+        if (trimmedApiKey) {
+          const keyTitle = credentialTitle.trim() || `${title}-key`;
+          const keyProtos = activeChannelProtocols.length > 0 ? activeChannelProtocols : [formProtocol];
+          await createLlmKey({
+            channel_id: savedChannel.id,
+            protocols: keyProtos,
+            title: keyTitle,
+            api_key: trimmedApiKey,
+            weight,
+            rpm,
+            concurrency,
+            enabled: true,
+          });
+          setFormApiKey("");
+          setCredentialTitle("");
+        }
       } else {
         savedChannel = await createLlmChannel({
           provider_id: resolvedProvider.id,
@@ -880,13 +949,16 @@ export function ChannelModal({
           enabled: formEnabled,
           models: channelModels,
         });
+        channelUpdated = true;
+        setCreatedChannelDraft(savedChannel);
 
         const trimmedApiKey = formApiKey.trim();
         const keyTitle = credentialTitle.trim() || `${title}-key`;
         if (credentialMode === "api_key" && trimmedApiKey) {
+          const keyProtos = activeChannelProtocols.length > 0 ? activeChannelProtocols : [formProtocol];
           await createLlmKey({
             channel_id: savedChannel.id,
-            protocol: formProtocol,
+            protocols: keyProtos,
             title: keyTitle,
             api_key: trimmedApiKey,
             weight,
@@ -894,14 +966,20 @@ export function ChannelModal({
             concurrency,
             enabled: true,
           });
+          setFormApiKey("");
+          setCredentialTitle("");
         }
       }
 
       toast.success(t("common.success"));
+      setCreatedChannelDraft(null);
       window.dispatchEvent(new CustomEvent("inklore:llm_catalog_changed"));
       onClose();
       await onSuccess();
     } catch (err: unknown) {
+      if (channelUpdated) {
+        await onSuccess().catch(() => undefined);
+      }
       setFormError(safeErrorText(err, t));
     } finally {
       setSubmitting(false);
@@ -991,13 +1069,13 @@ export function ChannelModal({
             <Layers className="w-4 h-4" />
           </span>
           <span>
-            {editingChannel
+            {activeEditingChannel
               ? t("admin.channels.modal_edit_title")
               : t("admin.channels.modal_create_title")}
           </span>
         </span>
       }
-      footer={
+      footer={({ requestClose }) => (
         <div className="w-full flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
           <div className="flex items-center gap-2 flex-wrap">
             {selectedBindings.length > 0 && activeProbeBinding && (
@@ -1031,7 +1109,7 @@ export function ChannelModal({
               type="button"
               size="sm"
               variant="outline"
-              onClick={onClose}
+              onClick={requestClose}
               disabled={submitting}
             >
               {t("admin.channels.modal_cancel")}
@@ -1041,15 +1119,16 @@ export function ChannelModal({
               size="sm"
               variant="primary"
               loading={submitting}
+              disabled={protocolsLoading && channelProtocols.length === 0}
               onClick={handleSubmit}
             >
-              {!editingChannel && selectedBindings.length > 1
+              {!activeEditingChannel && selectedBindings.length > 1
                 ? t("admin.channels.submit_batch", String(selectedBindings.length))
                 : t("admin.channels.modal_submit")}
             </Button>
           </div>
         </div>
-      }
+      )}
     >
       <div className="space-y-4 text-xs text-[var(--text-primary)]">
         {/* 错误提示 */}
@@ -1090,34 +1169,22 @@ export function ChannelModal({
 
         {/* 后端探测结果 */}
         {testResult && (
-          <div
-            className={`p-3 rounded-xl font-medium flex items-center justify-between gap-2 ${
-              testResult.success
-                ? "bg-[var(--status-success)]/10 border border-[var(--status-success)]/30 text-[var(--status-success)]"
-                : "bg-[var(--status-danger)]/10 border border-[var(--status-danger)]/30 text-[var(--status-danger)]"
-            }`}
-          >
-            <div className="flex items-center gap-2 min-w-0">
-              {testResult.success ? (
-                <CheckCircle2 className="w-4 h-4 shrink-0" />
-              ) : (
-                <AlertCircle className="w-4 h-4 shrink-0" />
-              )}
-              <span className="break-all">{testResult.message}</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setTestResult(null)}
-              aria-label={t("common.close")}
-              className="hover:opacity-75 cursor-pointer p-0.5 shrink-0"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
+          <ChannelProbeResultCard
+            result={testResult}
+            compact
+            onClose={() => setTestResult(null)}
+            onRetry={handleTestConfiguration}
+            retrying={testing}
+            onConfigureKeys={
+              activeEditingChannel && testResult.key_source === "none"
+                ? () => setEditTab("keys")
+                : undefined
+            }
+          />
         )}
 
         {/* 编辑模式分段导航：基础与端点 / 密钥管理 / 模型与路由 */}
-        {editingChannel && (
+        {activeEditingChannel && (
           <div
             role="tablist"
             className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[var(--bg-paper)] border border-[var(--border-decorative)]"
@@ -1174,10 +1241,13 @@ export function ChannelModal({
         )}
 
         {/* 模块 1：协议、供应商与网关端点 */}
-        {(!editingChannel || editTab === "general") && (
-        <div className="space-y-4 p-4 sm:p-5 rounded-2xl bg-[var(--bg-paper)] border border-[var(--border-decorative)] shadow-xs">
-          <div className="flex items-center justify-between pb-3 border-b border-[var(--border-decorative)]">
-            <div className="flex items-center gap-2">
+        <div
+          className={`space-y-4 p-4 sm:p-5 rounded-2xl bg-[var(--bg-paper)] border border-[var(--border-decorative)] shadow-xs ${
+            activeEditingChannel && editTab !== "general" ? "hidden" : ""
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2 pb-3 border-b border-[var(--border-decorative)] flex-wrap">
+            <div className="flex items-center gap-2 flex-wrap">
               <ModelBrandIcon
                 provider={getProviderCode(formProtocol) || undefined}
                 protocol={formProtocol}
@@ -1187,6 +1257,9 @@ export function ChannelModal({
               />
               <span className="font-semibold text-xs text-[var(--text-primary)]">
                 {t("admin.channels.section_gw_config")}
+              </span>
+              <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-[var(--action-primary)]/10 text-[var(--action-primary)] tabular-nums">
+                {t("admin.channels.active_protocols_count", String(activeChannelProtocols.length))}
               </span>
             </div>
 
@@ -1218,16 +1291,34 @@ export function ChannelModal({
             </button>
           </div>
 
+          {activeChannelProtocols.length > 0 && (
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {activeChannelProtocols.map((ap) => (
+                <span
+                  key={ap}
+                  className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-decorative)] font-mono text-[11px] text-[var(--text-primary)]"
+                >
+                  <ModelBrandIcon
+                    protocol={ap}
+                    provider={getProviderCode(ap) || undefined}
+                    size={12}
+                  />
+                  <span>{formatProtocolLabel(ap, t)}</span>
+                </span>
+              ))}
+            </div>
+          )}
+
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="space-y-1.5">
               <label className="font-medium text-xs text-[var(--text-secondary)] block">
-                {t("admin.channels.protocol_label")}
+                {t("admin.channels.default_protocol_label")}
               </label>
               <IconSelect
                 value={formProtocol}
                 options={channelProtocolOptions}
                 onChange={handleProtocolChange}
-                disabled={submitting}
+                disabled={submitting || (protocolsLoading && channelProtocols.length === 0)}
                 ariaLabel={t("admin.channels.protocol_label")}
                 size="md"
                 className="w-full"
@@ -1327,11 +1418,13 @@ export function ChannelModal({
             </label>
           </div>
         </div>
-        )}
 
         {/* 模块 2：密钥凭据与探测认证 */}
-        {(!editingChannel || editTab === "keys") && (
-        <div className="space-y-3 p-4 sm:p-5 rounded-2xl bg-[var(--bg-paper)] border border-[var(--border-decorative)] shadow-xs">
+        <div
+          className={`space-y-3 p-4 sm:p-5 rounded-2xl bg-[var(--bg-paper)] border border-[var(--border-decorative)] shadow-xs ${
+            activeEditingChannel && editTab !== "keys" ? "hidden" : ""
+          }`}
+        >
           <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-[var(--border-decorative)]">
             <div className="flex items-center gap-2">
               <div className="w-6 h-6 rounded-lg bg-[var(--action-primary)]/10 flex items-center justify-center text-[var(--action-primary)]">
@@ -1342,7 +1435,7 @@ export function ChannelModal({
               </span>
             </div>
 
-            {editingChannel && (
+            {activeEditingChannel && (
               <span
                 className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${
                   channelKeysCount > 0
@@ -1357,50 +1450,60 @@ export function ChannelModal({
             )}
           </div>
 
-          {editingChannel ? (
+          {activeEditingChannel ? (
             <div className="space-y-4">
               <ChannelKeysSection
-                channel={editingChannel}
+                ref={keySectionRef}
+                channel={activeEditingChannel}
                 keys={keys}
                 models={localModels}
                 liveBoundBindings={selectedBindings}
+                onDraftDirtyChange={setKeyDraftDirty}
                 onSaved={onSuccess}
               />
 
-              {editingChannel && (
-                <div className="pt-3 border-t border-[var(--border-subtle)] space-y-1.5 text-xs">
-                  <div className="flex items-center justify-between">
+              <div className="pt-3 border-t border-[var(--border-subtle)] space-y-2.5 text-xs">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <label className="space-y-1 text-xs">
                     <span className="text-[var(--text-secondary)] font-medium">
-                      {t("admin.channels.secret_api_key_label")}
+                      {t("admin.channel_keys.name")}
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => setShowApiKey((prev) => !prev)}
-                      className="text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)] flex items-center gap-1 cursor-pointer"
-                    >
-                      {showApiKey ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
-                      <span>{showApiKey ? t("admin.channels.hide_key") : t("admin.channels.show_key")}</span>
-                    </button>
+                    <Input
+                      value={credentialTitle}
+                      onChange={(e) => setCredentialTitle(e.target.value)}
+                      placeholder={t("admin.channels.secret_label_ph")}
+                    />
+                  </label>
+
+                  <div className="space-y-1 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[var(--text-secondary)] font-medium">
+                        {t("admin.channels.secret_api_key_save_label")}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setShowApiKey((prev) => !prev)}
+                        className="text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)] flex items-center gap-1 cursor-pointer"
+                      >
+                        {showApiKey ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
+                        <span>{showApiKey ? t("admin.channels.hide_key") : t("admin.channels.show_key")}</span>
+                      </button>
+                    </div>
+                    <Input
+                      type={showApiKey ? "text" : "password"}
+                      value={formApiKey}
+                      onChange={(e) => {
+                        setFormApiKey(e.target.value);
+                        setTestResult(null);
+                        setUpstreamNotice(null);
+                      }}
+                      placeholder={t("admin.channels.secret_api_key_save_ph")}
+                      autoComplete="off"
+                      className="font-mono"
+                    />
                   </div>
-                  <Input
-                    type={showApiKey ? "text" : "password"}
-                    value={formApiKey}
-                    onChange={(e) => {
-                      setFormApiKey(e.target.value);
-                      setTestResult(null);
-                      setUpstreamNotice(null);
-                    }}
-                    placeholder={t("admin.channels.secret_api_key_ph")}
-                    autoComplete="off"
-                    className="font-mono"
-                  />
-                  <p className="text-[11px] text-[var(--text-muted)]">
-                    {channelKeysCount > 0
-                      ? t("admin.channels.secret_key_hint")
-                      : t("admin.channels.no_keys_warn")}
-                  </p>
                 </div>
-              )}
+              </div>
             </div>
           ) : (
             <>
@@ -1472,20 +1575,16 @@ export function ChannelModal({
                   </div>
                 </div>
               )}
-
-              <p className="text-[11px] text-[var(--text-muted)]">
-                {credentialMode === "api_key"
-                  ? t("admin.channels.secret_api_key_save_hint")
-                  : t("admin.channels.secret_security_hint")}
-              </p>
             </>
           )}
         </div>
-        )}
 
         {/* 模块 3：模型绑定、上游模型拉取与显式批量导入 */}
-        {(!editingChannel || editTab === "models") && (
-        <div className="space-y-4 p-4 sm:p-5 rounded-2xl bg-[var(--bg-paper)] border border-[var(--border-decorative)] shadow-xs">
+        <div
+          className={`space-y-4 p-4 sm:p-5 rounded-2xl bg-[var(--bg-paper)] border border-[var(--border-decorative)] shadow-xs ${
+            activeEditingChannel && editTab !== "models" ? "hidden" : ""
+          }`}
+        >
           <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-3 border-b border-[var(--border-decorative)] gap-2">
             <div className="flex items-center gap-2">
               <div className="w-6 h-6 rounded-lg bg-[var(--action-primary)]/10 flex items-center justify-center text-[var(--action-primary)]">
@@ -1513,12 +1612,6 @@ export function ChannelModal({
               </Button>
             )}
           </div>
-
-          {currentProtocolOption?.is_decision_endpoint && (
-            <div className="px-3 py-2 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-decorative)] text-[11px] text-[var(--text-secondary)]">
-              {t("admin.channels.decision_endpoint_hint")}
-            </div>
-          )}
 
           {/* 已在册上游模型快捷绑定面板 */}
           <UpstreamModelPicker
@@ -1548,7 +1641,7 @@ export function ChannelModal({
               findProviderForProtocol(
                 providers,
                 providerProtocolForChannel(formProtocol),
-                editingChannel?.provider_id
+                activeEditingChannel?.provider_id
               )?.id || ""
             }
             onImported={handleBatchModelsImported}
@@ -1777,11 +1870,14 @@ export function ChannelModal({
                   const endpointTitle = resolveChannelEndpoint(formBaseUrl, b.protocol, regModelType);
                   const showAliasInput = editingAliasKey === bKey || b.upstreamAlias.trim() !== "";
                   const routePricing =
-                    editingChannel && regModel
-                      ? resolveChannelRoutePricing(pricings, regModel.id, editingChannel.id, b.protocol)
+                    activeEditingChannel && regModel
+                      ? resolveChannelRoutePricing(pricings, regModel.id, activeEditingChannel.id, b.protocol)
                       : null;
                   const effectivePrice = routePricing || regModel?.latest_pricing || null;
                   const isExpanded = expandedBindingKey === bKey;
+                  const matchedKeyCount = activeEditingChannel
+                    ? countBindingMatchedKeys(b.modelId, b.protocol)
+                    : 0;
 
                   return (
                     <div
@@ -1933,6 +2029,24 @@ export function ChannelModal({
                               {t("admin.models.cap_reasoning")}
                             </span>
                           )}
+                          {activeEditingChannel && (
+                            <button
+                              type="button"
+                              onClick={() => setEditTab("keys")}
+                              className={`inline-flex items-center gap-1 px-1.5 py-0.2 rounded text-[10px] font-medium cursor-pointer transition-opacity hover:opacity-85 ${
+                                matchedKeyCount > 0
+                                  ? "bg-[var(--status-success)]/12 text-[var(--status-success)]"
+                                  : "bg-[var(--status-warning)]/12 text-[var(--status-warning)]"
+                              }`}
+                            >
+                              <KeyRound className="w-2.5 h-2.5" />
+                              <span className="tabular-nums">
+                                {matchedKeyCount > 0
+                                  ? t("admin.models.channels_matched_keys", String(matchedKeyCount))
+                                  : t("admin.models.channels_no_matched_keys")}
+                              </span>
+                            </button>
+                          )}
                           {effectivePrice ? (
                             <span
                               className="px-1.5 py-0.2 rounded font-mono bg-[var(--bg-canvas)] border border-[var(--border-decorative)] text-[var(--text-secondary)] max-w-[260px] truncate"
@@ -1956,7 +2070,7 @@ export function ChannelModal({
                       {isExpanded && regModel && (
                         <ChannelBindingSpecEditor
                           model={regModel}
-                          channelId={editingChannel?.id}
+                          channelId={activeEditingChannel?.id}
                           routeProtocol={b.protocol}
                           routePricing={routePricing}
                           priority={b.priority}
@@ -1980,7 +2094,6 @@ export function ChannelModal({
             </div>
           </div>
         </div>
-        )}
       </div>
     </Modal>
   );

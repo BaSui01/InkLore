@@ -34,3 +34,4 @@ export * from "./components/AuthSocialIcons";
 export * from "./components/GraphicCaptcha";
 export * from "./components/LegalModal";
 export * from "./components/ModelBrandIcon";
+export * from "./components/AgentAvatarIcon";
