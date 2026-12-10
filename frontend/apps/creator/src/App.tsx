@@ -15,6 +15,7 @@ import { CreatorSessionProvider, useCreatorSession } from "./context/CreatorSess
 import { WorkspaceSyncProvider, useWorkspaceSync } from "./context/WorkspaceSyncContext";
 import type { CreateNovelAgentRole } from "./components/home/CreateNovelDialog";
 import { CreatorAgentSettingsModal } from "./components/CreatorAgentSettingsModal";
+import { CreatorCommandPalette } from "./components/CreatorCommandPalette";
 
 import { AUTH_VIEWS, type CreatorView, type NavView, authPath, creatorPath, isHomeShellView, isPublicHomeView, navigateCreator, normalizeCreatorLocation, readCreatorLocation, subscribeCreatorLocation } from "./navigation";
 export type { CreatorView, NavView } from "./navigation";
@@ -670,6 +671,52 @@ function CreatorContent() {
         open={agentSettingsOpen}
         onClose={() => setAgentSettingsOpen(false)}
         novelId={resolvedNovelId || undefined}
+      />
+      <CreatorCommandPalette
+        actions={[
+          {
+            id: "ws-home",
+            group: "导航",
+            label: "前往作品书架",
+            icon: <Compass className="w-3.5 h-3.5" />,
+            onSelect: () => navigateTo("home"),
+          },
+          {
+            id: "ws-outline",
+            group: "导航",
+            label: "打开三级大纲",
+            icon: <BookOpen className="w-3.5 h-3.5" />,
+            onSelect: () => navigateTo("outline"),
+          },
+          {
+            id: "ws-worldview",
+            group: "导航",
+            label: "打开世界观与关系图谱",
+            icon: <Globe className="w-3.5 h-3.5" />,
+            onSelect: () => navigateTo("worldview"),
+          },
+          {
+            id: "ws-knowledge",
+            group: "导航",
+            label: "打开知识库与灵感拆书",
+            icon: <Library className="w-3.5 h-3.5" />,
+            onSelect: () => navigateTo("knowledge"),
+          },
+          {
+            id: "ws-analysis",
+            group: "导航",
+            label: "打开节奏张力分析",
+            icon: <BarChart3 className="w-3.5 h-3.5" />,
+            onSelect: () => navigateTo("analysis"),
+          },
+          {
+            id: "ws-settings",
+            group: "配置",
+            label: "打开 Agent 模型与偏好设置",
+            icon: <SlidersHorizontal className="w-3.5 h-3.5" />,
+            onSelect: () => setAgentSettingsOpen(true),
+          },
+        ]}
       />
       <div key={workspaceView} className="inklore-route-enter h-full">
         {workspaceView === "outline" && (

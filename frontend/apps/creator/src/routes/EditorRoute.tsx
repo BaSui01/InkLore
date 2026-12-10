@@ -28,6 +28,7 @@ import {
   StatusBanner,
   DiffView,
   cn,
+  useTheme,
   useToast,
   isImeComposing,
 } from "@inklore/ui";
@@ -55,7 +56,9 @@ import { countCodePoints, normalizeLf, downloadEditorDraft } from "./editorText"
 import { useWorkbenchPrefs } from "../features/agent-workbench";
 import { AgentWorkbench } from "./AgentWorkbench";
 import { EditorSidebar } from "../components/editor/EditorSidebar";
-import { PlainTextEditor } from "./PlainTextEditor";
+import { PlainTextEditor, type SelectionAIAction } from "./PlainTextEditor";
+import { ChapterVersionDrawer } from "../components/editor/ChapterVersionDrawer";
+import { CreatorCommandPalette, type CommandPaletteAction } from "../components/CreatorCommandPalette";
 import { ConflictResolutionModal } from "./ConflictResolutionModal";
 import { ConfirmChapterModal } from "./ConfirmChapterModal";
 import { CreatorAgentSettingsModal } from "../components/CreatorAgentSettingsModal";
@@ -138,6 +141,7 @@ export function EditorRoute({
 }: EditorRouteProps) {
   const { t } = useTranslation();
   const toast = useToast();
+  const { mode: themeMode, setMode: setThemeMode } = useTheme();
   const { isAuthenticated, principal } = useCreatorSession();
   const [boundNovelId, setBoundNovelId] = useState(novelId);
   useEffect(() => {
@@ -217,6 +221,10 @@ export function EditorRoute({
     title: string;
     action: string;
   } | null>(null);
+  const [versionDrawerOpen, setVersionDrawerOpen] = useState(false);
+  const [inlineTitleEditing, setInlineTitleEditing] = useState(false);
+  const [inlineTitleValue, setInlineTitleValue] = useState("");
+  const [selectionPrompt, setSelectionPrompt] = useState<string | null>(null);
   const { versions: syncVersions, subscribeChange } = useWorkspaceSync();
   const { prefs: workbenchPrefs, updatePrefs: updateWorkbenchPrefs } = useWorkbenchPrefs();
 
@@ -1125,10 +1133,92 @@ export function EditorRoute({
   };
 
   const handleOpenWorkbench = (_selectedText: string, startUtf16: number, endUtf16: number) => {
+    setSelectionPrompt(null);
     const source = normalizeLf(bodyTextRef.current);
     const start = countCodePoints(source.slice(0, startUtf16));
     const end = countCodePoints(source.slice(0, endUtf16));
     openAgentWorkbench(start, end);
+  };
+
+  const handleSelectionAIAction = (
+    action: SelectionAIAction,
+    _selectedText: string,
+    startUtf16: number,
+    endUtf16: number
+  ) => {
+    const promptByAction: Record<SelectionAIAction, string> = {
+      expand: "请对选中段落进行细化扩写，补足动作细节、感官描写与情绪张力，保持文风连贯：",
+      polish: "请润色优化选中段落的文字表达、句式节奏与用词感染力，不改变核心剧情：",
+      rewrite: "请保留核心事件与人设不变，对选中段落进行更具戏剧张力的改写：",
+      check_consistency: "请对照本书已确认的世界观设定与事实账本，核查选中段落是否存在设定或人设矛盾：",
+      extract_card: "请从选中段落中提炼关键角色状态、新伏笔或世界观设定，并整理建议卡片：",
+    };
+    setSelectionPrompt(promptByAction[action]);
+    const source = normalizeLf(bodyTextRef.current);
+    const start = countCodePoints(source.slice(0, startUtf16));
+    const end = countCodePoints(source.slice(0, endUtf16));
+    openAgentWorkbench(start, end);
+  };
+
+  const handleCommitInlineTitle = async () => {
+    const chapter = activeChapterRef.current;
+    const trimmed = inlineTitleValue.trim();
+    if (!chapter || !trimmed || trimmed === chapter.title) {
+      setInlineTitleEditing(false);
+      return;
+    }
+    setInlineTitleEditing(false);
+    try {
+      const updated = await api.content.updateChapter(chapter.id, {
+        expected_revision: chapter.revision,
+        title: trimmed,
+        outline_summary: chapter.outline_summary || "",
+        chapter_summary: chapter.chapter_summary || "",
+        story_time: chapter.story_time || "",
+      });
+      handleActiveChapterUpdated(updated);
+      toast.success(`已重命名章节：${updated.title}`);
+    } catch (err) {
+      toast.error(safeErrorText(err, t));
+    }
+  };
+
+  const handleRollbackVersion = async (versionId: string) => {
+    const chapter = activeChapterRef.current;
+    const expectedRevision = revisionRef.current ?? chapter?.revision;
+    if (!chapter || !isValidRevision(expectedRevision) || !versionId || rollingBack) return;
+    setRollingBack(true);
+    try {
+      const { chapter: updated, body } = await api.content.rollbackChapter(
+        chapter.id,
+        expectedRevision,
+        versionId,
+        crypto.randomUUID()
+      );
+      dirtyRef.current = false;
+      saveIntentRef.current = null;
+      saveErrorRef.current = null;
+      setSaveError(null);
+      revisionRef.current = updated.revision;
+      setCurrentRevision(updated.revision);
+      activeChapterRef.current = updated;
+      setActiveChapter(updated);
+      setChapters((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+      applyingServerBodyRef.current = true;
+      try {
+        setBodyText(body);
+      } finally {
+        applyingServerBodyRef.current = false;
+      }
+      setVersionDrawerOpen(false);
+      await refreshChapterVersions(updated.id);
+      toast.success(t("editor.rollbackSuccess"));
+    } catch (err) {
+      reportSafeDiagnostic("creator.rollback_chapter_failed", err);
+      toast.error(safeErrorText(err, t));
+    } finally {
+      setRollingBack(false);
+    }
   };
 
   const downloadDraft = () => {
@@ -1917,14 +2007,73 @@ export function EditorRoute({
                     </Button>
                   </div>
                 ) : isChapterLoaded ? (
-                  <PlainTextEditor
-                    value={bodyText}
-                    onChange={handleBodyChange}
-                    onSave={() => void handleAutoSave(bodyText)}
-                    onOpenWorkbench={handleOpenWorkbench}
-                    fontSize={fontSize}
-                    disabled={bodyLoading}
-                  />
+                  <>
+                    {activeChapter && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)]/80 px-4 sm:px-6 py-3">
+                        {inlineTitleEditing ? (
+                          <input
+                            type="text"
+                            autoFocus
+                            value={inlineTitleValue}
+                            onChange={(e) => setInlineTitleValue(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                e.preventDefault();
+                                void handleCommitInlineTitle();
+                              } else if (e.key === "Escape") {
+                                e.preventDefault();
+                                setInlineTitleEditing(false);
+                              }
+                            }}
+                            onBlur={() => void handleCommitInlineTitle()}
+                            aria-label="编辑当前章节标题"
+                            className="flex-1 min-w-[200px] rounded-lg border border-[var(--action-primary)] bg-[var(--bg-canvas)] px-2.5 py-1 text-base font-bold text-[var(--text-primary)] outline-none"
+                          />
+                        ) : (
+                          <button
+                            type="button"
+                            onDoubleClick={() => {
+                              setInlineTitleValue(activeChapter.title);
+                              setInlineTitleEditing(true);
+                            }}
+                            onClick={() => {
+                              setInlineTitleValue(activeChapter.title);
+                              setInlineTitleEditing(true);
+                            }}
+                            title="点击修改章节标题"
+                            className="group inline-flex items-center gap-2 text-left text-base font-bold text-[var(--text-primary)] hover:text-[var(--action-primary)] transition-colors cursor-pointer"
+                          >
+                            <span>{activeChapter.title}</span>
+                            <Edit3 className="w-3.5 h-3.5 text-[var(--text-muted)] opacity-0 group-hover:opacity-100 transition-opacity" />
+                          </button>
+                        )}
+                        <div className="flex items-center gap-1.5">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            icon={<History className="w-3.5 h-3.5" />}
+                            onClick={() => {
+                              if (activeChapter) void refreshChapterVersions(activeChapter.id);
+                              setVersionDrawerOpen(true);
+                            }}
+                          >
+                            版本时间轴
+                            {chapterVersions.length > 0 ? ` (${chapterVersions.length})` : ""}
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+                    <PlainTextEditor
+                      value={bodyText}
+                      onChange={handleBodyChange}
+                      onSave={() => void handleAutoSave(bodyText)}
+                      onOpenWorkbench={handleOpenWorkbench}
+                      onSelectionAction={handleSelectionAIAction}
+                      fontSize={fontSize}
+                      disabled={bodyLoading}
+                    />
+                  </>
                 ) : (
                   <div className="p-12 text-center text-sm text-[var(--text-muted)]" role="status">
                     {bodyLoading ? t("editor.bodyLoading") : t("editor.bodyUnavailable")}
@@ -1950,10 +2099,13 @@ export function EditorRoute({
           initialApprovalMode={initialApprovalMode}
           initialDefinitionId={initialAgentLaunch?.definitionId}
           initialWorkflowId={initialAgentLaunch?.workflowId}
-          initialInstruction={initialAgentLaunch?.instruction}
+          initialInstruction={selectionPrompt ?? initialAgentLaunch?.instruction}
           autoStart={initialAgentLaunch?.autoStart}
           initialSelection={workbenchSelection}
-          onConsumeLaunch={onConsumeAgentLaunch}
+          onConsumeLaunch={() => {
+            setSelectionPrompt(null);
+            onConsumeAgentLaunch?.();
+          }}
           onNovelBound={handleNovelBound}
           onRefreshWorkspace={handleRefreshWorkspace}
           onNavigateSyncedResource={handleNavigateSyncedResource}
@@ -2315,6 +2467,124 @@ export function EditorRoute({
         chapterTitle={activeChapter?.title || ""}
         bodyText={bodyText}
         onAdoptSuggestion={handleAdoptComplianceSuggestion}
+      />
+
+      {activeChapter && (
+        <ChapterVersionDrawer
+          open={versionDrawerOpen}
+          chapterId={activeChapter.id}
+          chapterTitle={activeChapter.title}
+          currentBody={bodyText}
+          currentRevision={currentRevision ?? activeChapter.revision}
+          versions={chapterVersions}
+          rollingBack={rollingBack}
+          disabledRollback={dirtyRef.current || saveStatus === "saving"}
+          onRollbackVersion={(versionId) => void handleRollbackVersion(versionId)}
+          onClose={() => setVersionDrawerOpen(false)}
+        />
+      )}
+
+      <CreatorCommandPalette
+        actions={[
+          {
+            id: "cmd-save",
+            group: "写作",
+            label: "保存当前章节正文",
+            hint: "Ctrl/Cmd+S",
+            icon: <CloudUpload className="w-3.5 h-3.5" />,
+            onSelect: () => void handleAutoSave(bodyTextRef.current),
+          },
+          {
+            id: "cmd-zen",
+            group: "视图",
+            label: zenMode ? "退出专注模式" : "进入专注模式",
+            hint: "Ctrl+Shift+Z",
+            icon: <Maximize2 className="w-3.5 h-3.5" />,
+            onSelect: () => setZenMode((prev) => !prev),
+          },
+          {
+            id: "cmd-theme",
+            group: "外观",
+            label: themeMode === "dark" ? "切换为浅色主题" : "切换为深色主题",
+            icon: <Sparkles className="w-3.5 h-3.5" />,
+            onSelect: () => setThemeMode(themeMode === "dark" ? "light" : "dark"),
+          },
+          {
+            id: "cmd-workbench",
+            group: "智能体",
+            label: workbenchOpen ? "收起 Agent 作战室" : "打开 Agent 作战室",
+            icon: <Bot className="w-3.5 h-3.5" />,
+            onSelect: () => {
+              if (workbenchOpen) setWorkbenchOpen(false);
+              else openAgentWorkbench();
+            },
+          },
+          {
+            id: "cmd-versions",
+            group: "版本",
+            label: "打开章节版本时间轴",
+            icon: <History className="w-3.5 h-3.5" />,
+            onSelect: () => {
+              if (activeChapter) void refreshChapterVersions(activeChapter.id);
+              setVersionDrawerOpen(true);
+            },
+          },
+          {
+            id: "cmd-tab-catalog",
+            group: "侧栏",
+            label: "切换到目录树",
+            icon: <BookOpen className="w-3.5 h-3.5" />,
+            onSelect: () => {
+              setSidebarOpen(true);
+              setActiveTab("catalog");
+            },
+          },
+          {
+            id: "cmd-tab-outline",
+            group: "侧栏",
+            label: "切换到章纲伏笔",
+            icon: <FileText className="w-3.5 h-3.5" />,
+            onSelect: () => {
+              setSidebarOpen(true);
+              setActiveTab("outline");
+            },
+          },
+          {
+            id: "cmd-tab-settings",
+            group: "侧栏",
+            label: "切换到设定图谱",
+            icon: <Sparkles className="w-3.5 h-3.5" />,
+            onSelect: () => {
+              setSidebarOpen(true);
+              setActiveTab("settings");
+            },
+          },
+          {
+            id: "cmd-tab-docs",
+            group: "侧栏",
+            label: "切换到知识库与插画",
+            icon: <FileText className="w-3.5 h-3.5" />,
+            onSelect: () => {
+              setSidebarOpen(true);
+              setActiveTab("docs");
+            },
+          },
+          {
+            id: "cmd-home",
+            group: "导航",
+            label: "返回作品书架",
+            icon: <ArrowLeft className="w-3.5 h-3.5" />,
+            onSelect: onBack,
+          },
+          ...chapters.slice(0, 40).map<CommandPaletteAction>((ch) => ({
+            id: `jump-ch-${ch.id}`,
+            group: "跳转章节",
+            label: ch.title,
+            hint: `${ch.word_count.toLocaleString()} 字`,
+            icon: <FileText className="w-3.5 h-3.5" />,
+            onSelect: () => selectChapter(ch),
+          })),
+        ]}
       />
     </div>
   );

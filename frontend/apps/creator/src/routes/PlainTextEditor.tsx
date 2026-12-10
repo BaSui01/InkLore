@@ -1,23 +1,49 @@
 import React, { useRef, useState } from "react";
-import { Bot } from "lucide-react";
+import { Bot, Expand, FileSearch, PenLine, Sparkles, Wand2 } from "lucide-react";
 import { useTranslation } from "@inklore/i18n";
 import { Button, isImeComposing } from "@inklore/ui";
+
+export type SelectionAIAction =
+  | "expand"
+  | "polish"
+  | "rewrite"
+  | "check_consistency"
+  | "extract_card";
 
 export interface PlainTextEditorProps {
   value: string;
   onChange: (value: string) => void;
   onSave: () => void;
   onOpenWorkbench: (selectedText: string, startUtf16: number, endUtf16: number) => void;
+  onSelectionAction?: (
+    action: SelectionAIAction,
+    selectedText: string,
+    startUtf16: number,
+    endUtf16: number
+  ) => void;
   fontSize: number;
   disabled?: boolean;
   placeholder?: string;
 }
+
+const SELECTION_AI_ACTIONS: Array<{
+  id: SelectionAIAction;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+}> = [
+  { id: "expand", label: "扩写", icon: Expand },
+  { id: "polish", label: "润色", icon: Sparkles },
+  { id: "rewrite", label: "改写", icon: PenLine },
+  { id: "check_consistency", label: "查矛盾", icon: FileSearch },
+  { id: "extract_card", label: "提炼设定", icon: Wand2 },
+];
 
 export function PlainTextEditor({
   value,
   onChange,
   onSave,
   onOpenWorkbench,
+  onSelectionAction,
   fontSize,
   disabled = false,
   placeholder,
@@ -60,10 +86,27 @@ export function PlainTextEditor({
   return (
     <div className="relative flex min-h-[500px] w-full flex-col">
       {selection && (
-        <div className="sticky top-2 z-30 mb-2 self-start flex items-center gap-2 rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-surface)]/95 px-2.5 py-1.5 text-xs font-medium text-[var(--text-primary)] shadow-lg backdrop-blur-md">
-          <span className="border-r border-[var(--border-subtle)] pr-2.5 font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
+        <div className="sticky top-2 z-30 mb-2 self-start flex flex-wrap items-center gap-1 rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-surface)]/95 px-2.5 py-1.5 text-xs font-medium text-[var(--text-primary)] shadow-lg backdrop-blur-md">
+          <span className="border-r border-[var(--border-subtle)] pr-2 mr-0.5 font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
             {t("agentWorkbench.selectionCount", Array.from(selection.text).length)}
           </span>
+          {onSelectionAction &&
+            SELECTION_AI_ACTIONS.map((item) => {
+              const Icon = item.icon;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() =>
+                    onSelectionAction(item.id, selection.text, selection.start, selection.end)
+                  }
+                  className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11.5px] font-medium text-[var(--text-secondary)] hover:bg-[var(--action-primary)]/10 hover:text-[var(--action-primary)] transition-colors cursor-pointer"
+                >
+                  <Icon className="h-3 w-3" />
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
           <Button
             type="button"
             size="sm"
@@ -81,6 +124,7 @@ export function PlainTextEditor({
         disabled={disabled}
         onChange={(event) => onChange(event.target.value)}
         onSelect={handleSelect}
+        onKeyUp={handleSelect}
         onKeyDown={handleKeyDown}
         onCompositionStart={() => {
           isComposingRef.current = true;

@@ -395,6 +395,7 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
   const [uncertain, setUncertain] = useState(false);
   const [history, setHistory] = useState<AgentRunSummary[]>([]);
   const [historyChecked, setHistoryChecked] = useState(false);
+  const [historyMenuOpen, setHistoryMenuOpen] = useState(false);
   const [recoveringCreate, setRecoveringCreate] = useState(() =>
     new URL(window.location.href).searchParams.has('agentCreate')
   );
@@ -1615,13 +1616,27 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
         </div>
       )}
 
-      <header className={cn('flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4', isDesktop ? 'h-10' : 'h-11')}>
+      <header className={cn('relative flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4', isDesktop ? 'h-10' : 'h-11')}>
           <div className='flex min-w-0 items-center gap-2'>
             <h2 id='agent-workbench-title' className='truncate text-xs font-bold text-[var(--text-primary)]'>
               {t('agentWorkbench.title')}
             </h2>
           </div>
           <div className='flex items-center gap-1'>
+            <Button
+              type='button'
+              variant='ghost'
+              size='icon'
+              onClick={() => {
+                const next = !historyMenuOpen;
+                setHistoryMenuOpen(next);
+                if (next) void restoreHistory();
+              }}
+              aria-label='历史会话切换'
+              title='切换历史会话或新建会话'
+            >
+              <History size={15} />
+            </Button>
             <Button type='button' variant='ghost' size='icon' onClick={() => openSettings('layout')} aria-label='工作台设置' title='工作台设置与动效方案'>
               <Settings size={15} />
             </Button>
@@ -1629,6 +1644,54 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
               <X size={15} />
             </Button>
           </div>
+          {historyMenuOpen ? (
+            <div className='absolute right-3 top-11 z-40 w-72 rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-surface)] p-2 shadow-xl space-y-1.5'>
+              <div className='flex items-center justify-between px-2 py-1 text-[11px] font-semibold text-[var(--text-muted)]'>
+                <span>会话历史记录</span>
+                <button
+                  type='button'
+                  onClick={() => {
+                    setHistoryMenuOpen(false);
+                    state.clear();
+                    setConversationTurns([]);
+                    setActivePrompt('');
+                  }}
+                  className='text-[var(--action-primary)] hover:underline cursor-pointer'
+                >
+                  + 新建会话
+                </button>
+              </div>
+              <div className='max-h-56 overflow-y-auto space-y-1'>
+                {history.length === 0 ? (
+                  <p className='px-2 py-3 text-center text-[11px] text-[var(--text-muted)]'>
+                    {historyChecked ? '暂无历史运行会话' : '正在加载历史会话...'}
+                  </p>
+                ) : (
+                  history.slice(0, 12).map((item) => (
+                    <button
+                      key={item.id}
+                      type='button'
+                      onClick={() => {
+                        setHistoryMenuOpen(false);
+                        void state.refresh(item.id).catch(() => {});
+                      }}
+                      className={cn(
+                        'flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[11.5px] transition-colors cursor-pointer',
+                        run?.id === item.id
+                          ? 'bg-[var(--action-primary)]/12 text-[var(--action-primary)] font-semibold'
+                          : 'hover:bg-[var(--bg-subtle)] text-[var(--text-primary)]'
+                      )}
+                    >
+                      <span className='truncate font-mono'>{item.task_kind} · {item.id.slice(0, 8)}</span>
+                      <span className='shrink-0 text-[10px] text-[var(--text-muted)]'>
+                        {t(`agentState.${item.status}`)}
+                      </span>
+                    </button>
+                  ))
+                )}
+              </div>
+            </div>
+          ) : null}
         </header>
 
         {confirmingDiscard ? (

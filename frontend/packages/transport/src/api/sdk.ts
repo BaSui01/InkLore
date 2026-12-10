@@ -25,6 +25,7 @@ import {
   SaveBodyInput,
   SaveBodyResponse,
   RollbackChapterResponse,
+  ReorderOrganizationInput,
   OrganizationResponse,
   CreateImportInput,
   ImportItem,
@@ -494,6 +495,23 @@ export class ApiSDK {
         body: input,
         expectedRevision: input.expected_revision,
         idempotencyKey,
+      });
+      return res.data;
+    },
+
+    /** 重排作品分卷与章节顺序 (POST /v1/content/novels/:novel_id/organization/reorder) */
+    reorderOrganization: async (
+      novelId: string,
+      input: ReorderOrganizationInput,
+      idempotencyKey?: string
+    ): Promise<OrganizationResponse> => {
+      const res = await this.client.request<ReorderOrganizationInput, OrganizationResponse>({
+        operationId: "content_reorderOrganization",
+        method: "POST",
+        path: "/v1/content/novels/:novel_id/organization/reorder",
+        pathParams: { novel_id: novelId },
+        body: input,
+        idempotencyKey: idempotencyKey ?? crypto.randomUUID(),
       });
       return res.data;
     },

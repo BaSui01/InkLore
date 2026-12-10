@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   CheckCircle2,
   ChevronDown,
@@ -6,6 +6,7 @@ import {
   Clock3,
   FileText,
   FolderPlus,
+  GripVertical,
   Pencil,
   Plus,
   Trash2,
@@ -57,6 +58,179 @@ export function SidebarCatalogTab({
   const { highlightedIds } = useWorkspaceSync();
 
   const [collapsedVolIds, setCollapsedVolIds] = useState<Record<string, boolean>>({});
+  const [inlineEdit, setInlineEdit] = useState<{
+    kind: "chapter" | "volume";
+    id: string;
+    originalTitle: string;
+    chapter?: Chapter;
+    volume?: Volume;
+  } | null>(null);
+  const [inlineValue, setInlineValue] = useState("");
+  const [inlineError, setInlineError] = useState<string | null>(null);
+  const [inlineSaving, setInlineSaving] = useState(false);
+  const inlineInputRef = useRef<HTMLInputElement>(null);
+  const [draggingChapterId, setDraggingChapterId] = useState<string | null>(null);
+  const [dragOverTarget, setDragOverTarget] = useState<{
+    kind: "chapter" | "volume";
+    id: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (inlineEdit) {
+      requestAnimationFrame(() => {
+        inlineInputRef.current?.focus();
+        inlineInputRef.current?.select();
+      });
+    }
+  }, [inlineEdit]);
+
+  const startInlineRenameChapter = (chap: Chapter) => {
+    setInlineError(null);
+    setInlineValue(chap.title);
+    setInlineEdit({ kind: "chapter", id: chap.id, originalTitle: chap.title, chapter: chap });
+  };
+
+  const startInlineRenameVolume = (vol: Volume) => {
+    setInlineError(null);
+    setInlineValue(vol.title);
+    setInlineEdit({ kind: "volume", id: vol.id, originalTitle: vol.title, volume: vol });
+  };
+
+  const cancelInlineEdit = () => {
+    setInlineEdit(null);
+    setInlineError(null);
+  };
+
+  const commitInlineEdit = async () => {
+    if (!inlineEdit || inlineSaving) return;
+    const trimmed = inlineValue.trim();
+    if (!trimmed) {
+      setInlineError("名称不能为空");
+      return;
+    }
+    if (trimmed === inlineEdit.originalTitle) {
+      cancelInlineEdit();
+      return;
+    }
+    setInlineSaving(true);
+    setInlineError(null);
+
+    if (inlineEdit.kind === "chapter" && inlineEdit.chapter) {
+      const target = inlineEdit.chapter;
+      const snapshot = chapters;
+      const optimistic = { ...target, title: trimmed };
+      onChaptersChange((prev) => prev.map((c) => (c.id === target.id ? optimistic : c)));
+      if (activeChapter?.id === target.id) {
+        onActiveChapterUpdated(optimistic);
+      }
+      setInlineEdit(null);
+      try {
+        const updated = await api.content.updateChapter(target.id, {
+          expected_revision: target.revision,
+          title: trimmed,
+          outline_summary: target.outline_summary || "",
+          chapter_summary: target.chapter_summary || "",
+          story_time: target.story_time || "",
+        });
+        onChaptersChange((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+        if (activeChapter?.id === updated.id) {
+          onActiveChapterUpdated(updated);
+        }
+        toast.success(`已重命名章节：${updated.title}`);
+      } catch (err) {
+        onChaptersChange(snapshot);
+        if (activeChapter?.id === target.id) {
+          onActiveChapterUpdated(target);
+        }
+        toast.error(safeErrorText(err, t));
+      } finally {
+        setInlineSaving(false);
+      }
+      return;
+    }
+
+    if (inlineEdit.kind === "volume" && inlineEdit.volume) {
+      const target = inlineEdit.volume;
+      const snapshot = volumes;
+      const optimistic = { ...target, title: trimmed };
+      onVolumesChange((prev) => prev.map((v) => (v.id === target.id ? optimistic : v)));
+      setInlineEdit(null);
+      try {
+        const updated = await api.content.updateVolume(target.id, {
+          expected_revision: target.revision,
+          title: trimmed,
+          summary: target.summary || "",
+        });
+        onVolumesChange((prev) => prev.map((v) => (v.id === updated.id ? updated : v)));
+        toast.success(`已重命名分卷：${updated.title}`);
+      } catch (err) {
+        onVolumesChange(snapshot);
+        toast.error(safeErrorText(err, t));
+      } finally {
+        setInlineSaving(false);
+      }
+      return;
+    }
+    setInlineSaving(false);
+  };
+
+  const handleDropChapter = async (target: { kind: "chapter" | "volume"; id: string }) => {
+    const sourceId = draggingChapterId;
+    setDraggingChapterId(null);
+    setDragOverTarget(null);
+    if (!sourceId || !effectiveNovelId || sourceId === target.id) return;
+
+    const ordered = [...sortedChapters];
+    const fromIdx = ordered.findIndex((c) => c.id === sourceId);
+    if (fromIdx < 0) return;
+    const [moved] = ordered.splice(fromIdx, 1);
+
+    let nextVolId = moved.volume_id;
+    let insertIdx = ordered.length;
+    if (target.kind === "chapter") {
+      const targetIdx = ordered.findIndex((c) => c.id === target.id);
+      if (targetIdx < 0) return;
+      nextVolId = ordered[targetIdx].volume_id;
+      insertIdx = targetIdx;
+    } else if (target.kind === "volume") {
+      nextVolId = target.id;
+      const lastInVol = ordered.reduce((acc, c, idx) => (c.volume_id === nextVolId ? idx : acc), -1);
+      insertIdx = lastInVol >= 0 ? lastInVol + 1 : ordered.length;
+    }
+
+    const updatedMoved = { ...moved, volume_id: nextVolId };
+    ordered.splice(insertIdx, 0, updatedMoved);
+
+    const perVolumeCounter: Record<string, number> = {};
+    const optimisticChapters = ordered.map((c) => {
+      const vid = c.volume_id || sortedVolumes[0]?.id || "";
+      const pos = (perVolumeCounter[vid] ?? 0) + 1;
+      perVolumeCounter[vid] = pos;
+      return { ...c, volume_id: vid, position: pos, order_index: pos };
+    });
+
+    const snapshot = chapters;
+    onChaptersChange(optimisticChapters);
+    try {
+      const org = await api.content.getOrganization(effectiveNovelId);
+      const res = await api.content.reorderOrganization(effectiveNovelId, {
+        expected_revision: org.novel_revision,
+        volume_ids: sortedVolumes.map((v) => v.id),
+        chapters: optimisticChapters.map((c, idx) => ({
+          chapter_id: c.id,
+          volume_id: c.volume_id || sortedVolumes[0]?.id || "",
+          position: idx + 1,
+        })),
+      });
+      onVolumesChange(res.volumes);
+      onChaptersChange(res.chapters);
+      toast.success("已更新章节排序");
+    } catch (err) {
+      onChaptersChange(snapshot);
+      reportSafeDiagnostic("creator.sidebar_reorder_failed", err);
+      toast.error(safeErrorText(err, t));
+    }
+  };
 
   // Volume Create / Edit / Delete
   const [volumeModalOpen, setVolumeModalOpen] = useState(false);
@@ -298,22 +472,63 @@ export function SidebarCatalogTab({
 
   const renderChapterRow = (chap: Chapter, idx: number) => {
     const isSelected = activeChapter?.id === chap.id;
+    const isEditing = inlineEdit?.kind === "chapter" && inlineEdit.id === chap.id;
+    const isDragOver = dragOverTarget?.kind === "chapter" && dragOverTarget.id === chap.id;
     return (
       <div
         key={chap.id}
+        draggable={!isEditing && !inlineSaving}
+        onDragStart={(e) => {
+          setDraggingChapterId(chap.id);
+          e.dataTransfer.effectAllowed = "move";
+          e.dataTransfer.setData("text/plain", chap.id);
+        }}
+        onDragEnd={() => {
+          setDraggingChapterId(null);
+          setDragOverTarget(null);
+        }}
+        onDragOver={(e) => {
+          if (!draggingChapterId || draggingChapterId === chap.id) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "move";
+          setDragOverTarget({ kind: "chapter", id: chap.id });
+        }}
+        onDrop={(e) => {
+          e.preventDefault();
+          void handleDropChapter({ kind: "chapter", id: chap.id });
+        }}
         className={cn(
           "group relative rounded-xl border transition-colors",
           isSelected
             ? "bg-[var(--action-primary)]/10 border-[var(--action-primary)]/35 shadow-2xs"
-            : "border-transparent hover:bg-[var(--bg-subtle)]/70"
+            : "border-transparent hover:bg-[var(--bg-subtle)]/70",
+          isDragOver && "border-t-2 border-t-[var(--action-primary)]",
+          draggingChapterId === chap.id && "opacity-55"
         )}
       >
-        <button
-          type="button"
-          onClick={() => onSelectChapter(chap)}
+        <div
+          onClick={() => {
+            if (!isEditing) onSelectChapter(chap);
+          }}
+          onDoubleClick={(e) => {
+            e.stopPropagation();
+            startInlineRenameChapter(chap);
+          }}
           className="w-full text-left p-2 pr-14 space-y-1 cursor-pointer"
+          role="button"
+          tabIndex={0}
+          onKeyDown={(e) => {
+            if (!isEditing && (e.key === "Enter" || e.key === " ")) {
+              e.preventDefault();
+              onSelectChapter(chap);
+            }
+          }}
         >
-          <div className="flex items-start gap-2">
+          <div className="flex items-start gap-1.5">
+            <GripVertical
+              className="w-3 h-3 mt-0.5 shrink-0 text-[var(--text-muted)]/60 opacity-0 group-hover:opacity-100 cursor-grab"
+              aria-hidden="true"
+            />
             <span
               className={cn(
                 "px-1.5 py-0.5 rounded font-mono font-bold text-[10px] tabular-nums shrink-0",
@@ -324,9 +539,47 @@ export function SidebarCatalogTab({
             >
               {chap.order_index || idx + 1}
             </span>
-            <div className="flex-1 font-medium text-[var(--text-primary)] line-clamp-1 leading-snug">
-              {chap.title}
-            </div>
+            {isEditing ? (
+              <div className="flex-1 min-w-0 space-y-1" onClick={(e) => e.stopPropagation()}>
+                <input
+                  ref={inlineInputRef}
+                  type="text"
+                  value={inlineValue}
+                  onChange={(e) => {
+                    setInlineValue(e.target.value);
+                    if (inlineError) setInlineError(null);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      void commitInlineEdit();
+                    } else if (e.key === "Escape") {
+                      e.preventDefault();
+                      cancelInlineEdit();
+                    }
+                  }}
+                  onBlur={() => {
+                    if (inlineValue.trim()) {
+                      void commitInlineEdit();
+                    } else {
+                      cancelInlineEdit();
+                    }
+                  }}
+                  aria-label="行内重命名章节"
+                  className="w-full rounded border border-[var(--action-primary)] bg-[var(--bg-paper)] px-1.5 py-0.5 text-xs font-medium text-[var(--text-primary)] outline-none"
+                />
+                {inlineError && (
+                  <p className="text-[10px] text-[var(--status-danger)]">{inlineError}</p>
+                )}
+              </div>
+            ) : (
+              <div
+                className="flex-1 font-medium text-[var(--text-primary)] line-clamp-1 leading-snug"
+                title="双击可快速重命名"
+              >
+                {chap.title}
+              </div>
+            )}
             {highlightedIds[chap.id] && (
               <span className="shrink-0 rounded-full bg-[var(--action-primary)]/15 px-1.5 py-0.5 text-[10px] font-medium text-[var(--action-primary)]">
                 {highlightedIds[chap.id].action === "created" ? "AI 新建" : "AI 更新"}
@@ -358,7 +611,7 @@ export function SidebarCatalogTab({
             <span>{chap.word_count.toLocaleString()} 字</span>
             <span>rev.{chap.revision}</span>
           </div>
-        </button>
+        </div>
 
         <div className="absolute right-1.5 top-1.5 flex items-center gap-0.5 opacity-80 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
           <button
@@ -457,24 +710,79 @@ export function SidebarCatalogTab({
                 key={vol.id}
                 className="rounded-xl border border-[var(--border-decorative)]/80 bg-[var(--bg-subtle)]/35 overflow-hidden"
               >
-                <div className="group flex items-center justify-between gap-1 px-2 py-1.5 bg-[var(--bg-subtle)]/55">
-                  <button
-                    type="button"
-                    onClick={() => toggleVolumeCollapse(vol.id)}
-                    className="flex items-center gap-1.5 min-w-0 flex-1 text-left cursor-pointer"
-                  >
-                    {collapsed ? (
-                      <ChevronRight className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
-                    ) : (
-                      <ChevronDown className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
-                    )}
-                    <span className="font-semibold text-[var(--text-primary)] truncate">
-                      {vol.title}
-                    </span>
-                    <span className="text-[10px] font-mono tabular-nums text-[var(--text-muted)] shrink-0">
-                      ({volChapters.length})
-                    </span>
-                  </button>
+                <div
+                  className={cn(
+                    "group flex items-center justify-between gap-1 px-2 py-1.5 bg-[var(--bg-subtle)]/55",
+                    dragOverTarget?.kind === "volume" && dragOverTarget.id === vol.id && "ring-2 ring-inset ring-[var(--action-primary)]"
+                  )}
+                  onDragOver={(e) => {
+                    if (!draggingChapterId) return;
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = "move";
+                    setDragOverTarget({ kind: "volume", id: vol.id });
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    void handleDropChapter({ kind: "volume", id: vol.id });
+                  }}
+                >
+                  {inlineEdit?.kind === "volume" && inlineEdit.id === vol.id ? (
+                    <div className="flex-1 min-w-0 pr-1 space-y-0.5">
+                      <input
+                        ref={inlineInputRef}
+                        type="text"
+                        value={inlineValue}
+                        onChange={(e) => {
+                          setInlineValue(e.target.value);
+                          if (inlineError) setInlineError(null);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            void commitInlineEdit();
+                          } else if (e.key === "Escape") {
+                            e.preventDefault();
+                            cancelInlineEdit();
+                          }
+                        }}
+                        onBlur={() => {
+                          if (inlineValue.trim()) {
+                            void commitInlineEdit();
+                          } else {
+                            cancelInlineEdit();
+                          }
+                        }}
+                        aria-label="行内重命名分卷"
+                        className="w-full rounded border border-[var(--action-primary)] bg-[var(--bg-paper)] px-1.5 py-0.5 text-xs font-semibold text-[var(--text-primary)] outline-none"
+                      />
+                      {inlineError && (
+                        <p className="text-[10px] text-[var(--status-danger)]">{inlineError}</p>
+                      )}
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => toggleVolumeCollapse(vol.id)}
+                      onDoubleClick={(e) => {
+                        e.stopPropagation();
+                        startInlineRenameVolume(vol);
+                      }}
+                      title="单击折叠 / 双击重命名分卷"
+                      className="flex items-center gap-1.5 min-w-0 flex-1 text-left cursor-pointer"
+                    >
+                      {collapsed ? (
+                        <ChevronRight className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
+                      ) : (
+                        <ChevronDown className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
+                      )}
+                      <span className="font-semibold text-[var(--text-primary)] truncate">
+                        {vol.title}
+                      </span>
+                      <span className="text-[10px] font-mono tabular-nums text-[var(--text-muted)] shrink-0">
+                        ({volChapters.length})
+                      </span>
+                    </button>
+                  )}
                   <div className="flex items-center gap-0.5 shrink-0">
                     <button
                       type="button"

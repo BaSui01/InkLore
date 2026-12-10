@@ -254,6 +254,18 @@ export interface RollbackChapterResponse {
   body: string;
 }
 
+export interface ReorderChapterPlacement {
+  chapter_id: string;
+  volume_id: string;
+  position: number;
+}
+
+export interface ReorderOrganizationInput {
+  expected_revision: number;
+  volume_ids: string[];
+  chapters: ReorderChapterPlacement[];
+}
+
 export interface OrganizationResponse {
   novel_revision: number;
   volumes: Volume[];
