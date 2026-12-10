@@ -10,6 +10,11 @@ type ListQuery struct {
 	Limit      int
 	BeforeTime string
 	BeforeID   string
+	Status     string
+	TaskKind   string
+	Keyword    string
+	StartTime  string
+	EndTime    string
 }
 
 // GovernanceRepository persists definitions, workflows, tools, and MCP servers.

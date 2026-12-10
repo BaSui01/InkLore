@@ -73,3 +73,90 @@ func (s *RunService) GetAuditRun(ctx context.Context, p identity.Principal, id s
 	view, err := s.auditView(ctx, p.TenantID, *record)
 	return &view, err
 }
+
+func authorizeRunOperator(p identity.Principal) error {
+	if p.Audience != "admin" || !scope.ValidID(p.TenantID) || !scope.ValidID(p.UserID) {
+		return d.ErrForbidden()
+	}
+	for _, role := range p.Roles {
+		if role == "operator" {
+			return nil
+		}
+	}
+	return d.ErrForbidden()
+}
+
+func (s *RunService) GetAuditRunDetail(ctx context.Context, p identity.Principal, id string) (*d.AuditRunDetailView, error) {
+	if err := authorizeRunAudit(p); err != nil {
+		return nil, err
+	}
+	if !scope.ValidID(id) {
+		return nil, d.ErrNotFound()
+	}
+	detailRepo, ok := s.repo.(d.AuditRunDetailRepository)
+	if !ok {
+		rec, err := s.repo.GetAuditRun(ctx, p.TenantID, id)
+		if err != nil {
+			return nil, err
+		}
+		view, err := s.auditView(ctx, p.TenantID, *rec)
+		if err != nil {
+			return nil, err
+		}
+		return &d.AuditRunDetailView{
+			Run:          view,
+			ReceiptCount: len(rec.ReceiptIDs),
+			Nodes:        []d.AuditRunNodeSummary{},
+			Events:       []d.AuditRunEventSummary{},
+		}, nil
+	}
+	rec, err := detailRepo.GetAuditRunDetail(ctx, p.TenantID, id)
+	if err != nil {
+		return nil, err
+	}
+	view, err := s.auditView(ctx, p.TenantID, rec.Run)
+	if err != nil {
+		return nil, err
+	}
+	return &d.AuditRunDetailView{
+		Run:             view,
+		ContextAssembly: rec.ContextAssembly,
+		ReceiptCount:    len(rec.Run.ReceiptIDs),
+		Nodes:           rec.Nodes,
+		Events:          rec.Events,
+	}, nil
+}
+
+func (s *RunService) ForceCancelAuditRun(ctx context.Context, p identity.Principal, id string) (*d.AuditRunView, error) {
+	if err := authorizeRunOperator(p); err != nil {
+		return nil, err
+	}
+	if !scope.ValidID(id) {
+		return nil, d.ErrNotFound()
+	}
+	run, _, err := s.repo.GetRun(ctx, p.TenantID, id)
+	if err != nil {
+		return nil, err
+	}
+	if !run.Status.IsTerminal() {
+		if run.Status == d.RunStatusRunning {
+			if err := s.manager.Within(ctx, func(tx context.Context) error {
+				if err := s.jobs.LockRunJobCommand(tx, p.TenantID, run.PlatformJobID); err != nil {
+					return err
+				}
+				updated, err := s.repo.UpdateRunStatus(tx, p.TenantID, id, run.Revision, d.RunStatusCancelling)
+				if err != nil {
+					return err
+				}
+				run = updated
+				return nil
+			}); err != nil {
+				return nil, err
+			}
+		}
+		if _, err := s.Terminate(ctx, p.TenantID, id, run.Revision, d.RunStatusCancelled, "admin_force_cancelled", "agent.admin_force_cancelled", false, nil); err != nil {
+			return nil, err
+		}
+	}
+	return s.GetAuditRun(ctx, p, id)
+}

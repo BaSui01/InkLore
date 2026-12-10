@@ -44,6 +44,7 @@ var resourcePaths = map[string]string{
 }
 
 var adminActionOperations = []string{
+	"agent_run_force_cancel",
 	"agent_run_inspect",
 	"agent_stalled_inspect",
 	"approval_approve",
@@ -664,13 +665,21 @@ func (s *Server) toolAdminAction(ctx context.Context, args map[string]any) (stri
 			return "id (run_id) required for agent_run_inspect", nil, true
 		}
 		runBody, runErr := s.doAPI(ctx, http.MethodGet, "/v1/agents/audit/runs/"+url.PathEscape(id), nil, nil, false)
+		detailBody, detailErr := s.doAPI(ctx, http.MethodGet, "/v1/agents/audit/runs/"+url.PathEscape(id)+"/detail", nil, nil, false)
 		artBody, artErr := s.doAPI(ctx, http.MethodGet, "/v1/agents/runs/"+url.PathEscape(id)+"/artifacts", nil, nil, false)
 		out := map[string]any{
 			"run":       map[string]any{"error": runErr, "body": tryJSON(runBody)},
+			"detail":    map[string]any{"error": detailErr, "body": tryJSON(detailBody)},
 			"artifacts": map[string]any{"error": artErr, "body": tryJSON(artBody)},
 		}
 		text, shaped := shapeValue(out, parseCompactOptions(args, true))
 		return text, shaped, runErr
+	case "agent_run_force_cancel":
+		if id == "" {
+			return "id (run_id) required for agent_run_force_cancel", nil, true
+		}
+		raw, isErr := s.doAPI(ctx, http.MethodPost, "/v1/agents/audit/runs/"+url.PathEscape(id)+"/force-cancel", nil, map[string]any{}, true)
+		return raw, tryStructuredJSON(raw), isErr
 	case "wallet_overview":
 		out := map[string]any{}
 		wq := url.Values{"limit": {"20"}}

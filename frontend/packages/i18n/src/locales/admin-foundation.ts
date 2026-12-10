@@ -70,6 +70,7 @@ export const adminFoundationEnUS: Record<string, string> = {
   "admin.command.action_toggle_lang": "Switch Language",
   "admin.command.empty": "No matching pages or commands",
   "admin.sidebar.nav_channels": "Channels",
+  "admin.sidebar.nav_dashboard": "Dashboard",
   "admin.sidebar.nav_models": "Model Config",
   "admin.sidebar.nav_users": "Users & Billing",
   "admin.sidebar.nav_quotas": "User Quotas",

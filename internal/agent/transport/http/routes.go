@@ -55,6 +55,8 @@ func (h *Handler) RegisterRoutes(r gin.IRoutes) {
 	r.POST("/v1/agents/preferences/learn", h.learnCreatorPreferences)
 	r.GET("/v1/agents/audit/runs", h.listAuditRuns)
 	r.GET("/v1/agents/audit/runs/:run_id", h.getAuditRun)
+	r.GET("/v1/agents/audit/runs/:run_id/detail", h.getAuditRunDetail)
+	r.POST("/v1/agents/audit/runs/:run_id/force-cancel", h.forceCancelAuditRun)
 
 	// Runs
 	r.POST("/v1/agents/runs", h.createRun)

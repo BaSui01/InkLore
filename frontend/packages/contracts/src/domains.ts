@@ -845,6 +845,67 @@ export interface AgentAuditRun {
   error_code: string | null;
 }
 
+export interface AgentAuditRunNode {
+  id: string;
+  node_key: string;
+  role: string;
+  parent_node_id?: string | null;
+  status: AgentRun["status"];
+  phase: string;
+  model_id?: string | null;
+  model_used?: string;
+  input_tokens: number;
+  output_tokens: number;
+  cost_micros: number;
+  rsi_rounds: number;
+  rsi_scores?: Array<{ round: number; score: number; passed: boolean; issues?: string[]; refined?: boolean }>;
+  iteration: number;
+  attempt: number;
+  error_code?: string | null;
+  started_at?: string | null;
+  finished_at?: string | null;
+}
+
+export interface AgentAuditRunEvent {
+  seq: number;
+  event_name: string;
+  occurred_at: string;
+  tool_key?: string;
+  success?: boolean;
+  duration_ms?: number;
+  resource_type?: string;
+  action?: string;
+  model_used?: string;
+  input_tokens?: number;
+  output_tokens?: number;
+  cost_micros?: number;
+  rsi_round?: number;
+  rsi_score?: number;
+  error_code?: string;
+}
+
+export interface AgentAuditRunDetail {
+  run: AgentAuditRun;
+  context_assembly?: {
+    novel_id?: string;
+    chapter_id?: string;
+    budget_chars?: number;
+    total_chars?: number;
+    layers?: Array<{ name: string; items: number; chars: number; truncated?: boolean }>;
+  };
+  receipt_count: number;
+  nodes: AgentAuditRunNode[];
+  events: AgentAuditRunEvent[];
+}
+
+export interface ListAuditRunsQuery {
+  status?: string;
+  task_kind?: string;
+  keyword?: string;
+  start_time?: string;
+  end_time?: string;
+}
+
 export interface CatalogDefinition {
   id: string;
   definition_key?: string;

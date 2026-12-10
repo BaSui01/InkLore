@@ -96,9 +96,9 @@ const TOOL_METADATA: Record<string, OpsToolMeta> = {
   },
   admin_action: {
     zhTitle: "复合诊断与高阶运维动作",
-    zhSummary: "聚合全链路诊断、模型选路/熔断排查、渠道探针测速、钱包调账、审批处置与日志清理等 27 项专项运维命令。",
+    zhSummary: "聚合全链路诊断、模型选路/熔断排查、渠道探针测速、钱包调账、审批处置与日志清理等专项运维命令。",
     params: [
-      { name: "operation", type: "string", required: true, desc: "具体运维动作标识（见下方 27 项动作清单）" },
+      { name: "operation", type: "string", required: true, desc: "具体运维动作标识（见下方动作清单）" },
       { name: "id", type: "string", desc: "渠道、成员、运行或审批单 ID" },
       { name: "trace_id / request_id", type: "string", desc: "全链路诊断所需追踪 ID" },
       { name: "body / query", type: "object", desc: "动作对应的请求体或查询参数" },
@@ -135,7 +135,8 @@ const ADMIN_ACTIONS: ActionMeta[] = [
   { name: "raw_request", label: "受控原始 API 透传", desc: "向管理端受支持端点直接发送自定义 GET/POST/PUT/DELETE 请求", category: "platform", readOnly: false, exampleArgs: { operation: "raw_request", method: "GET", path: "/v1/platform/status" } },
 
   // 智能体治理
-  { name: "agent_run_inspect", label: "运行实例排查", desc: "查看单次智能体运行状态、步进与生成产物列表", category: "agent", readOnly: true, exampleArgs: { operation: "agent_run_inspect", id: "<RUN_ID>" } },
+  { name: "agent_run_inspect", label: "运行实例排查", desc: "查看单次智能体运行状态、脱敏节点耗时/RSI、步进与生成产物列表", category: "agent", readOnly: true, exampleArgs: { operation: "agent_run_inspect", id: "<RUN_ID>" } },
+  { name: "agent_run_force_cancel", label: "审计强制中止运行", desc: "从管理端审计边界强制终止异常运行、级联中止节点并释放队列", category: "agent", readOnly: false, exampleArgs: { operation: "agent_run_force_cancel", id: "<RUN_ID>" } },
   { name: "agent_stalled_inspect", label: "卡滞运行巡检", desc: "定位长时间未心跳或卡在等待审批中的运行实例", category: "agent", readOnly: true, exampleArgs: { operation: "agent_stalled_inspect" } },
   { name: "approval_approve", label: "审批放行动作", desc: "人工批准挂起的智能体敏感工具执行请求", category: "agent", readOnly: false, exampleArgs: { operation: "approval_approve", id: "<APPROVAL_ID>" } },
   { name: "approval_reject", label: "审批驳回动作", desc: "人工驳回挂起的智能体工具执行请求", category: "agent", readOnly: false, exampleArgs: { operation: "approval_reject", id: "<APPROVAL_ID>" } },
@@ -478,7 +479,7 @@ export function McpOpsToolsPanel({ tools, resources, runtimeReadOnly }: McpOpsTo
                                       {p.name}
                                     </code>
                                     {p.required && (
-                                      <span className="text-[10px] text-[var(--color-danger,#ef4444)] font-medium">
+                                      <span className="text-[10px] text-[var(--status-danger)] font-medium">
                                         {t("admin.mcp_page.param_required")}
                                       </span>
                                     )}
@@ -511,7 +512,7 @@ export function McpOpsToolsPanel({ tools, resources, runtimeReadOnly }: McpOpsTo
                         </div>
                       </div>
 
-                      {/* admin_action: Grouped 27 Operations */}
+                      {/* admin_action: Grouped Operations */}
                       {tool.name === "admin_action" && (
                         <div className="space-y-3 pt-2 border-t border-[var(--border-subtle)]">
                           <div className="flex flex-wrap items-center justify-between gap-2">
