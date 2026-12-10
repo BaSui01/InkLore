@@ -57,8 +57,16 @@ func domainAction(action string) bool {
 		"worldview.snapshot_cloned",
 		"worldview.heads_rebuilt", "platform.outbox_replayed", "platform.outbox_dead_letter",
 		"platform.opsmcp_tool_called",
+		"platform.mcp_settings_updated",
+		"platform.mcp_key_created",
+		"platform.mcp_key_revoked",
 		"platform.log_settings_updated",
 		"platform.project_logs_purged",
+		"agent.mcp_server_created",
+		"agent.mcp_server_updated",
+		"agent.mcp_server_deleted",
+		"agent.mcp_server_discovered",
+		"agent.mcp_server_tools_synced",
 		"worldview.entities_purged", "worldview.novel_purged":
 		return true
 	}

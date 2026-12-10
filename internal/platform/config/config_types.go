@@ -271,11 +271,17 @@ type MCPServerConfig struct {
 	SecretKey string `yaml:"secret_key"`
 }
 
-// WebSearchConfig 外部网络搜索（Firecrawl / Tavily / Searxng）强类型配置
+// WebSearchConfig 外部网络搜索（Exa / AnySearch / Tavily / Jina / Bocha / Firecrawl 等）强类型配置
 type WebSearchConfig struct {
+	BochaAPIKeys     string `yaml:"bocha_api_keys"`
 	FirecrawlAPIKeys string `yaml:"firecrawl_api_keys"`
 	FirecrawlBaseURL string `yaml:"firecrawl_base_url"`
 	TavilyAPIKeys    string `yaml:"tavily_api_keys"`
+	ExaAPIKeys       string `yaml:"exa_api_keys"`
+	AnySearchAPIKeys string `yaml:"anysearch_api_keys"`
+	JinaAPIKeys      string `yaml:"jina_api_keys"`
+	SerperAPIKeys    string `yaml:"serper_api_keys"`
+	BraveAPIKeys     string `yaml:"brave_api_keys"`
 	SearxngURLs      string `yaml:"searxng_urls"`
 }
 

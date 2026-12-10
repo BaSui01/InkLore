@@ -6,12 +6,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"strings"
 	"time"
+	"unicode"
+
+	d "InkLore/internal/agent/domain"
+	"InkLore/internal/platform/scope"
 )
 
 const (
@@ -20,10 +26,18 @@ const (
 	WebSearchOutputSchema = `{"type":"object","additionalProperties":false,"properties":{"query":{"type":"string"},"provider":{"type":"string"},"results":{"type":"array","items":{"type":"object","additionalProperties":false,"properties":{"title":{"type":"string"},"snippet":{"type":"string"},"url":{"type":"string"}},"required":["title","snippet","url"]}}},"required":["query","provider","results"]}`
 )
 
+var wikiHTMLTagRe = regexp.MustCompile(`<[^>]+>`)
+
 // WebSearchConfig configures external web search providers for the builtin web_search tool.
 type WebSearchConfig struct {
+	BochaAPIKeys     string
 	SearxngURLs      string
 	TavilyAPIKeys    string
+	ExaAPIKeys       string
+	AnySearchAPIKeys string
+	JinaAPIKeys      string
+	SerperAPIKeys    string
+	BraveAPIKeys     string
 	FirecrawlAPIKeys string
 	FirecrawlBaseURL string
 	HTTPClient       *http.Client
@@ -38,6 +52,7 @@ type webSearchResultItem struct {
 type webSearchRunner struct {
 	cfg    WebSearchConfig
 	client *http.Client
+	repo   d.SearchProviderRepository
 }
 
 func newWebSearchRunner(cfg WebSearchConfig) *webSearchRunner {
@@ -48,7 +63,17 @@ func newWebSearchRunner(cfg WebSearchConfig) *webSearchRunner {
 	return &webSearchRunner{cfg: cfg, client: client}
 }
 
+func (r *webSearchRunner) SetProviderRepo(repo d.SearchProviderRepository) {
+	if r != nil {
+		r.repo = repo
+	}
+}
+
 func (r *webSearchRunner) Execute(ctx context.Context, rawArgs json.RawMessage) (map[string]any, error) {
+	return r.ExecuteWithTenant(ctx, "", rawArgs)
+}
+
+func (r *webSearchRunner) ExecuteWithTenant(ctx context.Context, tenantID string, rawArgs json.RawMessage) (map[string]any, error) {
 	var args struct {
 		Query      string `json:"query"`
 		MaxResults int    `json:"max_results"`
@@ -68,55 +93,291 @@ func (r *webSearchRunner) Execute(ctx context.Context, rawArgs json.RawMessage) 
 		maxResults = 10
 	}
 
-	var errs []string
-
-	// 1. SearXNG (supports comma-separated failover endpoints)
-	for _, endpoint := range splitCSV(firstNonEmpty(r.cfg.SearxngURLs, os.Getenv("SEARXNG_URLS"), os.Getenv("SEARXNG_URL"))) {
-		items, err := r.searchSearXNG(ctx, endpoint, query, maxResults)
-		if err == nil && len(items) > 0 {
-			return buildWebSearchOutput(query, "searxng", items), nil
-		}
-		if err != nil {
-			errs = append(errs, "searxng: "+err.Error())
-		}
+	provider, items, _, errs := r.runChain(ctx, tenantID, "", query, maxResults)
+	if len(items) > 0 {
+		return buildWebSearchOutput(query, provider, items), nil
 	}
-
-	// 2. Tavily API
-	for _, key := range splitCSV(firstNonEmpty(r.cfg.TavilyAPIKeys, os.Getenv("TAVILY_API_KEYS"), os.Getenv("TAVILY_API_KEY"))) {
-		items, err := r.searchTavily(ctx, key, query, maxResults)
-		if err == nil && len(items) > 0 {
-			return buildWebSearchOutput(query, "tavily", items), nil
-		}
-		if err != nil {
-			errs = append(errs, "tavily: "+err.Error())
-		}
-	}
-
-	// 3. Firecrawl Search API
-	firecrawlBase := firstNonEmpty(r.cfg.FirecrawlBaseURL, os.Getenv("FIRECRAWL_BASE_URL"), "https://api.firecrawl.dev/v1")
-	for _, key := range splitCSV(firstNonEmpty(r.cfg.FirecrawlAPIKeys, os.Getenv("FIRECRAWL_API_KEYS"), os.Getenv("FIRECRAWL_API_KEY"))) {
-		items, err := r.searchFirecrawl(ctx, firecrawlBase, key, query, maxResults)
-		if err == nil && len(items) > 0 {
-			return buildWebSearchOutput(query, "firecrawl", items), nil
-		}
-		if err != nil {
-			errs = append(errs, "firecrawl: "+err.Error())
-		}
-	}
-
-	// 4. DuckDuckGo Instant Answer fallback (zero-key)
-	items, err := r.searchDuckDuckGo(ctx, query, maxResults)
-	if err == nil && len(items) > 0 {
-		return buildWebSearchOutput(query, "duckduckgo", items), nil
-	}
-	if err != nil {
-		errs = append(errs, "duckduckgo: "+err.Error())
-	}
-
 	if len(errs) == 0 {
 		return nil, fmt.Errorf("web_search: no search results returned for %q", query)
 	}
 	return nil, fmt.Errorf("web_search: all providers failed (%s)", strings.Join(errs, "; "))
+}
+
+// TestWebSearch executes a live search diagnostic against either a specific DB provider or the full failover chain.
+func (r *webSearchRunner) TestWebSearch(ctx context.Context, tenantID, providerID, query string, maxResults int) (*d.WebSearchTestResult, error) {
+	q := strings.TrimSpace(query)
+	if q == "" {
+		return nil, d.ErrValidationFailed(map[string]any{"reason": "query is required"})
+	}
+	if maxResults <= 0 {
+		maxResults = 5
+	}
+	if maxResults > 10 {
+		maxResults = 10
+	}
+	start := time.Now()
+	matched, items, attempts, errs := r.runChain(ctx, tenantID, strings.TrimSpace(providerID), q, maxResults)
+	latency := time.Since(start).Milliseconds()
+
+	outItems := make([]d.WebSearchResultItem, 0, len(items))
+	for _, it := range items {
+		outItems = append(outItems, d.WebSearchResultItem{
+			Title:   it.Title,
+			Snippet: it.Snippet,
+			URL:     it.URL,
+		})
+	}
+	if attempts == nil {
+		attempts = []d.WebSearchTestAttempt{}
+	}
+	res := &d.WebSearchTestResult{
+		OK:        len(outItems) > 0,
+		Query:     q,
+		Provider:  matched,
+		LatencyMS: latency,
+		Results:   outItems,
+		Attempts:  attempts,
+	}
+	if !res.OK {
+		if len(errs) > 0 {
+			res.Error = strings.Join(errs, "; ")
+		} else {
+			res.Error = "no search results returned"
+		}
+	}
+	return res, nil
+}
+
+func (r *webSearchRunner) runChain(ctx context.Context, tenantID, specificProviderID, query string, maxResults int) (string, []webSearchResultItem, []d.WebSearchTestAttempt, []string) {
+	var (
+		attempts []d.WebSearchTestAttempt
+		errs     []string
+	)
+	recordAttempt := func(pType, title string, count int, err error) {
+		att := d.WebSearchTestAttempt{
+			ProviderType: pType,
+			Title:        title,
+			OK:           err == nil && count > 0,
+			ResultCount:  count,
+		}
+		if err != nil {
+			att.Error = err.Error()
+			errs = append(errs, pType+": "+err.Error())
+		}
+		attempts = append(attempts, att)
+	}
+
+	// 1. Specific DB provider test mode
+	if specificProviderID != "" {
+		if r.repo == nil || !scope.ValidID(tenantID) {
+			err := errors.New("search provider repository unavailable")
+			recordAttempt("db", specificProviderID, 0, err)
+			return "", nil, attempts, errs
+		}
+		srv, err := r.repo.GetSearchProvider(ctx, tenantID, specificProviderID)
+		if err != nil || srv == nil {
+			if err == nil {
+				err = errors.New("search provider not found")
+			}
+			recordAttempt("db", specificProviderID, 0, err)
+			return "", nil, attempts, errs
+		}
+		items, okProvider := r.tryDBProvider(ctx, tenantID, *srv, query, maxResults, recordAttempt)
+		if len(items) > 0 {
+			return okProvider, items, attempts, errs
+		}
+		return "", nil, attempts, errs
+	}
+
+	// 2. Tenant-configured encrypted DB providers (priority ASC, multi-key rotation)
+	if r.repo != nil && scope.ValidID(tenantID) {
+		providers, err := r.repo.ListEnabledSearchProviders(ctx, tenantID)
+		if err != nil {
+			errs = append(errs, "db_providers: "+err.Error())
+		} else {
+			for _, srv := range providers {
+				if items, okProvider := r.tryDBProvider(ctx, tenantID, srv, query, maxResults, recordAttempt); len(items) > 0 {
+					return okProvider, items, attempts, errs
+				}
+			}
+		}
+	}
+
+	// 3. Environment variable providers
+	type envSpec struct {
+		providerType string
+		keys         []string
+		baseURL      string
+	}
+	firecrawlBase := firstNonEmpty(r.cfg.FirecrawlBaseURL, os.Getenv("FIRECRAWL_BASE_URL"), "https://api.firecrawl.dev/v1")
+	envSpecs := []envSpec{
+		{d.SearchProviderBocha, splitCSV(firstNonEmpty(r.cfg.BochaAPIKeys, os.Getenv("BOCHA_API_KEYS"), os.Getenv("BOCHA_API_KEY"))), ""},
+		{d.SearchProviderTavily, splitCSV(firstNonEmpty(r.cfg.TavilyAPIKeys, os.Getenv("TAVILY_API_KEYS"), os.Getenv("TAVILY_API_KEY"))), ""},
+		{d.SearchProviderExa, splitCSV(firstNonEmpty(r.cfg.ExaAPIKeys, os.Getenv("EXA_API_KEYS"), os.Getenv("EXA_API_KEY"))), ""},
+		{d.SearchProviderAnySearch, splitCSV(firstNonEmpty(r.cfg.AnySearchAPIKeys, os.Getenv("ANYSEARCH_API_KEYS"), os.Getenv("ANYSEARCH_API_KEY"))), ""},
+		{d.SearchProviderJina, splitCSV(firstNonEmpty(r.cfg.JinaAPIKeys, os.Getenv("JINA_API_KEYS"), os.Getenv("JINA_API_KEY"))), ""},
+		{d.SearchProviderSerper, splitCSV(firstNonEmpty(r.cfg.SerperAPIKeys, os.Getenv("SERPER_API_KEYS"), os.Getenv("SERPER_API_KEY"))), ""},
+		{d.SearchProviderBrave, splitCSV(firstNonEmpty(r.cfg.BraveAPIKeys, os.Getenv("BRAVE_API_KEYS"), os.Getenv("BRAVE_API_KEY"))), ""},
+		{d.SearchProviderFirecrawl, splitCSV(firstNonEmpty(r.cfg.FirecrawlAPIKeys, os.Getenv("FIRECRAWL_API_KEYS"), os.Getenv("FIRECRAWL_API_KEY"))), firecrawlBase},
+	}
+	for _, spec := range envSpecs {
+		for idx, key := range spec.keys {
+			items, err := r.dispatchProvider(ctx, spec.providerType, spec.baseURL, key, query, maxResults)
+			recordAttempt(spec.providerType, fmt.Sprintf("env:%s#%d", spec.providerType, idx+1), len(items), err)
+			if err == nil && len(items) > 0 {
+				return spec.providerType, items, attempts, errs
+			}
+		}
+	}
+	for idx, endpoint := range splitCSV(firstNonEmpty(r.cfg.SearxngURLs, os.Getenv("SEARXNG_URLS"), os.Getenv("SEARXNG_URL"))) {
+		items, err := r.searchSearXNG(ctx, endpoint, query, maxResults)
+		recordAttempt(d.SearchProviderSearXNG, fmt.Sprintf("env:searxng#%d", idx+1), len(items), err)
+		if err == nil && len(items) > 0 {
+			return d.SearchProviderSearXNG, items, attempts, errs
+		}
+	}
+
+	// 4. Zero-key free encyclopedic & web fallbacks (Chinese/English Wikipedia -> DuckDuckGo)
+	items, err := r.searchWikipedia(ctx, query, maxResults)
+	recordAttempt("wikipedia", "builtin:wikipedia", len(items), err)
+	if err == nil && len(items) > 0 {
+		return "wikipedia", items, attempts, errs
+	}
+
+	items, err = r.searchDuckDuckGo(ctx, query, maxResults)
+	recordAttempt("duckduckgo", "builtin:duckduckgo", len(items), err)
+	if err == nil && len(items) > 0 {
+		return "duckduckgo", items, attempts, errs
+	}
+
+	return "", nil, attempts, errs
+}
+
+func (r *webSearchRunner) tryDBProvider(
+	ctx context.Context,
+	tenantID string,
+	srv d.WebSearchProvider,
+	query string,
+	maxResults int,
+	record func(pType, title string, count int, err error),
+) ([]webSearchResultItem, string) {
+	if srv.ProviderType == d.SearchProviderSearXNG {
+		items, err := r.searchSearXNG(ctx, srv.BaseURL, query, maxResults)
+		record(srv.ProviderType, srv.Title, len(items), err)
+		if err == nil && len(items) > 0 {
+			return items, srv.ProviderType
+		}
+		return nil, ""
+	}
+	keys, err := UnsealSearchAPIKeys(tenantID, srv.EncryptedAPIKeys)
+	if err != nil {
+		record(srv.ProviderType, srv.Title, 0, err)
+		return nil, ""
+	}
+	if len(keys) == 0 {
+		record(srv.ProviderType, srv.Title, 0, errors.New("no API keys stored"))
+		return nil, ""
+	}
+	for idx, key := range keys {
+		label := srv.Title
+		if len(keys) > 1 {
+			label = fmt.Sprintf("%s (key #%d)", srv.Title, idx+1)
+		}
+		items, err := r.dispatchProvider(ctx, srv.ProviderType, srv.BaseURL, key, query, maxResults)
+		record(srv.ProviderType, label, len(items), err)
+		if err == nil && len(items) > 0 {
+			return items, srv.ProviderType
+		}
+	}
+	return nil, ""
+}
+
+func (r *webSearchRunner) dispatchProvider(ctx context.Context, providerType, baseURL, apiKey, query string, maxResults int) ([]webSearchResultItem, error) {
+	switch strings.ToLower(strings.TrimSpace(providerType)) {
+	case d.SearchProviderBocha:
+		return r.searchBocha(ctx, baseURL, apiKey, query, maxResults)
+	case d.SearchProviderTavily:
+		return r.searchTavily(ctx, baseURL, apiKey, query, maxResults)
+	case d.SearchProviderExa:
+		return r.searchExa(ctx, baseURL, apiKey, query, maxResults)
+	case d.SearchProviderAnySearch:
+		return r.searchAnySearch(ctx, baseURL, apiKey, query, maxResults)
+	case d.SearchProviderJina:
+		return r.searchJina(ctx, baseURL, apiKey, query, maxResults)
+	case d.SearchProviderSerper:
+		return r.searchSerper(ctx, baseURL, apiKey, query, maxResults)
+	case d.SearchProviderBrave:
+		return r.searchBrave(ctx, baseURL, apiKey, query, maxResults)
+	case d.SearchProviderFirecrawl:
+		return r.searchFirecrawl(ctx, firstNonEmpty(baseURL, "https://api.firecrawl.dev/v1"), apiKey, query, maxResults)
+	case d.SearchProviderSearXNG:
+		return r.searchSearXNG(ctx, baseURL, query, maxResults)
+	default:
+		return nil, fmt.Errorf("unsupported search provider %q", providerType)
+	}
+}
+
+func (r *webSearchRunner) searchBocha(ctx context.Context, baseURL, apiKey, query string, maxResults int) ([]webSearchResultItem, error) {
+	endpoint := strings.TrimRight(firstNonEmpty(baseURL, "https://api.bochaai.com"), "/")
+	if !strings.HasSuffix(endpoint, "/web-search") {
+		if strings.HasSuffix(endpoint, "/v1") {
+			endpoint += "/web-search"
+		} else {
+			endpoint += "/v1/web-search"
+		}
+	}
+	body, err := json.Marshal(map[string]any{
+		"query":   query,
+		"summary": true,
+		"count":   maxResults,
+	})
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+apiKey)
+	resp, err := r.client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("status %d", resp.StatusCode)
+	}
+	var data struct {
+		Data struct {
+			WebPages struct {
+				Value []struct {
+					Name    string `json:"name"`
+					Snippet string `json:"snippet"`
+					Summary string `json:"summary"`
+					URL     string `json:"url"`
+				} `json:"value"`
+			} `json:"webPages"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&data); err != nil {
+		return nil, err
+	}
+	items := make([]webSearchResultItem, 0, maxResults)
+	for _, it := range data.Data.WebPages.Value {
+		if len(items) >= maxResults {
+			break
+		}
+		if strings.TrimSpace(it.URL) == "" {
+			continue
+		}
+		items = append(items, webSearchResultItem{
+			Title:   strings.TrimSpace(it.Name),
+			Snippet: firstNonEmpty(it.Summary, it.Snippet),
+			URL:     strings.TrimSpace(it.URL),
+		})
+	}
+	return items, nil
 }
 
 func (r *webSearchRunner) searchSearXNG(ctx context.Context, endpoint, query string, maxResults int) ([]webSearchResultItem, error) {
@@ -161,7 +422,11 @@ func (r *webSearchRunner) searchSearXNG(ctx context.Context, endpoint, query str
 	return items, nil
 }
 
-func (r *webSearchRunner) searchTavily(ctx context.Context, apiKey, query string, maxResults int) ([]webSearchResultItem, error) {
+func (r *webSearchRunner) searchTavily(ctx context.Context, baseURL, apiKey, query string, maxResults int) ([]webSearchResultItem, error) {
+	endpoint := strings.TrimRight(firstNonEmpty(baseURL, "https://api.tavily.com"), "/")
+	if !strings.HasSuffix(endpoint, "/search") {
+		endpoint += "/search"
+	}
 	body, err := json.Marshal(map[string]any{
 		"api_key":      apiKey,
 		"query":        query,
@@ -171,7 +436,7 @@ func (r *webSearchRunner) searchTavily(ctx context.Context, apiKey, query string
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://api.tavily.com/search", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
@@ -205,6 +470,169 @@ func (r *webSearchRunner) searchTavily(ctx context.Context, apiKey, query string
 		items = append(items, webSearchResultItem{
 			Title:   strings.TrimSpace(item.Title),
 			Snippet: strings.TrimSpace(item.Content),
+			URL:     strings.TrimSpace(item.URL),
+		})
+	}
+	return items, nil
+}
+
+func (r *webSearchRunner) searchExa(ctx context.Context, baseURL, apiKey, query string, maxResults int) ([]webSearchResultItem, error) {
+	endpoint := strings.TrimRight(firstNonEmpty(baseURL, "https://api.exa.ai"), "/")
+	if !strings.HasSuffix(endpoint, "/search") {
+		endpoint += "/search"
+	}
+	body, err := json.Marshal(map[string]any{
+		"query":      query,
+		"numResults": maxResults,
+		"contents": map[string]any{
+			"text": map[string]any{"maxCharacters": 500},
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("x-api-key", apiKey)
+	resp, err := r.client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("status %d", resp.StatusCode)
+	}
+	var data struct {
+		Results []struct {
+			Title string `json:"title"`
+			Text  string `json:"text"`
+			URL   string `json:"url"`
+		} `json:"results"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&data); err != nil {
+		return nil, err
+	}
+	items := make([]webSearchResultItem, 0, maxResults)
+	for _, item := range data.Results {
+		if len(items) >= maxResults {
+			break
+		}
+		if strings.TrimSpace(item.URL) == "" {
+			continue
+		}
+		items = append(items, webSearchResultItem{
+			Title:   firstNonEmpty(item.Title, item.URL),
+			Snippet: strings.TrimSpace(item.Text),
+			URL:     strings.TrimSpace(item.URL),
+		})
+	}
+	return items, nil
+}
+
+func (r *webSearchRunner) searchSerper(ctx context.Context, baseURL, apiKey, query string, maxResults int) ([]webSearchResultItem, error) {
+	endpoint := strings.TrimRight(firstNonEmpty(baseURL, "https://google.serper.dev"), "/")
+	if !strings.HasSuffix(endpoint, "/search") {
+		endpoint += "/search"
+	}
+	body, err := json.Marshal(map[string]any{
+		"q":   query,
+		"num": maxResults,
+		"hl":  "zh-cn",
+	})
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-API-KEY", apiKey)
+	resp, err := r.client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("status %d", resp.StatusCode)
+	}
+	var data struct {
+		Organic []struct {
+			Title   string `json:"title"`
+			Snippet string `json:"snippet"`
+			Link    string `json:"link"`
+		} `json:"organic"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&data); err != nil {
+		return nil, err
+	}
+	items := make([]webSearchResultItem, 0, maxResults)
+	for _, item := range data.Organic {
+		if len(items) >= maxResults {
+			break
+		}
+		if strings.TrimSpace(item.Link) == "" {
+			continue
+		}
+		items = append(items, webSearchResultItem{
+			Title:   strings.TrimSpace(item.Title),
+			Snippet: strings.TrimSpace(item.Snippet),
+			URL:     strings.TrimSpace(item.Link),
+		})
+	}
+	return items, nil
+}
+
+func (r *webSearchRunner) searchBrave(ctx context.Context, baseURL, apiKey, query string, maxResults int) ([]webSearchResultItem, error) {
+	endpoint := strings.TrimRight(firstNonEmpty(baseURL, "https://api.search.brave.com"), "/")
+	if !strings.HasSuffix(endpoint, "/search") {
+		if strings.HasSuffix(endpoint, "/res/v1/web") {
+			endpoint += "/search"
+		} else {
+			endpoint += "/res/v1/web/search"
+		}
+	}
+	reqURL := fmt.Sprintf("%s?q=%s&count=%d", endpoint, url.QueryEscape(query), maxResults)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("X-Subscription-Token", apiKey)
+	resp, err := r.client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("status %d", resp.StatusCode)
+	}
+	var data struct {
+		Web struct {
+			Results []struct {
+				Title       string `json:"title"`
+				Description string `json:"description"`
+				URL         string `json:"url"`
+			} `json:"results"`
+		} `json:"web"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&data); err != nil {
+		return nil, err
+	}
+	items := make([]webSearchResultItem, 0, maxResults)
+	for _, item := range data.Web.Results {
+		if len(items) >= maxResults {
+			break
+		}
+		if strings.TrimSpace(item.URL) == "" {
+			continue
+		}
+		items = append(items, webSearchResultItem{
+			Title:   strings.TrimSpace(item.Title),
+			Snippet: strings.TrimSpace(item.Description),
 			URL:     strings.TrimSpace(item.URL),
 		})
 	}
@@ -260,6 +688,188 @@ func (r *webSearchRunner) searchFirecrawl(ctx context.Context, baseURL, apiKey, 
 	return items, nil
 }
 
+func (r *webSearchRunner) searchAnySearch(ctx context.Context, baseURL, apiKey, query string, maxResults int) ([]webSearchResultItem, error) {
+	endpoint := strings.TrimRight(firstNonEmpty(baseURL, "https://api.anysearch.com/v1/search"), "/")
+	if !strings.HasSuffix(endpoint, "/search") {
+		if strings.HasSuffix(endpoint, "/v1") {
+			endpoint += "/search"
+		} else {
+			endpoint += "/v1/search"
+		}
+	}
+	body, err := json.Marshal(map[string]any{
+		"query":       query,
+		"max_results": maxResults,
+	})
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if strings.TrimSpace(apiKey) != "" {
+		req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(apiKey))
+	}
+	resp, err := r.client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("status %d", resp.StatusCode)
+	}
+	type anySearchEntry struct {
+		Title       string `json:"title"`
+		Snippet     string `json:"snippet"`
+		Description string `json:"description"`
+		Content     string `json:"content"`
+		URL         string `json:"url"`
+	}
+	var payload struct {
+		Data struct {
+			Results []anySearchEntry `json:"results"`
+		} `json:"data"`
+		Results []anySearchEntry `json:"results"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&payload); err != nil {
+		return nil, err
+	}
+	rawEntries := payload.Data.Results
+	if len(rawEntries) == 0 {
+		rawEntries = payload.Results
+	}
+	items := make([]webSearchResultItem, 0, maxResults)
+	for _, item := range rawEntries {
+		if len(items) >= maxResults {
+			break
+		}
+		targetURL := strings.TrimSpace(item.URL)
+		if targetURL == "" {
+			continue
+		}
+		snippet, _ := truncateRunes(strings.TrimSpace(firstNonEmpty(item.Snippet, item.Description, item.Content)), 500)
+		items = append(items, webSearchResultItem{
+			Title:   firstNonEmpty(strings.TrimSpace(item.Title), targetURL),
+			Snippet: snippet,
+			URL:     targetURL,
+		})
+	}
+	return items, nil
+}
+
+func (r *webSearchRunner) searchJina(ctx context.Context, baseURL, apiKey, query string, maxResults int) ([]webSearchResultItem, error) {
+	endpointBase := strings.TrimRight(firstNonEmpty(baseURL, "https://s.jina.ai"), "/")
+	reqURL := endpointBase + "/?q=" + url.QueryEscape(query)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/json")
+	if strings.TrimSpace(apiKey) != "" {
+		req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(apiKey))
+	}
+	resp, err := r.client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("status %d", resp.StatusCode)
+	}
+	var payload struct {
+		Data []struct {
+			Title       string `json:"title"`
+			URL         string `json:"url"`
+			Description string `json:"description"`
+			Content     string `json:"content"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&payload); err != nil {
+		return nil, err
+	}
+	items := make([]webSearchResultItem, 0, maxResults)
+	for _, item := range payload.Data {
+		if len(items) >= maxResults {
+			break
+		}
+		targetURL := strings.TrimSpace(item.URL)
+		if targetURL == "" {
+			continue
+		}
+		snippet, _ := truncateRunes(strings.TrimSpace(firstNonEmpty(item.Description, item.Content)), 500)
+		items = append(items, webSearchResultItem{
+			Title:   firstNonEmpty(strings.TrimSpace(item.Title), targetURL),
+			Snippet: snippet,
+			URL:     targetURL,
+		})
+	}
+	return items, nil
+}
+
+func (r *webSearchRunner) searchWikipedia(ctx context.Context, query string, maxResults int) ([]webSearchResultItem, error) {
+	lang := "zh"
+	if !containsHan(query) {
+		lang = "en"
+	}
+	items, err := r.searchWikipediaLang(ctx, lang, query, maxResults)
+	if (err != nil || len(items) == 0) && lang != "en" {
+		itemsEn, errEn := r.searchWikipediaLang(ctx, "en", query, maxResults)
+		if errEn == nil && len(itemsEn) > 0 {
+			return itemsEn, nil
+		}
+	}
+	return items, err
+}
+
+func (r *webSearchRunner) searchWikipediaLang(ctx context.Context, lang, query string, maxResults int) ([]webSearchResultItem, error) {
+	reqURL := fmt.Sprintf("https://%s.wikipedia.org/w/api.php?action=query&list=search&srsearch=%s&format=json&utf8=1&srlimit=%d",
+		lang, url.QueryEscape(query), maxResults)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "InkLore/1.0")
+	resp, err := r.client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("status %d", resp.StatusCode)
+	}
+	var data struct {
+		Query struct {
+			Search []struct {
+				Title   string `json:"title"`
+				Snippet string `json:"snippet"`
+			} `json:"search"`
+		} `json:"query"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&data); err != nil {
+		return nil, err
+	}
+	items := make([]webSearchResultItem, 0, maxResults)
+	for _, s := range data.Query.Search {
+		if len(items) >= maxResults {
+			break
+		}
+		title := strings.TrimSpace(s.Title)
+		if title == "" {
+			continue
+		}
+		snippet := strings.TrimSpace(html.UnescapeString(wikiHTMLTagRe.ReplaceAllString(s.Snippet, "")))
+		pageURL := fmt.Sprintf("https://%s.wikipedia.org/wiki/%s", lang, url.PathEscape(strings.ReplaceAll(title, " ", "_")))
+		items = append(items, webSearchResultItem{
+			Title:   title,
+			Snippet: snippet,
+			URL:     pageURL,
+		})
+	}
+	return items, nil
+}
+
 func (r *webSearchRunner) searchDuckDuckGo(ctx context.Context, query string, maxResults int) ([]webSearchResultItem, error) {
 	reqURL := fmt.Sprintf("https://api.duckduckgo.com/?q=%s&format=json&no_html=1&skip_disambig=1", url.QueryEscape(query))
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
@@ -309,6 +919,15 @@ func (r *webSearchRunner) searchDuckDuckGo(ctx context.Context, query string, ma
 		})
 	}
 	return items, nil
+}
+
+func containsHan(s string) bool {
+	for _, r := range s {
+		if unicode.Is(unicode.Han, r) {
+			return true
+		}
+	}
+	return false
 }
 
 func buildWebSearchOutput(query, provider string, items []webSearchResultItem) map[string]any {

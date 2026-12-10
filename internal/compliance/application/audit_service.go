@@ -343,7 +343,7 @@ func (s *Service) ExecuteAudit(ctx context.Context, in ExecutionInput) (d.Report
 	callsUsed := 0
 
 	if s.opts.Generation != nil {
-		llmRes, err := s.opts.Generation.GenerateAudit(ctx, in.TenantID, report.ID, report.NovelID, report.ChapterID, report.SourceText, report.Budget)
+		llmRes, err := s.opts.Generation.GenerateAudit(ctx, in.TenantID, report.OwnerUserID, report.ID, report.NovelID, report.ChapterID, report.SourceText, report.Budget)
 		if err == nil {
 			summary = llmRes.Summary
 			usedTokens = llmRes.UsedTokens

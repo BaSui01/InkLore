@@ -98,6 +98,8 @@ func newAgentUsageFixture(t *testing.T, status int, estimated bool, responseCont
 	exec(`INSERT INTO llm_keys(id,tenant_id,channel_id,title,secret_kind,secret_locator,secret_version,fingerprint,weight,rpm,concurrency,enabled) VALUES(?,?,?,'Usage fixture','env',?,'v1',repeat('a',64),100,1000,10,true)`, key, tenant, channel, keyEnv)
 	exec(`INSERT INTO llm_pricing_revisions(tenant_id,model_id,version,input_micros_per_million,output_micros_per_million,cache_micros_per_million,expr_source,compiled_ast_hash,effective_at) VALUES(?,?,1,1000000,2000000,500000,?,?,clock_timestamp()-interval '1 minute')`, tenant, model.ID, compiledPricing.Source(), compiledPricing.Hash())
 	exec(`INSERT INTO llm_budgets(tenant_id,daily_limit_micros,usd_to_cny_rate) VALUES(?,1000000,1.000000)`, tenant)
+	exec(`INSERT INTO llm_billing_groups(tenant_id,code,name,group_ratio,pre_consume_multiplier,is_default) VALUES(?,'default','默认分组',1.0,1.0,true) ON CONFLICT (tenant_id, code) DO NOTHING`, tenant)
+	exec(`INSERT INTO llm_user_wallets(tenant_id,user_id,group_code,balance_nano_usd,total_recharged_nano_usd,total_consumed_nano_usd,status,revision) VALUES(?,?,'default',10000000000,10000000000,0,'active',1)`, tenant, f.principal.UserID)
 	client := redis.NewClient(&redis.Options{Addr: os.Getenv("REDIS_ADDR"), MaxRetries: -1})
 	t.Cleanup(func() { _ = client.Close() })
 	if err := client.Ping(context.Background()).Err(); err != nil {
@@ -177,7 +179,9 @@ func (f *agentUsageFixture) assertUsage(t *testing.T, runID string, estimated bo
 		t.Fatalf("actual Run cost=%d error=%v", cost, err)
 	}
 	f.assertScalar(t, 1, `SELECT count(*) FROM agent_run_events WHERE tenant_id=? AND run_id=? AND event_name='usage.updated' AND (payload->>'estimated')::boolean=? AND (payload->>'cost_micros')::bigint=?`, f.principal.TenantID, runID, estimated, cost)
-	f.assertScalar(t, 1, `SELECT count(*) FROM llm_usage_records WHERE tenant_id=?`, f.principal.TenantID)
+	f.assertScalar(t, 1, `SELECT count(*) FROM llm_usage_records WHERE tenant_id=? AND actor_user_id=?`, f.principal.TenantID, f.principal.UserID)
+	f.assertScalar(t, 1, `SELECT count(*) FROM llm_user_wallets WHERE tenant_id=? AND user_id=? AND total_consumed_nano_usd>0`, f.principal.TenantID, f.principal.UserID)
+	f.assertScalar(t, 2, `SELECT count(*) FROM llm_wallet_transactions WHERE tenant_id=? AND user_id=?`, f.principal.TenantID, f.principal.UserID)
 	if f.calls.Load() != 1 {
 		t.Fatalf("model dispatched %d times", f.calls.Load())
 	}

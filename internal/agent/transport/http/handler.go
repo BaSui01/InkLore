@@ -54,11 +54,11 @@ func bad() error {
 
 func (h *Handler) authenticate(c *gin.Context, audience string, write bool) (identity.Principal, bool) {
 	header := c.GetHeader("Authorization")
-	if !strings.HasPrefix(header, "Bearer ") || strings.Count(header, " ") != 1 {
+	if len(header) < 7 || !strings.EqualFold(header[:7], "Bearer ") || strings.Count(header, " ") != 1 {
 		response.Fail(c, pe.Contract(401, "auth.unauthenticated", nil))
 		return identity.Principal{}, false
 	}
-	token := strings.TrimPrefix(header, "Bearer ")
+	token := header[7:]
 
 	p, err := h.Identity.Authenticate(c.Request.Context(), token, audience)
 	if err != nil {

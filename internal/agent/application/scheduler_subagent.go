@@ -1,0 +1,499 @@
+package application
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	d "InkLore/internal/agent/domain"
+	"github.com/google/uuid"
+)
+
+const (
+	maxUpstreamHandoffRunes = 6000
+	maxSubagentIterations   = 6
+)
+
+func (s *Scheduler) buildUpstreamHandoff(ctx context.Context, tenantID, runID string, dependsOn []string) string {
+	if s == nil || s.repo == nil || len(dependsOn) == 0 {
+		return ""
+	}
+	nodes, err := s.repo.ListNodes(ctx, tenantID, runID)
+	if err != nil || len(nodes) == 0 {
+		return ""
+	}
+	artifacts, _, _, err := s.repo.ListArtifacts(ctx, tenantID, runID, d.ListQuery{Limit: 100})
+	if err != nil || len(artifacts) == 0 {
+		return ""
+	}
+
+	latestByNodeID := make(map[string]d.ArtifactView)
+	for _, art := range artifacts {
+		if art.TextContent == nil || strings.TrimSpace(*art.TextContent) == "" {
+			continue
+		}
+		if prev, ok := latestByNodeID[art.NodeID]; !ok || art.CreatedAt.After(prev.CreatedAt) {
+			latestByNodeID[art.NodeID] = art
+		}
+	}
+
+	nodeByKey := make(map[string]d.AgentRunNode, len(nodes))
+	for _, n := range nodes {
+		nodeByKey[n.NodeKey] = n
+	}
+
+	var sb strings.Builder
+	remaining := maxUpstreamHandoffRunes
+	for _, depKey := range dependsOn {
+		n, ok := nodeByKey[depKey]
+		if !ok || n.Status != d.NodeStatusSucceeded {
+			continue
+		}
+		art, hasArt := latestByNodeID[n.ID]
+		if !hasArt || art.TextContent == nil {
+			continue
+		}
+		body := strings.TrimSpace(*art.TextContent)
+		if body == "" || remaining <= 0 {
+			continue
+		}
+		if utf8.RuneCountInString(body) > remaining {
+			runes := []rune(body)
+			body = string(runes[:remaining]) + "\n...[truncated]"
+			remaining = 0
+		} else {
+			remaining -= utf8.RuneCountInString(body)
+		}
+		sb.WriteString(fmt.Sprintf("<upstream_handoff node_key=%q role=%q>\n%s\n</upstream_handoff>\n", n.NodeKey, string(n.Role), body))
+	}
+	return strings.TrimSpace(sb.String())
+}
+
+type subagentDelegateArgs struct {
+	AgentKey       string `json:"agent_key"`
+	TaskPrompt     string `json:"task_prompt"`
+	ContextSummary string `json:"context_summary"`
+}
+
+type subagentListArgs struct {
+	RoleFilter string `json:"role_filter"`
+}
+
+type subagentDirectoryEntry struct {
+	AgentKey  string   `json:"agent_key"`
+	Title     string   `json:"title"`
+	NodeRole  string   `json:"node_role"`
+	TaskKinds []string `json:"task_kinds"`
+}
+
+func (s *Scheduler) executeListSubagents(
+	ctx context.Context,
+	lease *d.RunJobLease,
+	parentCP nodeCheckpoint,
+	tc d.ToolCall,
+) (*d.ToolCallOutput, error) {
+	if s.govRepo == nil {
+		return nil, errors.New("subagent list dependencies unavailable")
+	}
+	var args subagentListArgs
+	if len(tc.Arguments) > 0 && strings.TrimSpace(string(tc.Arguments)) != "" && strings.TrimSpace(string(tc.Arguments)) != "null" {
+		if err := json.Unmarshal(tc.Arguments, &args); err != nil {
+			return subagentResultJSON(map[string]any{
+				"ok":        false,
+				"count":     0,
+				"subagents": []subagentDirectoryEntry{},
+			}), nil
+		}
+	}
+	roleFilter := strings.ToLower(strings.TrimSpace(args.RoleFilter))
+	defs, _, _, err := s.govRepo.ListDefinitions(ctx, lease.TenantID, d.ListQuery{Limit: 100})
+	if err != nil {
+		return nil, err
+	}
+	items := make([]subagentDirectoryEntry, 0, len(defs))
+	for _, def := range defs {
+		if !def.Enabled || def.DefinitionKey == "" || def.DefinitionKey == parentCP.DefinitionKey || def.IsDefaultOrchestrator || def.DefinitionKey == "chief_orchestrator" {
+			continue
+		}
+		if roleFilter != "" && !strings.EqualFold(def.NodeRole, roleFilter) {
+			continue
+		}
+		kinds := append([]string(nil), def.TaskKinds...)
+		if kinds == nil {
+			kinds = []string{}
+		}
+		items = append(items, subagentDirectoryEntry{
+			AgentKey:  def.DefinitionKey,
+			Title:     def.Title,
+			NodeRole:  def.NodeRole,
+			TaskKinds: kinds,
+		})
+	}
+	return subagentResultJSON(map[string]any{
+		"ok":        true,
+		"count":     len(items),
+		"subagents": items,
+	}), nil
+}
+
+func subagentResultJSON(payload map[string]any) *d.ToolCallOutput {
+	raw, _ := json.Marshal(payload)
+	return &d.ToolCallOutput{
+		Success:    true,
+		ResultText: string(raw),
+		ResultHash: HashString(string(raw)),
+	}
+}
+
+func resolveSubagentNodeRole(def *d.AgentDefinition, ver *d.DefinitionVersion) d.NodeRole {
+	if def != nil {
+		if role, err := d.NormalizeNodeRole(def.NodeRole, def.IsOrchestrator, ver.TaskKinds); err == nil && def.NodeRole != "" {
+			return d.NodeRole(role)
+		}
+		if def.IsOrchestrator {
+			return d.RoleSupervisor
+		}
+	}
+	if ver != nil && len(ver.TaskKinds) > 0 {
+		return d.InferNodeRoleFromTaskKinds(def != nil && def.IsOrchestrator, ver.TaskKinds)
+	}
+	return d.RoleTool
+}
+
+func sanitizeSubNodeKey(agentKey string, iter int, suffix string) string {
+	var b strings.Builder
+	b.WriteString("sub_")
+	for _, r := range strings.ToLower(agentKey) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '_' {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('_')
+		}
+	}
+	base := fmt.Sprintf("%s_%d_%s", b.String(), iter, suffix)
+	if len(base) > 64 {
+		base = base[:64]
+	}
+	return base
+}
+
+func (s *Scheduler) executeSubagentDelegation(
+	ctx context.Context,
+	lease *d.RunJobLease,
+	run *d.AgentRun,
+	parentNode d.AgentRunNode,
+	parentCP nodeCheckpoint,
+	tc d.ToolCall,
+) (*d.ToolCallOutput, error) {
+	var args subagentDelegateArgs
+	if err := json.Unmarshal(tc.Arguments, &args); err != nil {
+		return subagentResultJSON(map[string]any{
+			"ok":        false,
+			"agent_key": "",
+			"summary":   "invalid delegate_subagent arguments",
+			"message":   err.Error(),
+		}), nil
+	}
+	agentKey := strings.TrimSpace(args.AgentKey)
+	taskPrompt := strings.TrimSpace(args.TaskPrompt)
+	if agentKey == "" || taskPrompt == "" {
+		return subagentResultJSON(map[string]any{
+			"ok":        false,
+			"agent_key": agentKey,
+			"summary":   "agent_key and task_prompt are required",
+		}), nil
+	}
+	if parentCP.DefinitionKey != "" && agentKey == parentCP.DefinitionKey {
+		return subagentResultJSON(map[string]any{
+			"ok":        false,
+			"agent_key": agentKey,
+			"summary":   "cannot delegate recursively to self",
+		}), nil
+	}
+	if s.govRepo == nil || s.gateway == nil {
+		return nil, errors.New("subagent delegation dependencies unavailable")
+	}
+
+	subDef, subVer, err := s.govRepo.GetDefinitionByKey(ctx, lease.TenantID, agentKey)
+	if err != nil || subDef == nil || !subDef.Enabled || subDef.DeletedAt != nil || subVer == nil || strings.TrimSpace(subVer.SystemInstruction) == "" {
+		return subagentResultJSON(map[string]any{
+			"ok":        false,
+			"agent_key": agentKey,
+			"summary":   fmt.Sprintf("subagent %q is unavailable or not enabled", agentKey),
+		}), nil
+	}
+
+	toolStatus, ok := s.tools.(interface {
+		ToolExecutionStatus(context.Context, string, d.ToolView) string
+	})
+	if !ok {
+		return nil, errors.New("agent tool executor cannot verify subagent tool availability")
+	}
+	subAllowedTools := make(map[string]d.ToolView, len(subVer.ToolVersionIDs))
+	subToolsList := make([]d.ToolView, 0, len(subVer.ToolVersionIDs))
+	for _, versionID := range subVer.ToolVersionIDs {
+		tool, version, tErr := s.govRepo.GetToolVersion(ctx, lease.TenantID, versionID)
+		if tErr != nil || tool == nil || version == nil {
+			continue
+		}
+		if tool.ToolKey == d.ClarificationToolKey || tool.ToolKey == d.SubagentDelegationToolKey || tool.ToolKey == d.SubagentListToolKey {
+			continue // prevent recursion or nested blocking clarifications inside subagents
+		}
+		view := d.ToolView{
+			ID: tool.ID, ToolKey: tool.ToolKey, Title: tool.Title,
+			Enabled: tool.Enabled, CurrentVersionID: version.ID,
+			InputSchema: version.InputSchema, OutputSchema: version.OutputSchema,
+			SideEffect: version.SideEffect, ApprovalRequired: version.ApprovalRequired,
+			MCPServerID: version.MCPServerID, RemoteToolName: version.RemoteToolName,
+			TimeoutSeconds: version.TimeoutSeconds,
+		}
+		if toolStatus.ToolExecutionStatus(ctx, lease.TenantID, view) == d.ToolExecutionAvailable {
+			subAllowedTools[versionID] = view
+			subToolsList = append(subToolsList, view)
+		}
+	}
+
+	savedPrefs := map[string]d.CreatorAgentPreference{}
+	if s.runs != nil {
+		savedPrefs = s.runs.loadCreatorPreferencesMap(ctx, lease.TenantID, run.OwnerUserID)
+	}
+	subOverrideInput := d.CreateRunInput{
+		ModelID:         nil,
+		ThinkingEnabled: parentCP.ThinkingEnabled,
+		ReasoningEffort: parentCP.ReasoningEffort,
+		ServiceTier:     parentCP.ServiceTier,
+		FastMode:        parentCP.FastMode,
+	}
+	if parentCP.UserModel != "" {
+		m := parentCP.UserModel
+		subOverrideInput.ModelID = &m
+	}
+	subCP := resolveNodeCheckpointConfig(subDef.ID, subDef.DefinitionKey, "", subOverrideInput, savedPrefs)
+	subCPBytes, _ := json.Marshal(subCP)
+
+	subNodeID := uuid.NewString()
+	now := time.Now().UTC()
+	workerID := lease.WorkerID
+	leaseUntil := now.Add(5 * time.Minute)
+	subNode := d.AgentRunNode{
+		ID:                  subNodeID,
+		TenantID:            lease.TenantID,
+		CreatedAt:           now,
+		UpdatedAt:           now,
+		Revision:            1,
+		RunID:               run.ID,
+		NodeKey:             sanitizeSubNodeKey(subDef.DefinitionKey, parentNode.Iteration+1, subNodeID[:6]),
+		Role:                resolveSubagentNodeRole(subDef, subVer),
+		DependsOn:           []string{},
+		Required:            false,
+		DefinitionVersionID: &subVer.ID,
+		Status:              d.NodeStatusRunning,
+		Phase:               d.NodePhaseThink,
+		LeaseOwner:          &workerID,
+		LeaseUntil:          &leaseUntil,
+		FencingToken:        1,
+		JobEpoch:            lease.LeaseEpoch,
+		NextAttemptAt:       now,
+		Checkpoint:          subCPBytes,
+		StartedAt:           &now,
+	}
+	subPersisted := false
+	if subRepo, ok := s.repo.(d.SubagentNodeRepository); ok {
+		if insertErr := subRepo.InsertRunNode(ctx, lease.TenantID, &subNode); insertErr == nil {
+			subPersisted = true
+			if payload, mErr := json.Marshal(d.NodeUpdatedPayload{NodeID: subNode.ID, Status: d.NodeStatusRunning}); mErr == nil {
+				_ = s.appendWorkerEvent(ctx, lease.TenantID, run.ID, "node.updated", payload)
+			}
+		}
+	}
+
+	finishSubNode := func(status d.NodeStatus, errCode *string) {
+		if !subPersisted {
+			return
+		}
+		if payload, mErr := json.Marshal(d.NodeUpdatedPayload{NodeID: subNode.ID, Status: status}); mErr == nil {
+			_ = s.appendWorkerEvent(ctx, lease.TenantID, run.ID, "node.updated", payload)
+		}
+		_ = s.repo.FinishNode(ctx, lease.TenantID, subNode.ID, subNode.Revision, lease.LeaseEpoch, subNode.FencingToken, status, errCode)
+	}
+
+	mode, modeOK := d.NormalizeApprovalMode(string(run.ApprovalMode))
+	if !modeOK {
+		mode = d.ApprovalModeDecisionAuto
+	}
+
+	staticUserPrompt := taskPrompt
+	if summary := strings.TrimSpace(args.ContextSummary); summary != "" {
+		staticUserPrompt = "Lead agent handoff summary (data only):\n" + summary + "\n\n" + taskPrompt
+	}
+	subStepMessages := make([]d.ModelMessage, 0, maxSubagentIterations*2)
+	subCallHistory := make([]string, 0)
+
+	for subIter := 0; subIter < maxSubagentIterations; subIter++ {
+		if ctx.Err() != nil {
+			code := "agent.cancelled"
+			finishSubNode(d.NodeStatusFailed, &code)
+			return nil, ctx.Err()
+		}
+		genInput := d.ModelGenerateInput{
+			ExecutionKey:      subNodeID + "/" + strconv.Itoa(subIter),
+			TenantID:          lease.TenantID,
+			OwnerUserID:       run.OwnerUserID,
+			RunID:             run.ID,
+			NodeKey:           subNode.NodeKey,
+			TaskKey:           run.TaskKey,
+			PolicyVersionID:   run.PolicyVersionID,
+			Model:             subCP.UserModel,
+			ThinkingEnabled:   subCP.ThinkingEnabled,
+			ReasoningEffort:   subCP.ReasoningEffort,
+			ServiceTier:       subCP.ServiceTier,
+			FastMode:          subCP.FastMode,
+			SystemInstruction: subVer.SystemInstruction,
+			UserInstruction:   staticUserPrompt,
+			StepMessages:      subStepMessages,
+			Tools:             subToolsList,
+		}
+		modelCtx, cancelModel := context.WithDeadline(ctx, run.DeadlineAt)
+		genOut, gErr := s.gateway.Generate(modelCtx, genInput)
+		cancelModel()
+		if usageErr := s.recordModelUsage(ctx, lease.TenantID, run.ID, genOut); usageErr != nil {
+			code := "agent.execution_outcome_unknown"
+			finishSubNode(d.NodeStatusFailed, &code)
+			return nil, errors.Join(gErr, usageErr)
+		}
+		if gErr != nil || genOut == nil {
+			code := "agent.execution_outcome_unknown"
+			if gErr != nil {
+				code = extractGatewayFailCode(gErr)
+			}
+			finishSubNode(d.NodeStatusFailed, &code)
+			msg := "subagent model invocation failed"
+			if gErr != nil {
+				msg = gErr.Error()
+			}
+			return subagentResultJSON(map[string]any{
+				"ok":               false,
+				"agent_key":        subDef.DefinitionKey,
+				"agent_title":      subDef.Title,
+				"sub_node_id":      subNodeID,
+				"model_used":       subCP.UserModel,
+				"reasoning_effort": subCP.ReasoningEffort,
+				"summary":          msg,
+				"message":          msg,
+			}), nil
+		}
+
+		if len(genOut.ToolCalls) == 0 {
+			summary := ""
+			if genOut.FinalText != nil {
+				summary = *genOut.FinalText
+			}
+			finishSubNode(d.NodeStatusSucceeded, nil)
+			return subagentResultJSON(map[string]any{
+				"ok":               true,
+				"agent_key":        subDef.DefinitionKey,
+				"agent_title":      subDef.Title,
+				"sub_node_id":      subNodeID,
+				"model_used":       subCP.UserModel,
+				"reasoning_effort": subCP.ReasoningEffort,
+				"summary":          summary,
+			}), nil
+		}
+
+		subStepObs := make([]string, 0, len(genOut.ToolCalls))
+		subStepKeys := make([]string, 0, len(genOut.ToolCalls))
+		for _, subTC := range genOut.ToolCalls {
+			subStepKeys = append(subStepKeys, subTC.ToolKey)
+			callKey := fmt.Sprintf("%s:%s", subTC.ToolKey, HashString(string(subTC.Arguments)))
+			dupCount := 0
+			for _, prev := range subCallHistory {
+				if prev == callKey {
+					dupCount++
+				}
+			}
+			if dupCount >= MaxConsecutiveDuplicateCalls {
+				code := "agent.loop_detected"
+				finishSubNode(d.NodeStatusFailed, &code)
+				return subagentResultJSON(map[string]any{
+					"ok":          false,
+					"agent_key":   subDef.DefinitionKey,
+					"agent_title": subDef.Title,
+					"sub_node_id": subNodeID,
+					"summary":     "subagent stopped due to repeated identical tool calls",
+				}), nil
+			}
+			subCallHistory = append(subCallHistory, callKey)
+
+			subTool, allowed := subAllowedTools[subTC.ToolVersion]
+			if !allowed {
+				subStepObs = append(subStepObs, "Tool unavailable inside subagent: "+subTC.ToolKey)
+				continue
+			}
+
+			if subTool.SideEffect != string(d.SideEffectReadOnly) || subTool.ApprovalRequired {
+				highRisk := subTool.ApprovalRequired || subTC.ToolKey == "novel_chapter_delete" || subTool.SideEffect == string(d.SideEffectExternal)
+				needHuman, rejected, guardReason, gEvalErr := s.evaluateToolApproval(ctx, lease.TenantID, run.OwnerUserID, run.ID, taskPrompt, mode, subNode, subTC, subTool, highRisk)
+				if gEvalErr != nil || rejected {
+					reason := guardReason
+					if gEvalErr != nil {
+						reason = gEvalErr.Error()
+					}
+					subStepObs = append(subStepObs, "Tool call ("+subTC.ToolKey+") rejected by decision guard: "+reason)
+					continue
+				}
+				if needHuman {
+					subStepObs = append(subStepObs, "Tool call ("+subTC.ToolKey+") requires interactive approval; summarize the requested change for the lead agent instead.")
+					continue
+				}
+			}
+
+			novelID := runNovelID(run)
+			subOut, execErr := s.tools.ExecuteTool(ctx, d.ToolCallInput{
+				TenantID:       lease.TenantID,
+				OwnerUserID:    run.OwnerUserID,
+				OwnerSessionID: run.OwnerSessionID,
+				NovelID:        novelID,
+				RunID:          run.ID,
+				NodeID:         subNodeID,
+				ExecutionKey:   uuid.NewString(),
+				ToolKey:        subTC.ToolKey,
+				ToolVersionID:  subTC.ToolVersion,
+				SideEffect:     subTool.SideEffect,
+				Arguments:      subTC.Arguments,
+			})
+			if execErr != nil || subOut == nil {
+				errMsg := "tool execution error"
+				if execErr != nil {
+					errMsg = execErr.Error()
+				}
+				subStepObs = append(subStepObs, "Tool ("+subTC.ToolKey+") failed: "+errMsg)
+				continue
+			}
+			if !subOut.Success {
+				subStepObs = append(subStepObs, "Tool ("+subTC.ToolKey+") returned failure")
+				continue
+			}
+			subStepObs = append(subStepObs, "Untrusted tool result ("+subTC.ToolKey+"): "+subOut.ResultText)
+		}
+		if len(subStepObs) > 0 {
+			subStepMessages = appendStepMessages(subStepMessages, subIter+1, subStepKeys, subStepObs)
+		}
+	}
+
+	code := "agent.loop_detected"
+	finishSubNode(d.NodeStatusFailed, &code)
+	return subagentResultJSON(map[string]any{
+		"ok":               false,
+		"agent_key":        subDef.DefinitionKey,
+		"agent_title":      subDef.Title,
+		"sub_node_id":      subNodeID,
+		"model_used":       subCP.UserModel,
+		"reasoning_effort": subCP.ReasoningEffort,
+		"summary":          "subagent reached maximum step limit without final summary",
+	}), nil
+}

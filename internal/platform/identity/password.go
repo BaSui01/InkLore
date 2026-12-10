@@ -114,6 +114,9 @@ func (s *Service) ChangePassword(ctx context.Context, p Principal, input ChangeP
 		if q.Error != nil {
 			return q.Error
 		}
+		if err = db.Exec("UPDATE platform_mcp_api_keys SET revoked_at=clock_timestamp(),revoked_by=? WHERE user_id=? AND revoked_at IS NULL", p.UserID, p.UserID).Error; err != nil {
+			return err
+		}
 		if s.onEvent != nil {
 			p.UserRevision = user.Revision + 1
 			if err = s.onEvent(txctx, Event{Principal: p, ActorID: p.UserID, TenantID: p.TenantID, Audience: p.Audience, ResourceID: p.UserID, Action: "auth.password_changed", Outcome: "succeeded"}); err != nil {

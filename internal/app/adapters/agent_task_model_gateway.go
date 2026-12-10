@@ -3,6 +3,7 @@ package adapters
 import (
 	"context"
 	"errors"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -68,80 +69,69 @@ func (g *AgentTaskModelGateway) Generate(ctx context.Context, input agentdomain.
 	if override != nil && override.MaxOutputTokens > 0 && int64(maxTokens) > override.MaxOutputTokens {
 		maxTokens = int(override.MaxOutputTokens)
 	}
-	request := llmdomain.TextGenerationRequest{
-		TenantID:          input.TenantID,
-		PolicyVersionID:   input.PolicyVersionID,
-		ModelID:           modelID,
-		Model:             modelToUse,
-		SystemPrompt:      input.SystemInstruction,
-		ThinkingEnabled:   input.ThinkingEnabled,
-		ReasoningEffort:   input.ReasoningEffort,
-		ServiceTier:       input.ServiceTier,
-		FastMode:          input.FastMode,
-		MaxTokens:         maxTokens,
-		Temperature:       policy.Temperature,
-		TaskKey:           policy.TaskKey,
-		RequestID:         input.RunID,
-		ExecutionKey:      "agent/" + input.ExecutionKey,
-		ToolChoice:        input.ToolChoice,
-		ParallelToolCalls: input.ParallelToolCalls,
+	thinkingEnabled := input.ThinkingEnabled
+	reasoningEffort := input.ReasoningEffort
+	if override != nil && !override.HasCapability("reasoning") &&
+		reasoningEffort != "" && !strings.EqualFold(reasoningEffort, "off") {
+		reasoningEffort = "off"
+		f := false
+		thinkingEnabled = &f
 	}
-	if strings.TrimSpace(input.ContextText) != "" {
-		request.Messages = append(request.Messages, llmdomain.ChatMessage{Role: llmdomain.ChatMessageRoleUser, Content: input.ContextText})
+	request := buildAgentTextGenerationRequest(
+		input,
+		modelID,
+		modelToUse,
+		maxTokens,
+		policy.Temperature,
+		thinkingEnabled,
+		reasoningEffort,
+	)
+
+	var textBuf, thinkBuf strings.Builder
+	var collectedCalls []llmdomain.ToolCall
+	var finalUsage *llmdomain.TokenUsage
+	var finalReceipt *llmdomain.Usage
+
+	request.OnTextChunk = func(chunk string) error {
+		textBuf.WriteString(chunk)
+		return nil
 	}
-	if strings.TrimSpace(input.UserInstruction) != "" {
-		request.Messages = append(request.Messages, llmdomain.ChatMessage{Role: llmdomain.ChatMessageRoleUser, Content: input.UserInstruction})
+	request.OnReasoningChunk = func(chunk string) error {
+		thinkBuf.WriteString(chunk)
+		return nil
 	}
-	for _, msg := range input.Messages {
-		chatMsg := llmdomain.ChatMessage{
-			Role:       msg.Role,
-			Content:    msg.Content,
-			ToolCallID: msg.ToolCallID,
-			Name:       msg.ToolName,
-		}
-		for _, tc := range msg.ToolCalls {
-			chatMsg.ToolCalls = append(chatMsg.ToolCalls, llmdomain.ToolCall{
-				ID:   tc.ID,
-				Type: "function",
-				Function: llmdomain.ToolCallFunction{
-					Name:      tc.Name,
-					Arguments: tc.Arguments,
-				},
-			})
-		}
-		request.Messages = append(request.Messages, chatMsg)
+	request.OnToolCalls = func(calls []llmdomain.ToolCall) {
+		collectedCalls = append(collectedCalls, calls...)
 	}
-	for _, tool := range input.Tools {
-		request.Tools = append(request.Tools, llmdomain.Tool{
-			Type: "function",
-			Function: llmdomain.ToolFunction{
-				Name:        tool.ToolKey,
-				Description: tool.Title,
-				Parameters:  tool.InputSchema,
-			},
-		})
+	request.OnUsage = func(usage *llmdomain.TokenUsage) {
+		finalUsage = llmdomain.CloneTokenUsage(usage)
+	}
+	request.OnReceipt = func(receipt *llmdomain.Usage) {
+		finalReceipt = receipt
 	}
 
-	response, err := g.llm.GenerateChat(ctx, request)
-	result := &agentdomain.ModelGenerateOutput{
-		InputTokens:  int64(tokenInput(response.Usage)),
-		OutputTokens: int64(tokenOutput(response.Usage)),
+	if uid := strings.TrimSpace(input.OwnerUserID); uid != "" {
+		ctx = llmdomain.WithGatewayActorUserID(ctx, uid)
 	}
-	if response.Receipt != nil {
-		result = agentReceiptOutput(response.Receipt)
+	err = g.llm.GenerateChatStream(ctx, request)
+	result := &agentdomain.ModelGenerateOutput{
+		InputTokens:  int64(tokenInput(finalUsage)),
+		OutputTokens: int64(tokenOutput(finalUsage)),
+		CachedTokens: int64(tokenCached(finalUsage)),
+	}
+	if finalReceipt != nil {
+		result = agentReceiptOutput(finalReceipt)
 	}
 	if err != nil {
 		return result, err
 	}
-	if response.Thinking != "" {
-		thinking := response.Thinking
+	if thinking := thinkBuf.String(); thinking != "" {
 		result.ReasoningSummary = &thinking
 	}
-	if response.Content != "" {
-		text := response.Content
-		result.FinalText = &text
+	if content := textBuf.String(); content != "" {
+		result.FinalText = &content
 	}
-	for _, call := range response.ToolCalls {
+	for _, call := range collectedCalls {
 		toolKey, toolVersion := resolveAgentTool(call.Function.Name, input.Tools)
 		result.ToolCalls = append(result.ToolCalls, agentdomain.ToolCall{
 			InvocationID: call.ID,
@@ -154,6 +144,80 @@ func (g *AgentTaskModelGateway) Generate(ctx context.Context, input agentdomain.
 		return result, errors.New("model response contained neither text nor tool calls")
 	}
 	return result, nil
+}
+
+func buildAgentTextGenerationRequest(
+	input agentdomain.ModelGenerateInput,
+	modelID string,
+	modelToUse string,
+	maxTokens int,
+	temperature float64,
+	thinkingEnabled *bool,
+	reasoningEffort string,
+) llmdomain.TextGenerationRequest {
+	request := llmdomain.TextGenerationRequest{
+		TenantID:          input.TenantID,
+		PolicyVersionID:   input.PolicyVersionID,
+		ModelID:           modelID,
+		Model:             modelToUse,
+		SystemPrompt:      input.SystemInstruction,
+		ThinkingEnabled:   thinkingEnabled,
+		ReasoningEffort:   reasoningEffort,
+		ServiceTier:       input.ServiceTier,
+		FastMode:          input.FastMode,
+		MaxTokens:         maxTokens,
+		Temperature:       temperature,
+		TaskKey:           input.TaskKey,
+		RequestID:         input.RunID,
+		ExecutionKey:      "agent/" + input.ExecutionKey,
+		ToolChoice:        input.ToolChoice,
+		ParallelToolCalls: input.ParallelToolCalls,
+	}
+	appendModelMessages := func(src []agentdomain.ModelMessage) {
+		for _, msg := range src {
+			chatMsg := llmdomain.ChatMessage{
+				Role:       msg.Role,
+				Content:    msg.Content,
+				ToolCallID: msg.ToolCallID,
+				Name:       msg.ToolName,
+			}
+			for _, tc := range msg.ToolCalls {
+				chatMsg.ToolCalls = append(chatMsg.ToolCalls, llmdomain.ToolCall{
+					ID:   tc.ID,
+					Type: "function",
+					Function: llmdomain.ToolCallFunction{
+						Name:      tc.Name,
+						Arguments: tc.Arguments,
+					},
+				})
+			}
+			request.Messages = append(request.Messages, chatMsg)
+		}
+	}
+	// Preserve an immutable prompt prefix for upstream Prompt Cache hits:
+	// 1. cross-run history -> 2. static user instruction -> 3. append-only step messages -> 4. volatile tail context.
+	appendModelMessages(input.Messages)
+	if strings.TrimSpace(input.UserInstruction) != "" {
+		request.Messages = append(request.Messages, llmdomain.ChatMessage{Role: llmdomain.ChatMessageRoleUser, Content: input.UserInstruction})
+	}
+	appendModelMessages(input.StepMessages)
+	if strings.TrimSpace(input.ContextText) != "" {
+		request.Messages = append(request.Messages, llmdomain.ChatMessage{Role: llmdomain.ChatMessageRoleUser, Content: input.ContextText})
+	}
+	for _, tool := range input.Tools {
+		request.Tools = append(request.Tools, llmdomain.Tool{
+			Type: "function",
+			Function: llmdomain.ToolFunction{
+				Name:        tool.ToolKey,
+				Description: tool.Title,
+				Parameters:  tool.InputSchema,
+			},
+		})
+	}
+	sort.Slice(request.Tools, func(i, j int) bool {
+		return request.Tools[i].Function.Name < request.Tools[j].Function.Name
+	})
+	return request
 }
 
 // ListSettledAgentUsage scans settled LLM receipts independently of Run state.
@@ -203,8 +267,11 @@ func (g *AgentTaskModelGateway) RecoverUsage(ctx context.Context, tenantID, exec
 
 func agentReceiptOutput(receipt *llmdomain.Usage) *agentdomain.ModelGenerateOutput {
 	return &agentdomain.ModelGenerateOutput{
-		InputTokens: receipt.InputTokens, OutputTokens: receipt.OutputTokens,
-		CostMicros: receipt.CostMicros, Estimated: receipt.Estimated,
+		InputTokens:    receipt.InputTokens,
+		OutputTokens:   receipt.OutputTokens,
+		CachedTokens:   receipt.CachedInputTokens,
+		CostMicros:     receipt.CostMicros,
+		Estimated:      receipt.Estimated,
 		UsageReceiptID: &receipt.ID,
 	}
 }
@@ -266,4 +333,14 @@ func tokenOutput(usage *llmdomain.TokenUsage) int {
 		return usage.OutputTokens
 	}
 	return usage.CompletionTokens
+}
+
+func tokenCached(usage *llmdomain.TokenUsage) int {
+	if usage == nil {
+		return 0
+	}
+	if usage.CachedTokens > 0 {
+		return usage.CachedTokens
+	}
+	return usage.PromptCacheHitTokens
 }

@@ -4,33 +4,37 @@ package domain
 import "time"
 
 type Character struct {
-	ID          string     `json:"id"`
-	TenantID    string     `json:"tenant_id"`
-	CreatedAt   time.Time  `json:"created_at"`
-	UpdatedAt   time.Time  `json:"updated_at"`
-	Revision    int64      `json:"revision"`
-	NovelID     string     `json:"novel_id"`
-	Name        string     `json:"name"`
-	Description string     `json:"description"`
-	Aliases     []string   `json:"aliases"`
-	RoleType    string     `json:"role_type"`
-	LifeStatus  string     `json:"life_status"`
-	RealmRank   int64      `json:"realm_rank"`
-	Status      string     `json:"status"`
-	DeletedAt   *time.Time `json:"deleted_at"`
+	ID             string         `json:"id"`
+	TenantID       string         `json:"tenant_id"`
+	CreatedAt      time.Time      `json:"created_at"`
+	UpdatedAt      time.Time      `json:"updated_at"`
+	Revision       int64          `json:"revision"`
+	NovelID        string         `json:"novel_id"`
+	Name           string         `json:"name"`
+	Description    string         `json:"description"`
+	Aliases        []string       `json:"aliases"`
+	RoleType       string         `json:"role_type"`
+	LifeStatus     string         `json:"life_status"`
+	RealmRank      int64          `json:"realm_rank"`
+	Status         string         `json:"status"`
+	DeletedAt      *time.Time     `json:"deleted_at"`
+	PortraitFileID *string        `json:"portrait_file_id,omitempty"`
+	Profile        map[string]any `json:"profile,omitempty"`
 }
 type Lore struct {
-	ID          string     `json:"id"`
-	TenantID    string     `json:"tenant_id"`
-	CreatedAt   time.Time  `json:"created_at"`
-	UpdatedAt   time.Time  `json:"updated_at"`
-	Revision    int64      `json:"revision"`
-	NovelID     string     `json:"novel_id"`
-	Title       string     `json:"title"`
-	Description string     `json:"description"`
-	Category    string     `json:"category"`
-	Status      string     `json:"status"`
-	DeletedAt   *time.Time `json:"deleted_at"`
+	ID             string         `json:"id"`
+	TenantID       string         `json:"tenant_id"`
+	CreatedAt      time.Time      `json:"created_at"`
+	UpdatedAt      time.Time      `json:"updated_at"`
+	Revision       int64          `json:"revision"`
+	NovelID        string         `json:"novel_id"`
+	Title          string         `json:"title"`
+	Description    string         `json:"description"`
+	Category       string         `json:"category"`
+	Status         string         `json:"status"`
+	DeletedAt      *time.Time     `json:"deleted_at"`
+	PortraitFileID *string        `json:"portrait_file_id,omitempty"`
+	Profile        map[string]any `json:"profile,omitempty"`
 }
 type Relation struct {
 	ID          string     `json:"id"`
@@ -131,30 +135,38 @@ type CheckResult struct {
 	Valid         bool       `json:"valid"`
 }
 type CreateCharacter struct {
-	Name        string   `json:"name"`
-	Description string   `json:"description"`
-	Aliases     []string `json:"aliases"`
-	RoleType    string   `json:"role_type"`
+	Name           string         `json:"name"`
+	Description    string         `json:"description"`
+	Aliases        []string       `json:"aliases"`
+	RoleType       string         `json:"role_type"`
+	PortraitFileID *string        `json:"portrait_file_id,omitempty"`
+	Profile        map[string]any `json:"profile,omitempty"`
 }
 type UpdateCharacter struct {
-	ExpectedRevision int64    `json:"expected_revision"`
-	Name             string   `json:"name"`
-	Description      string   `json:"description"`
-	Aliases          []string `json:"aliases"`
-	RoleType         string   `json:"role_type"`
-	Status           string   `json:"status"`
+	ExpectedRevision int64          `json:"expected_revision"`
+	Name             string         `json:"name"`
+	Description      string         `json:"description"`
+	Aliases          []string       `json:"aliases"`
+	RoleType         string         `json:"role_type"`
+	Status           string         `json:"status"`
+	PortraitFileID   *string        `json:"portrait_file_id,omitempty"`
+	Profile          map[string]any `json:"profile,omitempty"`
 }
 type CreateLore struct {
-	Title       string `json:"title"`
-	Description string `json:"description"`
-	Category    string `json:"category"`
+	Title          string         `json:"title"`
+	Description    string         `json:"description"`
+	Category       string         `json:"category"`
+	PortraitFileID *string        `json:"portrait_file_id,omitempty"`
+	Profile        map[string]any `json:"profile,omitempty"`
 }
 type UpdateLore struct {
-	ExpectedRevision int64  `json:"expected_revision"`
-	Title            string `json:"title"`
-	Description      string `json:"description"`
-	Category         string `json:"category"`
-	Status           string `json:"status"`
+	ExpectedRevision int64          `json:"expected_revision"`
+	Title            string         `json:"title"`
+	Description      string         `json:"description"`
+	Category         string         `json:"category"`
+	Status           string         `json:"status"`
+	PortraitFileID   *string        `json:"portrait_file_id,omitempty"`
+	Profile          map[string]any `json:"profile,omitempty"`
 }
 type CreateRelation struct {
 	SubjectID   string `json:"subject_id"`

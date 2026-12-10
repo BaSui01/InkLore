@@ -118,6 +118,11 @@ func (a AgentTaskResources) loadResource(ctx context.Context, p identity.Princip
 	principal := scope.Principal{TenantID: p.TenantID, ActorID: p.UserID, SessionID: p.SessionID, Audience: p.Audience}
 	var payload any
 	switch res.ResourceType {
+	case "workspace":
+		if res.NovelID != nil {
+			return resourceSnapshot{}, agentdomain.ErrNotFound()
+		}
+		return resourceSnapshot{revision: 1, hash: "workspace"}, nil
 	case "chapter":
 		if a.Content == nil {
 			return resourceSnapshot{}, agentdomain.ErrNotFound()

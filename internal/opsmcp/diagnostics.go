@@ -196,7 +196,15 @@ func (s *Server) opServiceDiagnose(ctx context.Context, args map[string]any) (st
 						if openKeys == 0 {
 							openKeys, _ = row["open_keys"].(float64)
 						}
-						if openKeys > 0 {
+						openModels, _ := row["open_models"].(float64)
+						if openModels == 0 {
+							openModels, _ = row["OpenModels"].(float64)
+						}
+						baseOpen, _ := row["base_url_open"].(bool)
+						if !baseOpen {
+							baseOpen, _ = row["BaseURLOpen"].(bool)
+						}
+						if openKeys > 0 || openModels > 0 || baseOpen {
 							openBreakers = append(openBreakers, row)
 							markDegraded("LLM breaker open on channel " + strArg(row, "Channel", strArg(row, "channel", "unknown")))
 						}
@@ -277,12 +285,21 @@ func (s *Server) opTraceDiagnose(ctx context.Context, args map[string]any) (stri
 
 	dbRaw, dbErr := s.doAPI(ctx, http.MethodGet, "/v1/platform/logs", q, nil, false)
 	localMatches := map[string]any{}
-	for _, candidate := range s.discoverLogFiles(strArg(args, "file", "")) {
-		tail, err := tailStructuredLogFile(candidate, 50, strings.ToLower(needle), "")
-		if err != nil {
-			localMatches[candidate] = err.Error()
-		} else if len(tail) > 0 {
-			localMatches[candidate] = tail
+	if auth, hasAuth := ctx.Value(authCtxKey{}).(AuthOverride); hasAuth && !auth.IsSuperAdmin {
+		localMatches["restricted"] = "local host log files require super_admin"
+	} else {
+		files, discErr := s.discoverLogFiles(strArg(args, "file", ""))
+		if discErr != nil {
+			localMatches["error"] = discErr.Error()
+		} else {
+			for _, candidate := range files {
+				tail, err := tailStructuredLogFile(candidate, 50, strings.ToLower(needle), "")
+				if err != nil {
+					localMatches[candidate] = err.Error()
+				} else if len(tail) > 0 {
+					localMatches[candidate] = tail
+				}
+			}
 		}
 	}
 

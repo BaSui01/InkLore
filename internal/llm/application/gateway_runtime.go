@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"net/http"
 	"strings"
 	"time"
 
@@ -169,6 +168,7 @@ func (s *GatewayRuntime) prepareInvocation(
 		ReservationID:       active.pending.Reservation.ID,
 		ChannelID:           l.ChannelID,
 		KeyID:               l.KeyID,
+		Protocol:            l.Protocol,
 		SecretVersion:       l.KeyVersion,
 		Deadline:            deadline,
 		InputTokens:         estimatedInput,
@@ -411,7 +411,8 @@ func (s *GatewayRuntime) generateImage(ctx context.Context, driver d.ImageGatewa
 	if imageCount <= 0 {
 		imageCount = estImages
 	}
-	err = s.finishInvocation(ctx, a, response.Usage, imageCount, !a.plan.PerImageFixedPricing, false, callErr, nil, func(tx context.Context, receipt *d.Usage) error {
+	perImageFixed := isPerImageFixedExpr(a.pending.Reservation.FrozenExprSource)
+	err = s.finishInvocation(ctx, a, response.Usage, imageCount, !perImageFixed, false, callErr, nil, func(tx context.Context, receipt *d.Usage) error {
 		return s.saveRawOperationResult(tx, a, receipt, response)
 	})
 	if err != nil {
@@ -585,6 +586,20 @@ func (s *GatewayRuntime) saveRawOperationResult(tx context.Context, a *activeInv
 	return s.opts.Repository.SaveRawResult(tx, a.tenantID, a.invocation.ID, receipt.ID, raw)
 }
 
+func isPerImageFixedExpr(exprSource string) bool {
+	if strings.TrimSpace(exprSource) == "" {
+		return false
+	}
+	compiled, err := billingexpr.Compile(exprSource)
+	if err != nil {
+		return false
+	}
+	refs := compiled.ReferencedVars()
+	hasTokenVar := refs.P || refs.C || refs.Cr || refs.Cc || refs.Cc1h || refs.Cc12h ||
+		refs.Img || refs.ImgCr || refs.Ai || refs.ImgO || refs.Ao
+	return !hasTokenVar
+}
+
 func combineHeartbeatError(ctx context.Context, a *activeInvocation, callErr error) error {
 	heartbeatErr := a.stopHeartbeat()
 	if heartbeatErr != nil && ctx.Err() == nil {
@@ -739,40 +754,35 @@ func (s *GatewayRuntime) finishInvocation(
 		status, reason = "unknown", "disconnected"
 		code := "llm.upstream_outcome_unknown"
 		errorCode = &code
-		outcome.Kind = d.OutcomeNeutral
-		var upstream d.HTTPStatusError
+		decision := d.ClassifyUpstreamBreakerError(callErr)
+		outcome.Kind = decision.OutcomeKind
+		if outcome.Kind == "" {
+			outcome.Kind = d.OutcomeNeutral
+		}
+		outcome.RetryAfterSeconds = decision.RetryAfterSeconds
 		switch {
 		case errors.Is(callErr, d.ErrOutcomeUnknown):
+			outcome.Kind = d.OutcomeNeutral
 		case errors.Is(callErr, context.Canceled):
 			status = "cancelled"
+			outcome.Kind = d.OutcomeNeutral
 		case errors.Is(callErr, d.ErrSecret), errors.Is(callErr, d.ErrPolicy), errors.Is(callErr, d.ErrCapability),
 			errors.Is(callErr, d.ErrVisionNotSupported), errors.Is(callErr, d.ErrOutputTokensExceeded),
 			errors.Is(callErr, d.ErrInputTokensExceeded), errors.Is(callErr, d.ErrInvalid):
 			status = "failed"
 			tokens = &d.Tokens{}
 			rawUsage = &billingexpr.RawUsage{}
+			outcome.Kind = d.OutcomeNeutral
 		case errors.Is(callErr, d.ErrUsageMissing):
 			status = "unknown"
 			reason = "missing_usage"
 			code = "llm.usage_missing"
 			errorCode = &code
 			outcome.Kind = d.OutcomeServiceFailure
-		case errors.As(callErr, &upstream):
-			switch upstream.ProviderHTTPStatus() {
-			case http.StatusUnauthorized, http.StatusForbidden:
-				status = "failed"
-				tokens = &d.Tokens{}
-				rawUsage = &billingexpr.RawUsage{}
-				outcome.Kind = d.OutcomeCredentialInvalid
-			case http.StatusTooManyRequests:
-				status = "failed"
-				tokens = &d.Tokens{}
-				rawUsage = &billingexpr.RawUsage{}
-				outcome.Kind = d.OutcomeRateLimited
-				outcome.RetryAfterSeconds = 30
-			default:
-				outcome.Kind = d.OutcomeServiceFailure
-			}
+		case decision.ClientRejected:
+			status = "failed"
+			tokens = &d.Tokens{}
+			rawUsage = &billingexpr.RawUsage{}
 		}
 	}
 

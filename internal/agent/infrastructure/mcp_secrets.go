@@ -50,7 +50,8 @@ func EncryptMCPServerSecret(tenantID, plaintext string) (ciphertext string, fing
 	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
 		return "", "", err
 	}
-	sealed := gcm.Seal(nonce, nonce, []byte(trimmed), nil)
+	aad := mcpSecretAAD(tenantID)
+	sealed := gcm.Seal(nonce, nonce, []byte(trimmed), aad)
 
 	mac := hmac.New(sha256.New, key)
 	mac.Write([]byte(tenantID))
@@ -60,8 +61,21 @@ func EncryptMCPServerSecret(tenantID, plaintext string) (ciphertext string, fing
 	return base64.StdEncoding.EncodeToString(sealed), hex.EncodeToString(mac.Sum(nil)), nil
 }
 
-// DecryptMCPServerSecret decrypts a sealed external MCP credential in memory.
+func mcpSecretAAD(tenantID string) []byte {
+	trimmed := strings.TrimSpace(tenantID)
+	if trimmed == "" {
+		return nil
+	}
+	return []byte("tenant:" + trimmed)
+}
+
+// DecryptMCPServerSecret decrypts a sealed external MCP credential without tenant AAD (legacy helper).
 func DecryptMCPServerSecret(ciphertext string) (string, error) {
+	return DecryptMCPServerSecretForTenant("", ciphertext)
+}
+
+// DecryptMCPServerSecretForTenant decrypts a sealed external MCP credential bound to tenantID.
+func DecryptMCPServerSecretForTenant(tenantID, ciphertext string) (string, error) {
 	raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(ciphertext))
 	if err != nil || len(raw) == 0 {
 		return "", errors.New("mcp secret: invalid ciphertext")
@@ -84,7 +98,7 @@ func DecryptMCPServerSecret(ciphertext string) (string, error) {
 	if len(raw) <= nonceSize {
 		return "", errors.New("mcp secret: malformed ciphertext")
 	}
-	plain, err := gcm.Open(nil, raw[:nonceSize], raw[nonceSize:], nil)
+	plain, err := gcm.Open(nil, raw[:nonceSize], raw[nonceSize:], mcpSecretAAD(tenantID))
 	if err != nil || len(plain) == 0 {
 		return "", errors.New("mcp secret: decryption failed")
 	}
@@ -101,7 +115,7 @@ func resolveMCPServerAuthHeader(srv *d.MCPServer, allowlist d.MCPDeploymentAllow
 		if strings.TrimSpace(srv.EncryptedSecret) == "" {
 			return "", errors.New("mcp secret store credential is empty")
 		}
-		tok, err := DecryptMCPServerSecret(srv.EncryptedSecret)
+		tok, err := DecryptMCPServerSecretForTenant(srv.TenantID, srv.EncryptedSecret)
 		if err != nil {
 			return "", err
 		}

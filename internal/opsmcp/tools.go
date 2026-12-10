@@ -16,6 +16,7 @@ var resourcePaths = map[string]string{
 	"agents_definitions":         "/v1/agents/definitions",
 	"agents_mcp_servers":         "/v1/agents/mcp-servers",
 	"agents_runs":                "/v1/agents/audit/runs",
+	"agents_search_providers":    "/v1/agents/search-providers",
 	"agents_tools":               "/v1/agents/tools",
 	"agents_workflows":           "/v1/agents/workflows",
 	"llm_billing_groups":         "/v1/llm/billing-groups",
@@ -32,6 +33,8 @@ var resourcePaths = map[string]string{
 	"llm_wallets":                "/v1/llm/wallets",
 	"log_settings":               "/v1/platform/logs/settings",
 	"mail_settings":              "/v1/platform/mail-settings",
+	"mcp_keys":                   "/v1/platform/mcp-keys",
+	"mcp_settings":               "/v1/platform/mcp-settings",
 	"members":                    "/v1/platform/members",
 	"platform_files":             "/v1/platform/files",
 	"platform_logs":              "/v1/platform/logs",
@@ -62,6 +65,7 @@ var adminActionOperations = []string{
 	"pricing_preview",
 	"raw_request",
 	"run_cancel",
+	"search_provider_test",
 	"service_diagnose",
 	"trace_diagnose",
 	"upstream_models",
@@ -184,7 +188,7 @@ func toolDefinitionsForConfig(proto string, routingHeaders bool) []map[string]an
 		{
 			"name":        "admin_action",
 			"title":       "InkLore Admin Operational Actions",
-			"description": "Execute Admin ops & composite service diagnostics (service_diagnose, trace_diagnose, agent_stalled_inspect, ops_config_snapshot, platform_metrics, llm_channel_diagnose, llm_routing_diagnose, llm_route_simulate, agent_run_inspect, mcp_server_discover, mcp_server_sync_tools, wallet_overview, upstream_models, channel_test, pricing_preview, wallet_adjust, wallet_transactions, models_batch, member_reset_password, member_revoke_sessions, mail_test, logs_export, approval_approve, approval_reject, run_cancel, raw_request).",
+			"description": "Execute Admin ops & composite service diagnostics (service_diagnose, trace_diagnose, agent_stalled_inspect, ops_config_snapshot, platform_metrics, llm_channel_diagnose, llm_routing_diagnose, llm_route_simulate, agent_run_inspect, mcp_server_discover, mcp_server_sync_tools, search_provider_test, wallet_overview, upstream_models, channel_test, pricing_preview, wallet_adjust, wallet_transactions, models_batch, member_reset_password, member_revoke_sessions, mail_test, logs_export, logs_purge, approval_approve, approval_reject, run_cancel, raw_request).",
 			"annotations": map[string]any{
 				"readOnlyHint":    false,
 				"destructiveHint": true,
@@ -259,7 +263,7 @@ func toolDefinitionsForConfig(proto string, routingHeaders bool) []map[string]an
 					"email":            map[string]any{"type": "string"},
 					"password":         map[string]any{"type": "string"},
 					"captcha_id":       map[string]any{"type": "string"},
-					"captcha_answer":   map[string]any{"type": "string"},
+					"captcha_code":     map[string]any{"type": "string"},
 					"switch_tenant_id": map[string]any{"type": "string"},
 				},
 			},
@@ -386,12 +390,21 @@ func (s *Server) toolLogs(ctx context.Context, args map[string]any) (string, any
 
 	if kind == "local" || kind == "all" {
 		localLogs := map[string]any{}
-		for _, candidate := range s.discoverLogFiles(strArg(args, "file", "")) {
-			tail, err := tailStructuredLogFile(candidate, lines, grep, lvl)
-			if err != nil {
-				localLogs[candidate] = err.Error()
+		if auth, hasAuth := ctx.Value(authCtxKey{}).(AuthOverride); hasAuth && !auth.IsSuperAdmin {
+			localLogs["restricted"] = "local host log files require super_admin"
+		} else {
+			files, discErr := s.discoverLogFiles(strArg(args, "file", ""))
+			if discErr != nil {
+				localLogs["error"] = discErr.Error()
 			} else {
-				localLogs[candidate] = tail
+				for _, candidate := range files {
+					tail, err := tailStructuredLogFile(candidate, lines, grep, lvl)
+					if err != nil {
+						localLogs[candidate] = err.Error()
+					} else {
+						localLogs[candidate] = tail
+					}
+				}
 			}
 		}
 		result["local_files"] = localLogs
@@ -460,18 +473,25 @@ func (s *Server) toolLogin(ctx context.Context, args map[string]any) (string, bo
 	if tenantID := strArg(args, "switch_tenant_id", ""); tenantID != "" {
 		return s.doAPI(ctx, http.MethodPost, "/v1/auth/switch-tenant", nil, map[string]any{"tenant_id": tenantID}, false)
 	}
-	s.mu.Lock()
+	_, isHTTPAuth := ctx.Value(authCtxKey{}).(AuthOverride)
 	if tok := strArg(args, "bearer_token", ""); tok != "" {
+		if isHTTPAuth {
+			return `{"error":"forbidden","message":"bearer_token mutation is disabled in shared HTTP mode"}`, true
+		}
+		s.mu.Lock()
 		s.bearerToken = tok
 		s.mu.Unlock()
 		return `{"ok":true,"mode":"bearer_token"}`, false
 	}
 	if ck := strArg(args, "cookie", ""); ck != "" {
+		if isHTTPAuth {
+			return `{"error":"forbidden","message":"cookie mutation is disabled in shared HTTP mode"}`, true
+		}
+		s.mu.Lock()
 		s.rawCookie = ck
 		s.mu.Unlock()
 		return `{"ok":true,"mode":"cookie"}`, false
 	}
-	s.mu.Unlock()
 	payload := map[string]any{
 		"email":    strArg(args, "email", ""),
 		"password": strArg(args, "password", ""),
@@ -479,7 +499,11 @@ func (s *Server) toolLogin(ctx context.Context, args map[string]any) (string, bo
 	}
 	if capID := strArg(args, "captcha_id", ""); capID != "" {
 		payload["captcha_id"] = capID
-		payload["captcha_answer"] = strArg(args, "captcha_answer", "")
+		code := strArg(args, "captcha_code", "")
+		if code == "" {
+			code = strArg(args, "captcha_answer", "")
+		}
+		payload["captcha_code"] = code
 	}
 	return s.doAPI(ctx, http.MethodPost, "/v1/auth/login", nil, payload, false)
 }
@@ -743,6 +767,9 @@ func (s *Server) toolAdminAction(ctx context.Context, args map[string]any) (stri
 		}
 		raw, isErr := s.doAPI(ctx, http.MethodPost, "/v1/agents/runs/"+url.PathEscape(id)+"/cancel", nil, args["body"], true)
 		return raw, tryStructuredJSON(raw), isErr
+	case "search_provider_test":
+		raw, isErr := s.doAPI(ctx, http.MethodPost, "/v1/agents/search-providers/test", nil, args["body"], false)
+		return raw, tryStructuredJSON(raw), isErr
 	case "ops_config_snapshot":
 		section := strArg(args, "section", "all")
 		eps := snapshotEndpointsForSection(section)
@@ -754,6 +781,9 @@ func (s *Server) toolAdminAction(ctx context.Context, args map[string]any) (stri
 		path := strArg(args, "path", "")
 		if !strings.HasPrefix(path, "/v1/") {
 			return "path must start with /v1/", nil, true
+		}
+		if path == "/v1/mcp" || strings.HasPrefix(path, "/v1/mcp/") || strings.HasPrefix(path, "/v1/mcp?") {
+			return "raw_request cannot target MCP transport endpoints", nil, true
 		}
 		idemp := boolArg(args, "idempotent", method == http.MethodPost || method == http.MethodPut || method == http.MethodDelete)
 		raw, isErr := s.doAPI(ctx, method, path, mapQuery(mapArg(args, "query")), args["body"], idemp)
@@ -777,6 +807,7 @@ func snapshotEndpointsForSection(section string) []string {
 			"/v1/platform/secret-references",
 			"/v1/platform/mail-settings",
 			"/v1/platform/logs/settings",
+			"/v1/platform/mcp-settings",
 			"/v1/platform/tenants",
 		}
 	case "llm":
@@ -795,6 +826,7 @@ func snapshotEndpointsForSection(section string) []string {
 			"/v1/agents/definitions",
 			"/v1/agents/workflows",
 			"/v1/agents/builtin-tools",
+			"/v1/agents/search-providers",
 			"/v1/agents/mcp-servers",
 		}
 	default:
@@ -803,6 +835,7 @@ func snapshotEndpointsForSection(section string) []string {
 			"/v1/platform/secret-references",
 			"/v1/platform/mail-settings",
 			"/v1/platform/logs/settings",
+			"/v1/platform/mcp-settings",
 			"/v1/llm/providers",
 			"/v1/llm/models",
 			"/v1/llm/channels",

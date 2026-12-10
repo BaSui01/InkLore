@@ -45,10 +45,7 @@ func (a *App) registerIdentityRoutes(engine *gin.Engine) {
 			return
 		}
 		if a.platform.Captcha == nil || !a.platform.Captcha.Verify(input.CaptchaID, input.CaptchaCode) {
-			response.Fail(c, platformerr.Contract(400, "platform.validation_failed", map[string]any{
-				"field":  "captcha_code",
-				"reason": "invalid_or_expired",
-			}))
+			response.Fail(c, validationFieldErr("/captcha_code", "invalid_or_expired"))
 			return
 		}
 		response.OK(c, 200, gin.H{"valid": true})
@@ -63,14 +60,8 @@ func (a *App) registerIdentityRoutes(engine *gin.Engine) {
 			response.Fail(c, err)
 			return
 		}
-		if input.CaptchaID != "" || input.CaptchaCode != "" {
-			if a.platform.Captcha == nil || !a.platform.Captcha.Verify(input.CaptchaID, input.CaptchaCode) {
-				response.Fail(c, platformerr.Contract(400, "platform.validation_failed", map[string]any{
-					"field":  "captcha_code",
-					"reason": "invalid_or_expired",
-				}))
-				return
-			}
+		if !a.verifyAuthCaptcha(c, input.CaptchaID, input.CaptchaCode) {
+			return
 		}
 		if c.GetHeader("Origin") != "" && !a.sessionOrigin(c, input.Audience, false) {
 			return
@@ -122,14 +113,8 @@ func (a *App) registerIdentityRoutes(engine *gin.Engine) {
 			response.Fail(c, err)
 			return
 		}
-		if input.CaptchaID != "" || input.CaptchaCode != "" {
-			if a.platform.Captcha == nil || !a.platform.Captcha.Verify(input.CaptchaID, input.CaptchaCode) {
-				response.Fail(c, platformerr.Contract(400, "platform.validation_failed", map[string]any{
-					"field":  "captcha_code",
-					"reason": "invalid_or_expired",
-				}))
-				return
-			}
+		if !a.verifyAuthCaptcha(c, input.CaptchaID, input.CaptchaCode) {
+			return
 		}
 		if c.GetHeader("Origin") != "" && !a.sessionOrigin(c, "creator", false) {
 			return
@@ -186,7 +171,7 @@ func (a *App) registerIdentityRoutes(engine *gin.Engine) {
 		if c.GetHeader("Origin") != "" && !a.sessionOrigin(c, input.Audience, false) {
 			return
 		}
-		if !a.verifyOptionalEmailCaptcha(c, input.CaptchaID, input.CaptchaCode) {
+		if !a.verifyAuthCaptcha(c, input.CaptchaID, input.CaptchaCode) {
 			return
 		}
 		input.ClientIP = c.ClientIP()
@@ -208,7 +193,7 @@ func (a *App) registerIdentityRoutes(engine *gin.Engine) {
 		if c.GetHeader("Origin") != "" && !a.sessionOrigin(c, input.Audience, false) {
 			return
 		}
-		if !a.verifyOptionalEmailCaptcha(c, input.CaptchaID, input.CaptchaCode) {
+		if !a.verifyAuthCaptcha(c, input.CaptchaID, input.CaptchaCode) {
 			return
 		}
 		input.ClientIP = c.ClientIP()
@@ -317,6 +302,10 @@ func (a *App) registerIdentityRoutes(engine *gin.Engine) {
 		if !ok {
 			return
 		}
+		if p.MCPKeyID != "" {
+			response.Fail(c, platformerr.Contract(403, "auth.forbidden", nil))
+			return
+		}
 		ticket, err := service.WSTicket(c.Request.Context(), p)
 		if err != nil {
 			response.Fail(c, err)
@@ -325,16 +314,59 @@ func (a *App) registerIdentityRoutes(engine *gin.Engine) {
 		response.OK(c, 200, ticket)
 	})
 }
-func (a *App) authenticate(c *gin.Context, audience string) (identity.Principal, bool) {
+func extractBearerOrAPIKey(c *gin.Context) string {
 	parts := strings.Fields(c.GetHeader("Authorization"))
-	if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
+	if len(parts) == 2 && strings.EqualFold(parts[0], "Bearer") {
+		return strings.TrimSpace(parts[1])
+	}
+	if apiKey := strings.TrimSpace(c.GetHeader("X-API-Key")); apiKey != "" {
+		return apiKey
+	}
+	if mcpKey := strings.TrimSpace(c.GetHeader("X-MCP-API-Key")); mcpKey != "" {
+		return mcpKey
+	}
+	return ""
+}
+
+func isReadOnlyMCPPrincipal(p identity.Principal) bool {
+	if len(p.GlobalRoles) > 0 {
+		for _, gr := range p.GlobalRoles {
+			if gr == "super_admin" {
+				return false
+			}
+		}
+	}
+	for _, r := range p.Roles {
+		if r == "operator" {
+			return false
+		}
+	}
+	return true
+}
+
+func (a *App) authenticate(c *gin.Context, audience string) (identity.Principal, bool) {
+	token := extractBearerOrAPIKey(c)
+	if token == "" {
 		response.Fail(c, platformerr.Contract(401, "auth.unauthenticated", nil))
 		return identity.Principal{}, false
 	}
-	p, err := a.platform.Identity.Authenticate(c.Request.Context(), parts[1], audience)
+	p, err := a.platform.Identity.Authenticate(c.Request.Context(), token, audience)
 	if err != nil {
 		response.Fail(c, err)
 		return identity.Principal{}, false
+	}
+	if p.MCPKeyID != "" {
+		if !a.isMCPEnabled() {
+			response.Fail(c, platformerr.Contract(503, "platform.dependency_unavailable", nil))
+			return identity.Principal{}, false
+		}
+		if (a.isMCPReadOnly() || isReadOnlyMCPPrincipal(p)) &&
+			c.Request.Method != http.MethodGet &&
+			c.Request.Method != http.MethodHead &&
+			!isMCPEndpointPath(c.Request.URL.Path) {
+			response.Fail(c, platformerr.Contract(403, "auth.forbidden", nil))
+			return identity.Principal{}, false
+		}
 	}
 	c.Header("Cache-Control", "no-store")
 	// The tenant comes only from a signed token verified against the live session
@@ -427,13 +459,20 @@ func isOriginEquivalent(actual, expected string) bool {
 	return isHostEquivalent(uAct.Host, uExp.Host)
 }
 
-func (a *App) verifyOptionalEmailCaptcha(c *gin.Context, id, code string) bool {
-	if id == "" && code == "" {
+func (a *App) verifyAuthCaptcha(c *gin.Context, id, code string) bool {
+	require := id != "" || code != "" || c.GetHeader("Sec-Fetch-Site") != "" || (a.config != nil && a.config.IsProduction())
+	if !require {
 		return true
 	}
 	if a.platform.Captcha != nil && a.platform.Captcha.Verify(id, code) {
 		return true
 	}
-	response.Fail(c, platformerr.Contract(400, "platform.validation_failed", map[string]any{"field": "captcha_code", "reason": "invalid_or_expired"}))
+	response.Fail(c, validationFieldErr("/captcha_code", "invalid_or_expired"))
 	return false
+}
+
+func validationFieldErr(field, reason string) error {
+	return platformerr.Contract(400, "platform.validation_failed", map[string]any{
+		"field_errors": []map[string]string{{"field": field, "reason": reason}},
+	})
 }

@@ -246,6 +246,32 @@ func toAnthropicMessages(messages []domain.ChatMessage) ([]anthropicMessage, err
 	return result, nil
 }
 
+func markAnthropicMessageCache(msg *anthropicMessage, cacheControl map[string]string) {
+	if msg == nil || cacheControl == nil {
+		return
+	}
+	switch v := msg.Content.(type) {
+	case string:
+		if strings.TrimSpace(v) != "" {
+			msg.Content = []map[string]any{{
+				"type":          "text",
+				"text":          v,
+				"cache_control": cacheControl,
+			}}
+		}
+	case []map[string]any:
+		if len(v) > 0 {
+			last := v[len(v)-1]
+			cloned := make(map[string]any, len(last)+1)
+			for k, val := range last {
+				cloned[k] = val
+			}
+			cloned["cache_control"] = cacheControl
+			v[len(v)-1] = cloned
+		}
+	}
+}
+
 func toAnthropicTools(tools []domain.Tool, cacheEnabled bool, cacheControl map[string]string) []anthropicTool {
 	if len(tools) == 0 {
 		return nil
@@ -347,6 +373,10 @@ func buildAnthropicRequest(req nativeTextRequest, stream bool) (anthropicRequest
 	}
 
 	cacheEnabled, cacheControl, autoTopLevel := resolveAnthropicCacheControl(req.Metadata)
+	if cacheEnabled && !autoTopLevel && cacheControl != nil && len(messages) >= 2 {
+		// Pin an explicit cache breakpoint on the latest stable turn before the new trailing turn.
+		markAnthropicMessageCache(&messages[len(messages)-2], cacheControl)
+	}
 	var systemPrompt any
 	if strings.TrimSpace(req.SystemPrompt) != "" {
 		sysBlock := map[string]any{
@@ -484,7 +514,7 @@ func (r *ProviderRouter) anthropicStream(ctx context.Context, target upstreamTar
 			if msg == "" {
 				msg = string(data)
 			}
-			return platformerr.New(http.StatusInternalServerError, "upstream_stream_error", msg)
+			return platformerr.Wrap(newUpstreamStatusError(http.StatusBadGateway, msg), http.StatusInternalServerError, "upstream_stream_error", "llm.generation_failed")
 		}
 
 		var ssePayload struct {

@@ -7,23 +7,31 @@ import (
 
 // DefinitionInput represents creation payload for agent definitions.
 type DefinitionInput struct {
-	DefinitionKey     string   `json:"definition_key"`
-	Title             string   `json:"title"`
-	Enabled           bool     `json:"enabled"`
-	SystemInstruction string   `json:"system_instruction"`
-	ToolVersionIDs    []string `json:"tool_version_ids"`
-	TaskKinds         []string `json:"task_kinds"`
+	DefinitionKey         string   `json:"definition_key"`
+	Title                 string   `json:"title"`
+	Enabled               bool     `json:"enabled"`
+	NodeRole              string   `json:"node_role"`
+	IsOrchestrator        bool     `json:"is_orchestrator"`
+	IsDefaultOrchestrator bool     `json:"is_default_orchestrator"`
+	DefaultWorkflowID     *string  `json:"default_workflow_id"`
+	SystemInstruction     string   `json:"system_instruction"`
+	ToolVersionIDs        []string `json:"tool_version_ids"`
+	TaskKinds             []string `json:"task_kinds"`
 }
 
 // DefinitionUpdate represents update payload for agent definitions.
 type DefinitionUpdate struct {
-	DefinitionKey     string   `json:"definition_key"`
-	Title             string   `json:"title"`
-	Enabled           bool     `json:"enabled"`
-	SystemInstruction string   `json:"system_instruction"`
-	ToolVersionIDs    []string `json:"tool_version_ids"`
-	TaskKinds         []string `json:"task_kinds"`
-	ExpectedRevision  int64    `json:"expected_revision"`
+	DefinitionKey         string   `json:"definition_key"`
+	Title                 string   `json:"title"`
+	Enabled               bool     `json:"enabled"`
+	NodeRole              string   `json:"node_role"`
+	IsOrchestrator        bool     `json:"is_orchestrator"`
+	IsDefaultOrchestrator bool     `json:"is_default_orchestrator"`
+	DefaultWorkflowID     *string  `json:"default_workflow_id"`
+	SystemInstruction     string   `json:"system_instruction"`
+	ToolVersionIDs        []string `json:"tool_version_ids"`
+	TaskKinds             []string `json:"task_kinds"`
+	ExpectedRevision      int64    `json:"expected_revision"`
 }
 
 // DefinitionPage wraps a paginated list of definitions.
@@ -38,6 +46,8 @@ type WorkflowInput struct {
 	WorkflowKey string             `json:"workflow_key"`
 	Title       string             `json:"title"`
 	Enabled     bool               `json:"enabled"`
+	IsDefault   bool               `json:"is_default"`
+	Scene       string             `json:"scene"`
 	Manifest    d.WorkflowManifest `json:"manifest"`
 }
 
@@ -46,6 +56,8 @@ type WorkflowUpdate struct {
 	WorkflowKey      string             `json:"workflow_key"`
 	Title            string             `json:"title"`
 	Enabled          bool               `json:"enabled"`
+	IsDefault        bool               `json:"is_default"`
+	Scene            string             `json:"scene"`
 	Manifest         d.WorkflowManifest `json:"manifest"`
 	ExpectedRevision int64              `json:"expected_revision"`
 }

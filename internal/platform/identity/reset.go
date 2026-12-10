@@ -70,6 +70,9 @@ func (s *Service) ResetPassword(ctx context.Context, input ResetPasswordInput) e
 		if err = db.Raw("UPDATE platform_sessions SET revoked_at=clock_timestamp(),updated_at=clock_timestamp(),revision=revision+1 WHERE user_id=? AND revoked_at IS NULL RETURNING id::text", p.UserID).Scan(&revokedSessionIDs).Error; err != nil {
 			return err
 		}
+		if err = db.Exec("UPDATE platform_mcp_api_keys SET revoked_at=clock_timestamp(),revoked_by=? WHERE user_id=? AND revoked_at IS NULL", p.UserID, p.UserID).Error; err != nil {
+			return err
+		}
 		if err = s.event(txctx, p, "auth.password_reset", "succeeded"); err != nil {
 			return err
 		}

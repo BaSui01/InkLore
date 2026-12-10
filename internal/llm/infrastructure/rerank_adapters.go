@@ -144,11 +144,21 @@ func (r *ProviderRouter) Rerank(ctx context.Context, req domain.RerankRequest) (
 		return domain.RerankResult{}, fmt.Errorf("%w: unsupported or missing rerank_wire_format %q", domain.ErrCapability, wireFormat)
 	}
 
+	modelKey := strings.TrimSpace(target.ModelID)
+	if modelKey == "" {
+		modelKey = model
+	}
 	ut := upstreamTarget{
-		baseURL:  strings.TrimRight(strings.TrimSpace(target.BaseURL), "/"),
-		apiKey:   target.APIKey,
-		protocol: protocolOpenAI,
-		leaseID:  -1,
+		baseURL:     strings.TrimRight(strings.TrimSpace(target.BaseURL), "/"),
+		apiKey:      target.APIKey,
+		tenantID:    target.TenantID,
+		channel:     target.ChannelID,
+		channelUUID: target.ChannelID,
+		keyUUID:     target.KeyID,
+		model:       modelKey,
+		modelType:   target.ModelType,
+		protocol:    protocolOpenAI,
+		leaseID:     -1,
 	}
 
 	startedAt := time.Now()
@@ -378,7 +388,7 @@ func (r *ProviderRouter) postRerankJSON(ctx context.Context, ut upstreamTarget, 
 
 	resp, err := r.httpClient().Do(httpReq)
 	if err != nil {
-		return platformerr.Internal("llm_call_failed", "llm.generation_failed", err.Error())
+		return wrapUpstreamTransportError(err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -386,7 +396,7 @@ func (r *ProviderRouter) postRerankJSON(ctx context.Context, ut upstreamTarget, 
 		return platformerr.Wrap(parseUpstreamHTTPError(resp), http.StatusInternalServerError, "upstream_error", "llm.generation_failed", resp.StatusCode)
 	}
 	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
-		return platformerr.Internal("llm_decode_failed", "llm.generation_failed", err.Error())
+		return platformerr.Wrap(newUpstreamStatusError(http.StatusBadGateway, err.Error()), http.StatusInternalServerError, "llm_decode_failed", "llm.generation_failed")
 	}
 	return nil
 }

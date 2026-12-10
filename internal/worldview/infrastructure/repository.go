@@ -111,6 +111,8 @@ func (r *Repository) Visible(ctx context.Context, tenant, kind, id string) error
 
 type entityRow struct {
 	ID, TenantID, NovelID, Kind, Name, Description, AliasesJSON, RoleType, LifeStatus, Category, Status string
+	PortraitFileID                                                                                      *string
+	ProfileJSON                                                                                         string
 	Revision, RealmRank                                                                                 int64
 	CreatedAt, UpdatedAt                                                                                time.Time
 	DeletedAt                                                                                           *time.Time
@@ -121,14 +123,23 @@ func entity(v entityRow) (d.Entity, error) {
 	if err := json.Unmarshal([]byte(v.AliasesJSON), &aliases); err != nil {
 		return d.Entity{}, err
 	}
+	var profile map[string]any
+	if v.ProfileJSON != "" && v.ProfileJSON != "{}" && v.ProfileJSON != "null" {
+		if err := json.Unmarshal([]byte(v.ProfileJSON), &profile); err != nil {
+			return d.Entity{}, err
+		}
+		if len(profile) == 0 {
+			profile = nil
+		}
+	}
 	if v.DeletedAt != nil {
 		x := v.DeletedAt.UTC()
 		v.DeletedAt = &x
 	}
-	return d.Entity{Character: d.Character{ID: v.ID, TenantID: v.TenantID, NovelID: v.NovelID, CreatedAt: v.CreatedAt.UTC(), UpdatedAt: v.UpdatedAt.UTC(), Revision: v.Revision, Name: v.Name, Description: v.Description, Aliases: aliases, RoleType: v.RoleType, LifeStatus: v.LifeStatus, RealmRank: v.RealmRank, Status: v.Status, DeletedAt: v.DeletedAt}, Kind: v.Kind, Category: v.Category}, nil
+	return d.Entity{Character: d.Character{ID: v.ID, TenantID: v.TenantID, NovelID: v.NovelID, CreatedAt: v.CreatedAt.UTC(), UpdatedAt: v.UpdatedAt.UTC(), Revision: v.Revision, Name: v.Name, Description: v.Description, Aliases: aliases, RoleType: v.RoleType, LifeStatus: v.LifeStatus, RealmRank: v.RealmRank, Status: v.Status, DeletedAt: v.DeletedAt, PortraitFileID: v.PortraitFileID, Profile: profile}, Kind: v.Kind, Category: v.Category}, nil
 }
 
-const entitySelect = "SELECT e.*,array_to_json(e.aliases)::text AS aliases_json FROM worldview_entities e"
+const entitySelect = "SELECT e.*,array_to_json(e.aliases)::text AS aliases_json,COALESCE(e.profile,'{}'::jsonb)::text AS profile_json FROM worldview_entities e"
 const valueSelect = "p.value_kind,p.value_text,p.value_number,p.value_boolean,p.value_entity_id"
 
 type PayloadRow struct {

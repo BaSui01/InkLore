@@ -13,6 +13,7 @@ import (
 
 // TenantChannelTarget is the resolved route for one authorized tenant/model pair.
 type TenantChannelTarget struct {
+	TenantID                 string
 	BaseURL                  string
 	APIKey                   string
 	UpstreamModel            string
@@ -24,6 +25,7 @@ type TenantChannelTarget struct {
 	SupportedThinkingEfforts []string
 	ChannelID                string
 	KeyID                    string
+	ModelID                  string
 }
 
 type TenantChannelResolver func(context.Context, string, string) (TenantChannelTarget, error)
@@ -43,7 +45,7 @@ func NewTenantChannelResolver(manager *uow.Manager) (TenantChannelResolver, erro
 			return TenantChannelTarget{}, err
 		}
 		var row tenantChannelRow
-		result := db.Raw(`SELECT c.id::text AS channel_id, k.id::text AS key_id,
+		result := db.Raw(`SELECT c.id::text AS channel_id, k.id::text AS key_id, cm.model_id::text AS model_id,
 				c.base_url, c.provider_id, cm.upstream_model, m.upstream_name AS model_name,
 				COALESCE(NULLIF(cm.protocol, ''), NULLIF(c.protocol, ''), pr.protocol) AS protocol,
 				m.model_type,
@@ -59,7 +61,10 @@ func NewTenantChannelResolver(manager *uow.Manager) (TenantChannelResolver, erro
 			JOIN llm_keys k ON k.tenant_id=c.tenant_id AND k.channel_id=c.id
 			WHERE cm.tenant_id=? AND cm.model_id=?
 			  AND (btrim(cm.upstream_model)<>'' OR btrim(m.upstream_name)<>'')
-			  AND COALESCE(NULLIF(k.protocol, ''), c.protocol) = COALESCE(NULLIF(cm.protocol, ''), c.protocol)
+			  AND EXISTS (
+				SELECT 1 FROM llm_key_protocols kp
+				WHERE kp.tenant_id=k.tenant_id AND kp.key_id=k.id AND kp.protocol = COALESCE(NULLIF(cm.protocol, ''), c.protocol)
+			  )
 			  AND (
 				EXISTS (SELECT 1 FROM llm_key_models km WHERE km.tenant_id=k.tenant_id AND km.key_id=k.id AND km.model_id=cm.model_id)
 				OR NOT EXISTS (SELECT 1 FROM llm_key_models km WHERE km.tenant_id=k.tenant_id AND km.key_id=k.id)
@@ -79,13 +84,19 @@ func NewTenantChannelResolver(manager *uow.Manager) (TenantChannelResolver, erro
 		if result.RowsAffected != 1 {
 			return TenantChannelTarget{}, errors.New("llm tenant channel: no enabled route")
 		}
-		return resolveTenantChannelRow(row)
+		resolved, err := resolveTenantChannelRow(row)
+		if err != nil {
+			return TenantChannelTarget{}, err
+		}
+		resolved.TenantID = tenantID
+		return resolved, nil
 	}, nil
 }
 
 type tenantChannelRow struct {
 	ChannelID           string
 	KeyID               string
+	ModelID             string
 	BaseURL             string
 	ProviderID          string
 	UpstreamModel       string
@@ -159,6 +170,7 @@ func resolveTenantChannelRow(row tenantChannelRow) (TenantChannelTarget, error) 
 		SupportedThinkingEfforts: thinkingEfforts,
 		ChannelID:                strings.TrimSpace(row.ChannelID),
 		KeyID:                    strings.TrimSpace(row.KeyID),
+		ModelID:                  strings.TrimSpace(row.ModelID),
 	}, nil
 }
 

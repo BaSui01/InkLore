@@ -14,12 +14,30 @@ import (
 
 // RouteSimulator evaluates live DB policy/model/channel/key bindings and breaker states without invoking upstreams.
 type RouteSimulator struct {
-	manager       *uow.Manager
-	breakerSource func() []d.ChannelBreakerSnapshot
+	manager             *uow.Manager
+	breakerSource       func() []d.ChannelBreakerSnapshot
+	scopedChecker       func(modelID, upstreamModel, channelID, keyID, baseURL string) bool
+	tenantScopedChecker func(tenantID, modelID, upstreamModel, channelID, keyID, baseURL string) bool
 }
 
 func NewRouteSimulator(manager *uow.Manager, breakerSource func() []d.ChannelBreakerSnapshot) *RouteSimulator {
 	return &RouteSimulator{manager: manager, breakerSource: breakerSource}
+}
+
+// SetScopedBreakerChecker installs an exact (model, channel, key, base_url) breaker lookup.
+func (s *RouteSimulator) SetScopedBreakerChecker(checker func(modelID, upstreamModel, channelID, keyID, baseURL string) bool) {
+	if s == nil {
+		return
+	}
+	s.scopedChecker = checker
+}
+
+// SetTenantScopedBreakerChecker installs a tenant-isolated (model, channel, key, base_url) breaker lookup.
+func (s *RouteSimulator) SetTenantScopedBreakerChecker(checker func(tenantID, modelID, upstreamModel, channelID, keyID, baseURL string) bool) {
+	if s == nil {
+		return
+	}
+	s.tenantScopedChecker = checker
 }
 
 func (s *RouteSimulator) SimulateRoute(ctx context.Context, tenantID string, input d.RouteSimulateInput) (d.RouteSimulateResult, error) {
@@ -128,8 +146,15 @@ func (s *RouteSimulator) SimulateRoute(ctx context.Context, tenantID string, inp
 	}
 
 	openChannelBreakers := map[string]bool{}
+	openBaseURLs := map[string]bool{}
 	if s.breakerSource != nil {
 		for _, snap := range s.breakerSource() {
+			if snap.TenantID != "" && snap.TenantID != tenantID {
+				continue
+			}
+			if snap.BaseURLOpen && snap.BaseURL != "" {
+				openBaseURLs[d.NormalizeBreakerBaseURL(snap.BaseURL)] = true
+			}
 			if snap.Keys > 0 && snap.OpenKeys >= snap.Keys {
 				openChannelBreakers[snap.Channel] = true
 			}
@@ -165,6 +190,7 @@ func (s *RouteSimulator) SimulateRoute(ctx context.Context, tenantID string, inp
 		var rows []struct {
 			ChannelID     string
 			ChannelName   string
+			BaseURL       string
 			ChannelOn     bool
 			BindingOn     bool
 			Protocol      string
@@ -179,8 +205,8 @@ func (s *RouteSimulator) SimulateRoute(ctx context.Context, tenantID string, inp
 			KeyEnabled    *bool
 			HasFP         bool
 		}
-		q := db.Raw(`SELECT c.id::text AS channel_id, c.title AS channel_name, c.enabled AS channel_on,
-				cm.enabled AS binding_on, COALESCE(NULLIF(c.protocol,''), pr.protocol) AS protocol,
+		q := db.Raw(`SELECT c.id::text AS channel_id, c.title AS channel_name, c.base_url AS base_url, c.enabled AS channel_on,
+				cm.enabled AS binding_on, COALESCE(NULLIF(cm.protocol,''), NULLIF(c.protocol,''), pr.protocol) AS protocol,
 				COALESCE(NULLIF(btrim(cm.upstream_model),''), m.upstream_name) AS upstream_model,
 				cm.priority, cm.weight, c.rpm AS channel_rpm, c.concurrency AS channel_conc,
 				k.id::text AS key_id, k.health AS key_health, k.weight AS key_weight, k.enabled AS key_enabled,
@@ -190,8 +216,29 @@ func (s *RouteSimulator) SimulateRoute(ctx context.Context, tenantID string, inp
 			JOIN llm_models m ON m.tenant_id=cm.tenant_id AND m.id=cm.model_id
 			JOIN llm_providers pr ON pr.tenant_id=c.tenant_id AND pr.id=c.provider_id
 			LEFT JOIN llm_keys k ON k.tenant_id=c.tenant_id AND k.channel_id=c.id AND k.deleted_at IS NULL
+			  AND EXISTS (
+				SELECT 1 FROM llm_key_protocols kp
+				WHERE kp.tenant_id=k.tenant_id AND kp.key_id=k.id AND kp.protocol = COALESCE(NULLIF(cm.protocol,''), c.protocol)
+			  )
+			  AND (
+				EXISTS (SELECT 1 FROM llm_key_models km WHERE km.tenant_id=k.tenant_id AND km.key_id=k.id AND km.model_id=cm.model_id)
+				OR (
+					NOT EXISTS (SELECT 1 FROM llm_key_models km WHERE km.tenant_id=k.tenant_id AND km.key_id=k.id)
+					AND NOT EXISTS (
+						SELECT 1 FROM llm_keys k2
+						JOIN llm_key_models km2 ON km2.tenant_id=k2.tenant_id AND km2.key_id=k2.id
+						WHERE k2.tenant_id=k.tenant_id AND k2.channel_id=k.channel_id
+						  AND EXISTS (
+							SELECT 1 FROM llm_key_protocols kp2
+							WHERE kp2.tenant_id=k2.tenant_id AND kp2.key_id=k2.id AND kp2.protocol = COALESCE(NULLIF(cm.protocol,''), c.protocol)
+						  )
+						  AND km2.model_id=cm.model_id
+						  AND k2.enabled AND k2.deleted_at IS NULL AND k2.health<>'invalid' AND k2.fingerprint IS NOT NULL
+					)
+				)
+			  )
 			WHERE cm.tenant_id=? AND cm.model_id=? AND cm.deleted_at IS NULL AND c.deleted_at IS NULL
-			ORDER BY cm.priority ASC, cm.weight DESC, COALESCE(k.weight, 0) DESC, c.id ASC`,
+			ORDER BY cm.priority ASC, cm.weight DESC, EXISTS (SELECT 1 FROM llm_key_models km WHERE km.tenant_id=k.tenant_id AND km.key_id=k.id AND km.model_id=cm.model_id) DESC, COALESCE(k.weight, 0) DESC, c.id ASC`,
 			tenantID, t.id).Scan(&rows)
 		if q.Error != nil {
 			return result, q.Error
@@ -201,6 +248,16 @@ func (s *RouteSimulator) SimulateRoute(ctx context.Context, tenantID string, inp
 			continue
 		}
 		for _, r := range rows {
+			keyID := ""
+			if r.KeyID != nil {
+				keyID = *r.KeyID
+			}
+			breakerOpen := openChannelBreakers[r.ChannelID] || openBaseURLs[d.NormalizeBreakerBaseURL(r.BaseURL)]
+			if s.tenantScopedChecker != nil {
+				breakerOpen = s.tenantScopedChecker(tenantID, mRow.ID, r.UpstreamModel, r.ChannelID, keyID, r.BaseURL)
+			} else if s.scopedChecker != nil {
+				breakerOpen = s.scopedChecker(mRow.ID, r.UpstreamModel, r.ChannelID, keyID, r.BaseURL)
+			}
 			cand := d.RouteCandidateView{
 				ModelID:       mRow.ID,
 				ModelName:     mRow.Name,
@@ -213,10 +270,8 @@ func (s *RouteSimulator) SimulateRoute(ctx context.Context, tenantID string, inp
 				Weight:        r.Weight,
 				RPM:           r.ChannelRPM,
 				Concurrency:   r.ChannelConc,
-				BreakerOpen:   openChannelBreakers[r.ChannelID],
-			}
-			if r.KeyID != nil {
-				cand.KeyID = *r.KeyID
+				KeyID:         keyID,
+				BreakerOpen:   breakerOpen,
 			}
 			if r.KeyHealth != nil {
 				cand.KeyHealth = *r.KeyHealth

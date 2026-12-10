@@ -68,6 +68,18 @@ func saveEntity(db *gorm.DB, e d.Entity) error {
 	if err != nil {
 		return err
 	}
+	profileJSON := "{}"
+	if len(e.Profile) > 0 {
+		raw, err := json.Marshal(e.Profile)
+		if err != nil {
+			return err
+		}
+		profileJSON = string(raw)
+	}
+	var portraitFileID *string
+	if e.PortraitFileID != nil && *e.PortraitFileID != "" {
+		portraitFileID = e.PortraitFileID
+	}
 	var role, life, category *string
 	var rank *int64
 	if e.Kind == "character" {
@@ -78,9 +90,9 @@ func saveEntity(db *gorm.DB, e d.Entity) error {
 		category = &e.Category
 	}
 	if e.Revision == 1 {
-		return affected(db.Exec("INSERT INTO worldview_entities(id,tenant_id,novel_id,created_at,updated_at,revision,kind,name,description,aliases,role_type,life_status,realm_rank,category,status,deleted_at) VALUES(?,?,?,?,?,?,?,?,?,ARRAY(SELECT jsonb_array_elements_text(?::jsonb)),?,?,?,?,?,?)", e.ID, e.TenantID, e.NovelID, e.CreatedAt, e.UpdatedAt, e.Revision, e.Kind, e.Name, e.Description, string(aliases), role, life, rank, category, e.Status, e.DeletedAt))
+		return affected(db.Exec("INSERT INTO worldview_entities(id,tenant_id,novel_id,created_at,updated_at,revision,kind,name,description,aliases,role_type,life_status,realm_rank,category,status,deleted_at,portrait_file_id,profile) VALUES(?,?,?,?,?,?,?,?,?,ARRAY(SELECT jsonb_array_elements_text(?::jsonb)),?,?,?,?,?,?,?,?::jsonb)", e.ID, e.TenantID, e.NovelID, e.CreatedAt, e.UpdatedAt, e.Revision, e.Kind, e.Name, e.Description, string(aliases), role, life, rank, category, e.Status, e.DeletedAt, portraitFileID, profileJSON))
 	}
-	return affected(db.Exec("UPDATE worldview_entities SET updated_at=?,revision=?,name=?,description=?,aliases=ARRAY(SELECT jsonb_array_elements_text(?::jsonb)),role_type=?,life_status=?,realm_rank=?,category=?,status=?,deleted_at=? WHERE tenant_id=? AND novel_id=? AND id=? AND kind=? AND revision=?", e.UpdatedAt, e.Revision, e.Name, e.Description, string(aliases), role, life, rank, category, e.Status, e.DeletedAt, e.TenantID, e.NovelID, e.ID, e.Kind, e.Revision-1))
+	return affected(db.Exec("UPDATE worldview_entities SET updated_at=?,revision=?,name=?,description=?,aliases=ARRAY(SELECT jsonb_array_elements_text(?::jsonb)),role_type=?,life_status=?,realm_rank=?,category=?,status=?,deleted_at=?,portrait_file_id=?,profile=?::jsonb WHERE tenant_id=? AND novel_id=? AND id=? AND kind=? AND revision=?", e.UpdatedAt, e.Revision, e.Name, e.Description, string(aliases), role, life, rank, category, e.Status, e.DeletedAt, portraitFileID, profileJSON, e.TenantID, e.NovelID, e.ID, e.Kind, e.Revision-1))
 }
 func appendEvent(db *gorm.DB, e d.FactEvent) error {
 	salt := uuid.New()

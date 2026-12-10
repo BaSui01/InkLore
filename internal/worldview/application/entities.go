@@ -19,6 +19,7 @@ func (s *Service) CreateCharacter(ctx context.Context, p scope.Principal, n stri
 		v.Aliases = uniqueAliases(in.Aliases)
 		v.RoleType = in.RoleType
 		v.LifeStatus = "alive"
+		applyPortraitAndProfile(&v, in.PortraitFileID, in.Profile)
 		c.Entities = append(c.Entities, v)
 		out = v.Character
 		return nil
@@ -35,6 +36,7 @@ func (s *Service) CreateLore(ctx context.Context, p scope.Principal, n string, i
 		v.Name = in.Title
 		v.Description = in.Description
 		v.Category = in.Category
+		applyPortraitAndProfile(&v, in.PortraitFileID, in.Profile)
 		c.Entities = append(c.Entities, v)
 		out = v.Lore()
 		return nil
@@ -61,6 +63,7 @@ func (s *Service) UpdateCharacter(ctx context.Context, p scope.Principal, id str
 		v.Aliases = uniqueAliases(in.Aliases)
 		v.RoleType = in.RoleType
 		v.Status = in.Status
+		applyPortraitAndProfile(v, in.PortraitFileID, in.Profile)
 		c.Entities = append(c.Entities, *v)
 		out = v.Character
 		return nil
@@ -93,6 +96,7 @@ func (s *Service) UpdateLore(ctx context.Context, p scope.Principal, id string, 
 		v.Description = in.Description
 		v.Category = in.Category
 		v.Status = in.Status
+		applyPortraitAndProfile(v, in.PortraitFileID, in.Profile)
 		c.Entities = append(c.Entities, *v)
 		out = v.Lore()
 		return nil
@@ -101,6 +105,61 @@ func (s *Service) UpdateLore(ctx context.Context, p scope.Principal, id string, 
 }
 func (s *Service) DeleteEntity(ctx context.Context, p scope.Principal, kind, id string, revision int64) (d.Entity, error) {
 	return s.entityLifecycle(ctx, p, kind, id, revision, false)
+}
+func (s *Service) SetEntityPortrait(ctx context.Context, p scope.Principal, kind, id, fileID string) (d.Entity, error) {
+	var out d.Entity
+	if kind != "character" && kind != "lore" {
+		return out, d.Missing()
+	}
+	if fileID != "" && !scope.ValidID(fileID) {
+		return out, d.Invalid()
+	}
+	action := "worldview.character_updated"
+	if kind == "lore" {
+		action = "worldview.lore_updated"
+	}
+	err := s.change(ctx, p, kind, id, action, func(state *d.State, c *d.Changes) error {
+		v := state.Entity(id)
+		if v == nil || v.Kind != kind || v.DeletedAt != nil {
+			return d.Missing()
+		}
+		if v.Revision >= d.MaxRevision {
+			return d.Version(v.Revision)
+		}
+		v.Revision++
+		v.UpdatedAt = c.World.UpdatedAt
+		if fileID == "" {
+			v.PortraitFileID = nil
+		} else {
+			fid := fileID
+			v.PortraitFileID = &fid
+		}
+		c.Entities = append(c.Entities, *v)
+		out = *v
+		return nil
+	})
+	return out, err
+}
+func applyPortraitAndProfile(v *d.Entity, portraitFileID *string, profile map[string]any) {
+	if portraitFileID != nil {
+		if *portraitFileID == "" {
+			v.PortraitFileID = nil
+		} else {
+			fid := *portraitFileID
+			v.PortraitFileID = &fid
+		}
+	}
+	if profile != nil {
+		if len(profile) == 0 {
+			v.Profile = nil
+		} else {
+			cloned := make(map[string]any, len(profile))
+			for k, val := range profile {
+				cloned[k] = val
+			}
+			v.Profile = cloned
+		}
+	}
 }
 func (s *Service) RestoreEntity(ctx context.Context, p scope.Principal, kind, id string, revision int64) (d.Entity, error) {
 	return s.entityLifecycle(ctx, p, kind, id, revision, true)

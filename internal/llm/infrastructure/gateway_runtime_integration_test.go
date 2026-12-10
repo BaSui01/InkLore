@@ -114,6 +114,7 @@ func newRuntimeFixture(t *testing.T, limit int64, concurrency int, handler http.
 			{`INSERT INTO llm_channels(id,tenant_id,provider_id,title,protocol,base_url,weight,rpm,concurrency,enabled) VALUES(?,?,?,'Integration','openai',?,100,1000,?,true)`, []any{f.channel, f.tenant, provider, server.URL, concurrency}},
 			{`INSERT INTO llm_channel_models(tenant_id,channel_id,model_id,upstream_model) VALUES(?,?,?,'integration-model')`, []any{f.tenant, f.channel, f.model}},
 			{`INSERT INTO llm_keys(id,tenant_id,channel_id,title,secret_kind,secret_locator,secret_version,fingerprint,weight,rpm,concurrency,enabled) VALUES(?,?,?,'Integration','env',?,'v1',repeat('a',64),100,1000,?,true)`, []any{f.key, f.tenant, f.channel, keyEnv, concurrency}},
+			{`INSERT INTO llm_key_protocols(tenant_id,key_id,protocol) VALUES(?,?,'openai')`, []any{f.tenant, f.key}},
 			{`INSERT INTO llm_task_policies(id,tenant_id,task_key,title,enabled) VALUES(?,?,'draft','Integration',true)`, []any{policyHead, f.tenant}},
 			{`INSERT INTO llm_task_policy_versions(id,tenant_id,policy_id,version,primary_model_id,max_output_tokens,temperature,timeout_seconds,max_retries,required_capabilities,output_mode) VALUES(?,?,?,1,?,128,0.3,?,0,ARRAY['text'],'text')`, []any{f.policy, f.tenant, policyHead, f.model, timeout}},
 			{`UPDATE llm_task_policies SET current_version_id=? WHERE id=?`, []any{f.policy, policyHead}},

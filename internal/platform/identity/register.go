@@ -30,7 +30,7 @@ func (s *Service) RegisterCreator(ctx context.Context, input RegisterInput) (Ses
 		var valid bool
 		proof.Email, valid = normalizedEmail(input.Email)
 		if !valid {
-			return Session{}, invalid()
+			return Session{}, invalidField("/email", "invalid_format")
 		}
 		if !s.allowLogin(ctx, tokenHash(input.ClientIP+"\x00"+proof.Email)) {
 			return Session{}, emailRateLimit()
@@ -39,7 +39,7 @@ func (s *Service) RegisterCreator(ctx context.Context, input RegisterInput) (Ses
 	input.Email = proof.Email
 	input.PenName = strings.TrimSpace(input.PenName)
 	if utf8.RuneCountInString(input.PenName) < 1 || utf8.RuneCountInString(input.PenName) > 60 {
-		return Session{}, invalid()
+		return Session{}, invalidField("/pen_name", "invalid_length")
 	}
 	hash, err := HashPassword(input.Password)
 	if err != nil {

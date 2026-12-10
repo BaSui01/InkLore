@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"InkLore/internal/platform/scope"
 	"crypto/sha256"
 	"encoding/hex"
 	"strings"
@@ -114,6 +115,51 @@ func CompletionDate(value *string) error {
 	}
 	parsed, err := time.Parse("2006-01-02", *value)
 	if err != nil || parsed.Year() < 1 || parsed.Format("2006-01-02") != *value {
+		return Invalid()
+	}
+	return nil
+}
+
+// NormalizeTags deduplicates and trims novel tags, guaranteeing a non-nil slice.
+func NormalizeTags(tags []string) []string {
+	out := make([]string, 0, len(tags))
+	seen := make(map[string]struct{}, len(tags))
+	for _, raw := range tags {
+		tag := strings.TrimSpace(raw)
+		if tag == "" {
+			continue
+		}
+		if _, exists := seen[tag]; exists {
+			continue
+		}
+		seen[tag] = struct{}{}
+		out = append(out, tag)
+	}
+	return out
+}
+
+// ValidateNovelExtras enforces metadata bounds aligned with content_novels schema constraints.
+func ValidateNovelExtras(logline string, tags []string, tone, pov, audience, coverPrompt string, coverFileID *string) error {
+	if !Text(logline, 0, 300) || !Text(tone, 0, 80) || !Text(pov, 0, 60) || !Text(audience, 0, 80) || !Text(coverPrompt, 0, 2000) {
+		return Invalid()
+	}
+	if len(tags) > 20 {
+		return Invalid()
+	}
+	for _, tag := range tags {
+		if !Text(tag, 1, 40) {
+			return Invalid()
+		}
+	}
+	if coverFileID != nil && strings.TrimSpace(*coverFileID) != "" && !scope.ValidID(strings.TrimSpace(*coverFileID)) {
+		return Invalid()
+	}
+	return nil
+}
+
+// ValidateChapterExtras enforces bounds aligned with content_chapters summary and timeline anchor columns.
+func ValidateChapterExtras(outlineSummary, chapterSummary, storyTime string) error {
+	if !Text(outlineSummary, 0, 2000) || !Text(chapterSummary, 0, 2000) || !Text(storyTime, 0, 120) {
 		return Invalid()
 	}
 	return nil

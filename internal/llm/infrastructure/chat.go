@@ -75,6 +75,7 @@ type openAIToolChatRequest struct {
 	Seed                *int                          `json:"seed,omitempty"`
 	ParallelToolCalls   *bool                         `json:"parallel_tool_calls,omitempty"`
 	ServiceTier         string                        `json:"service_tier,omitempty"`
+	PromptCacheKey      string                        `json:"prompt_cache_key,omitempty"`
 	Stream              bool                          `json:"stream"`
 	StreamOptions       *streamOptionsPayload         `json:"stream_options,omitempty"`
 }
@@ -229,6 +230,7 @@ func buildOpenAIChatRequest(target upstreamTarget, model string, req domain.Text
 		Seed:                req.Seed,
 		ParallelToolCalls:   req.ParallelToolCalls,
 		ServiceTier:         resolveServiceTier(req.ServiceTier, req.FastMode),
+		PromptCacheKey:      strings.TrimSpace(req.RequestID),
 		Stream:              stream,
 	}
 	if stream {
@@ -282,7 +284,7 @@ func (r *ProviderRouter) GenerateChat(ctx context.Context, req domain.TextGenera
 
 	resp, err := r.client.Do(httpReq)
 	if err != nil {
-		return domain.TextGenerationResponse{}, platformerr.Internal("llm_call_failed", "llm.generation_failed", err.Error())
+		return domain.TextGenerationResponse{}, wrapUpstreamTransportError(err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -292,7 +294,7 @@ func (r *ProviderRouter) GenerateChat(ctx context.Context, req domain.TextGenera
 
 	var chatResp openAIToolChatResponse
 	if err := json.NewDecoder(resp.Body).Decode(&chatResp); err != nil {
-		return domain.TextGenerationResponse{}, platformerr.Internal("llm_decode_failed", "llm.generation_failed", err.Error())
+		return domain.TextGenerationResponse{}, platformerr.Wrap(newUpstreamStatusError(http.StatusBadGateway, err.Error()), http.StatusInternalServerError, "llm_decode_failed", "llm.generation_failed")
 	}
 	if chatResp.Error != nil {
 		return domain.TextGenerationResponse{}, platformerr.Wrap(newUpstreamStatusError(http.StatusBadGateway, chatResp.Error.Message), http.StatusInternalServerError, "upstream_error", "llm.generation_failed")
@@ -666,11 +668,18 @@ func decodeOpenAIChatStream(ctx context.Context, body io.Reader, req domain.Text
 // parseUpstreamHTTPError 提取上游非 200 HTTP 响应中的结构化错误详情，兼容各供应商响应格式
 func parseUpstreamHTTPError(resp *http.Response) error {
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 16384))
-	return newUpstreamStatusError(resp.StatusCode, extractUpstreamErrorBodyMessage(body, resp.StatusCode))
+	code, msg := extractUpstreamErrorBodyDetail(body, resp.StatusCode)
+	return newUpstreamDetailedStatusError(resp.StatusCode, code, msg)
 }
 
 func extractUpstreamErrorBodyMessage(body []byte, status int) string {
+	_, msg := extractUpstreamErrorBodyDetail(body, status)
+	return msg
+}
+
+func extractUpstreamErrorBodyDetail(body []byte, status int) (string, string) {
 	msg := ""
+	codeStr := ""
 
 	// 1. 标准 OpenAI / Anthropic / 通用格式
 	var errPayload struct {
@@ -694,6 +703,16 @@ func extractUpstreamErrorBodyMessage(body []byte, status int) string {
 		if msg == "" {
 			msg = errPayload.Detail
 		}
+		parts := make([]string, 0, 2)
+		if t := strings.TrimSpace(errPayload.Error.Type); t != "" {
+			parts = append(parts, t)
+		}
+		if errPayload.Error.Code != nil {
+			if cs := strings.TrimSpace(fmt.Sprint(errPayload.Error.Code)); cs != "" && cs != "<nil>" {
+				parts = append(parts, cs)
+			}
+		}
+		codeStr = strings.Join(parts, " ")
 	}
 
 	// 2. Google Gemini 数组格式或带 status 格式
@@ -705,8 +724,13 @@ func extractUpstreamErrorBodyMessage(body []byte, status int) string {
 				Status  string `json:"status"`
 			} `json:"error"`
 		}
-		if json.Unmarshal(body, &geminiArr) == nil && len(geminiArr) > 0 && geminiArr[0].Error.Message != "" {
-			msg = geminiArr[0].Error.Message
+		if json.Unmarshal(body, &geminiArr) == nil && len(geminiArr) > 0 {
+			if geminiArr[0].Error.Message != "" {
+				msg = geminiArr[0].Error.Message
+			}
+			if codeStr == "" && geminiArr[0].Error.Status != "" {
+				codeStr = strings.TrimSpace(geminiArr[0].Error.Status)
+			}
 		}
 	}
 
@@ -719,5 +743,5 @@ func extractUpstreamErrorBodyMessage(body []byte, status int) string {
 	if msg == "" {
 		msg = http.StatusText(status)
 	}
-	return msg
+	return codeStr, msg
 }

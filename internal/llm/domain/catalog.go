@@ -37,6 +37,7 @@ type CatalogRepository interface {
 	CurrentPolicyVersion(context.Context, string, string) (string, error)
 	ReadFrozenPolicy(context.Context, string, string) (FrozenPolicy, error)
 	ResolveEnabledModel(context.Context, string, string) (EnabledModel, error)
+	ResolveFirstEnabledModelByType(context.Context, string, string) (EnabledModel, error)
 	CurrentPolicySnapshot(context.Context, string, string) (FrozenPolicy, error)
 	RecordPolicyVersionReference(context.Context, string, string, string, string) error
 	ReleasePolicyVersionReferences(context.Context, string, string, []string) error
@@ -566,14 +567,30 @@ type ChannelTestInput struct {
 	TestModel string `json:"test_model,omitempty"`
 }
 
+type ChannelTestUsage struct {
+	InputTokens  int64 `json:"input_tokens,omitempty"`
+	OutputTokens int64 `json:"output_tokens,omitempty"`
+	TotalTokens  int64 `json:"total_tokens,omitempty"`
+}
+
 type ChannelTestResult struct {
-	OK         bool   `json:"ok"`
-	StatusCode int    `json:"status_code"`
-	LatencyMS  int64  `json:"latency_ms"`
-	Endpoint   string `json:"endpoint"`
-	Model      string `json:"model,omitempty"`
-	Protocol   string `json:"protocol,omitempty"`
-	Message    string `json:"message"`
+	OK                bool              `json:"ok"`
+	StatusCode        int               `json:"status_code"`
+	LatencyMS         int64             `json:"latency_ms"`
+	Endpoint          string            `json:"endpoint"`
+	Method            string            `json:"method,omitempty"`
+	Model             string            `json:"model,omitempty"`
+	ModelType         string            `json:"model_type,omitempty"`
+	Protocol          string            `json:"protocol,omitempty"`
+	KeyTitle          string            `json:"key_title,omitempty"`
+	KeySource         string            `json:"key_source,omitempty"`
+	ResponseModel     string            `json:"response_model,omitempty"`
+	ResponsePreview   string            `json:"response_preview,omitempty"`
+	UpstreamRequestID string            `json:"upstream_request_id,omitempty"`
+	Usage             *ChannelTestUsage `json:"usage,omitempty"`
+	DiagnosticHint    string            `json:"diagnostic_hint,omitempty"`
+	ErrorDetail       string            `json:"error_detail,omitempty"`
+	Message           string            `json:"message"`
 }
 
 type ChannelTester interface {
@@ -624,7 +641,7 @@ type SecretRef struct {
 
 type KeyInput struct {
 	ChannelID   string    `json:"channel_id"`
-	Protocol    string    `json:"protocol,omitempty"`
+	Protocols   []string  `json:"protocols"`
 	ModelIDs    []string  `json:"model_ids,omitempty"`
 	Title       string    `json:"title"`
 	SecretRef   SecretRef `json:"secret_ref"`
@@ -641,7 +658,7 @@ type Key struct {
 	CreatedAt   string    `json:"created_at"`
 	UpdatedAt   string    `json:"updated_at"`
 	ChannelID   string    `json:"channel_id"`
-	Protocol    string    `json:"protocol,omitempty"`
+	Protocols   []string  `json:"protocols"`
 	ModelIDs    []string  `json:"model_ids,omitempty"`
 	Title       string    `json:"title"`
 	SecretRef   SecretRef `json:"secret_ref"`

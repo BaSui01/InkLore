@@ -34,6 +34,7 @@ func NewMCPServerInspector(allowlist d.MCPDeploymentAllowlistPort) *MCPServerIns
 		policy: httpguard.Policy{
 			Timeout:      20 * time.Second,
 			DisableProxy: true,
+			RequireHTTPS: true,
 		},
 	}
 }
@@ -181,5 +182,6 @@ func mcpHTTPPolicyForTimeout(timeoutSeconds int, allowFakeIP bool, rt http.Round
 		Timeout:      time.Duration(timeoutSeconds) * time.Second,
 		DisableProxy: true,
 		AllowFakeIP:  allowFakeIP,
+		RequireHTTPS: true,
 	}
 }

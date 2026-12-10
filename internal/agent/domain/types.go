@@ -3,6 +3,7 @@ package domain
 
 import (
 	"encoding/json"
+	"strings"
 	"time"
 )
 
@@ -29,6 +30,14 @@ const (
 	RoleTool       NodeRole = "tool"
 )
 
+type WorkflowScene string
+
+const (
+	WorkflowSceneGeneral   WorkflowScene = "general"
+	WorkflowSceneWorkspace WorkflowScene = "workspace"
+	WorkflowSceneChapter   WorkflowScene = "chapter"
+)
+
 type SideEffect string
 
 const (
@@ -46,16 +55,20 @@ const (
 
 // AgentDefinition is the mutable head for an agent definition.
 type AgentDefinition struct {
-	ID               string     `json:"id"`
-	TenantID         string     `json:"tenant_id"`
-	CreatedAt        time.Time  `json:"created_at"`
-	UpdatedAt        time.Time  `json:"updated_at"`
-	Revision         int64      `json:"revision"`
-	DefinitionKey    string     `json:"definition_key"`
-	Title            string     `json:"title"`
-	Enabled          bool       `json:"enabled"`
-	CurrentVersionID *string    `json:"current_version_id"`
-	DeletedAt        *time.Time `json:"deleted_at,omitempty"`
+	ID                    string     `json:"id"`
+	TenantID              string     `json:"tenant_id"`
+	CreatedAt             time.Time  `json:"created_at"`
+	UpdatedAt             time.Time  `json:"updated_at"`
+	Revision              int64      `json:"revision"`
+	DefinitionKey         string     `json:"definition_key"`
+	Title                 string     `json:"title"`
+	Enabled               bool       `json:"enabled"`
+	NodeRole              string     `json:"node_role"`
+	IsOrchestrator        bool       `json:"is_orchestrator"`
+	IsDefaultOrchestrator bool       `json:"is_default_orchestrator"`
+	DefaultWorkflowID     *string    `json:"default_workflow_id,omitempty"`
+	CurrentVersionID      *string    `json:"current_version_id"`
+	DeletedAt             *time.Time `json:"deleted_at,omitempty"`
 }
 
 // DefinitionVersion is an immutable published or draft version of an agent definition.
@@ -73,19 +86,24 @@ type DefinitionVersion struct {
 
 // DefinitionView represents the public view conforming to API Definition schema.
 type DefinitionView struct {
-	ID                string            `json:"id"`
-	Revision          int64             `json:"revision"`
-	CreatedAt         time.Time         `json:"created_at"`
-	UpdatedAt         time.Time         `json:"updated_at"`
-	DefinitionKey     string            `json:"definition_key"`
-	Title             string            `json:"title"`
-	Enabled           bool              `json:"enabled"`
-	SystemInstruction string            `json:"system_instruction"`
-	ToolVersionIDs    []string          `json:"tool_version_ids"`
-	TaskKinds         []string          `json:"task_kinds"`
-	CurrentVersionID  string            `json:"current_version_id"`
-	Version           int               `json:"version"`
-	PublicationStatus PublicationStatus `json:"publication_status"`
+	ID                    string            `json:"id"`
+	Revision              int64             `json:"revision"`
+	CreatedAt             time.Time         `json:"created_at"`
+	UpdatedAt             time.Time         `json:"updated_at"`
+	DefinitionKey         string            `json:"definition_key"`
+	Title                 string            `json:"title"`
+	Enabled               bool              `json:"enabled"`
+	NodeRole              string            `json:"node_role"`
+	IsOrchestrator        bool              `json:"is_orchestrator"`
+	IsDefaultOrchestrator bool              `json:"is_default_orchestrator"`
+	DefaultWorkflowID     *string           `json:"default_workflow_id,omitempty"`
+	CanDelegate           bool              `json:"can_delegate"`
+	SystemInstruction     string            `json:"system_instruction"`
+	ToolVersionIDs        []string          `json:"tool_version_ids"`
+	TaskKinds             []string          `json:"task_kinds"`
+	CurrentVersionID      string            `json:"current_version_id"`
+	Version               int               `json:"version"`
+	PublicationStatus     PublicationStatus `json:"publication_status"`
 }
 
 // AgentWorkflow is the mutable head for a workflow.
@@ -98,6 +116,8 @@ type AgentWorkflow struct {
 	WorkflowKey      string     `json:"workflow_key"`
 	Title            string     `json:"title"`
 	Enabled          bool       `json:"enabled"`
+	IsDefault        bool       `json:"is_default"`
+	Scene            string     `json:"scene"`
 	CurrentVersionID *string    `json:"current_version_id"`
 	DeletedAt        *time.Time `json:"deleted_at,omitempty"`
 }
@@ -146,6 +166,8 @@ type WorkflowView struct {
 	WorkflowKey      string           `json:"workflow_key"`
 	Title            string           `json:"title"`
 	Enabled          bool             `json:"enabled"`
+	IsDefault        bool             `json:"is_default"`
+	Scene            string           `json:"scene"`
 	Manifest         WorkflowManifest `json:"manifest"`
 	CurrentVersionID string           `json:"current_version_id"`
 	Version          int              `json:"version"`
@@ -251,19 +273,84 @@ type MCPServerView struct {
 	Enabled           bool      `json:"enabled"`
 }
 
+// SubagentDelegationToolKey is the builtin tool enabling a lead node to invoke a subagent definition.
+const (
+	SubagentDelegationToolKey      = "delegate_subagent"
+	SubagentDelegationInputSchema  = `{"type":"object","additionalProperties":false,"properties":{"agent_key":{"type":"string","minLength":1,"maxLength":80},"task_prompt":{"type":"string","minLength":1,"maxLength":4000},"context_summary":{"type":"string","maxLength":4000}},"required":["agent_key","task_prompt"]}`
+	SubagentDelegationOutputSchema = `{"type":"object","additionalProperties":false,"properties":{"ok":{"type":"boolean"},"agent_key":{"type":"string"},"agent_title":{"type":"string"},"sub_node_id":{"type":"string"},"model_used":{"type":"string"},"reasoning_effort":{"type":"string"},"summary":{"type":"string"},"message":{"type":"string"}},"required":["ok","agent_key","summary"]}`
+
+	// SubagentListToolKey is the builtin orchestration tool enabling a lead node to inspect available specialist subagents.
+	SubagentListToolKey      = "list_subagents"
+	SubagentListInputSchema  = `{"type":"object","additionalProperties":false,"properties":{"role_filter":{"type":"string","description":"可选按角色筛选（如 architect/planner/archivist/writer/polisher/reviewer）"}}}`
+	SubagentListOutputSchema = `{"type":"object","additionalProperties":false,"properties":{"ok":{"type":"boolean"},"count":{"type":"integer"},"subagents":{"type":"array","items":{"type":"object","additionalProperties":false,"properties":{"agent_key":{"type":"string"},"title":{"type":"string"},"node_role":{"type":"string"},"task_kinds":{"type":"array","items":{"type":"string"}}},"required":["agent_key","title","node_role","task_kinds"]}}},"required":["ok","count","subagents"]}`
+)
+
+// IsValidReasoningEffort checks whether effort is empty or a supported reasoning level.
+func IsValidReasoningEffort(s string) bool {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "", "off", "minimal", "low", "medium", "high", "xhigh", "max":
+		return true
+	default:
+		return false
+	}
+}
+
+// IsValidServiceTier checks whether tier is empty or a supported service tier.
+func IsValidServiceTier(s string) bool {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "", "standard", "fast", "ultrafast":
+		return true
+	default:
+		return false
+	}
+}
+
 // CatalogDefinition represents creator-safe definition metadata.
 type CatalogDefinition struct {
-	ID        string   `json:"id"`
-	Title     string   `json:"title"`
-	VersionID string   `json:"version_id"`
-	TaskKinds []string `json:"task_kinds"`
+	ID                    string   `json:"id"`
+	DefinitionKey         string   `json:"definition_key"`
+	Title                 string   `json:"title"`
+	VersionID             string   `json:"version_id"`
+	TaskKinds             []string `json:"task_kinds"`
+	NodeRole              string   `json:"node_role"`
+	IsOrchestrator        bool     `json:"is_orchestrator"`
+	IsDefaultOrchestrator bool     `json:"is_default_orchestrator"`
+	DefaultWorkflowID     *string  `json:"default_workflow_id,omitempty"`
+	CanDelegate           bool     `json:"can_delegate"`
+}
+
+// CatalogWorkflowNode describes a node inside a creator-safe catalog workflow.
+type CatalogWorkflowNode struct {
+	NodeKey         string   `json:"node_key"`
+	Role            string   `json:"role"`
+	DefinitionID    string   `json:"definition_id,omitempty"`
+	DefinitionKey   string   `json:"definition_key,omitempty"`
+	DefinitionTitle string   `json:"definition_title,omitempty"`
+	DependsOn       []string `json:"depends_on"`
+	Required        bool     `json:"required"`
 }
 
 // CatalogWorkflow represents creator-safe workflow metadata.
 type CatalogWorkflow struct {
-	ID        string `json:"id"`
-	Title     string `json:"title"`
-	VersionID string `json:"version_id"`
+	ID          string                `json:"id"`
+	WorkflowKey string                `json:"workflow_key"`
+	Title       string                `json:"title"`
+	VersionID   string                `json:"version_id"`
+	NodeCount   int                   `json:"node_count"`
+	IsDefault   bool                  `json:"is_default"`
+	Scene       string                `json:"scene"`
+	TaskKinds   []string              `json:"task_kinds,omitempty"`
+	Nodes       []CatalogWorkflowNode `json:"nodes,omitempty"`
+}
+
+// CreatorAgentPreference stores per-creator default model and thinking preferences for one agent definition.
+type CreatorAgentPreference struct {
+	DefinitionID    string    `json:"definition_id"`
+	ModelID         *string   `json:"model_id,omitempty"`
+	ThinkingEnabled *bool     `json:"thinking_enabled,omitempty"`
+	ReasoningEffort string    `json:"reasoning_effort,omitempty"`
+	ServiceTier     string    `json:"service_tier,omitempty"`
+	UpdatedAt       time.Time `json:"updated_at,omitempty"`
 }
 
 // Deleted confirms deletion of a resource.

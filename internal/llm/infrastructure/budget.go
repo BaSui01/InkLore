@@ -128,12 +128,34 @@ func (r *BudgetRepository) Get(ctx context.Context, t string, now time.Time) (d.
 	day := budgetDay{ReservedMicros: scan.ReservedMicros, SpentMicros: scan.SpentMicros, OverBudget: scan.OverBudget}
 	return budgetRow(h, day, budgetDate(now)), nil
 }
+func ensureDefaultBillingGroupIfEmpty(db *gorm.DB, tenant string, now time.Time) (string, bool, error) {
+	var totalGroups int64
+	if err := db.Raw("SELECT COUNT(*) FROM llm_billing_groups WHERE tenant_id=?", tenant).Scan(&totalGroups).Error; err != nil {
+		return "", false, dbError(err)
+	}
+	if totalGroups > 0 {
+		return "", false, nil
+	}
+	id := uuid.NewString()
+	if err := db.Exec(
+		"INSERT INTO llm_billing_groups(id,tenant_id,code,name,group_ratio,pre_consume_multiplier,is_default,revision,created_at,updated_at) VALUES(?::uuid,?::uuid,'default','默认分组',1.0,1.0,true,1,?,?) ON CONFLICT (tenant_id, code) DO NOTHING",
+		id, tenant, now, now,
+	).Error; err != nil {
+		return "", false, dbError(err)
+	}
+	return "default", true, nil
+}
+
 func (r *BudgetRepository) Provision(ctx context.Context, t string, now time.Time) error {
 	db, err := r.budgetDB(ctx, true)
 	if err != nil {
 		return err
 	}
-	return db.Exec("INSERT INTO llm_budgets(tenant_id,daily_limit_micros,created_at,updated_at) VALUES(?,0,?,?) ON CONFLICT(tenant_id) DO NOTHING", t, now, now).Error
+	if err := db.Exec("INSERT INTO llm_budgets(tenant_id,daily_limit_micros,created_at,updated_at) VALUES(?,0,?,?) ON CONFLICT(tenant_id) DO NOTHING", t, now, now).Error; err != nil {
+		return err
+	}
+	_, _, err = ensureDefaultBillingGroupIfEmpty(db, t, now)
+	return err
 }
 func (r *BudgetRepository) Configure(ctx context.Context, t string, in d.BudgetUpdate, now time.Time) (d.Budget, error) {
 	db, err := r.budgetDB(ctx, true)
@@ -152,7 +174,7 @@ func (r *BudgetRepository) Configure(ctx context.Context, t string, in d.BudgetU
 	if err != nil {
 		return d.Budget{}, err
 	}
-	if day.SpentMicros > in.DailyLimitMicros || day.ReservedMicros > in.DailyLimitMicros-day.SpentMicros {
+	if in.DailyLimitMicros > 0 && (day.SpentMicros > in.DailyLimitMicros || day.ReservedMicros > in.DailyLimitMicros-day.SpentMicros) {
 		return d.Budget{}, d.ErrCommitted
 	}
 	if day.Revision >= d.MaxRevision {
@@ -509,7 +531,11 @@ func (r *BudgetRepository) Reserve(ctx context.Context, in d.ReserveInput, now t
 	if err != nil {
 		return d.Reservation{}, false, err
 	}
-	if day.OverBudget || day.SpentMicros > day.LimitSnapshotMicros || day.ReservedMicros > day.LimitSnapshotMicros-day.SpentMicros || hold.HoldMicros > day.LimitSnapshotMicros-day.SpentMicros-day.ReservedMicros {
+	if hold.HoldMicros > math.MaxInt64-day.ReservedMicros {
+		return d.Reservation{}, false, d.ErrBudgetState
+	}
+	enforceTenantDailyCap := day.LimitSnapshotMicros > 0 || in.ActorUserID == nil
+	if enforceTenantDailyCap && (day.OverBudget || day.SpentMicros > day.LimitSnapshotMicros || day.ReservedMicros > day.LimitSnapshotMicros-day.SpentMicros || hold.HoldMicros > day.LimitSnapshotMicros-day.SpentMicros-day.ReservedMicros) {
 		return d.Reservation{}, false, d.ErrBudget
 	}
 	if day.Revision >= d.MaxRevision {
@@ -607,7 +633,11 @@ func (r *BudgetRepository) MarkDispatch(ctx context.Context, in d.DispatchInput,
         AND (pv.primary_model_id=m.id OR m.id=ANY(pv.fallback_model_ids))
         AND (m.provider_id=c.provider_id OR btrim(cm.upstream_model)<>'' OR btrim(m.upstream_name)<>'')
         AND pv.required_capabilities <@ m.capabilities
-        AND COALESCE(NULLIF(k.protocol, ''), c.protocol) = COALESCE(NULLIF(cm.protocol, ''), c.protocol)
+        AND (? = '' OR COALESCE(NULLIF(cm.protocol, ''), c.protocol) = ?)
+        AND EXISTS (
+            SELECT 1 FROM llm_key_protocols kp
+            WHERE kp.tenant_id=k.tenant_id AND kp.key_id=k.id AND kp.protocol = COALESCE(NULLIF(cm.protocol, ''), c.protocol)
+        )
         AND (
             NOT EXISTS (SELECT 1 FROM llm_key_models km WHERE km.tenant_id=k.tenant_id AND km.key_id=k.id)
             OR EXISTS (SELECT 1 FROM llm_key_models km WHERE km.tenant_id=k.tenant_id AND km.key_id=k.id AND km.model_id=cm.model_id)
@@ -615,9 +645,9 @@ func (r *BudgetRepository) MarkDispatch(ctx context.Context, in d.DispatchInput,
         AND cm.enabled AND cm.deleted_at IS NULL AND c.enabled AND k.enabled AND m.enabled AND pr.enabled AND p.enabled
         AND c.deleted_at IS NULL AND k.deleted_at IS NULL AND m.deleted_at IS NULL AND pr.deleted_at IS NULL AND p.deleted_at IS NULL
         AND k.health<>'invalid' AND k.fingerprint IS NOT NULL AND (?='' OR k.secret_version=?)
-        ORDER BY EXISTS (SELECT 1 FROM llm_key_models km WHERE km.tenant_id=k.tenant_id AND km.key_id=k.id AND km.model_id=cm.model_id) DESC
+        ORDER BY EXISTS (SELECT 1 FROM llm_key_models km WHERE km.tenant_id=k.tenant_id AND km.key_id=k.id AND km.model_id=cm.model_id) DESC, cm.priority ASC, COALESCE(NULLIF(cm.protocol, ''), c.protocol) ASC
         LIMIT 1
-        FOR SHARE OF cm,c,k,m,pr,p`, v.PolicyVersionID, in.TenantID, in.ChannelID, in.KeyID, v.ModelID, in.SecretVersion, in.SecretVersion).Scan(&dispatchInfo)
+        FOR SHARE OF cm,c,k,m,pr,p`, v.PolicyVersionID, in.TenantID, in.ChannelID, in.KeyID, v.ModelID, in.Protocol, in.Protocol, in.SecretVersion, in.SecretVersion).Scan(&dispatchInfo)
 		if q.Error != nil {
 			return v.public(), false, q.Error
 		}
@@ -634,7 +664,11 @@ func (r *BudgetRepository) MarkDispatch(ctx context.Context, in d.DispatchInput,
         JOIN llm_providers pr ON pr.tenant_id=c.tenant_id AND pr.id=c.provider_id
         WHERE cm.tenant_id=? AND cm.channel_id=? AND k.id=? AND cm.model_id=?
         AND (m.provider_id=c.provider_id OR btrim(cm.upstream_model)<>'' OR btrim(m.upstream_name)<>'')
-        AND COALESCE(NULLIF(k.protocol, ''), c.protocol) = COALESCE(NULLIF(cm.protocol, ''), c.protocol)
+        AND (? = '' OR COALESCE(NULLIF(cm.protocol, ''), c.protocol) = ?)
+        AND EXISTS (
+            SELECT 1 FROM llm_key_protocols kp
+            WHERE kp.tenant_id=k.tenant_id AND kp.key_id=k.id AND kp.protocol = COALESCE(NULLIF(cm.protocol, ''), c.protocol)
+        )
         AND (
             NOT EXISTS (SELECT 1 FROM llm_key_models km WHERE km.tenant_id=k.tenant_id AND km.key_id=k.id)
             OR EXISTS (SELECT 1 FROM llm_key_models km WHERE km.tenant_id=k.tenant_id AND km.key_id=k.id AND km.model_id=cm.model_id)
@@ -642,9 +676,9 @@ func (r *BudgetRepository) MarkDispatch(ctx context.Context, in d.DispatchInput,
         AND cm.enabled AND cm.deleted_at IS NULL AND c.enabled AND k.enabled AND m.enabled AND pr.enabled
         AND c.deleted_at IS NULL AND k.deleted_at IS NULL AND m.deleted_at IS NULL AND pr.deleted_at IS NULL
         AND k.health<>'invalid' AND k.fingerprint IS NOT NULL AND (?='' OR k.secret_version=?)
-        ORDER BY EXISTS (SELECT 1 FROM llm_key_models km WHERE km.tenant_id=k.tenant_id AND km.key_id=k.id AND km.model_id=cm.model_id) DESC
+        ORDER BY EXISTS (SELECT 1 FROM llm_key_models km WHERE km.tenant_id=k.tenant_id AND km.key_id=k.id AND km.model_id=cm.model_id) DESC, cm.priority ASC, COALESCE(NULLIF(cm.protocol, ''), c.protocol) ASC
         LIMIT 1
-        FOR SHARE OF cm,c,k,m,pr`, in.TenantID, in.ChannelID, in.KeyID, v.ModelID, in.SecretVersion, in.SecretVersion).Scan(&dispatchInfo)
+        FOR SHARE OF cm,c,k,m,pr`, in.TenantID, in.ChannelID, in.KeyID, v.ModelID, in.Protocol, in.Protocol, in.SecretVersion, in.SecretVersion).Scan(&dispatchInfo)
 		if q.Error != nil {
 			return v.public(), false, q.Error
 		}
@@ -719,10 +753,11 @@ func (r *BudgetRepository) MarkDispatch(ctx context.Context, in d.DispatchInput,
 		deltaNanoUSD := newHold.HoldNanoUSD - v.ReservedNanoUSD
 
 		if deltaMicros != 0 {
-			if day.Revision >= d.MaxRevision || day.ReservedMicros+deltaMicros < 0 {
+			if day.Revision >= d.MaxRevision || day.ReservedMicros+deltaMicros < 0 || (deltaMicros > 0 && deltaMicros > math.MaxInt64-day.ReservedMicros) {
 				return v.public(), false, d.ErrBudgetState
 			}
-			if deltaMicros > 0 {
+			enforceTenantDailyCap := day.LimitSnapshotMicros > 0 || v.ActorUserID == nil
+			if deltaMicros > 0 && enforceTenantDailyCap {
 				if day.OverBudget || day.SpentMicros > day.LimitSnapshotMicros || day.ReservedMicros > day.LimitSnapshotMicros-day.SpentMicros || deltaMicros > day.LimitSnapshotMicros-day.SpentMicros-day.ReservedMicros {
 					return v.public(), false, d.ErrBudget
 				}
@@ -1200,7 +1235,7 @@ func (r *BudgetRepository) Settle(ctx context.Context, in d.SettlementInput, now
 	}
 	spent := day.SpentMicros + costMicros
 	reserved := day.ReservedMicros - v.ReservedMicros
-	over := spent > day.LimitSnapshotMicros || reserved > day.LimitSnapshotMicros-spent
+	over := day.LimitSnapshotMicros > 0 && (spent > day.LimitSnapshotMicros || reserved > day.LimitSnapshotMicros-spent)
 	priceSnap := d.PriceSnapshot{
 		InputMicrosPerMillion:  price.InputMicrosPerMillion,
 		OutputMicrosPerMillion: price.OutputMicrosPerMillion,
@@ -1510,7 +1545,14 @@ func (r *BudgetRepository) AdjustWallet(ctx context.Context, tenant, userID stri
 				return d.UserWallet{}, dbError(gq.Error)
 			}
 			if gq.RowsAffected != 1 {
-				return d.UserWallet{}, d.ErrBillingGroupInvalid
+				createdCode, created, err := ensureDefaultBillingGroupIfEmpty(db, tenant, now)
+				if err != nil {
+					return d.UserWallet{}, err
+				}
+				if !created {
+					return d.UserWallet{}, d.ErrBillingGroupInvalid
+				}
+				groupCode = createdCode
 			}
 		}
 		status := "active"

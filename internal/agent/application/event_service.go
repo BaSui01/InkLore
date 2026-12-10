@@ -242,7 +242,7 @@ func (s *EventService) sanitizePayload(eventName string, raw json.RawMessage) (j
 		clean, err := json.Marshal(payload)
 		return clean, err == nil
 	case "run.started", "text.delta", "tool.started", "tool.completed",
-		"approval.required", "node.updated", "usage.updated",
+		"approval.required", "tool.guard_decided", "node.updated", "usage.updated",
 		"run.succeeded", "run.failed", "run.cancelled":
 		return raw, true
 

@@ -365,6 +365,10 @@ func TestGatewayBillingSpecializedPipelinesPG(t *testing.T) {
 			kID, f.tenant, chID, "key-"+sp.name, keyLocator).Error; err != nil {
 			t.Fatal(err)
 		}
+		if err := f.db.Exec(`INSERT INTO llm_key_protocols(tenant_id,key_id,protocol) VALUES(?,?,?)`,
+			f.tenant, kID, sp.protocol).Error; err != nil {
+			t.Fatal(err)
+		}
 		if err := f.db.Exec(`INSERT INTO llm_pricing_revisions(tenant_id,model_id,version,input_micros_per_million,output_micros_per_million,cache_micros_per_million,expr_source,compiled_ast_hash,effective_at) VALUES(?,?,1,0,0,0,?,?,clock_timestamp()-interval '1 minute')`,
 			f.tenant, mID, compiled.Source(), compiled.Hash()).Error; err != nil {
 			t.Fatal(err)
@@ -628,9 +632,11 @@ func TestGatewayMultiProtocolKeyIsolationAndPerChannelPricingPG(t *testing.T) {
 		args []any
 	}{
 		{`UPDATE llm_budgets SET usd_to_cny_rate=1.000000 WHERE tenant_id=?`, []any{f.tenant}},
-		{`UPDATE llm_keys SET protocol='openai' WHERE tenant_id=? AND id=?`, []any{f.tenant, f.key}},
-		{`INSERT INTO llm_keys(id,tenant_id,channel_id,protocol,title,secret_kind,secret_locator,secret_version,fingerprint,weight,rpm,concurrency,enabled) VALUES(?,?,?,'anthropic','Anthropic Only','env',?,'v1',repeat('b',64),999,1000,5,true)`, []any{mismatchedProtoKeyID, f.tenant, f.channel, keyMismatchEnv}},
-		{`INSERT INTO llm_keys(id,tenant_id,channel_id,protocol,title,secret_kind,secret_locator,secret_version,fingerprint,weight,rpm,concurrency,enabled) VALUES(?,?,?,'openai','Model Scoped OpenAI','env',?,'v1',repeat('c',64),10,1000,5,true)`, []any{dedicatedKeyID, f.tenant, f.channel, keyDedicatedEnv}},
+		{`INSERT INTO llm_key_protocols(tenant_id,key_id,protocol) VALUES(?,?,'openai') ON CONFLICT DO NOTHING`, []any{f.tenant, f.key}},
+		{`INSERT INTO llm_keys(id,tenant_id,channel_id,title,secret_kind,secret_locator,secret_version,fingerprint,weight,rpm,concurrency,enabled) VALUES(?,?,?,'Anthropic Only','env',?,'v1',repeat('b',64),999,1000,5,true)`, []any{mismatchedProtoKeyID, f.tenant, f.channel, keyMismatchEnv}},
+		{`INSERT INTO llm_key_protocols(tenant_id,key_id,protocol) VALUES(?,?,'anthropic')`, []any{f.tenant, mismatchedProtoKeyID}},
+		{`INSERT INTO llm_keys(id,tenant_id,channel_id,title,secret_kind,secret_locator,secret_version,fingerprint,weight,rpm,concurrency,enabled) VALUES(?,?,?,'Model Scoped OpenAI','env',?,'v1',repeat('c',64),10,1000,5,true)`, []any{dedicatedKeyID, f.tenant, f.channel, keyDedicatedEnv}},
+		{`INSERT INTO llm_key_protocols(tenant_id,key_id,protocol) VALUES(?,?,'openai')`, []any{f.tenant, dedicatedKeyID}},
 		{`INSERT INTO llm_key_models(tenant_id,key_id,model_id) VALUES(?,?,?)`, []any{f.tenant, dedicatedKeyID, f.model}},
 		{`INSERT INTO llm_pricing_revisions(tenant_id,model_id,channel_id,protocol,version,input_micros_per_million,output_micros_per_million,cache_micros_per_million,expr_source,compiled_ast_hash,effective_at) VALUES(?,?,?,?,1,5000000,10000000,0,?,?,clock_timestamp()-interval '1 minute')`, []any{f.tenant, f.model, f.channel, "openai", compiledOverride.Source(), compiledOverride.Hash()}},
 	} {
@@ -657,4 +663,84 @@ func TestGatewayMultiProtocolKeyIsolationAndPerChannelPricingPG(t *testing.T) {
 	if resp.Receipt.CostNanoUSD != 1_000_000 || resp.Receipt.CostMicros != 1_000 {
 		t.Fatalf("expected channel override billing (1000000 nanoUSD / 1000 micros), got %+v", resp.Receipt)
 	}
+}
+
+func TestGatewayBillingZeroTenantLimitWalletGatedPG(t *testing.T) {
+	f := newRuntimeFixture(t, 0, 5, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, `{"choices":[{"message":{"content":"wallet-gated-zero-limit"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}`)
+	})
+	if err := f.db.Exec(`UPDATE llm_budgets SET usd_to_cny_rate=1.000000 WHERE tenant_id=?`, f.tenant).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Unattributed system call (ActorUserID == nil) must still fail closed with llm.budget_exceeded when daily_limit_micros == 0.
+	_, err := f.gateway.GenerateChat(context.Background(), f.request("zero-limit-no-actor"))
+	assertRuntimeHTTPStatus(t, err, "llm.budget_exceeded", 429)
+
+	// 2. Funded user wallet succeeds even when daily_limit_micros == 0, and settles wallet + usage + budget_days cleanly.
+	userID := uuid.NewString()
+	passwordHash := strings.Repeat("x", 60)
+	if err := f.db.Exec(`INSERT INTO platform_users(id,email,display_name,password_hash) VALUES(?,?,?,?)`,
+		userID, userID+"@example.invalid", "Zero Limit Tester", passwordHash).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.Exec(`INSERT INTO platform_memberships(tenant_id,user_id,roles) VALUES(?,?,ARRAY['creator'])`,
+		f.tenant, userID).Error; err != nil {
+		t.Fatal(err)
+	}
+	walletBudget, err := application.NewBudget(application.BudgetOptions{
+		Repository: NewBudgetRepository(f.manager),
+		UoW:        f.manager,
+		Identity:   walletAdminAuthorizer{},
+		OnEvent:    func(context.Context, d.BudgetEvent) error { return nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminPrincipal := identity.Principal{TenantID: f.tenant, UserID: userID, Audience: "admin", Roles: []string{"operator"}}
+	if _, err := walletBudget.CreateBillingGroup(context.Background(), adminPrincipal, d.BillingGroupInput{
+		Code: "default", Name: "Default Group", GroupRatio: 1.0, PreConsumeMultiplier: 1.0, IsDefault: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	const initialBalance int64 = 500_000
+	if _, err := walletBudget.AdjustWallet(context.Background(), adminPrincipal, userID, d.WalletAdjustInput{
+		DeltaNanoUSD: initialBalance, TxKind: "recharge", Note: "zero-limit test",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	actorCtx := d.WithGatewayActorUserID(context.Background(), userID)
+	resp, err := f.gateway.GenerateChat(actorCtx, f.request("zero-limit-with-wallet"))
+	if err != nil {
+		t.Fatalf("wallet-gated call with daily_limit_micros=0 failed: %v", err)
+	}
+	if resp.Receipt == nil || resp.Receipt.CostNanoUSD != 20_000 {
+		t.Fatalf("unexpected receipt for zero-limit wallet call: %+v", resp.Receipt)
+	}
+	var usageActorCount int64
+	if err := f.db.Raw(`SELECT count(*) FROM llm_usage_records WHERE tenant_id=? AND id=? AND actor_user_id=?`, f.tenant, resp.Receipt.ID, userID).Scan(&usageActorCount).Error; err != nil || usageActorCount != 1 {
+		t.Fatalf("expected actor_user_id=%s persisted on usage record, count=%d err=%v", userID, usageActorCount, err)
+	}
+	var walletConsumed int64
+	if err := f.db.Raw(`SELECT total_consumed_nano_usd FROM llm_user_wallets WHERE tenant_id=? AND user_id=?`, f.tenant, userID).Scan(&walletConsumed).Error; err != nil || walletConsumed != 20_000 {
+		t.Fatalf("expected wallet total_consumed_nano_usd=20000, got %d err=%v", walletConsumed, err)
+	}
+
+	var dayState struct {
+		SpentMicros int64
+		OverBudget  bool
+	}
+	if err := f.db.Raw(`SELECT spent_micros, over_budget FROM llm_budget_days WHERE tenant_id=?`, f.tenant).Scan(&dayState).Error; err != nil {
+		t.Fatal(err)
+	}
+	if dayState.SpentMicros != 20 || dayState.OverBudget {
+		t.Fatalf("unexpected budget day state when daily_limit_micros=0: %+v", dayState)
+	}
+
+	// 3. Unfunded user wallet with daily_limit_micros == 0 fails with llm.wallet_insufficient (429).
+	poorUserID := uuid.NewString()
+	_, err = f.gateway.GenerateChat(d.WithGatewayActorUserID(context.Background(), poorUserID), f.request("zero-limit-no-wallet"))
+	assertRuntimeHTTPStatus(t, err, "llm.wallet_insufficient", 429)
 }

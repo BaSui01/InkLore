@@ -740,16 +740,34 @@ func (c *Config) loadFromEnv() error {
 		c.SSO.AdminTenantID = strings.TrimSpace(v)
 	}
 
+	if v := firstNonEmptyEnv("BOCHA_API_KEYS", "BOCHA_API_KEY"); v != "" {
+		c.WebSearch.BochaAPIKeys = strings.TrimSpace(v)
+	}
 	if v := firstNonEmptyEnv("FIRECRAWL_API_KEYS", "FIRECRAWL_API_KEY"); v != "" {
 		c.WebSearch.FirecrawlAPIKeys = strings.TrimSpace(v)
 	}
 	if v := os.Getenv("FIRECRAWL_BASE_URL"); v != "" {
 		c.WebSearch.FirecrawlBaseURL = strings.TrimSpace(v)
 	}
-	if v := os.Getenv("TAVILY_API_KEYS"); v != "" {
+	if v := firstNonEmptyEnv("TAVILY_API_KEYS", "TAVILY_API_KEY"); v != "" {
 		c.WebSearch.TavilyAPIKeys = strings.TrimSpace(v)
 	}
-	if v := os.Getenv("SEARXNG_URL"); v != "" {
+	if v := firstNonEmptyEnv("EXA_API_KEYS", "EXA_API_KEY"); v != "" {
+		c.WebSearch.ExaAPIKeys = strings.TrimSpace(v)
+	}
+	if v := firstNonEmptyEnv("ANYSEARCH_API_KEYS", "ANYSEARCH_API_KEY"); v != "" {
+		c.WebSearch.AnySearchAPIKeys = strings.TrimSpace(v)
+	}
+	if v := firstNonEmptyEnv("JINA_API_KEYS", "JINA_API_KEY"); v != "" {
+		c.WebSearch.JinaAPIKeys = strings.TrimSpace(v)
+	}
+	if v := firstNonEmptyEnv("SERPER_API_KEYS", "SERPER_API_KEY"); v != "" {
+		c.WebSearch.SerperAPIKeys = strings.TrimSpace(v)
+	}
+	if v := firstNonEmptyEnv("BRAVE_API_KEYS", "BRAVE_API_KEY"); v != "" {
+		c.WebSearch.BraveAPIKeys = strings.TrimSpace(v)
+	}
+	if v := firstNonEmptyEnv("SEARXNG_URLS", "SEARXNG_URL"); v != "" {
 		c.WebSearch.SearxngURLs = strings.TrimSpace(v)
 	}
 	return nil

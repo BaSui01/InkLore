@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"strconv"
+	"strings"
 
 	agentapp "InkLore/internal/agent/application"
 	agentinfra "InkLore/internal/agent/infrastructure"
@@ -27,6 +28,7 @@ import (
 	outlineinfra "InkLore/internal/outline/infrastructure"
 	outlinehttp "InkLore/internal/outline/transport/http"
 	"InkLore/internal/platform/audit"
+	"InkLore/internal/platform/identity"
 	"InkLore/internal/platform/metrics"
 	"InkLore/internal/platform/outbox"
 	"InkLore/internal/platform/scope"
@@ -40,16 +42,17 @@ import (
 )
 
 type DomainRuntime struct {
-	Content     *contentapp.Service
-	Outline     *outlineapp.Service
-	Worldview   *worldviewapp.Service
-	LLM         *llmapp.Catalog
-	Gateway     *llmapp.GatewayService
-	Budget      *llmapp.Budget
-	Outbox      *outbox.Service
-	Inspiration *inspapp.Service
-	Compliance  *compapp.Service
-	Agent       *agentapp.GovernanceService
+	Content        *contentapp.Service
+	KnowledgeMedia *contentapp.KnowledgeMediaService
+	Outline        *outlineapp.Service
+	Worldview      *worldviewapp.Service
+	LLM            *llmapp.Catalog
+	Gateway        *llmapp.GatewayService
+	Budget         *llmapp.Budget
+	Outbox         *outbox.Service
+	Inspiration    *inspapp.Service
+	Compliance     *compapp.Service
+	Agent          *agentapp.GovernanceService
 }
 
 type contentEventAdapter struct{ app *App }
@@ -111,6 +114,9 @@ func (a *App) registerDomainRoutes(engine *gin.Engine) error {
 	llmMetrics.SetBreakerSource(providerRouter.BreakerSnapshot)
 	providerRouter.SetMetricsRecorder(llmMetrics)
 	p.Metrics = metricsRegistry
+	routeSimulator := llminfra.NewRouteSimulator(p.UoW, providerRouter.BreakerSnapshot)
+	routeSimulator.SetScopedBreakerChecker(providerRouter.IsCandidateBreakerOpen)
+	routeSimulator.SetTenantScopedBreakerChecker(providerRouter.IsCandidateBreakerOpenForTenant)
 	llmCatalog, err := llmapp.NewCatalog(llmapp.CatalogOptions{
 		Repository:     llmStore,
 		UoW:            p.UoW,
@@ -119,7 +125,7 @@ func (a *App) registerDomainRoutes(engine *gin.Engine) error {
 		ValidateInput:  validateLLM,
 		Upstream:       &llminfra.UpstreamModelService{},
 		ChannelTester:  llminfra.NewChannelProbeService(p.UoW),
-		RouteSimulator: llminfra.NewRouteSimulator(p.UoW, providerRouter.BreakerSnapshot),
+		RouteSimulator: routeSimulator,
 		BreakerSource:  providerRouter.BreakerSnapshot,
 		OnMutation: func(ctx context.Context, m llmapp.Mutation) error {
 			kind := string(m.Kind)
@@ -172,6 +178,19 @@ func (a *App) registerDomainRoutes(engine *gin.Engine) error {
 	}
 	llmHandler.Register(engine)
 	contenthttp.New(content).RegisterRoutes(engine)
+	knowledgeLLM := adapters.NewKnowledgeLLM(llmGateway, llmCatalog)
+	knowledgeMedia, err := contentapp.NewKnowledgeMediaService(contentapp.KnowledgeMediaOptions{
+		Repo:      contentinfra.NewKnowledgeMediaRepository(p.UoW),
+		UoW:       p.UoW,
+		Identity:  p.Identity,
+		Embedding: knowledgeLLM,
+		Rerank:    knowledgeLLM,
+	})
+	if err != nil {
+		return err
+	}
+	a.domains.KnowledgeMedia = knowledgeMedia
+	contenthttp.RegisterKnowledgeMediaRoutes(engine, knowledgeMedia)
 	handler, err := outlinehttp.NewHandler(outlinehttp.Options{Service: outline, Identity: p.Identity, Idempotency: p.Idempotency, Cursor: p.Cursor})
 	if err != nil {
 		return err
@@ -243,6 +262,57 @@ func (a *App) registerDomainRoutes(engine *gin.Engine) error {
 	}
 	agentGovService.SetMCPSecretSealer(agentinfra.MCPSecretSealer{})
 	agentGovService.SetMCPInspector(agentinfra.NewMCPServerInspector(agentAllowlist))
+	if p.Audit != nil {
+		auditStore := p.Audit
+		agentGovService.SetMCPAuditHook(func(ctx context.Context, principal identity.Principal, ev agentapp.MCPAuditEvent) error {
+			if !scope.ValidID(principal.TenantID) || !scope.ValidID(principal.UserID) {
+				return nil
+			}
+			requestID, traceID := correlation(ctx)
+			var resourceID *string
+			if scope.ValidID(ev.ServerID) {
+				sid := ev.ServerID
+				resourceID = &sid
+			}
+			var changes []audit.SafeChange
+			if strings.TrimSpace(ev.ServerTitle) != "" {
+				title := strings.TrimSpace(ev.ServerTitle)
+				changes = appendSafeMCPChange(changes, "mcp_server", title)
+			}
+			if ev.Enabled != nil {
+				val := strconv.FormatBool(*ev.Enabled)
+				changes = append(changes, audit.SafeChange{Field: "enabled", After: &val})
+			}
+			if ev.SyncedCount != nil {
+				val := strconv.Itoa(*ev.SyncedCount)
+				changes = append(changes, audit.SafeChange{Field: "synced_count", After: &val})
+			}
+			if ev.Revision > 0 {
+				rev := strconv.FormatInt(ev.Revision, 10)
+				changes = append(changes, audit.SafeChange{Field: "revision", After: &rev})
+			}
+			audience := principal.Audience
+			if audience != "admin" && audience != "creator" && audience != "system" {
+				audience = "admin"
+			}
+			outcome := ev.Outcome
+			if outcome != "succeeded" && outcome != "denied" && outcome != "failed" {
+				outcome = "succeeded"
+			}
+			_, err := auditStore.Append(ctx, audit.Record{
+				TenantID:    principal.TenantID,
+				ActorID:     &principal.UserID,
+				Audience:    audience,
+				Action:      ev.Action,
+				Outcome:     outcome,
+				ResourceID:  resourceID,
+				RequestID:   requestID,
+				TraceID:     traceID,
+				SafeChanges: changes,
+			})
+			return err
+		})
+	}
 	a.domains.Agent = agentGovService
 
 	agentRunRepo, err := agentinfra.NewRunRepository(p.UoW)
@@ -270,13 +340,44 @@ func (a *App) registerDomainRoutes(engine *gin.Engine) error {
 	if err != nil {
 		return err
 	}
-	agentToolExecutor := agentinfra.NewToolExecutor(agentRepo)
+	searchProviderRepo := agentinfra.NewSearchProviderRepository(p.UoW)
+	agentGovService.SetSearchProviderRepository(searchProviderRepo)
+	agentGovService.SetSearchKeySealer(agentinfra.WebSearchKeySealer{})
+	var webSearchCfg agentinfra.WebSearchConfig
+	if a.config != nil {
+		webSearchCfg = agentinfra.WebSearchConfig{
+			BochaAPIKeys:     a.config.WebSearch.BochaAPIKeys,
+			SearxngURLs:      a.config.WebSearch.SearxngURLs,
+			TavilyAPIKeys:    a.config.WebSearch.TavilyAPIKeys,
+			ExaAPIKeys:       a.config.WebSearch.ExaAPIKeys,
+			AnySearchAPIKeys: a.config.WebSearch.AnySearchAPIKeys,
+			JinaAPIKeys:      a.config.WebSearch.JinaAPIKeys,
+			SerperAPIKeys:    a.config.WebSearch.SerperAPIKeys,
+			BraveAPIKeys:     a.config.WebSearch.BraveAPIKeys,
+			FirecrawlAPIKeys: a.config.WebSearch.FirecrawlAPIKeys,
+			FirecrawlBaseURL: a.config.WebSearch.FirecrawlBaseURL,
+		}
+	}
+	agentToolExecutor := agentinfra.NewToolExecutorWithWebSearch(agentRepo, webSearchCfg)
 	agentToolExecutor.SetMCPAllowlist(agentAllowlist)
+	agentToolExecutor.SetSearchProviderRepo(searchProviderRepo)
+	agentToolExecutor.SetNovelWorkspace(adapters.AgentNovelWorkspace{
+		Content:        content,
+		KnowledgeMedia: knowledgeMedia,
+		Outline:        outline,
+		Worldview:      world,
+		LLM:            llmGateway,
+		Catalog:        llmCatalog,
+		Files:          p.Files,
+		RunRepo:        agentRunRepo,
+	})
 	agentGovService.SetBuiltinToolCatalog(agentToolExecutor)
+	agentGovService.SetWebSearchTester(agentToolExecutor.WebSearchTester())
 	agentScheduler, err := agentapp.NewScheduler(agentRunRepo, agentRepo, agentJobs, agentModelGateway, agentToolExecutor, agentRunService, p.UoW)
 	if err != nil {
 		return err
 	}
+	agentScheduler.SetToolGuard(adapters.NewAgentToolGuard(llmGateway, llmCatalog))
 	a.agentScheduler = agentScheduler
 	a.activateAgentTools = func() { agentGovService.SetToolExecutionStatus(agentToolExecutor.ToolExecutionStatus) }
 	a.deactivateAgentTools = func() { agentGovService.SetToolExecutionStatus(nil) }

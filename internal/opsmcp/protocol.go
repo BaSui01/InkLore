@@ -58,6 +58,13 @@ var supportedProtocolVersions = []string{
 	"2024-11-05",
 }
 
+// SupportedProtocolVersions returns a copy of supported MCP protocol versions.
+func SupportedProtocolVersions() []string {
+	out := make([]string, len(supportedProtocolVersions))
+	copy(out, supportedProtocolVersions)
+	return out
+}
+
 func isSupportedProtocolVersion(v string) bool {
 	return slices.Contains(supportedProtocolVersions, v)
 }

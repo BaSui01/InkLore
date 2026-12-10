@@ -108,6 +108,10 @@ func seedFixture(db *gorm.DB, tag string) (fixture, error) {
 		f.key, f.tenant, f.channel, f.keyEnv); err != nil {
 		return f, err
 	}
+	if err := execute(`INSERT INTO llm_key_protocols(tenant_id,key_id,protocol) VALUES (?::uuid,?::uuid,'openai')`,
+		f.tenant, f.key); err != nil {
+		return f, err
+	}
 	if err := execute(`INSERT INTO llm_channel_models(
 		tenant_id,channel_id,model_id,upstream_model,priority,weight,enabled
 	) VALUES (?::uuid,?::uuid,?::uuid,?,1,100,TRUE)`,

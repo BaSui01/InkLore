@@ -102,4 +102,8 @@ const (
 	ActionMailTestSent        = "platform.mail_test_sent"
 	ActionLogSettingsUpdated  = "platform.log_settings_updated"
 	ActionProjectLogsPurged   = "platform.project_logs_purged"
+	ActionMCPSettingsUpdated  = "platform.mcp_settings_updated"
+	ActionOpsMCPToolCalled    = "platform.opsmcp_tool_called"
+	ActionMCPKeyCreated       = "platform.mcp_key_created"
+	ActionMCPKeyRevoked       = "platform.mcp_key_revoked"
 )

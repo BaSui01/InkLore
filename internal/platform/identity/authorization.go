@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/hmac"
 	"encoding/json"
+	"strings"
 	"time"
 
 	"InkLore/internal/platform/scope"
@@ -87,6 +88,9 @@ func (s *Service) member(ctx context.Context, p Principal) (Principal, userRow, 
 }
 func (s *Service) live(ctx context.Context, p Principal, exclusive bool) (Principal, sessionRow, error) {
 	var row sessionRow
+	if p.MCPKeyID != "" {
+		return s.liveMCPKey(ctx, p, exclusive)
+	}
 	if !scope.ValidID(p.SessionID) {
 		return Principal{}, row, unauthenticated()
 	}
@@ -121,15 +125,22 @@ func (s *Service) live(ctx context.Context, p Principal, exclusive bool) (Princi
 	return current, row, nil
 }
 
-// Authenticate takes the compact JWT (without the HTTP Bearer prefix).
+// Authenticate takes the compact JWT or Admin MCP API Key (without the HTTP Bearer prefix).
 // Only signed IDs are retained: live PostgreSQL roles replace all JWT roles.
 func (s *Service) Authenticate(ctx context.Context, bearerToken, audience string) (Principal, error) {
+	if !validAudience(audience) && audience != "either" {
+		return Principal{}, invalid()
+	}
+	trimmed := strings.TrimSpace(bearerToken)
+	if strings.HasPrefix(trimmed, MCPKeyPrefix) {
+		if audience != "admin" && audience != "either" {
+			return Principal{}, forbidden()
+		}
+		return s.AuthenticateMCPKey(ctx, trimmed)
+	}
 	claims, err := s.verify(bearerToken)
 	if err != nil {
 		return Principal{}, err
-	}
-	if !validAudience(audience) && audience != "either" {
-		return Principal{}, invalid()
 	}
 	if audience != "either" && claims.Audience != audience {
 		return Principal{}, forbidden()
@@ -202,6 +213,10 @@ func hasGlobalRole(p Principal, required string) bool {
 func (s *Service) Me(ctx context.Context, p Principal) (Principal, error) { return s.Authorize(ctx, p) }
 func (s *Service) ValidateCSRF(ctx context.Context, p Principal, csrf string) error {
 	return s.manager.Within(ctx, func(txctx context.Context) error {
+		if p.MCPKeyID != "" {
+			_, _, err := s.liveMCPKey(txctx, p, false)
+			return err
+		}
 		_, row, err := s.live(txctx, p, false)
 		if err != nil {
 			return err

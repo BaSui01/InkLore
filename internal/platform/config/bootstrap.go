@@ -81,6 +81,33 @@ func Bootstrap(path string) (*Config, error) {
 	if value, present := os.LookupEnv("API_TRUSTED_PROXY_CIDRS"); present {
 		cfg.RateLimit.TrustedProxyCIDRs = splitCSV(value)
 	}
+	if value := os.Getenv("REDIS_ENABLED"); value != "" {
+		cfg.Redis.Enabled = parseBoolEnv(value)
+	}
+	if value := os.Getenv("REDIS_HOST"); value != "" {
+		cfg.Redis.Host = value
+	}
+	if value := os.Getenv("REDIS_PORT"); value != "" {
+		if p, err := strconv.Atoi(value); err == nil && p >= 1 && p <= 65535 {
+			cfg.Redis.Port = p
+		}
+	}
+	if value := os.Getenv("REDIS_PASSWORD"); value != "" {
+		cfg.Redis.Password = value
+	}
+	if value := os.Getenv("REDIS_DB"); value != "" {
+		if db, err := strconv.Atoi(value); err == nil && db >= 0 {
+			cfg.Redis.DB = db
+		}
+	}
+	if cfg.Redis.Enabled {
+		if cfg.Redis.Host == "" {
+			cfg.Redis.Host = "127.0.0.1"
+		}
+		if cfg.Redis.Port == 0 {
+			cfg.Redis.Port = 6379
+		}
+	}
 	cfg.Database.Driver = "postgres"
 	return cfg, nil
 }

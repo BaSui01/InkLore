@@ -41,22 +41,31 @@ var (
 
 	// Blacklisted environment variables that cannot be referenced via env_ref
 	forbiddenEnvVars = map[string]bool{
-		"PATH":              true,
-		"PWD":               true,
-		"HOME":              true,
-		"SHELL":             true,
-		"USER":              true,
-		"LOGNAME":           true,
-		"DATABASE_URL":      true,
-		"POSTGRES_PASSWORD": true,
-		"REDIS_URL":         true,
-		"JWT_SECRET":        true,
-		"LLM_SECRET_PEPPER": true,
-		"OPENAI_API_KEY":    true,
-		"DEEPSEEK_API_KEY":  true,
-		"ANTHROPIC_API_KEY": true,
-		"GEMINI_API_KEY":    true,
-		"OLLAMA_HOST":       true,
+		"PATH":                      true,
+		"PWD":                       true,
+		"HOME":                      true,
+		"SHELL":                     true,
+		"USER":                      true,
+		"LOGNAME":                   true,
+		"DATABASE_URL":              true,
+		"POSTGRES_PASSWORD":         true,
+		"REDIS_URL":                 true,
+		"JWT_SECRET":                true,
+		"JWT_KEY":                   true,
+		"JWT_SIGNING_KEY":           true,
+		"CSRF_KEY":                  true,
+		"LLM_SECRET_PEPPER":         true,
+		"INKLORE_MCP_SECRET_PEPPER": true,
+		"MCP_SECRET_PEPPER":         true,
+		"SECRET_STORE_KEY":          true,
+		"INKLORE_SECRET_STORE_KEY":  true,
+		"INKLORE_ADMIN_TOKEN":       true,
+		"INKLORE_ADMIN_COOKIE":      true,
+		"OPENAI_API_KEY":            true,
+		"DEEPSEEK_API_KEY":          true,
+		"ANTHROPIC_API_KEY":         true,
+		"GEMINI_API_KEY":            true,
+		"OLLAMA_HOST":               true,
 	}
 )
 
@@ -251,6 +260,14 @@ func ValidateMCPServer(title, endpoint, envRef string, allowedMethods []string) 
 	if forbiddenEnvVars[envRef] {
 		return ErrInvalidConfiguration(map[string]any{"reason": "env_ref references forbidden system variable", "env_ref": envRef})
 	}
+	if envRef != "MCP_SECRET_STORE" {
+		upperEnv := strings.ToUpper(envRef)
+		for _, marker := range []string{"PEPPER", "MASTER_KEY", "SIGNING_KEY", "SECRET_STORE"} {
+			if strings.Contains(upperEnv, marker) {
+				return ErrInvalidConfiguration(map[string]any{"reason": "env_ref references forbidden secret management variable", "env_ref": envRef})
+			}
+		}
+	}
 
 	if len(allowedMethods) < 1 || len(allowedMethods) > len(validMethods) {
 		return ErrInvalidConfiguration(map[string]any{"reason": "allowed_methods must have 1 to 4 items"})
@@ -267,4 +284,67 @@ func ValidateMCPServer(title, endpoint, envRef string, allowedMethods []string) 
 	}
 
 	return nil
+}
+
+// InferNodeRoleFromTaskKinds derives a default node role when none is explicitly configured.
+func InferNodeRoleFromTaskKinds(isOrchestrator bool, taskKinds []string) NodeRole {
+	if isOrchestrator {
+		return RoleSupervisor
+	}
+	hasCompliance := false
+	hasDraft := false
+	hasRewrite := false
+	hasStructure := false
+	for _, tk := range taskKinds {
+		switch {
+		case strings.HasPrefix(tk, "compliance_"):
+			hasCompliance = true
+		case tk == string(TaskKindChapterDraft):
+			hasDraft = true
+		case tk == string(TaskKindChapterRewrite):
+			hasRewrite = true
+		case tk == string(TaskKindOutlineSuggest), tk == string(TaskKindWorldviewSuggest), tk == string(TaskKindInspirationAnalyze):
+			hasStructure = true
+		}
+	}
+	switch {
+	case hasCompliance && !hasDraft && !hasStructure:
+		return RoleReviewer
+	case hasDraft:
+		return RoleWriter
+	case hasRewrite && !hasStructure:
+		return RolePolisher
+	case hasStructure:
+		return RoleStructure
+	default:
+		return RoleWriter
+	}
+}
+
+// NormalizeNodeRole validates or infers an agent definition's default node role.
+func NormalizeNodeRole(role string, isOrchestrator bool, taskKinds []string) (string, error) {
+	trimmed := strings.ToLower(strings.TrimSpace(role))
+	if trimmed == "" {
+		return string(InferNodeRoleFromTaskKinds(isOrchestrator, taskKinds)), nil
+	}
+	switch NodeRole(trimmed) {
+	case RoleSupervisor, RoleStructure, RoleWriter, RolePolisher, RoleReviewer, RoleTool:
+		return trimmed, nil
+	default:
+		return "", ErrInvalidConfiguration(map[string]any{"reason": "invalid node_role", "node_role": role})
+	}
+}
+
+// NormalizeWorkflowScene validates or defaults a workflow's applicable scene.
+func NormalizeWorkflowScene(scene string) (string, error) {
+	trimmed := strings.ToLower(strings.TrimSpace(scene))
+	if trimmed == "" {
+		return string(WorkflowSceneGeneral), nil
+	}
+	switch WorkflowScene(trimmed) {
+	case WorkflowSceneGeneral, WorkflowSceneWorkspace, WorkflowSceneChapter:
+		return trimmed, nil
+	default:
+		return "", ErrInvalidConfiguration(map[string]any{"reason": "invalid workflow scene", "scene": scene})
+	}
 }

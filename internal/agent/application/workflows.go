@@ -27,6 +27,10 @@ func (s *GovernanceService) CreateWorkflow(ctx context.Context, p identity.Princ
 	if err := d.ValidateDAG(input.Manifest); err != nil {
 		return nil, err
 	}
+	scene, err := d.NormalizeWorkflowScene(input.Scene)
+	if err != nil {
+		return nil, err
+	}
 
 	manifestHash, err := d.ComputeManifestHash(input.Manifest)
 	if err != nil {
@@ -63,6 +67,8 @@ func (s *GovernanceService) CreateWorkflow(ctx context.Context, p identity.Princ
 		WorkflowKey:      input.WorkflowKey,
 		Title:            input.Title,
 		Enabled:          input.Enabled,
+		IsDefault:        input.IsDefault,
+		Scene:            scene,
 		CurrentVersionID: &verID,
 	}
 
@@ -92,6 +98,8 @@ func (s *GovernanceService) CreateWorkflow(ctx context.Context, p identity.Princ
 		WorkflowKey:      wf.WorkflowKey,
 		Title:            wf.Title,
 		Enabled:          wf.Enabled,
+		IsDefault:        wf.IsDefault,
+		Scene:            wf.Scene,
 		Manifest:         ver.Manifest,
 		CurrentVersionID: ver.ID,
 		Version:          ver.Version,
@@ -121,6 +129,8 @@ func (s *GovernanceService) GetWorkflow(ctx context.Context, p identity.Principa
 		WorkflowKey:      wf.WorkflowKey,
 		Title:            wf.Title,
 		Enabled:          wf.Enabled,
+		IsDefault:        wf.IsDefault,
+		Scene:            wf.Scene,
 		Manifest:         ver.Manifest,
 		CurrentVersionID: ver.ID,
 		Version:          ver.Version,
@@ -162,6 +172,10 @@ func (s *GovernanceService) UpdateWorkflow(ctx context.Context, p identity.Princ
 		return nil, d.ErrInvalidConfiguration(map[string]any{"reason": "invalid title length"})
 	}
 	if err := d.ValidateDAG(input.Manifest); err != nil {
+		return nil, err
+	}
+	scene, err := d.NormalizeWorkflowScene(input.Scene)
+	if err != nil {
 		return nil, err
 	}
 
@@ -215,6 +229,8 @@ func (s *GovernanceService) UpdateWorkflow(ctx context.Context, p identity.Princ
 
 		currentWF.Title = input.Title
 		currentWF.Enabled = input.Enabled
+		currentWF.IsDefault = input.IsDefault
+		currentWF.Scene = scene
 		currentWF.CurrentVersionID = &newVerID
 		currentWF.UpdatedAt = now
 
@@ -230,6 +246,8 @@ func (s *GovernanceService) UpdateWorkflow(ctx context.Context, p identity.Princ
 			WorkflowKey:      currentWF.WorkflowKey,
 			Title:            currentWF.Title,
 			Enabled:          currentWF.Enabled,
+			IsDefault:        currentWF.IsDefault,
+			Scene:            currentWF.Scene,
 			Manifest:         newVer.Manifest,
 			CurrentVersionID: newVer.ID,
 			Version:          newVer.Version,

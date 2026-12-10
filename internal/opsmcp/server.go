@@ -16,23 +16,25 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
 )
 
 type Server struct {
-	baseURL        string
-	repoRoot       string
-	client         *http.Client
-	mu             sync.Mutex
-	outMu          sync.Mutex
-	bearerToken    string
-	rawCookie      string
-	csrfToken      string
-	readOnly       bool
-	routingHeaders bool
-	auditHook      AuditHook
+	baseURL         string
+	repoRoot        string
+	client          *http.Client
+	httpNoJarClient *http.Client
+	mu              sync.Mutex
+	outMu           sync.Mutex
+	bearerToken     string
+	rawCookie       string
+	csrfToken       string
+	readOnly        atomic.Bool
+	routingHeaders  atomic.Bool
+	auditHook       AuditHook
 
 	inflightMu sync.Mutex
 	inflight   map[string]context.CancelFunc
@@ -60,7 +62,7 @@ type ServerOption func(*Server)
 func WithReadOnly(readOnly bool) ServerOption {
 	return func(s *Server) {
 		if s != nil {
-			s.readOnly = readOnly
+			s.readOnly.Store(readOnly)
 		}
 	}
 }
@@ -78,7 +80,7 @@ func WithAuditHook(hook AuditHook) ServerOption {
 func WithRoutingHeaders(enabled bool) ServerOption {
 	return func(s *Server) {
 		if s != nil {
-			s.routingHeaders = enabled
+			s.routingHeaders.Store(enabled)
 		}
 	}
 }
@@ -89,6 +91,8 @@ type AuthOverride struct {
 	Cookie        string
 	CSRFToken     string
 	ReadOnly      bool
+	IsSuperAdmin  bool
+	OwnerKey      string
 }
 
 type authCtxKey struct{}
@@ -119,14 +123,22 @@ func withTraceMetadata(ctx context.Context, meta requestMeta) context.Context {
 func (s *Server) SetTransport(rt http.RoundTripper) {
 	if s != nil && rt != nil {
 		s.client.Transport = rt
+		if s.httpNoJarClient != nil {
+			s.httpNoJarClient.Transport = rt
+		}
 	}
 }
 
 // SetReadOnly configures server-wide read-only enforcement.
 func (s *Server) SetReadOnly(readOnly bool) {
 	if s != nil {
-		s.readOnly = readOnly
+		s.readOnly.Store(readOnly)
 	}
+}
+
+// ReadOnly reports whether server-wide read-only mode is active.
+func (s *Server) ReadOnly() bool {
+	return s != nil && s.readOnly.Load()
 }
 
 // SetAuditHook sets the sanitized tool invocation audit callback.
@@ -139,8 +151,49 @@ func (s *Server) SetAuditHook(hook AuditHook) {
 // SetRoutingHeaders toggles MCP 2026-07-28 x-mcp-header routing annotations.
 func (s *Server) SetRoutingHeaders(enabled bool) {
 	if s != nil {
-		s.routingHeaders = enabled
+		s.routingHeaders.Store(enabled)
 	}
+}
+
+// RoutingHeaders reports whether x-mcp-header routing annotations are active.
+func (s *Server) RoutingHeaders() bool {
+	return s != nil && s.routingHeaders.Load()
+}
+
+// ToolSummary describes an exposed Ops MCP tool for admin inspection.
+type ToolSummary struct {
+	Name            string `json:"name"`
+	Title           string `json:"title"`
+	Description     string `json:"description"`
+	ReadOnlyHint    bool   `json:"read_only_hint"`
+	DestructiveHint bool   `json:"destructive_hint"`
+}
+
+// ToolCatalog returns sanitized metadata for all tools currently exposed by this server.
+func (s *Server) ToolCatalog() []ToolSummary {
+	defs := toolDefinitionsForConfig(LatestProtocolVersion, s.RoutingHeaders())
+	out := make([]ToolSummary, 0, len(defs))
+	for _, def := range defs {
+		name, _ := def["name"].(string)
+		title, _ := def["title"].(string)
+		desc, _ := def["description"].(string)
+		ann, _ := def["annotations"].(map[string]any)
+		readOnlyHint, _ := ann["readOnlyHint"].(bool)
+		destructiveHint, _ := ann["destructiveHint"].(bool)
+		out = append(out, ToolSummary{
+			Name:            name,
+			Title:           title,
+			Description:     desc,
+			ReadOnlyHint:    readOnlyHint,
+			DestructiveHint: destructiveHint,
+		})
+	}
+	return out
+}
+
+// ResourceNames returns the sorted CRUD resource names supported by admin_crud.
+func (s *Server) ResourceNames() []string {
+	return sortedResourceNames()
 }
 
 func NewServer(baseURL, repoRoot string) (*Server, error) {
@@ -158,16 +211,19 @@ func NewServerWithOptions(baseURL, repoRoot string, opts ...ServerOption) (*Serv
 		baseURL = "http://127.0.0.1:29080"
 	}
 	client := &http.Client{Timeout: 30 * time.Second, Jar: jar}
+	noJarClient := &http.Client{Timeout: 30 * time.Second}
 	if tr := buildHTTPTransport(); tr != nil {
 		client.Transport = tr
+		noJarClient.Transport = tr
 	}
 	srv := &Server{
-		baseURL:     baseURL,
-		repoRoot:    repoRoot,
-		client:      client,
-		bearerToken: strings.TrimSpace(os.Getenv("INKLORE_ADMIN_TOKEN")),
-		rawCookie:   strings.TrimSpace(os.Getenv("INKLORE_ADMIN_COOKIE")),
-		inflight:    make(map[string]context.CancelFunc),
+		baseURL:         baseURL,
+		repoRoot:        repoRoot,
+		client:          client,
+		httpNoJarClient: noJarClient,
+		bearerToken:     strings.TrimSpace(os.Getenv("INKLORE_ADMIN_TOKEN")),
+		rawCookie:       strings.TrimSpace(os.Getenv("INKLORE_ADMIN_COOKIE")),
+		inflight:        make(map[string]context.CancelFunc),
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -235,15 +291,23 @@ func canonicalIDKey(id any) (string, bool) {
 	return string(b), true
 }
 
-func (s *Server) registerInflight(id any, cancel context.CancelFunc) string {
+func inflightScopeKey(ctx context.Context) string {
+	if auth, ok := ctx.Value(authCtxKey{}).(AuthOverride); ok && strings.TrimSpace(auth.OwnerKey) != "" {
+		return strings.TrimSpace(auth.OwnerKey)
+	}
+	return "stdio"
+}
+
+func (s *Server) registerInflight(ctx context.Context, id any, cancel context.CancelFunc) string {
 	key, ok := canonicalIDKey(id)
 	if !ok {
 		return ""
 	}
+	scoped := inflightScopeKey(ctx) + ":" + key
 	s.inflightMu.Lock()
-	s.inflight[key] = cancel
+	s.inflight[scoped] = cancel
 	s.inflightMu.Unlock()
-	return key
+	return scoped
 }
 
 func (s *Server) unregisterInflight(key string) {
@@ -255,7 +319,7 @@ func (s *Server) unregisterInflight(key string) {
 	s.inflightMu.Unlock()
 }
 
-func (s *Server) cancelInflight(params json.RawMessage) {
+func (s *Server) cancelInflight(ctx context.Context, params json.RawMessage) {
 	var p struct {
 		RequestID any `json:"requestId"`
 	}
@@ -266,10 +330,11 @@ func (s *Server) cancelInflight(params json.RawMessage) {
 	if !ok {
 		return
 	}
+	scoped := inflightScopeKey(ctx) + ":" + key
 	s.inflightMu.Lock()
-	cancel, exists := s.inflight[key]
+	cancel, exists := s.inflight[scoped]
 	if exists {
-		delete(s.inflight, key)
+		delete(s.inflight, scoped)
 	}
 	s.inflightMu.Unlock()
 	if exists && cancel != nil {
@@ -304,7 +369,7 @@ func (s *Server) ServeStdio(ctx context.Context, in io.Reader, out io.Writer) er
 		}
 		if req.ID == nil && strings.HasPrefix(req.Method, "notifications/") {
 			if req.Method == "notifications/cancelled" {
-				s.cancelInflight(req.Params)
+				s.cancelInflight(serveCtx, req.Params)
 			}
 			continue
 		}
@@ -328,7 +393,7 @@ func (s *Server) ServeStdio(ctx context.Context, in io.Reader, out io.Writer) er
 		}
 
 		reqCtx, cancelReq := context.WithCancel(serveCtx)
-		key := s.registerInflight(req.ID, cancelReq)
+		key := s.registerInflight(serveCtx, req.ID, cancelReq)
 
 		if req.Method == "subscriptions/listen" {
 			wg.Add(1)
@@ -588,7 +653,7 @@ func (s *Server) handleWithProto(ctx context.Context, req rpcRequest, transportP
 			JSONRPC: "2.0",
 			ID:      req.ID,
 			Result: formatResultForProto(effectiveProto, map[string]any{
-				"tools":      toolDefinitionsForConfig(effectiveProto, s.routingHeaders),
+				"tools":      toolDefinitionsForConfig(effectiveProto, s.RoutingHeaders()),
 				"ttlMs":      300000,
 				"cacheScope": "public",
 			}),
@@ -732,35 +797,75 @@ func buildSubscriptionAckNotification(subID any, params json.RawMessage) rpcNoti
 	}
 }
 
-func (s *Server) discoverLogFiles(explicit string) []string {
-	if explicit != "" {
-		if filepath.IsAbs(explicit) {
-			return []string{explicit}
+func resolveLogPath(p string) string {
+	abs, err := filepath.Abs(filepath.Clean(p))
+	if err != nil {
+		return ""
+	}
+	if realPath, err := filepath.EvalSymlinks(abs); err == nil {
+		return realPath
+	}
+	return abs
+}
+
+func (s *Server) isAllowedLogPath(candidate string) bool {
+	if candidate == "" || !strings.HasSuffix(strings.ToLower(candidate), ".log") {
+		return false
+	}
+	if envLog := strings.TrimSpace(os.Getenv("LOG_FILE")); envLog != "" {
+		if resolvedEnv := resolveLogPath(envLog); resolvedEnv != "" && strings.EqualFold(candidate, resolvedEnv) {
+			return true
 		}
-		return []string{filepath.Join(s.repoRoot, explicit)}
+	}
+	if resolvedAir := resolveLogPath(filepath.Join(s.repoRoot, "air.log")); resolvedAir != "" && strings.EqualFold(candidate, resolvedAir) {
+		return true
+	}
+	logsDir := resolveLogPath(filepath.Join(s.repoRoot, "logs"))
+	if logsDir == "" {
+		return false
+	}
+	rel, err := filepath.Rel(logsDir, candidate)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return false
+	}
+	return true
+}
+
+func (s *Server) discoverLogFiles(explicit string) ([]string, error) {
+	if explicit != "" {
+		raw := explicit
+		if !filepath.IsAbs(raw) {
+			raw = filepath.Join(s.repoRoot, raw)
+		}
+		resolved := resolveLogPath(raw)
+		if !s.isAllowedLogPath(resolved) {
+			return nil, fmt.Errorf("log file path %q is not permitted; only .log files inside logs/, air.log, or configured LOG_FILE are allowed", explicit)
+		}
+		return []string{resolved}, nil
 	}
 	var found []string
 	seen := map[string]bool{}
 	add := func(p string) {
-		if p == "" || seen[p] {
+		resolved := resolveLogPath(p)
+		if !s.isAllowedLogPath(resolved) || seen[resolved] {
 			return
 		}
-		if info, err := os.Stat(p); err == nil && !info.IsDir() {
-			seen[p] = true
-			found = append(found, p)
+		if info, err := os.Stat(resolved); err == nil && !info.IsDir() {
+			seen[resolved] = true
+			found = append(found, resolved)
 		}
 	}
 	if envLog := strings.TrimSpace(os.Getenv("LOG_FILE")); envLog != "" {
 		add(envLog)
 	}
 	add(filepath.Join(s.repoRoot, "air.log"))
-	for _, pat := range []string{filepath.Join(s.repoRoot, "logs", "*.log"), filepath.Join(s.repoRoot, "*.log")} {
+	for _, pat := range []string{filepath.Join(s.repoRoot, "logs", "*.log")} {
 		matches, _ := filepath.Glob(pat)
 		for _, m := range matches {
 			add(m)
 		}
 	}
-	return found
+	return found, nil
 }
 
 func tailFile(path string, maxLines int, grep string) ([]string, error) {
@@ -871,7 +976,13 @@ func (s *Server) doAPI(ctx context.Context, method, path string, query url.Value
 			req.Header.Set("baggage", tm.Baggage)
 		}
 	}
+	httpClient := s.client
+	hasOverride := false
 	if auth, ok := ctx.Value(authCtxKey{}).(AuthOverride); ok {
+		hasOverride = true
+		if s.httpNoJarClient != nil {
+			httpClient = s.httpNoJarClient
+		}
 		if auth.Authorization != "" {
 			req.Header.Set("Authorization", auth.Authorization)
 		}
@@ -895,16 +1006,18 @@ func (s *Server) doAPI(ctx context.Context, method, path string, query url.Value
 		s.mu.Unlock()
 	}
 
-	resp, err := s.client.Do(req)
+	resp, err := httpClient.Do(req)
 	if err != nil {
 		return err.Error(), true
 	}
 	defer func() { _ = resp.Body.Close() }()
-	for _, ck := range resp.Cookies() {
-		if strings.Contains(strings.ToLower(ck.Name), "csrf") && ck.Value != "" {
-			s.mu.Lock()
-			s.csrfToken = ck.Value
-			s.mu.Unlock()
+	if !hasOverride {
+		for _, ck := range resp.Cookies() {
+			if strings.Contains(strings.ToLower(ck.Name), "csrf") && ck.Value != "" {
+				s.mu.Lock()
+				s.csrfToken = ck.Value
+				s.mu.Unlock()
+			}
 		}
 	}
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
@@ -912,7 +1025,7 @@ func (s *Server) doAPI(ctx context.Context, method, path string, query url.Value
 }
 
 func (s *Server) isReadOnly(ctx context.Context) bool {
-	if s != nil && s.readOnly {
+	if s != nil && s.readOnly.Load() {
 		return true
 	}
 	if auth, ok := ctx.Value(authCtxKey{}).(AuthOverride); ok && auth.ReadOnly {
@@ -922,8 +1035,7 @@ func (s *Server) isReadOnly(ctx context.Context) bool {
 }
 
 func (s *Server) findToolDefinition(name string) (map[string]any, bool) {
-	routingHeaders := s != nil && s.routingHeaders
-	return findToolDefinitionWithConfig(name, routingHeaders)
+	return findToolDefinitionWithConfig(name, s.RoutingHeaders())
 }
 
 func strArg(m map[string]any, key, def string) string {

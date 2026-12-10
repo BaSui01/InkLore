@@ -170,21 +170,57 @@ func (m seedManifest) validate() error {
 		}
 		modelCapabilities[capability] = true
 	}
-	if len(m.Tools) > 2 {
+	if len(m.Tools) > 10 {
 		return fmt.Errorf("seed manifest supports only installed builtin capabilities")
 	}
 	toolKeys := map[string]bool{}
 	for _, tool := range m.Tools {
-		inputSchema, outputSchema := "", ""
+		inputSchema, outputSchema, expectedSideEffect := "", "", ""
+		mustDisallowApproval := false
+		mustRequireApproval := false
 		switch tool.Key {
-		case "platform_utc_now":
-			inputSchema, outputSchema = agentinfra.PlatformUTCNowInputSchema, agentinfra.PlatformUTCNowOutputSchema
+		case "web_research":
+			inputSchema, outputSchema = agentinfra.WebResearchInputSchema, agentinfra.WebResearchOutputSchema
+			expectedSideEffect = string(agentdomain.SideEffectReadOnly)
+			mustDisallowApproval = true
+		case "novel_project":
+			inputSchema, outputSchema = agentinfra.NovelProjectInputSchema, agentinfra.NovelProjectOutputSchema
+			expectedSideEffect = string(agentdomain.SideEffectTransactional)
+		case "novel_chapters":
+			inputSchema, outputSchema = agentinfra.NovelChaptersInputSchema, agentinfra.NovelChaptersOutputSchema
+			expectedSideEffect = string(agentdomain.SideEffectTransactional)
+		case "novel_chapter_delete":
+			inputSchema, outputSchema = agentinfra.NovelChapterDeleteInputSchema, agentinfra.NovelChapterDeleteOutputSchema
+			expectedSideEffect = string(agentdomain.SideEffectTransactional)
+			mustRequireApproval = true
+		case "novel_outline":
+			inputSchema, outputSchema = agentinfra.NovelOutlineInputSchema, agentinfra.NovelOutlineOutputSchema
+			expectedSideEffect = string(agentdomain.SideEffectTransactional)
+		case "novel_worldview":
+			inputSchema, outputSchema = agentinfra.NovelWorldviewInputSchema, agentinfra.NovelWorldviewOutputSchema
+			expectedSideEffect = string(agentdomain.SideEffectTransactional)
+		case "novel_knowledge":
+			inputSchema, outputSchema = agentinfra.NovelKnowledgeInputSchema, agentinfra.NovelKnowledgeOutputSchema
+			expectedSideEffect = string(agentdomain.SideEffectTransactional)
+		case "novel_generate_image":
+			inputSchema, outputSchema = agentinfra.NovelGenerateImageInputSchema, agentinfra.NovelGenerateImageOutputSchema
+			expectedSideEffect = string(agentdomain.SideEffectTransactional)
 		case agentdomain.ClarificationToolKey:
 			inputSchema, outputSchema = agentdomain.ClarificationInputSchema, agentdomain.ClarificationOutputSchema
+			expectedSideEffect = string(agentdomain.SideEffectReadOnly)
+			mustDisallowApproval = true
+		case agentdomain.SubagentDelegationToolKey:
+			inputSchema, outputSchema = agentdomain.SubagentDelegationInputSchema, agentdomain.SubagentDelegationOutputSchema
+			expectedSideEffect = string(agentdomain.SideEffectReadOnly)
+			mustDisallowApproval = true
 		default:
 			return fmt.Errorf("seed tool %q has no registered builtin capability", tool.Key)
 		}
-		if toolKeys[tool.Key] || tool.SideEffect != string(agentdomain.SideEffectReadOnly) || tool.ApprovalRequired || !seedSchemaMatches(tool.InputSchema, inputSchema) || !seedSchemaMatches(tool.OutputSchema, outputSchema) {
+		if toolKeys[tool.Key] || tool.SideEffect != expectedSideEffect ||
+			(mustDisallowApproval && tool.ApprovalRequired) ||
+			(mustRequireApproval && !tool.ApprovalRequired) ||
+			!seedSchemaMatches(tool.InputSchema, inputSchema) ||
+			!seedSchemaMatches(tool.OutputSchema, outputSchema) {
 			return fmt.Errorf("seed tool %q does not match its installed builtin contract", tool.Key)
 		}
 		if err := agentdomain.ValidateTool(tool.Key, tool.Title, tool.InputSchema, tool.OutputSchema, tool.SideEffect,

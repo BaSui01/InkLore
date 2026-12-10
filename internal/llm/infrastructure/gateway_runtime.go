@@ -156,7 +156,8 @@ func (r *GatewayRuntimeRepository) PlanForInvocation(ctx context.Context, kind d
 	}
 	q := db.Raw(`SELECT c.id AS channel_id,k.id AS key_id,cm.priority AS channel_priority,cm.weight AS channel_weight,
 		k.weight AS key_weight,c.rpm AS channel_rpm,k.rpm AS key_rpm,c.concurrency AS channel_concurrency,k.concurrency AS key_concurrency,k.secret_version,
-		COALESCE(NULLIF(cm.protocol,''), NULLIF(c.protocol,''), pr.protocol) AS protocol
+		COALESCE(NULLIF(cm.protocol,''), NULLIF(c.protocol,''), pr.protocol) AS protocol,
+		c.base_url AS base_url
 		FROM llm_channel_models cm
 		JOIN llm_channels c ON c.tenant_id=cm.tenant_id AND c.id=cm.channel_id
 		JOIN llm_models m ON m.tenant_id=cm.tenant_id AND m.id=cm.model_id
@@ -166,7 +167,10 @@ func (r *GatewayRuntimeRepository) PlanForInvocation(ctx context.Context, kind d
 		AND (btrim(cm.upstream_model)<>'' OR btrim(m.upstream_name)<>'')
 		AND c.enabled AND c.deleted_at IS NULL AND pr.enabled AND pr.deleted_at IS NULL
 		AND k.enabled AND k.deleted_at IS NULL AND k.health<>'invalid' AND k.fingerprint IS NOT NULL
-		AND COALESCE(NULLIF(k.protocol,''), c.protocol) = COALESCE(NULLIF(cm.protocol,''), c.protocol)
+		AND EXISTS (
+			SELECT 1 FROM llm_key_protocols kp
+			WHERE kp.tenant_id=k.tenant_id AND kp.key_id=k.id AND kp.protocol = COALESCE(NULLIF(cm.protocol,''), c.protocol)
+		)
 		AND (
 			EXISTS (
 				SELECT 1 FROM llm_key_models km
@@ -181,7 +185,10 @@ func (r *GatewayRuntimeRepository) PlanForInvocation(ctx context.Context, kind d
 					SELECT 1 FROM llm_keys k2
 					JOIN llm_key_models km2 ON km2.tenant_id=k2.tenant_id AND km2.key_id=k2.id
 					WHERE k2.tenant_id=k.tenant_id AND k2.channel_id=k.channel_id
-					  AND COALESCE(NULLIF(k2.protocol,''), c.protocol) = COALESCE(NULLIF(k.protocol,''), c.protocol)
+					  AND EXISTS (
+						SELECT 1 FROM llm_key_protocols kp2
+						WHERE kp2.tenant_id=k2.tenant_id AND kp2.key_id=k2.id AND kp2.protocol = COALESCE(NULLIF(cm.protocol,''), c.protocol)
+					  )
 					  AND km2.model_id=cm.model_id
 					  AND k2.enabled AND k2.deleted_at IS NULL AND k2.health<>'invalid' AND k2.fingerprint IS NOT NULL
 				)
@@ -270,6 +277,7 @@ func (r *GatewayRuntimeRepository) PlanForInvocation(ctx context.Context, kind d
 	plan.SupportsVision = plan.HasCapability(string(d.CapabilityVision))
 	for _, candidate := range candidates {
 		candidate.Selection.Protocol = strings.ToLower(strings.TrimSpace(candidate.Protocol))
+		candidate.Selection.BaseURL = d.NormalizeBreakerBaseURL(candidate.Selection.BaseURL)
 		plan.Candidates = append(plan.Candidates, candidate.Selection)
 		plan.KeyVersions[candidate.KeyID] = candidate.SecretVersion
 		plan.KeyProtocols[candidate.KeyID] = candidate.Selection.Protocol
@@ -464,7 +472,7 @@ func (r *GatewayRuntimeRepository) ResolveDispatch(ctx context.Context, req d.Te
 		return TenantChannelTarget{}, err
 	}
 	var row tenantChannelRow
-	query := `SELECT c.id::text AS channel_id, k.id::text AS key_id,
+	query := `SELECT c.id::text AS channel_id, k.id::text AS key_id, r.model_id::text AS model_id,
 		c.base_url, c.provider_id, cm.upstream_model, m.upstream_name AS model_name,
 		COALESCE(NULLIF(cm.protocol, ''), NULLIF(c.protocol, ''), pr.protocol) AS protocol,
 		m.model_type,
@@ -477,7 +485,7 @@ func (r *GatewayRuntimeRepository) ResolveDispatch(ctx context.Context, req d.Te
 		JOIN llm_channels c ON c.tenant_id=r.tenant_id AND c.id=r.channel_id
 		JOIN llm_keys k ON k.tenant_id=r.tenant_id AND k.id=r.key_id AND k.channel_id=c.id
 		JOIN llm_channel_models cm ON cm.tenant_id=r.tenant_id AND cm.channel_id=r.channel_id AND cm.model_id=r.model_id
-			AND COALESCE(NULLIF(cm.protocol, ''), c.protocol) = COALESCE(NULLIF(r.protocol, ''), COALESCE(NULLIF(k.protocol, ''), c.protocol))
+			AND (NULLIF(r.protocol, '') IS NULL OR COALESCE(NULLIF(cm.protocol, ''), c.protocol) = r.protocol)
 		JOIN llm_models m ON m.tenant_id=cm.tenant_id AND m.id=cm.model_id
 		JOIN llm_providers pr ON pr.tenant_id=c.tenant_id AND pr.id=c.provider_id
 		WHERE r.tenant_id=? AND r.id=? AND r.invocation_id=? AND r.model_id=?`
@@ -489,12 +497,16 @@ func (r *GatewayRuntimeRepository) ResolveDispatch(ctx context.Context, req d.Te
 		query += ` AND r.policy_version_id IS NULL`
 	}
 	query += ` AND r.status='dispatched' AND r.lease_until>clock_timestamp() AND r.channel_id=? AND r.key_id=? AND k.secret_version=?
-		AND COALESCE(NULLIF(k.protocol, ''), c.protocol) = COALESCE(NULLIF(cm.protocol, ''), c.protocol)
+		AND EXISTS (
+			SELECT 1 FROM llm_key_protocols kp
+			WHERE kp.tenant_id=k.tenant_id AND kp.key_id=k.id AND kp.protocol = COALESCE(NULLIF(cm.protocol, ''), c.protocol)
+		)
 		AND (NOT EXISTS (SELECT 1 FROM llm_key_models km WHERE km.tenant_id=k.tenant_id AND km.key_id=k.id)
 			OR EXISTS (SELECT 1 FROM llm_key_models km WHERE km.tenant_id=k.tenant_id AND km.key_id=k.id AND km.model_id=cm.model_id))
 		AND cm.enabled AND cm.deleted_at IS NULL AND c.enabled AND c.deleted_at IS NULL
 		AND m.enabled AND m.deleted_at IS NULL AND pr.enabled AND pr.deleted_at IS NULL
-		AND k.enabled AND k.deleted_at IS NULL AND k.health<>'invalid'`
+		AND k.enabled AND k.deleted_at IS NULL AND k.health<>'invalid'
+		ORDER BY cm.priority ASC, COALESCE(NULLIF(cm.protocol, ''), c.protocol) ASC LIMIT 1`
 	args = append(args, l.ChannelID, l.KeyID, l.KeyVersion)
 	q := db.Raw(query, args...).Scan(&row)
 	if q.Error != nil {
@@ -503,7 +515,12 @@ func (r *GatewayRuntimeRepository) ResolveDispatch(ctx context.Context, req d.Te
 	if q.RowsAffected != 1 {
 		return TenantChannelTarget{}, d.ErrPolicy
 	}
-	return resolveTenantChannelRow(row)
+	resolved, err := resolveTenantChannelRow(row)
+	if err != nil {
+		return TenantChannelTarget{}, err
+	}
+	resolved.TenantID = tenantID
+	return resolved, nil
 }
 
 var _ d.GatewayRuntimeRepository = (*GatewayRuntimeRepository)(nil)

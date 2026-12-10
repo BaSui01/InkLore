@@ -30,6 +30,13 @@ func (h *Handler) RegisterRoutes(r gin.IRoutes) {
 	r.GET("/v1/agents/tools/:tool_id", h.getTool)
 	r.PUT("/v1/agents/tools/:tool_id", h.updateTool)
 
+	// Web Search Providers (encrypted multi-engine & multi-key management)
+	r.GET("/v1/agents/search-providers", h.listSearchProviders)
+	r.POST("/v1/agents/search-providers", h.createSearchProvider)
+	r.PUT("/v1/agents/search-providers/:provider_id", h.updateSearchProvider)
+	r.DELETE("/v1/agents/search-providers/:provider_id", h.deleteSearchProvider)
+	r.POST("/v1/agents/search-providers/test", h.testSearchProvider)
+
 	// MCP Servers
 	r.GET("/v1/agents/mcp-servers", h.listMCPServers)
 	r.POST("/v1/agents/mcp-servers", h.createMCPServer)
@@ -39,10 +46,12 @@ func (h *Handler) RegisterRoutes(r gin.IRoutes) {
 	r.POST("/v1/agents/mcp-servers/:mcp_server_id/discover", h.discoverMCPServer)
 	r.POST("/v1/agents/mcp-servers/:mcp_server_id/sync-tools", h.syncMCPServerTools)
 
-	// Creator Catalog
+	// Creator Catalog & Preferences
 	r.GET("/v1/agents/catalog/definitions", h.catalogDefinitions)
 	r.GET("/v1/agents/catalog/workflows", h.catalogWorkflows)
 	r.GET("/v1/agents/catalog/task-policies", h.catalogTaskPolicies)
+	r.GET("/v1/agents/preferences", h.listCreatorPreferences)
+	r.PUT("/v1/agents/preferences", h.saveCreatorPreferences)
 	r.GET("/v1/agents/audit/runs", h.listAuditRuns)
 	r.GET("/v1/agents/audit/runs/:run_id", h.getAuditRun)
 

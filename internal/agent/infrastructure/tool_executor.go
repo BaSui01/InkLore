@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"reflect"
@@ -22,29 +23,59 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
-// PlatformUTCNowInputSchema and PlatformUTCNowOutputSchema are the exact
-// governance schemas for the registered read-only platform clock capability.
-// A configured key with incompatible schemas is never presented as runnable.
 const (
-	PlatformUTCNowInputSchema  = `{"type":"object","additionalProperties":false,"properties":{}}`
-	PlatformUTCNowOutputSchema = `{"type":"object","additionalProperties":false,"properties":{"utc_now":{"type":"string","format":"date-time"}},"required":["utc_now"]}`
-	platformUTCNowKey          = "platform_utc_now"
-	maxToolPayload             = 32 * 1024
+	webResearchToolKey        = "web_research"
+	novelProjectToolKey       = "novel_project"
+	novelChaptersToolKey      = "novel_chapters"
+	novelChapterDeleteToolKey = "novel_chapter_delete"
+	novelOutlineToolKey       = "novel_outline"
+	novelWorldviewToolKey     = "novel_worldview"
+	novelKnowledgeToolKey     = "novel_knowledge"
+	novelGenerateImageToolKey = "novel_generate_image"
+
+	WebResearchInputSchema  = `{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","enum":["search","fetch"]},"query":{"type":"string","maxLength":500},"url":{"type":"string","maxLength":2048},"max_results":{"type":"integer","minimum":1,"maximum":10},"max_chars":{"type":"integer","minimum":200,"maximum":12000},"include_domains":{"type":"array","maxItems":10,"items":{"type":"string","maxLength":120}}},"required":["action"]}`
+	WebResearchOutputSchema = `{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string"},"query":{"type":"string"},"provider":{"type":"string"},"results":{"type":"array","items":{"type":"object","additionalProperties":false,"properties":{"title":{"type":"string"},"snippet":{"type":"string"},"url":{"type":"string"}},"required":["title","snippet","url"]}},"url":{"type":"string"},"title":{"type":"string"},"content":{"type":"string"},"truncated":{"type":"boolean"}},"required":["action"]}`
+
+	NovelProjectInputSchema  = `{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","enum":["get","create","update_meta","upsert_volume"]},"title":{"type":"string","maxLength":160},"genre":{"type":"string","maxLength":80},"logline":{"type":"string","maxLength":300},"synopsis":{"type":"string","maxLength":4000},"tags":{"type":"array","maxItems":20,"items":{"type":"string","maxLength":40}},"tone":{"type":"string","maxLength":80},"narrative_pov":{"type":"string","maxLength":60},"target_audience":{"type":"string","maxLength":80},"status":{"type":"string","maxLength":40},"volume_id":{"type":"string","maxLength":64},"volume_title":{"type":"string","maxLength":160},"volume_summary":{"type":"string","maxLength":2000}},"required":["action"]}`
+	NovelProjectOutputSchema = `{"type":"object","additionalProperties":false,"properties":{"ok":{"type":"boolean"},"action":{"type":"string"},"novel_id":{"type":"string"},"bound_to_run":{"type":"boolean"},"novel":{"type":"object"},"volume":{"type":"object"},"volumes":{"type":"array"},"message":{"type":"string"}}}`
+
+	NovelChaptersInputSchema  = `{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","enum":["list","search","read","create","write_draft"]},"chapter_id":{"type":"string","maxLength":64},"volume_id":{"type":"string","maxLength":64},"query":{"type":"string","maxLength":200},"title":{"type":"string","maxLength":160},"content":{"type":"string","maxLength":120000},"outline_summary":{"type":"string","maxLength":2000},"chapter_summary":{"type":"string","maxLength":2000},"story_time":{"type":"string","maxLength":120},"change_summary":{"type":"string","maxLength":500},"max_chars":{"type":"integer","minimum":200,"maximum":12000}},"required":["action"]}`
+	NovelChaptersOutputSchema = `{"type":"object","additionalProperties":false,"properties":{"ok":{"type":"boolean"},"action":{"type":"string"},"mode":{"type":"string"},"novel_id":{"type":"string"},"chapter_id":{"type":"string"},"version_id":{"type":"string"},"revision":{"type":"integer"},"chapter":{"type":"object"},"chapters":{"type":"array"},"hits":{"type":"array"},"message":{"type":"string"}}}`
+
+	NovelChapterDeleteInputSchema  = `{"type":"object","additionalProperties":false,"properties":{"chapter_id":{"type":"string","minLength":1,"maxLength":64},"reason":{"type":"string","minLength":1,"maxLength":500}},"required":["chapter_id","reason"]}`
+	NovelChapterDeleteOutputSchema = `{"type":"object","additionalProperties":false,"properties":{"ok":{"type":"boolean"},"novel_id":{"type":"string"},"chapter_id":{"type":"string"},"deleted":{"type":"boolean"},"message":{"type":"string"}}}`
+
+	NovelOutlineInputSchema  = `{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","enum":["read","upsert_node","upsert_beat","upsert_scene","upsert_clue"]},"level":{"type":"string","enum":["volume","chapter","scene",""]},"limit":{"type":"integer","minimum":1,"maximum":50},"node_id":{"type":"string","maxLength":64},"parent_id":{"type":"string","maxLength":64},"target_id":{"type":"string","maxLength":64},"beat_id":{"type":"string","maxLength":64},"scene_id":{"type":"string","maxLength":64},"clue_id":{"type":"string","maxLength":64},"title":{"type":"string","maxLength":160},"summary":{"type":"string","maxLength":2000},"description":{"type":"string","maxLength":4000},"beat_type":{"type":"string","maxLength":64},"hook_type":{"type":"string","maxLength":64},"tension":{"type":"number","minimum":0,"maximum":100},"expected_words":{"type":"integer","minimum":0,"maximum":200000},"pov_entity_id":{"type":"string","maxLength":64},"location_entity_id":{"type":"string","maxLength":64},"planned_reveal_node_id":{"type":"string","maxLength":64},"clue_status":{"type":"string","maxLength":40},"reason":{"type":"string","maxLength":500}},"required":["action"]}`
+	NovelOutlineOutputSchema = `{"type":"object","additionalProperties":false,"properties":{"ok":{"type":"boolean"},"action":{"type":"string"},"novel_id":{"type":"string"},"nodes":{"type":"array"},"clues":{"type":"array"},"beats":{"type":"array"},"scenes":{"type":"array"},"node":{"type":"object"},"beat":{"type":"object"},"scene":{"type":"object"},"clue":{"type":"object"},"message":{"type":"string"}}}`
+
+	NovelWorldviewInputSchema  = `{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","enum":["query","upsert_character","upsert_lore","upsert_relation","check_facts"]},"keyword":{"type":"string","maxLength":120},"limit":{"type":"integer","minimum":1,"maximum":50},"entity_id":{"type":"string","maxLength":64},"name":{"type":"string","maxLength":120},"title":{"type":"string","maxLength":120},"role_type":{"type":"string","maxLength":60},"category":{"type":"string","maxLength":80},"description":{"type":"string","maxLength":4000},"aliases":{"type":"array","maxItems":20,"items":{"type":"string","maxLength":80}},"profile":{"type":"object"},"subject_name":{"type":"string","maxLength":120},"predicate":{"type":"string","maxLength":80},"object_name":{"type":"string","maxLength":120},"weight":{"type":"integer","minimum":0,"maximum":100},"fact_statements":{"type":"array","maxItems":30,"items":{"type":"string","maxLength":500}}},"required":["action"]}`
+	NovelWorldviewOutputSchema = `{"type":"object","additionalProperties":false,"properties":{"ok":{"type":"boolean"},"action":{"type":"string"},"novel_id":{"type":"string"},"world_revision":{"type":"integer"},"entities":{"type":"array"},"relations":{"type":"array"},"facts":{"type":"array"},"entity":{"type":"object"},"relation":{"type":"object"},"conflicts":{"type":"array"},"passed":{"type":"boolean"},"message":{"type":"string"}}}`
+
+	NovelKnowledgeInputSchema  = `{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","enum":["search","list","read","save_note"]},"scope":{"type":"string","enum":["all","novel","global"]},"doc_id":{"type":"string","maxLength":64},"query":{"type":"string","maxLength":500},"category":{"type":"string","maxLength":60},"title":{"type":"string","maxLength":160},"content":{"type":"string","maxLength":200000},"source_url":{"type":"string","maxLength":2048},"tags":{"type":"array","maxItems":20,"items":{"type":"string","maxLength":40}},"pinned":{"type":"boolean"},"limit":{"type":"integer","minimum":1,"maximum":50}},"required":["action"]}`
+	NovelKnowledgeOutputSchema = `{"type":"object","additionalProperties":false,"properties":{"ok":{"type":"boolean"},"action":{"type":"string"},"scope":{"type":"string"},"novel_id":{"type":"string"},"doc_id":{"type":"string"},"doc":{"type":"object"},"docs":{"type":"array"},"chunks":{"type":"array"},"hits":{"type":"array"},"message":{"type":"string"}}}`
+
+	NovelGenerateImageInputSchema  = `{"type":"object","additionalProperties":false,"properties":{"kind":{"type":"string","enum":["cover","illustration","character_portrait","scene_art"]},"prompt":{"type":"string","minLength":1,"maxLength":4000},"negative_prompt":{"type":"string","maxLength":2000},"aspect_ratio":{"type":"string","maxLength":20},"style":{"type":"string","maxLength":120},"entity_id":{"type":"string","maxLength":64},"entity_name":{"type":"string","maxLength":120},"chapter_id":{"type":"string","maxLength":64}},"required":["kind","prompt"]}`
+	NovelGenerateImageOutputSchema = `{"type":"object","additionalProperties":false,"properties":{"ok":{"type":"boolean"},"kind":{"type":"string"},"novel_id":{"type":"string"},"asset_id":{"type":"string"},"file_id":{"type":"string"},"url":{"type":"string"},"model_used":{"type":"string"},"prompt":{"type":"string"},"message":{"type":"string"}}}`
+
+	maxToolPayload = 32 * 1024
 )
 
 // ToolExecutor dispatches explicitly registered builtin capabilities and
 // allowlist-verified tenant MCP server tools.
 type ToolExecutor struct {
-	repo         d.GovernanceRepository
-	allowlist    d.MCPDeploymentAllowlistPort
-	mcpPolicy    *httpguard.Policy
-	mcpTransport http.RoundTripper
-	handlers     map[string]builtinHandler
+	repo           d.GovernanceRepository
+	allowlist      d.MCPDeploymentAllowlistPort
+	mcpPolicy      *httpguard.Policy
+	mcpTransport   http.RoundTripper
+	searchRunner   *webSearchRunner
+	fetchRunner    *webFetchRunner
+	novelWorkspace d.NovelWorkspacePort
+	handlers       map[string]builtinHandler
 }
 
 type builtinHandler struct {
 	tool d.BuiltinTool
-	run  func(context.Context, json.RawMessage) (map[string]any, error)
+	run  func(context.Context, d.ToolCallInput) (map[string]any, error)
 }
 
 func NewToolExecutor(repo d.GovernanceRepository) *ToolExecutor {
@@ -53,29 +84,216 @@ func NewToolExecutor(repo d.GovernanceRepository) *ToolExecutor {
 
 func NewToolExecutorWithWebSearch(repo d.GovernanceRepository, searchCfg WebSearchConfig) *ToolExecutor {
 	searchRunner := newWebSearchRunner(searchCfg)
-	return &ToolExecutor{repo: repo, handlers: map[string]builtinHandler{
-		platformUTCNowKey: {
+	fetchRunner := newWebFetchRunner(nil)
+	ex := &ToolExecutor{
+		repo:         repo,
+		searchRunner: searchRunner,
+		fetchRunner:  fetchRunner,
+	}
+	ex.handlers = map[string]builtinHandler{
+		webResearchToolKey: {
 			tool: d.BuiltinTool{
-				ToolKey: platformUTCNowKey, Title: "UTC 时间", Description: "读取当前 UTC 时间。",
+				ToolKey: webResearchToolKey, Title: "全网考据与抓取", Description: "合并多引擎检索与网页正文抽取（带 SSRF 防护），用于查询外部事实与精读考据资料。",
 				ExecutionStatus: d.ToolExecutionNotBound, SideEffect: string(d.SideEffectReadOnly),
-				InputSchema: json.RawMessage(PlatformUTCNowInputSchema), OutputSchema: json.RawMessage(PlatformUTCNowOutputSchema),
+				InputSchema: json.RawMessage(WebResearchInputSchema), OutputSchema: json.RawMessage(WebResearchOutputSchema),
 			},
-			run: func(ctx context.Context, _ json.RawMessage) (map[string]any, error) {
-				if err := ctx.Err(); err != nil {
-					return nil, err
+			run: ex.runWebResearch,
+		},
+		novelProjectToolKey: {
+			tool: d.BuiltinTool{
+				ToolKey: novelProjectToolKey, Title: "小说与分卷管理", Description: "读取或创建小说项目并绑定当前运行，更新书名/卖点/简介/标签/视角/基调，或创建/更新分卷。",
+				ExecutionStatus: d.ToolExecutionNotBound, SideEffect: string(d.SideEffectTransactional),
+				InputSchema: json.RawMessage(NovelProjectInputSchema), OutputSchema: json.RawMessage(NovelProjectOutputSchema),
+			},
+			run: func(ctx context.Context, input d.ToolCallInput) (map[string]any, error) {
+				return ex.invokeNovelTool(ctx, novelProjectToolKey, input, ex.novelWorkspace.NovelProject)
+			},
+		},
+		novelChaptersToolKey: {
+			tool: d.BuiltinTool{
+				ToolKey: novelChaptersToolKey, Title: "章节读写与草稿", Description: "列出章节目录、搜索前文、读取章节正文、新建章节或写入新的 Agent 草稿版本。",
+				ExecutionStatus: d.ToolExecutionNotBound, SideEffect: string(d.SideEffectTransactional),
+				InputSchema: json.RawMessage(NovelChaptersInputSchema), OutputSchema: json.RawMessage(NovelChaptersOutputSchema),
+			},
+			run: func(ctx context.Context, input d.ToolCallInput) (map[string]any, error) {
+				return ex.invokeNovelTool(ctx, novelChaptersToolKey, input, ex.novelWorkspace.NovelChapters)
+			},
+		},
+		novelChapterDeleteToolKey: {
+			tool: d.BuiltinTool{
+				ToolKey: novelChapterDeleteToolKey, Title: "删除章节", Description: "软删除指定章节（高危操作，默认需人工审批确认，支持恢复）。",
+				ExecutionStatus: d.ToolExecutionNotBound, SideEffect: string(d.SideEffectTransactional),
+				InputSchema: json.RawMessage(NovelChapterDeleteInputSchema), OutputSchema: json.RawMessage(NovelChapterDeleteOutputSchema),
+			},
+			run: ex.runNovelChapterDelete,
+		},
+		novelOutlineToolKey: {
+			tool: d.BuiltinTool{
+				ToolKey: novelOutlineToolKey, Title: "大纲与伏笔管理", Description: "读取或写入大纲节点、叙事节拍、场景分镜与伏笔线索。",
+				ExecutionStatus: d.ToolExecutionNotBound, SideEffect: string(d.SideEffectTransactional),
+				InputSchema: json.RawMessage(NovelOutlineInputSchema), OutputSchema: json.RawMessage(NovelOutlineOutputSchema),
+			},
+			run: func(ctx context.Context, input d.ToolCallInput) (map[string]any, error) {
+				return ex.invokeNovelTool(ctx, novelOutlineToolKey, input, ex.novelWorkspace.NovelOutline)
+			},
+		},
+		novelWorldviewToolKey: {
+			tool: d.BuiltinTool{
+				ToolKey: novelWorldviewToolKey, Title: "角色卡、设定与关系图", Description: "检索世界观设定、写入立体角色卡与词条、按人名建关系边及检测事实冲突。",
+				ExecutionStatus: d.ToolExecutionNotBound, SideEffect: string(d.SideEffectTransactional),
+				InputSchema: json.RawMessage(NovelWorldviewInputSchema), OutputSchema: json.RawMessage(NovelWorldviewOutputSchema),
+			},
+			run: func(ctx context.Context, input d.ToolCallInput) (map[string]any, error) {
+				return ex.invokeNovelTool(ctx, novelWorldviewToolKey, input, ex.novelWorkspace.NovelWorldview)
+			},
+		},
+		novelKnowledgeToolKey: {
+			tool: d.BuiltinTool{
+				ToolKey: novelKnowledgeToolKey, Title: "小说知识库与资料", Description: "混合检索本书专属与作者全局知识库、阅读文档全文或沉淀考据笔记。",
+				ExecutionStatus: d.ToolExecutionNotBound, SideEffect: string(d.SideEffectTransactional),
+				InputSchema: json.RawMessage(NovelKnowledgeInputSchema), OutputSchema: json.RawMessage(NovelKnowledgeOutputSchema),
+			},
+			run: func(ctx context.Context, input d.ToolCallInput) (map[string]any, error) {
+				return ex.invokeNovelTool(ctx, novelKnowledgeToolKey, input, ex.novelWorkspace.NovelKnowledge)
+			},
+		},
+		novelGenerateImageToolKey: {
+			tool: d.BuiltinTool{
+				ToolKey: novelGenerateImageToolKey, Title: "AI 封面与插画", Description: "调用管理端配置的生图模型生成小说封面、角色立绘、场景或章节插画并绑定资产。",
+				ExecutionStatus: d.ToolExecutionNotBound, SideEffect: string(d.SideEffectTransactional),
+				InputSchema: json.RawMessage(NovelGenerateImageInputSchema), OutputSchema: json.RawMessage(NovelGenerateImageOutputSchema),
+			},
+			run: func(ctx context.Context, input d.ToolCallInput) (map[string]any, error) {
+				return ex.invokeNovelTool(ctx, novelGenerateImageToolKey, input, ex.novelWorkspace.NovelGenerateImage)
+			},
+		},
+	}
+	return ex
+}
+
+func (e *ToolExecutor) SetSearchProviderRepo(repo d.SearchProviderRepository) {
+	if e != nil && e.searchRunner != nil {
+		e.searchRunner.SetProviderRepo(repo)
+	}
+}
+
+func (e *ToolExecutor) SetNovelWorkspace(ws d.NovelWorkspacePort) {
+	if e != nil {
+		e.novelWorkspace = ws
+	}
+}
+
+func (e *ToolExecutor) WebSearchTester() d.WebSearchTesterPort {
+	if e == nil {
+		return nil
+	}
+	return e.searchRunner
+}
+
+func novelScopeFromInput(input d.ToolCallInput) d.NovelToolScope {
+	return d.NovelToolScope{
+		TenantID:       input.TenantID,
+		OwnerUserID:    input.OwnerUserID,
+		OwnerSessionID: input.OwnerSessionID,
+		NovelID:        input.NovelID,
+		RunID:          input.RunID,
+	}
+}
+
+func (e *ToolExecutor) invokeNovelTool(
+	ctx context.Context,
+	toolKey string,
+	input d.ToolCallInput,
+	fn func(context.Context, d.NovelToolScope, json.RawMessage) (map[string]any, error),
+) (map[string]any, error) {
+	if e.novelWorkspace == nil {
+		return nil, errors.New(toolKey + ": novel workspace port is not configured")
+	}
+	return fn(ctx, novelScopeFromInput(input), input.Arguments)
+}
+
+func (e *ToolExecutor) runNovelChapterDelete(ctx context.Context, input d.ToolCallInput) (map[string]any, error) {
+	if e.novelWorkspace == nil {
+		return nil, errors.New("novel_chapter_delete: novel workspace port is not configured")
+	}
+	var args struct {
+		ChapterID string `json:"chapter_id"`
+		Reason    string `json:"reason"`
+	}
+	if len(input.Arguments) > 0 {
+		if err := json.Unmarshal(input.Arguments, &args); err != nil {
+			return nil, err
+		}
+	}
+	return e.novelWorkspace.NovelChapterDelete(ctx, novelScopeFromInput(input), args.ChapterID, args.Reason)
+}
+
+func (e *ToolExecutor) runWebResearch(ctx context.Context, input d.ToolCallInput) (map[string]any, error) {
+	var args struct {
+		Action         string   `json:"action"`
+		Query          string   `json:"query"`
+		URL            string   `json:"url"`
+		MaxResults     int      `json:"max_results"`
+		MaxChars       int      `json:"max_chars"`
+		IncludeDomains []string `json:"include_domains"`
+	}
+	if err := json.Unmarshal(input.Arguments, &args); err != nil {
+		return nil, fmt.Errorf("web_research: invalid arguments: %w", err)
+	}
+	switch args.Action {
+	case "search":
+		q := strings.TrimSpace(args.Query)
+		if q == "" {
+			return nil, errors.New("web_research: query is required for action=search")
+		}
+		if len(args.IncludeDomains) > 0 && !strings.Contains(q, "site:") {
+			sites := make([]string, 0, len(args.IncludeDomains))
+			for _, dom := range args.IncludeDomains {
+				dom = strings.TrimSpace(dom)
+				if dom != "" {
+					sites = append(sites, "site:"+dom)
 				}
-				return map[string]any{"utc_now": time.Now().UTC().Format(time.RFC3339Nano)}, nil
-			},
-		},
-		webSearchToolKey: {
-			tool: d.BuiltinTool{
-				ToolKey: webSearchToolKey, Title: "联网事实检索", Description: "通过 SearXNG / Tavily / Firecrawl / DuckDuckGo 检索外部事实与考据资料。",
-				ExecutionStatus: d.ToolExecutionNotBound, SideEffect: string(d.SideEffectReadOnly),
-				InputSchema: json.RawMessage(WebSearchInputSchema), OutputSchema: json.RawMessage(WebSearchOutputSchema),
-			},
-			run: searchRunner.Execute,
-		},
-	}}
+			}
+			if len(sites) > 0 {
+				q = q + " (" + strings.Join(sites, " OR ") + ")"
+			}
+		}
+		subArgs, err := json.Marshal(struct {
+			Query      string `json:"query"`
+			MaxResults int    `json:"max_results,omitempty"`
+		}{
+			Query:      q,
+			MaxResults: args.MaxResults,
+		})
+		if err != nil {
+			return nil, err
+		}
+		res, err := e.searchRunner.ExecuteWithTenant(ctx, input.TenantID, subArgs)
+		if err != nil {
+			return nil, err
+		}
+		res["action"] = "search"
+		return res, nil
+	case "fetch":
+		subArgs, err := json.Marshal(struct {
+			URL      string `json:"url"`
+			MaxChars int    `json:"max_chars,omitempty"`
+		}{
+			URL:      args.URL,
+			MaxChars: args.MaxChars,
+		})
+		if err != nil {
+			return nil, err
+		}
+		res, err := e.fetchRunner.Execute(ctx, subArgs)
+		if err != nil {
+			return nil, err
+		}
+		res["action"] = "fetch"
+		return res, nil
+	default:
+		return nil, fmt.Errorf("web_research: unsupported action %q", args.Action)
+	}
 }
 
 // BuiltinTools projects installed handlers and scheduler control capabilities, never tenant
@@ -95,6 +313,8 @@ func (e *ToolExecutor) BuiltinTools() []d.BuiltinTool {
 		}
 	}
 	tools = append(tools, d.BuiltinTool{ToolKey: d.ClarificationToolKey, Title: "向作者澄清", Description: "持久化澄清问题并等待本人回答；回答后恢复同一次运行。", ExecutionStatus: d.ToolExecutionNotBound, SideEffect: string(d.SideEffectReadOnly), InputSchema: json.RawMessage(d.ClarificationInputSchema), OutputSchema: json.RawMessage(d.ClarificationOutputSchema)})
+	tools = append(tools, d.BuiltinTool{ToolKey: d.SubagentDelegationToolKey, Title: "委派子智能体", Description: "主控模型按职责将子任务委派给指定子智能体及其默认/专属模型执行并汇总结果。", ExecutionStatus: d.ToolExecutionNotBound, SideEffect: string(d.SideEffectReadOnly), InputSchema: json.RawMessage(d.SubagentDelegationInputSchema), OutputSchema: json.RawMessage(d.SubagentDelegationOutputSchema)})
+	tools = append(tools, d.BuiltinTool{ToolKey: d.SubagentListToolKey, Title: "查询可用子智能体", Description: "查询当前工作区可委派的专职子智能体目录（agent_key、职责角色与任务能力），供总控编排官决策委派目标。", ExecutionStatus: d.ToolExecutionNotBound, SideEffect: string(d.SideEffectReadOnly), InputSchema: json.RawMessage(d.SubagentListInputSchema), OutputSchema: json.RawMessage(d.SubagentListOutputSchema)})
 	sort.Slice(tools, func(i, j int) bool { return tools[i].ToolKey < tools[j].ToolKey })
 	return tools
 }
@@ -154,17 +374,39 @@ func (e *ToolExecutor) ToolExecutionStatus(ctx context.Context, tenantID string,
 		}
 		return d.ToolExecutionAvailable
 	}
-	if view.ApprovalRequired || view.RemoteToolName != nil || view.SideEffect != string(d.SideEffectReadOnly) {
+	if view.RemoteToolName != nil {
 		return d.ToolExecutionNotBound
 	}
 	if view.ToolKey == d.ClarificationToolKey {
-		if sameSchema(view.InputSchema, d.ClarificationInputSchema) && sameSchema(view.OutputSchema, d.ClarificationOutputSchema) {
+		if view.SideEffect == string(d.SideEffectReadOnly) && !view.ApprovalRequired &&
+			sameSchema(view.InputSchema, d.ClarificationInputSchema) && sameSchema(view.OutputSchema, d.ClarificationOutputSchema) {
+			return d.ToolExecutionAvailable
+		}
+		return d.ToolExecutionNotBound
+	}
+	if view.ToolKey == d.SubagentDelegationToolKey {
+		if view.SideEffect == string(d.SideEffectReadOnly) && !view.ApprovalRequired &&
+			sameSchema(view.InputSchema, d.SubagentDelegationInputSchema) && sameSchema(view.OutputSchema, d.SubagentDelegationOutputSchema) {
+			return d.ToolExecutionAvailable
+		}
+		return d.ToolExecutionNotBound
+	}
+	if view.ToolKey == d.SubagentListToolKey {
+		if view.SideEffect == string(d.SideEffectReadOnly) && !view.ApprovalRequired &&
+			sameSchema(view.InputSchema, d.SubagentListInputSchema) && sameSchema(view.OutputSchema, d.SubagentListOutputSchema) {
 			return d.ToolExecutionAvailable
 		}
 		return d.ToolExecutionNotBound
 	}
 	handler, registered := e.handlers[view.ToolKey]
 	if !registered || handler.run == nil {
+		return d.ToolExecutionNotBound
+	}
+	if view.SideEffect != handler.tool.SideEffect ||
+		(view.SideEffect != string(d.SideEffectReadOnly) && view.SideEffect != string(d.SideEffectTransactional)) {
+		return d.ToolExecutionNotBound
+	}
+	if view.SideEffect == string(d.SideEffectReadOnly) && view.ApprovalRequired {
 		return d.ToolExecutionNotBound
 	}
 	if !sameSchema(view.InputSchema, string(handler.tool.InputSchema)) ||
@@ -238,7 +480,7 @@ func (e *ToolExecutor) ExecuteTool(ctx context.Context, input d.ToolCallInput) (
 		return nil, errors.New("agent tool executor: no compatible registered handler")
 	}
 	if err := validateToolDocument(version.InputSchema, input.Arguments); err != nil {
-		return nil, errors.New("agent tool executor: invalid frozen-schema arguments")
+		return nil, fmt.Errorf("%w: %v", d.ErrToolArgumentsInvalid, err)
 	}
 	if input.ToolKey == d.ClarificationToolKey {
 		return nil, errors.New("clarification must be persisted by the run scheduler")
@@ -254,7 +496,7 @@ func (e *ToolExecutor) ExecuteTool(ctx context.Context, input d.ToolCallInput) (
 		}
 	} else {
 		handler := e.handlers[input.ToolKey].run
-		result, err := handler(limited, input.Arguments)
+		result, err := handler(limited, input)
 		if err != nil {
 			return nil, err
 		}
@@ -307,6 +549,7 @@ func (e *ToolExecutor) executeRemoteMCPTool(ctx context.Context, tenantID string
 	policy := httpguard.Policy{
 		Timeout:      time.Duration(version.TimeoutSeconds) * time.Second,
 		DisableProxy: true,
+		RequireHTTPS: true,
 	}
 	if e.mcpPolicy != nil {
 		policy = *e.mcpPolicy
@@ -351,8 +594,6 @@ func normalizeRemoteToolOutput(res any, outputSchema json.RawMessage) ([]byte, e
 			"preview":        preview,
 		})
 	}
-	// If the caller's frozen outputSchema accepts raw non-wrapped object directly, prefer it;
-	// if wrapping in {"result": ...} is needed for non-object remote values, we already wrapped it.
 	_ = outputSchema
 	return encoded, nil
 }

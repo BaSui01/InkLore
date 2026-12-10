@@ -121,10 +121,14 @@ func (h *Handler) syncMCPServerTools(c *gin.Context) {
 		response.Fail(c, err)
 		return
 	}
+	srv, disc, err := h.Service.DiscoverMCPServerForSync(c.Request.Context(), p, id)
+	if err != nil {
+		response.Fail(c, err)
+		return
+	}
 	h.command(c, p, raw, 200, func(ctx context.Context, current identity.Principal) error {
-		_, err := h.Service.GetMCPServer(ctx, current, id)
-		return err
+		return h.Service.AuthorizeAdmin(current, true)
 	}, func(ctx context.Context) (any, error) {
-		return h.Service.SyncMCPServerTools(ctx, p, id, input)
+		return h.Service.SyncMCPServerToolsWithDiscovery(ctx, p, srv, disc, input)
 	})
 }

@@ -14,21 +14,34 @@ import (
 	"github.com/google/uuid"
 )
 
+const (
+	maxLegacySessions = 4096
+	legacySessionTTL  = 2 * time.Hour
+)
+
 type sseSession struct {
-	id     string
-	proto  string
-	events chan []byte
-	done   chan struct{}
+	id       string
+	ownerKey string
+	proto    string
+	events   chan []byte
+	done     chan struct{}
+}
+
+type legacySessionEntry struct {
+	proto    string
+	lastSeen time.Time
 }
 
 // HTTPTransport exposes an opsmcp.Server over MCP Streamable HTTP (2026-07-28 + dual-era 2025-03-26..2025-11-25)
 // and deprecated HTTP+SSE (2024-11-05).
 type HTTPTransport struct {
-	server         *Server
-	allowedOrigins []string
-	mu             sync.RWMutex
-	sessions       map[string]*sseSession
-	legacySessions map[string]string
+	server             *Server
+	originsMu          sync.RWMutex
+	baseAllowedOrigins []string
+	allowedOrigins     []string
+	mu                 sync.RWMutex
+	sessions           map[string]*sseSession
+	legacySessions     map[string]legacySessionEntry
 }
 
 type HTTPTransportOption func(*HTTPTransport)
@@ -39,7 +52,7 @@ func WithAllowedOrigins(origins ...string) HTTPTransportOption {
 		for _, o := range origins {
 			o = strings.TrimSpace(o)
 			if o != "" {
-				t.allowedOrigins = append(t.allowedOrigins, o)
+				t.baseAllowedOrigins = append(t.baseAllowedOrigins, o)
 			}
 		}
 	}
@@ -49,7 +62,7 @@ func NewHTTPTransport(server *Server, opts ...HTTPTransportOption) *HTTPTranspor
 	t := &HTTPTransport{
 		server:         server,
 		sessions:       make(map[string]*sseSession),
-		legacySessions: make(map[string]string),
+		legacySessions: make(map[string]legacySessionEntry),
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -59,14 +72,60 @@ func NewHTTPTransport(server *Server, opts ...HTTPTransportOption) *HTTPTranspor
 	return t
 }
 
+// SetExtraAllowedOrigins replaces dynamic runtime Origin allowlist entries while retaining startup base origins.
+func (t *HTTPTransport) SetExtraAllowedOrigins(origins []string) {
+	if t == nil {
+		return
+	}
+	cleaned := make([]string, 0, len(origins))
+	for _, o := range origins {
+		o = strings.TrimSpace(o)
+		if o != "" {
+			cleaned = append(cleaned, o)
+		}
+	}
+	t.originsMu.Lock()
+	t.allowedOrigins = cleaned
+	t.originsMu.Unlock()
+}
+
+// ExtraAllowedOrigins returns the dynamically configured additional allowed origins.
+func (t *HTTPTransport) ExtraAllowedOrigins() []string {
+	if t == nil {
+		return nil
+	}
+	t.originsMu.RLock()
+	defer t.originsMu.RUnlock()
+	out := make([]string, len(t.allowedOrigins))
+	copy(out, t.allowedOrigins)
+	return out
+}
+
 func authFromRequest(r *http.Request) AuthOverride {
+	rawAuth := strings.TrimSpace(r.Header.Get("Authorization"))
+	auth := ""
+	if len(rawAuth) >= 7 && strings.EqualFold(rawAuth[:7], "Bearer ") && strings.Count(rawAuth, " ") == 1 {
+		tok := strings.TrimSpace(rawAuth[7:])
+		if tok != "" {
+			auth = "Bearer " + tok
+		}
+	}
+	if auth == "" {
+		if apiKey := strings.TrimSpace(r.Header.Get("X-API-Key")); apiKey != "" {
+			auth = "Bearer " + apiKey
+		} else if mcpKey := strings.TrimSpace(r.Header.Get("X-MCP-API-Key")); mcpKey != "" {
+			auth = "Bearer " + mcpKey
+		}
+	}
 	out := AuthOverride{
-		Authorization: r.Header.Get("Authorization"),
+		Authorization: auth,
 		Cookie:        r.Header.Get("Cookie"),
 		CSRFToken:     r.Header.Get("X-CSRF-Token"),
 	}
 	if prev, ok := r.Context().Value(authCtxKey{}).(AuthOverride); ok {
 		out.ReadOnly = prev.ReadOnly
+		out.IsSuperAdmin = prev.IsSuperAdmin
+		out.OwnerKey = prev.OwnerKey
 	}
 	return out
 }
@@ -88,21 +147,57 @@ func (t *HTTPTransport) isAllowedOrigin(origin, reqHost string) bool {
 		return true
 	}
 	u, err := url.Parse(origin)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
 		return false
 	}
-	for _, allowed := range t.allowedOrigins {
+	t.originsMu.RLock()
+	for _, allowed := range t.baseAllowedOrigins {
 		if allowed == "*" || strings.EqualFold(strings.TrimRight(allowed, "/"), strings.TrimRight(origin, "/")) {
+			t.originsMu.RUnlock()
 			return true
 		}
 	}
-	if reqHost != "" && strings.EqualFold(u.Host, reqHost) {
-		return true
+	for _, allowed := range t.allowedOrigins {
+		if allowed == "*" || strings.EqualFold(strings.TrimRight(allowed, "/"), strings.TrimRight(origin, "/")) {
+			t.originsMu.RUnlock()
+			return true
+		}
 	}
+	t.originsMu.RUnlock()
 	if isLoopbackHost(u.Host) && (reqHost == "" || isLoopbackHost(reqHost)) {
 		return true
 	}
 	return false
+}
+
+// IsOriginAllowed exposes origin validation to outer HTTP middleware.
+func (t *HTTPTransport) IsOriginAllowed(origin, reqHost string) bool {
+	if t == nil {
+		return false
+	}
+	return t.isAllowedOrigin(origin, reqHost)
+}
+
+func (t *HTTPTransport) recordLegacySessionLocked(sessionID, proto string, now time.Time) {
+	for id, entry := range t.legacySessions {
+		if now.Sub(entry.lastSeen) > legacySessionTTL {
+			delete(t.legacySessions, id)
+		}
+	}
+	if _, exists := t.legacySessions[sessionID]; !exists && len(t.legacySessions) >= maxLegacySessions {
+		var oldestID string
+		var oldestTime time.Time
+		for id, entry := range t.legacySessions {
+			if oldestID == "" || entry.lastSeen.Before(oldestTime) {
+				oldestID = id
+				oldestTime = entry.lastSeen
+			}
+		}
+		if oldestID != "" {
+			delete(t.legacySessions, oldestID)
+		}
+	}
+	t.legacySessions[sessionID] = legacySessionEntry{proto: proto, lastSeen: now}
 }
 
 // HandleStreamable handles MCP Streamable HTTP (POST/GET/DELETE /mcp or /v1/mcp).
@@ -199,6 +294,18 @@ func (t *HTTPTransport) handleStreamablePost(w http.ResponseWriter, r *http.Requ
 			writeProtocolError(w, http.StatusBadRequest, nil, errCodeInvalidRequest, "JSON-RPC batches are not supported in 2026-07-28", nil)
 			return
 		}
+		var batchReqs []rpcRequest
+		if err := json.Unmarshal(trimmed, &batchReqs); err != nil || len(batchReqs) == 0 {
+			writeProtocolError(w, http.StatusBadRequest, nil, errCodeInvalidRequest, "invalid request", nil)
+			return
+		}
+		for _, item := range batchReqs {
+			itemMeta := parseRequestMeta(item.Params)
+			if isModernProtocolVersion(itemMeta.ProtocolVersion) {
+				writeProtocolError(w, http.StatusBadRequest, item.ID, errCodeInvalidRequest, "JSON-RPC batches are not supported in 2026-07-28", nil)
+				return
+			}
+		}
 		sessionID := strings.TrimSpace(r.Header.Get("Mcp-Session-Id"))
 		if sessionID == "" {
 			sessionID = uuid.NewString()
@@ -275,11 +382,17 @@ func (t *HTTPTransport) handleStreamablePost(w http.ResponseWriter, r *http.Requ
 	}
 	reqSessionID := strings.TrimSpace(r.Header.Get("Mcp-Session-Id"))
 	if effectiveVer == "" && reqSessionID != "" {
-		t.mu.RLock()
-		if sessProto := t.legacySessions[reqSessionID]; sessProto != "" {
-			effectiveVer = sessProto
+		t.mu.Lock()
+		if entry, ok := t.legacySessions[reqSessionID]; ok && entry.proto != "" {
+			if time.Since(entry.lastSeen) <= legacySessionTTL {
+				effectiveVer = entry.proto
+				entry.lastSeen = time.Now()
+				t.legacySessions[reqSessionID] = entry
+			} else {
+				delete(t.legacySessions, reqSessionID)
+			}
 		}
-		t.mu.RUnlock()
+		t.mu.Unlock()
 	}
 	if effectiveVer == "" {
 		effectiveVer = LegacyDefaultProtocolVersion
@@ -310,7 +423,7 @@ func (t *HTTPTransport) handleStreamablePost(w http.ResponseWriter, r *http.Requ
 				}
 			}
 			t.mu.Lock()
-			t.legacySessions[sessionID] = negotiated
+			t.recordLegacySessionLocked(sessionID, negotiated, time.Now())
 			t.mu.Unlock()
 		}
 		w.Header().Set("Mcp-Session-Id", sessionID)
@@ -340,6 +453,9 @@ func (t *HTTPTransport) handleStreamablePost(w http.ResponseWriter, r *http.Requ
 }
 
 func (t *HTTPTransport) validateModernRequestHeaders(r *http.Request, req rpcRequest) (int, int, string, any) {
+	if len(r.Header.Values("Mcp-Method")) > 1 {
+		return http.StatusBadRequest, errCodeHeaderMismatch, "HeaderMismatch: duplicate Mcp-Method header", nil
+	}
 	rawMethod := strings.TrimSpace(r.Header.Get("Mcp-Method"))
 	if rawMethod == "" {
 		return http.StatusBadRequest, errCodeHeaderMismatch, "HeaderMismatch: Mcp-Method header is required", nil
@@ -395,6 +511,9 @@ func (t *HTTPTransport) validateModernRequestHeaders(r *http.Request, req rpcReq
 }
 
 func validateMcpNameHeader(r *http.Request, expected string) (int, string, any) {
+	if len(r.Header.Values("Mcp-Name")) > 1 {
+		return errCodeHeaderMismatch, "HeaderMismatch: duplicate Mcp-Name header", nil
+	}
 	rawName := strings.TrimSpace(r.Header.Get("Mcp-Name"))
 	if rawName == "" {
 		return errCodeHeaderMismatch, "HeaderMismatch: Mcp-Name header is required", nil
@@ -413,6 +532,9 @@ func (t *HTTPTransport) validateXMCPParamHeaders(r *http.Request, toolName strin
 	// Validate any Mcp-Param-* headers sent by the caller for character/base64 safety.
 	for key, vals := range r.Header {
 		if strings.HasPrefix(strings.ToLower(key), "mcp-param-") {
+			if len(vals) > 1 {
+				return errCodeHeaderMismatch, "HeaderMismatch: duplicate Mcp-Param header", map[string]any{"header": key}
+			}
 			for _, v := range vals {
 				if _, err := decodeMCPHeaderValue(v); err != nil {
 					return errCodeHeaderMismatch, "HeaderMismatch: invalid Mcp-Param header value", map[string]any{"header": key}
@@ -494,16 +616,25 @@ func (t *HTTPTransport) writePostResponse(w http.ResponseWriter, r *http.Request
 // HandleLegacySSE handles legacy MCP HTTP+SSE (2024-11-05) GET /sse endpoint.
 func (t *HTTPTransport) HandleLegacySSE(messagesPath string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" && !t.isAllowedOrigin(origin, r.Host) {
+			writeProtocolError(w, http.StatusForbidden, nil, errCodeInvalidRequest, "Forbidden Origin", map[string]any{"origin": origin})
+			return
+		}
 		fl, ok := w.(http.Flusher)
 		if !ok {
 			http.Error(w, "streaming unsupported", http.StatusInternalServerError)
 			return
 		}
+		ownerKey := ""
+		if prev, ok := r.Context().Value(authCtxKey{}).(AuthOverride); ok {
+			ownerKey = strings.TrimSpace(prev.OwnerKey)
+		}
 		sess := &sseSession{
-			id:     uuid.NewString(),
-			proto:  "2024-11-05",
-			events: make(chan []byte, 32),
-			done:   make(chan struct{}),
+			id:       uuid.NewString(),
+			ownerKey: ownerKey,
+			proto:    "2024-11-05",
+			events:   make(chan []byte, 32),
+			done:     make(chan struct{}),
 		}
 		t.mu.Lock()
 		t.sessions[sess.id] = sess
@@ -542,6 +673,10 @@ func (t *HTTPTransport) HandleLegacySSE(messagesPath string) http.HandlerFunc {
 
 // HandleLegacyMessages handles legacy MCP HTTP+SSE (2024-11-05) POST /messages?sessionId=... endpoint.
 func (t *HTTPTransport) HandleLegacyMessages(w http.ResponseWriter, r *http.Request) {
+	if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" && !t.isAllowedOrigin(origin, r.Host) {
+		writeProtocolError(w, http.StatusForbidden, nil, errCodeInvalidRequest, "Forbidden Origin", map[string]any{"origin": origin})
+		return
+	}
 	sessionID := strings.TrimSpace(r.URL.Query().Get("sessionId"))
 	t.mu.RLock()
 	sess := t.sessions[sessionID]
@@ -550,12 +685,17 @@ func (t *HTTPTransport) HandleLegacyMessages(w http.ResponseWriter, r *http.Requ
 		http.Error(w, "unknown sessionId", http.StatusNotFound)
 		return
 	}
+	auth := authFromRequest(r)
+	if sess.ownerKey != "" && sess.ownerKey != auth.OwnerKey {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, 4<<20))
 	if err != nil {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
-	ctx := WithAuthOverride(r.Context(), authFromRequest(r))
+	ctx := WithAuthOverride(r.Context(), auth)
 	t.mu.RLock()
 	sessProto := sess.proto
 	t.mu.RUnlock()
@@ -568,7 +708,7 @@ func (t *HTTPTransport) HandleLegacyMessages(w http.ResponseWriter, r *http.Requ
 			ProtocolVersion string `json:"protocolVersion"`
 		}
 		if len(req.Params) > 0 && json.Unmarshal(req.Params, &initParams) == nil {
-			if candidate := strings.TrimSpace(initParams.ProtocolVersion); isSupportedProtocolVersion(candidate) {
+			if candidate := strings.TrimSpace(initParams.ProtocolVersion); isLegacyProtocolVersion(candidate) {
 				t.mu.Lock()
 				sess.proto = candidate
 				t.mu.Unlock()

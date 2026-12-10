@@ -100,3 +100,9 @@ type MCPDiscoveryResult struct {
 type MCPServerInspectorPort interface {
 	DiscoverServer(ctx context.Context, srv *MCPServer) (*MCPDiscoveryResult, error)
 }
+
+// CreatorPreferenceRepository persists per-creator default model/thinking preferences across agent definitions.
+type CreatorPreferenceRepository interface {
+	ListCreatorAgentPreferences(ctx context.Context, tenantID, ownerUserID string) ([]CreatorAgentPreference, error)
+	ReplaceCreatorAgentPreferences(ctx context.Context, tenantID, ownerUserID string, items []CreatorAgentPreference) error
+}

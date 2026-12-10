@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"sort"
@@ -22,14 +21,36 @@ const (
 	breakerCooldownDuration = 60 * time.Second
 )
 
-type keyBreakerState struct {
+type scopedBreakerState struct {
 	consecutiveErrors int
 	openUntil         time.Time
 }
 
-type channelBreakerState struct {
-	keys       map[string]*keyBreakerState
+type channelBreakerMeta struct {
+	keys       map[string]struct{}
+	baseURL    string
 	tripsTotal int
+}
+
+type breakerChannelKey struct {
+	tenantID  string
+	channelID string
+}
+
+type breakerModelKey struct {
+	modelID string
+	keyID   string
+}
+
+type breakerScopedKey struct {
+	tenantID  string
+	channelID string
+	keyID     string
+}
+
+type breakerBaseURLKey struct {
+	tenantID string
+	baseURL  string
 }
 
 type ProviderRouter struct {
@@ -49,7 +70,10 @@ type ProviderRouter struct {
 	tenantResolver         TenantChannelResolver
 	tenantDispatchResolver func(context.Context, domain.TextGenerationRequest) (TenantChannelTarget, error)
 	breakerMu              sync.RWMutex
-	breakers               map[string]*channelBreakerState
+	breakerChannels        map[breakerChannelKey]*channelBreakerMeta
+	modelKeyBreakers       map[breakerChannelKey]map[breakerModelKey]*scopedBreakerState
+	keyBreakers            map[breakerScopedKey]*scopedBreakerState
+	baseURLBreakers        map[breakerBaseURLKey]*scopedBreakerState
 }
 
 func NewProviderRouter() *ProviderRouter {
@@ -111,6 +135,8 @@ func (r *ProviderRouter) UpdateRuntimeConfig(ctx context.Context, cfg domain.Run
 }
 
 func (r *ProviderRouter) GetProviderInfo(ctx context.Context) domain.ProviderInfo {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	if r.isLiveAPI {
 		return domain.ProviderInfo{
 			Name:         r.provider,
@@ -129,9 +155,11 @@ func (r *ProviderRouter) GetProviderInfo(ctx context.Context) domain.ProviderInf
 	}
 }
 
-// BreakerSnapshot 返回按渠道聚合的密钥级熔断快照。
+// BreakerSnapshot 返回按渠道聚合的分级熔断快照。
 //
-// 供 /metrics 与 /v1/llm/routes/breakers 采集使用：返回渠道名与计数，不含密钥明文。
+// 默认错误只记入「模型 + 渠道 + 密钥」维度（OpenModels）；
+// 仅在密钥欠费/鉴权拒绝（OpenKeys）或 BaseURL 整站不可达（BaseURLOpen）时扩大熔断范围。
+// 返回渠道名与计数，不含密钥明文。
 func (r *ProviderRouter) BreakerSnapshot() []domain.ChannelBreakerSnapshot {
 	if r == nil {
 		return nil
@@ -139,26 +167,104 @@ func (r *ProviderRouter) BreakerSnapshot() []domain.ChannelBreakerSnapshot {
 	now := time.Now()
 	r.breakerMu.RLock()
 	defer r.breakerMu.RUnlock()
-	if len(r.breakers) == 0 {
+	if len(r.breakerChannels) == 0 {
 		return nil
 	}
-	out := make([]domain.ChannelBreakerSnapshot, 0, len(r.breakers))
-	for ch, st := range r.breakers {
+	out := make([]domain.ChannelBreakerSnapshot, 0, len(r.breakerChannels))
+	for ck, meta := range r.breakerChannels {
+		baseOpen := false
+		if meta.baseURL != "" {
+			if bs, ok := r.baseURLBreakers[breakerBaseURLKey{tenantID: ck.tenantID, baseURL: meta.baseURL}]; ok && now.Before(bs.openUntil) {
+				baseOpen = true
+			}
+		}
 		openKeys := 0
-		for _, ks := range st.keys {
-			if now.Before(ks.openUntil) {
+		for keyID := range meta.keys {
+			if ks, ok := r.keyBreakers[breakerScopedKey{tenantID: ck.tenantID, channelID: ck.channelID, keyID: keyID}]; ok && now.Before(ks.openUntil) {
 				openKeys++
 			}
 		}
+		openModels := 0
+		for _, ms := range r.modelKeyBreakers[ck] {
+			if now.Before(ms.openUntil) {
+				openModels++
+			}
+		}
+		scope := "closed"
+		switch {
+		case baseOpen:
+			scope = "base_url"
+		case openKeys > 0 && openModels > 0:
+			scope = "mixed"
+		case openKeys > 0:
+			scope = "key"
+		case openModels > 0:
+			scope = "model_key"
+		}
 		out = append(out, domain.ChannelBreakerSnapshot{
-			Channel:    ch,
-			Keys:       len(st.keys),
-			OpenKeys:   openKeys,
-			TripsTotal: uint64(st.tripsTotal),
+			TenantID:    ck.tenantID,
+			Channel:     ck.channelID,
+			Keys:        len(meta.keys),
+			OpenKeys:    openKeys,
+			TripsTotal:  uint64(meta.tripsTotal),
+			Scope:       scope,
+			OpenModels:  openModels,
+			BaseURL:     meta.baseURL,
+			BaseURLOpen: baseOpen,
 		})
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Channel < out[j].Channel })
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].TenantID != out[j].TenantID {
+			return out[i].TenantID < out[j].TenantID
+		}
+		return out[i].Channel < out[j].Channel
+	})
 	return out
+}
+
+// IsCandidateBreakerOpen 判断指定的 (modelID/upstreamModel, channelID, keyID, baseURL) 候选路由是否处于熔断期。
+func (r *ProviderRouter) IsCandidateBreakerOpen(modelID, upstreamModel, channelID, keyID, baseURL string) bool {
+	return r.IsCandidateBreakerOpenForTenant("", modelID, upstreamModel, channelID, keyID, baseURL)
+}
+
+// IsCandidateBreakerOpenForTenant 在租户隔离作用域内判断候选路由是否处于熔断期。
+func (r *ProviderRouter) IsCandidateBreakerOpenForTenant(tenantID, modelID, upstreamModel, channelID, keyID, baseURL string) bool {
+	if r == nil {
+		return false
+	}
+	tid := strings.TrimSpace(tenantID)
+	now := time.Now()
+	r.breakerMu.RLock()
+	defer r.breakerMu.RUnlock()
+	if normBase := domain.NormalizeBreakerBaseURL(baseURL); normBase != "" {
+		if bs, ok := r.baseURLBreakers[breakerBaseURLKey{tenantID: tid, baseURL: normBase}]; ok && now.Before(bs.openUntil) {
+			return true
+		}
+	}
+	ch := strings.TrimSpace(channelID)
+	if ch == "" {
+		ch = "direct"
+	}
+	key := strings.TrimSpace(keyID)
+	if key == "" {
+		key = "default"
+	}
+	if ks, ok := r.keyBreakers[breakerScopedKey{tenantID: tid, channelID: ch, keyID: key}]; ok && now.Before(ks.openUntil) {
+		return true
+	}
+	chModels := r.modelKeyBreakers[breakerChannelKey{tenantID: tid, channelID: ch}]
+	if len(chModels) == 0 {
+		return false
+	}
+	for _, candidateModel := range []string{strings.TrimSpace(modelID), strings.TrimSpace(upstreamModel)} {
+		if candidateModel == "" {
+			continue
+		}
+		if ms, ok := chModels[breakerModelKey{modelID: candidateModel, keyID: key}]; ok && now.Before(ms.openUntil) {
+			return true
+		}
+	}
+	return false
 }
 
 func (r *ProviderRouter) Generate(ctx context.Context, req domain.GenerateRequest) (domain.GenerateResult, error) {
@@ -328,7 +434,7 @@ func (r *ProviderRouter) GenerateChatStream(ctx context.Context, req domain.Text
 
 	resp, err := r.client.Do(httpReq)
 	if err != nil {
-		return platformerr.Internal("llm_call_failed", "llm.generation_failed", err.Error())
+		return wrapUpstreamTransportError(err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -346,14 +452,20 @@ func (r *ProviderRouter) GenerateChatStream(ctx context.Context, req domain.Text
 // 是 ClassifyExecutionError 能把 5xx 归类为"可重试/上游不可用"的前提，
 // 也是密钥级熔断能够累加计数的前提。
 func newUpstreamStatusError(status int, reason string) error {
+	return newUpstreamDetailedStatusError(status, "", reason)
+}
+
+func newUpstreamDetailedStatusError(status int, errCode, reason string) error {
 	reason = logger.SanitizeTransportErrorMessage(reason)
+	errCode = logger.SanitizeTransportErrorMessage(errCode)
 	if reason == "" {
 		reason = http.StatusText(status)
 	}
-	return &upstreamStatusError{status: status, reason: reason}
+	return &upstreamStatusError{status: status, code: errCode, reason: reason}
 }
 
 type upstreamStatusError struct {
+	code   string
 	reason string
 	status int
 }
@@ -367,14 +479,42 @@ func (e *upstreamStatusError) ProviderHTTPStatus() int {
 	return e.status
 }
 
-// upstreamTarget 描述一次上游调用最终落到的渠道与密钥。
+// ProviderErrorCode 返回脱敏后的上游结构化错误码或类型。
+func (e *upstreamStatusError) ProviderErrorCode() string {
+	return e.code
+}
+
+// ProviderErrorReason 返回脱敏后的上游错误摘要。
+func (e *upstreamStatusError) ProviderErrorReason() string {
+	return e.reason
+}
+
+type sanitizedTransportError struct {
+	err     error
+	message string
+}
+
+func (e sanitizedTransportError) Error() string { return e.message }
+func (e sanitizedTransportError) Unwrap() error { return e.err }
+
+func wrapUpstreamTransportError(err error) error {
+	if err == nil {
+		return nil
+	}
+	msg := logger.SanitizeTransportErrorMessage(err.Error())
+	return platformerr.Wrap(sanitizedTransportError{err: err, message: msg}, http.StatusInternalServerError, "llm_call_failed", "llm.generation_failed", msg)
+}
+
+// upstreamTarget 描述一次上游调用最终落到的渠道、模型与密钥。
 type upstreamTarget struct {
+	tenantID                 string
 	baseURL                  string
 	apiKey                   string
 	channel                  string
 	channelID                int64
 	channelUUID              string
 	keyUUID                  string
+	model                    string
 	leaseID                  int64
 	managed                  bool
 	protocol                 string
@@ -393,12 +533,18 @@ func upstreamTargetFromTenant(resolved TenantChannelTarget) (upstreamTarget, err
 	if baseURL == "" || apiKey == "" || upstreamModel == "" || protocol == "" {
 		return upstreamTarget{}, domain.ErrChannelUnavailable
 	}
+	modelKey := strings.TrimSpace(resolved.ModelID)
+	if modelKey == "" {
+		modelKey = upstreamModel
+	}
 	return upstreamTarget{
+		tenantID:                 resolved.TenantID,
 		baseURL:                  baseURL,
 		apiKey:                   apiKey,
 		channel:                  resolved.ChannelID,
 		channelUUID:              resolved.ChannelID,
 		keyUUID:                  resolved.KeyID,
+		model:                    modelKey,
 		leaseID:                  -1,
 		protocol:                 protocol,
 		capabilities:             resolved.Capabilities,
@@ -433,8 +579,12 @@ func (r *ProviderRouter) resolveChatTarget(ctx context.Context, req domain.TextG
 		}
 	}
 	if req.TenantID != "" || req.ModelID != "" || req.PolicyVersionID != "" || req.Dispatch != nil {
-		if r.tenantDispatchResolver != nil {
-			resolved, err := r.tenantDispatchResolver(ctx, req)
+		r.mu.RLock()
+		dispatchResolver := r.tenantDispatchResolver
+		tenantResolver := r.tenantResolver
+		r.mu.RUnlock()
+		if dispatchResolver != nil {
+			resolved, err := dispatchResolver(ctx, req)
 			if err != nil {
 				return upstreamTarget{}, "", err
 			}
@@ -444,10 +594,10 @@ func (r *ProviderRouter) resolveChatTarget(ctx context.Context, req domain.TextG
 			}
 			return target, strings.TrimSpace(resolved.UpstreamModel), nil
 		}
-		if strings.TrimSpace(req.TenantID) == "" || strings.TrimSpace(req.ModelID) == "" || r.tenantResolver == nil {
+		if strings.TrimSpace(req.TenantID) == "" || strings.TrimSpace(req.ModelID) == "" || tenantResolver == nil {
 			return upstreamTarget{}, "", domain.ErrChannelUnavailable
 		}
-		resolved, err := r.tenantResolver(ctx, req.TenantID, req.ModelID)
+		resolved, err := tenantResolver(ctx, req.TenantID, req.ModelID)
 		if err != nil {
 			return upstreamTarget{}, "", err
 		}
@@ -457,7 +607,10 @@ func (r *ProviderRouter) resolveChatTarget(ctx context.Context, req domain.TextG
 		}
 		return target, strings.TrimSpace(resolved.UpstreamModel), nil
 	}
-	if r.tenantDispatchResolver != nil || r.tenantResolver != nil {
+	r.mu.RLock()
+	hasTenantResolver := r.tenantDispatchResolver != nil || r.tenantResolver != nil
+	r.mu.RUnlock()
+	if hasTenantResolver {
 		return upstreamTarget{}, "", domain.ErrChannelUnavailable
 	}
 	target, err := r.resolveUpstream(ctx, req.Model)
@@ -471,6 +624,7 @@ func (r *ProviderRouter) resolveChatTarget(ctx context.Context, req domain.TextG
 	if model == "" {
 		return upstreamTarget{}, "", platformerr.New(http.StatusBadRequest, "llm_model_required", "llm.invalid_request")
 	}
+	target.model = model
 	return target, model, nil
 }
 
@@ -478,6 +632,8 @@ func (r *ProviderRouter) resolveUpstream(ctx context.Context, _ ...string) (upst
 	if r == nil {
 		return upstreamTarget{}, domain.ErrProviderNotConfigured
 	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	// Preserve chat_test.go compatibility ONLY when an explicit test server
 	// is configured on ProviderRouter without tenant resolvers; zero legacy pool/env fallback.
 	if r.isLiveAPI && r.apiKey != "" && r.baseURL != "" && r.tenantDispatchResolver == nil && r.tenantResolver == nil {
@@ -493,17 +649,23 @@ func (r *ProviderRouter) resolveUpstream(ctx context.Context, _ ...string) (upst
 
 // SetTenantDispatchResolver installs the selected, PG-verified tenant route.
 func (r *ProviderRouter) SetTenantDispatchResolver(resolver func(context.Context, domain.TextGenerationRequest) (TenantChannelTarget, error)) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.tenantDispatchResolver = resolver
 	if resolver != nil {
 		r.isLiveAPI = true
 	}
 }
 
-// recordUpstream 回报上游调用结果并更新密钥级熔断状态。
+// recordUpstream 回报上游调用结果并按「模型+渠道+密钥 / 整密钥 / 整BaseURL」三级作用域更新熔断状态。
 func (r *ProviderRouter) recordUpstream(target upstreamTarget, err error) {
 	if r == nil {
 		return
 	}
+	tenantID := strings.TrimSpace(target.tenantID)
 	channelID := strings.TrimSpace(target.channelUUID)
 	if channelID == "" {
 		channelID = strings.TrimSpace(target.channel)
@@ -515,50 +677,113 @@ func (r *ProviderRouter) recordUpstream(target upstreamTarget, err error) {
 	if keyID == "" {
 		keyID = "default"
 	}
+	modelID := strings.TrimSpace(target.model)
+	if modelID == "" {
+		modelID = "_default"
+	}
+	baseURL := domain.NormalizeBreakerBaseURL(target.baseURL)
 
 	now := time.Now()
 	r.breakerMu.Lock()
 	defer r.breakerMu.Unlock()
-	if r.breakers == nil {
-		r.breakers = make(map[string]*channelBreakerState)
+	if r.breakerChannels == nil {
+		r.breakerChannels = make(map[breakerChannelKey]*channelBreakerMeta)
 	}
-	chState, ok := r.breakers[channelID]
+	if r.modelKeyBreakers == nil {
+		r.modelKeyBreakers = make(map[breakerChannelKey]map[breakerModelKey]*scopedBreakerState)
+	}
+	if r.keyBreakers == nil {
+		r.keyBreakers = make(map[breakerScopedKey]*scopedBreakerState)
+	}
+	if r.baseURLBreakers == nil {
+		r.baseURLBreakers = make(map[breakerBaseURLKey]*scopedBreakerState)
+	}
+
+	ck := breakerChannelKey{tenantID: tenantID, channelID: channelID}
+	meta, ok := r.breakerChannels[ck]
 	if !ok {
-		chState = &channelBreakerState{keys: make(map[string]*keyBreakerState)}
-		r.breakers[channelID] = chState
+		meta = &channelBreakerMeta{keys: make(map[string]struct{})}
+		r.breakerChannels[ck] = meta
 	}
-	ks, ok := chState.keys[keyID]
+	meta.keys[keyID] = struct{}{}
+	if baseURL != "" {
+		meta.baseURL = baseURL
+	}
+
+	chModels, ok := r.modelKeyBreakers[ck]
 	if !ok {
-		ks = &keyBreakerState{}
-		chState.keys[keyID] = ks
+		chModels = make(map[breakerModelKey]*scopedBreakerState)
+		r.modelKeyBreakers[ck] = chModels
 	}
+	mkKey := breakerModelKey{modelID: modelID, keyID: keyID}
+	ms, ok := chModels[mkKey]
+	if !ok {
+		ms = &scopedBreakerState{}
+		chModels[mkKey] = ms
+	}
+	sk := breakerScopedKey{tenantID: tenantID, channelID: channelID, keyID: keyID}
+	ks, ok := r.keyBreakers[sk]
+	if !ok {
+		ks = &scopedBreakerState{}
+		r.keyBreakers[sk] = ks
+	}
+	var bs *scopedBreakerState
+	if baseURL != "" {
+		bk := breakerBaseURLKey{tenantID: tenantID, baseURL: baseURL}
+		bs, ok = r.baseURLBreakers[bk]
+		if !ok {
+			bs = &scopedBreakerState{}
+			r.baseURLBreakers[bk] = bs
+		}
+	}
+
 	if err == nil {
+		ms.consecutiveErrors = 0
+		ms.openUntil = time.Time{}
 		ks.consecutiveErrors = 0
 		ks.openUntil = time.Time{}
-		return
-	}
-	if !isBreakerFailure(err) {
-		return
-	}
-	ks.consecutiveErrors++
-	if ks.consecutiveErrors >= breakerFailureThreshold {
-		if !now.Before(ks.openUntil) {
-			chState.tripsTotal++
+		if bs != nil {
+			bs.consecutiveErrors = 0
+			bs.openUntil = time.Time{}
 		}
-		ks.openUntil = now.Add(breakerCooldownDuration)
+		return
+	}
+
+	decision := domain.ClassifyUpstreamBreakerError(err)
+	switch decision.Scope {
+	case domain.BreakerScopeModelKey:
+		ms.consecutiveErrors++
+		if decision.ImmediateOpen || ms.consecutiveErrors >= breakerFailureThreshold {
+			if !now.Before(ms.openUntil) {
+				meta.tripsTotal++
+			}
+			ms.openUntil = now.Add(breakerCooldownDuration)
+		}
+	case domain.BreakerScopeKey:
+		ks.consecutiveErrors++
+		if decision.ImmediateOpen || ks.consecutiveErrors >= breakerFailureThreshold {
+			if !now.Before(ks.openUntil) {
+				meta.tripsTotal++
+			}
+			ks.openUntil = now.Add(breakerCooldownDuration)
+		}
+	case domain.BreakerScopeBaseURL:
+		targetState := bs
+		if targetState == nil {
+			targetState = ms
+		}
+		targetState.consecutiveErrors++
+		if decision.ImmediateOpen || targetState.consecutiveErrors >= breakerFailureThreshold {
+			if !now.Before(targetState.openUntil) {
+				meta.tripsTotal++
+			}
+			targetState.openUntil = now.Add(breakerCooldownDuration)
+		}
 	}
 }
 
 func isBreakerFailure(err error) bool {
-	if err == nil || errors.Is(err, context.Canceled) {
-		return false
-	}
-	var statusErr interface{ ProviderHTTPStatus() int }
-	if errors.As(err, &statusErr) {
-		code := statusErr.ProviderHTTPStatus()
-		return code == http.StatusTooManyRequests || code >= 500
-	}
-	return errors.Is(err, context.DeadlineExceeded) || strings.Contains(err.Error(), "llm_call_failed")
+	return domain.ClassifyUpstreamBreakerError(err).Scope != domain.BreakerScopeNone
 }
 
 // recordUsage 记录一次上游调用的用量（尽力而为）。
@@ -590,8 +815,12 @@ func (r *ProviderRouter) recordUsage(
 		latency = 0
 	}
 	// 进程内指标（INK-056）：与审计落库解耦，无数据库时同样可用。
-	if r.metricsRecorder != nil {
-		r.metricsRecorder.RecordCall(domain.CallMetric{
+	r.mu.RLock()
+	metricsRec := r.metricsRecorder
+	usageRec := r.usageRecorder
+	r.mu.RUnlock()
+	if metricsRec != nil {
+		metricsRec.RecordCall(domain.CallMetric{
 			Model:        strings.TrimSpace(model),
 			ModelType:    target.modelType,
 			Channel:      target.channel,
@@ -602,10 +831,10 @@ func (r *ProviderRouter) recordUsage(
 			OutputTokens: outputTokens,
 		})
 	}
-	if r.usageRecorder == nil {
+	if usageRec == nil {
 		return
 	}
-	r.usageRecorder.Record(ctx, domain.UsageRecord{
+	usageRec.Record(ctx, domain.UsageRecord{
 		RequestID:    strings.TrimSpace(requestID),
 		TaskKey:      strings.TrimSpace(taskKey),
 		Model:        strings.TrimSpace(model),
@@ -625,7 +854,9 @@ func (r *ProviderRouter) SetMetricsRecorder(recorder domain.MetricsRecorder) {
 	if r == nil {
 		return
 	}
+	r.mu.Lock()
 	r.metricsRecorder = recorder
+	r.mu.Unlock()
 }
 
 // SetUsageRecorder 注入用量记录器（组合根调用）。
@@ -636,5 +867,7 @@ func (r *ProviderRouter) SetUsageRecorder(recorder domain.UsageRecorder) {
 	if r == nil {
 		return
 	}
+	r.mu.Lock()
 	r.usageRecorder = recorder
+	r.mu.Unlock()
 }

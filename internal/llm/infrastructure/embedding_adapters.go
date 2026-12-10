@@ -142,11 +142,21 @@ func (r *ProviderRouter) Embeddings(ctx context.Context, req domain.EmbeddingReq
 		return domain.EmbeddingResult{}, fmt.Errorf("%w: embedding does not support protocol %q", domain.ErrCapability, target.Protocol)
 	}
 
+	modelKey := strings.TrimSpace(target.ModelID)
+	if modelKey == "" {
+		modelKey = model
+	}
 	ut := upstreamTarget{
-		baseURL:  strings.TrimRight(strings.TrimSpace(target.BaseURL), "/"),
-		apiKey:   target.APIKey,
-		protocol: protocol,
-		leaseID:  -1,
+		baseURL:     strings.TrimRight(strings.TrimSpace(target.BaseURL), "/"),
+		apiKey:      target.APIKey,
+		tenantID:    target.TenantID,
+		channel:     target.ChannelID,
+		channelUUID: target.ChannelID,
+		keyUUID:     target.KeyID,
+		model:       modelKey,
+		modelType:   target.ModelType,
+		protocol:    protocol,
+		leaseID:     -1,
 	}
 
 	startedAt := time.Now()
@@ -272,7 +282,7 @@ func (r *ProviderRouter) embedOpenAI(ctx context.Context, ut upstreamTarget, mod
 
 	resp, err := r.httpClient().Do(httpReq)
 	if err != nil {
-		return domain.EmbeddingResult{}, nil, platformerr.Internal("llm_call_failed", "llm.generation_failed", err.Error())
+		return domain.EmbeddingResult{}, nil, wrapUpstreamTransportError(err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -282,7 +292,7 @@ func (r *ProviderRouter) embedOpenAI(ctx context.Context, ut upstreamTarget, mod
 
 	var decoded openAIEmbeddingResponse
 	if err := json.NewDecoder(resp.Body).Decode(&decoded); err != nil {
-		return domain.EmbeddingResult{}, nil, platformerr.Internal("llm_decode_failed", "llm.generation_failed", err.Error())
+		return domain.EmbeddingResult{}, nil, platformerr.Wrap(newUpstreamStatusError(http.StatusBadGateway, err.Error()), http.StatusInternalServerError, "llm_decode_failed", "llm.generation_failed")
 	}
 	if decoded.Error != nil && strings.TrimSpace(decoded.Error.Message) != "" {
 		return domain.EmbeddingResult{}, nil, platformerr.Wrap(newUpstreamStatusError(http.StatusBadGateway, decoded.Error.Message), http.StatusBadGateway, "upstream_error", "llm.generation_failed", http.StatusBadGateway)
@@ -401,7 +411,7 @@ func (r *ProviderRouter) embedGemini(ctx context.Context, ut upstreamTarget, tar
 
 	resp, err := r.httpClient().Do(httpReq)
 	if err != nil {
-		return domain.EmbeddingResult{}, nil, platformerr.Internal("llm_call_failed", "llm.generation_failed", err.Error())
+		return domain.EmbeddingResult{}, nil, wrapUpstreamTransportError(err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -416,7 +426,7 @@ func (r *ProviderRouter) embedGemini(ctx context.Context, ut upstreamTarget, tar
 	if !isBatch {
 		var decoded geminiEmbedContentResponse
 		if err := json.NewDecoder(resp.Body).Decode(&decoded); err != nil {
-			return domain.EmbeddingResult{}, nil, platformerr.Internal("llm_decode_failed", "llm.generation_failed", err.Error())
+			return domain.EmbeddingResult{}, nil, platformerr.Wrap(newUpstreamStatusError(http.StatusBadGateway, err.Error()), http.StatusInternalServerError, "llm_decode_failed", "llm.generation_failed")
 		}
 		if decoded.Error != nil && strings.TrimSpace(decoded.Error.Message) != "" {
 			return domain.EmbeddingResult{}, nil, platformerr.Wrap(newUpstreamStatusError(http.StatusBadGateway, decoded.Error.Message), http.StatusBadGateway, "upstream_error", "llm.generation_failed", http.StatusBadGateway)
@@ -429,7 +439,7 @@ func (r *ProviderRouter) embedGemini(ctx context.Context, ut upstreamTarget, tar
 	} else {
 		var decoded geminiBatchEmbedContentsResponse
 		if err := json.NewDecoder(resp.Body).Decode(&decoded); err != nil {
-			return domain.EmbeddingResult{}, nil, platformerr.Internal("llm_decode_failed", "llm.generation_failed", err.Error())
+			return domain.EmbeddingResult{}, nil, platformerr.Wrap(newUpstreamStatusError(http.StatusBadGateway, err.Error()), http.StatusInternalServerError, "llm_decode_failed", "llm.generation_failed")
 		}
 		if decoded.Error != nil && strings.TrimSpace(decoded.Error.Message) != "" {
 			return domain.EmbeddingResult{}, nil, platformerr.Wrap(newUpstreamStatusError(http.StatusBadGateway, decoded.Error.Message), http.StatusBadGateway, "upstream_error", "llm.generation_failed", http.StatusBadGateway)

@@ -42,7 +42,8 @@ func (s *Scheduler) recordModelUsage(ctx context.Context, tenantID, runID string
 		}
 		payload, err := json.Marshal(d.UsageUpdatedPayload{
 			InputTokens: output.InputTokens, OutputTokens: output.OutputTokens,
-			CostMicros: output.CostMicros, Currency: "CNY", Estimated: output.Estimated,
+			CachedTokens: output.CachedTokens,
+			CostMicros:   output.CostMicros, Currency: "CNY", Estimated: output.Estimated,
 		})
 		if err != nil {
 			return err

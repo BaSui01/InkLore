@@ -42,9 +42,9 @@ func One(s string, choices ...string) bool {
 
 var factKeyPattern = regexp.MustCompile("^[a-z][a-z0-9_]{0,119}$")
 
-func requiredObject(raw []byte, required, nullable []string) error {
+func requiredObject(raw []byte, required, optional []string) error {
 	var obj map[string]json.RawMessage
-	if json.Unmarshal(raw, &obj) != nil || obj == nil || len(obj) != len(required) {
+	if json.Unmarshal(raw, &obj) != nil || obj == nil {
 		return Malformed()
 	}
 	for _, k := range required {
@@ -52,7 +52,12 @@ func requiredObject(raw []byte, required, nullable []string) error {
 		if !ok {
 			return Malformed()
 		}
-		if string(v) == "null" && !One(k, nullable...) {
+		if string(v) == "null" && !One(k, optional...) {
+			return Malformed()
+		}
+	}
+	for k := range obj {
+		if !One(k, required...) && !One(k, optional...) {
 			return Malformed()
 		}
 	}
@@ -133,7 +138,7 @@ type Entity struct {
 }
 
 func (e Entity) Lore() Lore {
-	return Lore{ID: e.ID, TenantID: e.TenantID, CreatedAt: e.CreatedAt, UpdatedAt: e.UpdatedAt, Revision: e.Revision, NovelID: e.NovelID, Title: e.Name, Description: e.Description, Category: e.Category, Status: e.Status, DeletedAt: e.DeletedAt}
+	return Lore{ID: e.ID, TenantID: e.TenantID, CreatedAt: e.CreatedAt, UpdatedAt: e.UpdatedAt, Revision: e.Revision, NovelID: e.NovelID, Title: e.Name, Description: e.Description, Category: e.Category, Status: e.Status, DeletedAt: e.DeletedAt, PortraitFileID: e.PortraitFileID, Profile: e.Profile}
 }
 func (e Entity) Public() any {
 	if e.Kind == "character" {

@@ -432,7 +432,7 @@ func (a *App) registerUnifiedLogRoutes(engine *gin.Engine) {
 					return idempotency.CommandOutcome{}, res.Error
 				}
 				if res.RowsAffected == 0 {
-					return idempotency.CommandOutcome{}, platformerr.Contract(409, "platform.conflict", nil)
+					return idempotency.CommandOutcome{}, platformerr.Contract(409, "platform.version_conflict", nil)
 				}
 				newRev := wire.ExpectedRevision + 1
 				revStr := strconv.Itoa(newRev)
@@ -473,8 +473,14 @@ func (a *App) registerUnifiedLogRoutes(engine *gin.Engine) {
 			response.Fail(c, err)
 			return
 		}
-		if result.Status == http.StatusOK {
-			logger.ApplyRuntimeSettings(wire.LogLevel, wire.RetentionDays, *wire.ProjectLogsEnabled)
+		if result.Status == http.StatusOK && !result.Replay {
+			newRev := wire.ExpectedRevision + 1
+			a.logSettingsMu.Lock()
+			if newRev > a.logSettingsRev {
+				a.logSettingsRev = newRev
+				logger.ApplyRuntimeSettings(wire.LogLevel, wire.RetentionDays, *wire.ProjectLogsEnabled)
+			}
+			a.logSettingsMu.Unlock()
 		}
 		for key, value := range result.Headers() {
 			c.Header(key, value)

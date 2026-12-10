@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/url"
+	"strings"
+	"unicode/utf8"
 
 	d "InkLore/internal/agent/domain"
 	"InkLore/internal/platform/cursor"
@@ -21,8 +23,35 @@ func validateCreatorPolicySelection(in d.CreateRunInput, raw []byte) error {
 	if err := decoder.Decode(&checked); err != nil {
 		return d.ErrValidationFailed(nil)
 	}
-	if !scope.ValidID(in.TaskPolicyVersionID) || in.TaskKey != "" || in.ModelID != nil || in.ModelKey != nil || !d.IsCreatorTaskKind(in.TaskKind) {
+	if !scope.ValidID(in.TaskPolicyVersionID) || in.TaskKey != "" || in.ModelKey != nil || !d.IsCreatorTaskKind(in.TaskKind) {
 		return d.ErrValidationFailed(map[string]any{"reason": "select a published task_policy_version_id for task_kind"})
+	}
+	if in.ModelID != nil && strings.TrimSpace(*in.ModelID) != "" && !scope.ValidID(strings.TrimSpace(*in.ModelID)) {
+		return d.ErrValidationFailed(map[string]any{"reason": "invalid model_id"})
+	}
+	if !d.IsValidReasoningEffort(in.ReasoningEffort) {
+		return d.ErrValidationFailed(map[string]any{"reason": "invalid reasoning_effort"})
+	}
+	if !d.IsValidServiceTier(in.ServiceTier) {
+		return d.ErrValidationFailed(map[string]any{"reason": "invalid service_tier"})
+	}
+	if len(in.AgentOverrides) > 32 {
+		return d.ErrValidationFailed(map[string]any{"reason": "too many agent_overrides"})
+	}
+	for k, ov := range in.AgentOverrides {
+		trimmedKey := strings.TrimSpace(k)
+		if trimmedKey == "" || utf8.RuneCountInString(trimmedKey) > 120 {
+			return d.ErrValidationFailed(map[string]any{"reason": "invalid agent_overrides key"})
+		}
+		if ov.ModelID != nil && strings.TrimSpace(*ov.ModelID) != "" && !scope.ValidID(strings.TrimSpace(*ov.ModelID)) {
+			return d.ErrValidationFailed(map[string]any{"reason": "invalid agent_overrides model_id"})
+		}
+		if !d.IsValidReasoningEffort(ov.ReasoningEffort) {
+			return d.ErrValidationFailed(map[string]any{"reason": "invalid agent_overrides reasoning_effort"})
+		}
+		if !d.IsValidServiceTier(ov.ServiceTier) {
+			return d.ErrValidationFailed(map[string]any{"reason": "invalid agent_overrides service_tier"})
+		}
 	}
 	return nil
 }

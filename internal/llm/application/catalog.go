@@ -300,9 +300,13 @@ func (s *Catalog) Write(ctx context.Context, p identity.Principal, kind d.Kind, 
 		var meta struct {
 			ID       string
 			Revision int64
+			Version  int64
 		}
 		if json.Unmarshal(result, &meta) != nil {
 			return d.ErrInvalid
+		}
+		if meta.Revision < 1 && meta.Version >= 1 {
+			meta.Revision = meta.Version
 		}
 		catalogStage(tx, kind, action, "repository_staged", nil)
 		step = "audit_outbox"
@@ -550,17 +554,51 @@ func (s *Catalog) validate(ctx context.Context, tenant string, kind d.Kind, old 
 			return err
 		}
 		providerID := strFrom(channel, "provider_id")
-		keyProto := strings.ToLower(strings.TrimSpace(str("protocol")))
-		if keyProto == "" && len(old) > 0 {
-			keyProto = strings.ToLower(strings.TrimSpace(strFrom(previous, "protocol")))
+		providerObj, err := get(d.Providers, providerID)
+		if err != nil {
+			return err
 		}
-		if keyProto == "" {
-			keyProto = strings.ToLower(strings.TrimSpace(strFrom(channel, "protocol")))
+		providerProto := strFrom(providerObj, "protocol")
+		allowedChannelProtos := map[string]bool{}
+		if chProto := strings.ToLower(strings.TrimSpace(strFrom(channel, "protocol"))); chProto != "" {
+			allowedChannelProtos[chProto] = true
 		}
-		if !d.IsValidChannelProtocol(keyProto) {
+		if mlist, ok := channel["models"].([]any); ok {
+			for _, item := range mlist {
+				if mmap, ok := item.(map[string]any); ok {
+					if bp := strings.ToLower(strings.TrimSpace(strFrom(mmap, "protocol"))); bp != "" {
+						allowedChannelProtos[bp] = true
+					}
+				}
+			}
+		}
+		rawSlice, ok := stringSliceField(data["protocols"])
+		if !ok || len(rawSlice) == 0 {
 			return d.ErrInvalid
 		}
-		data["protocol"] = keyProto
+		keyProtos := make([]string, 0, len(rawSlice))
+		seenProto := make(map[string]bool, len(rawSlice))
+		for _, rp := range rawSlice {
+			norm := strings.ToLower(strings.TrimSpace(rp))
+			if !d.IsValidChannelProtocol(norm) {
+				return d.ErrInvalid
+			}
+			if !d.ValidateProviderChannelProtocol(providerProto, norm) && !allowedChannelProtos[norm] {
+				return d.ErrInvalid
+			}
+			if !seenProto[norm] {
+				seenProto[norm] = true
+				keyProtos = append(keyProtos, norm)
+			}
+		}
+		if len(keyProtos) == 0 {
+			return d.ErrInvalid
+		}
+		if singleProto := strings.ToLower(strings.TrimSpace(str("protocol"))); singleProto != "" && singleProto != keyProtos[0] {
+			return d.ErrInvalid
+		}
+		data["protocols"] = keyProtos
+		delete(data, "protocol")
 		if rawModelIDs, hasModelIDs := data["model_ids"]; hasModelIDs && rawModelIDs != nil {
 			mids, ok := stringSliceField(rawModelIDs)
 			if !ok {
@@ -1291,5 +1329,12 @@ func (c *Catalog) GetRouteBreakers(ctx context.Context, p identity.Principal) ([
 	if snaps == nil {
 		return []d.ChannelBreakerSnapshot{}, nil
 	}
-	return snaps, nil
+	out := make([]d.ChannelBreakerSnapshot, 0, len(snaps))
+	for _, s := range snaps {
+		if s.TenantID != "" && s.TenantID != p.TenantID {
+			continue
+		}
+		out = append(out, s)
+	}
+	return out, nil
 }

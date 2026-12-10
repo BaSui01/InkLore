@@ -21,7 +21,7 @@ func TestSecretReferenceInputContractRejectsPlain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	in := d.KeyInput{ChannelID: "11111111-1111-4111-8111-111111111111", Title: "Reference", SecretRef: d.SecretRef{Kind: "env", Locator: "TEST_API_KEY", Version: "v1"}, Weight: 1, RPM: 1, Concurrency: 1, Enabled: true}
+	in := d.KeyInput{ChannelID: "11111111-1111-4111-8111-111111111111", Protocols: []string{d.ProtocolOpenAI}, Title: "Reference", SecretRef: d.SecretRef{Kind: "env", Locator: "TEST_API_KEY", Version: "v1"}, Weight: 1, RPM: 1, Concurrency: 1, Enabled: true}
 	raw, _ := json.Marshal(in)
 	if err := validate(d.Keys, raw); err != nil {
 		t.Fatal(err)
@@ -47,12 +47,12 @@ func TestMultiProtocolSchemaContracts(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1. KeyInput supports protocol + model_ids.
+	// 1. KeyInput requires protocols (M:N) and supports model_ids; legacy protocol field must be rejected.
 	keyIn := d.KeyInput{
 		ChannelID:   "11111111-1111-4111-8111-111111111111",
-		Protocol:    d.ProtocolResponses,
+		Protocols:   []string{d.ProtocolOpenAI, d.ProtocolGemini, d.ProtocolTypeSafe},
 		ModelIDs:    []string{"22222222-2222-4222-8222-222222222222"},
-		Title:       "Model-scoped key",
+		Title:       "Model-scoped multi-protocol key",
 		SecretRef:   d.SecretRef{Kind: "env", Locator: "TEST_API_KEY", Version: "v1"},
 		Weight:      100,
 		RPM:         600,
@@ -61,7 +61,21 @@ func TestMultiProtocolSchemaContracts(t *testing.T) {
 	}
 	rawKey, _ := json.Marshal(keyIn)
 	if err := validate(d.Keys, rawKey); err != nil {
-		t.Fatalf("KeyInput with protocol + model_ids failed validation: %v", err)
+		t.Fatalf("KeyInput with protocols + model_ids failed validation: %v", err)
+	}
+	legacyKey := map[string]any{
+		"channel_id":  "11111111-1111-4111-8111-111111111111",
+		"protocol":    d.ProtocolOpenAI,
+		"title":       "Legacy single protocol",
+		"secret_ref":  d.SecretRef{Kind: "env", Locator: "TEST_API_KEY", Version: "v1"},
+		"weight":      100,
+		"rpm":         600,
+		"concurrency": 20,
+		"enabled":     true,
+	}
+	rawLegacyKey, _ := json.Marshal(legacyKey)
+	if err := validate(d.Keys, rawLegacyKey); err == nil {
+		t.Fatal("KeyInput still accepts legacy single-protocol payload")
 	}
 
 	// 2. ChannelInput supports per-binding protocol.

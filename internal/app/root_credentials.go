@@ -8,6 +8,7 @@ import (
 	"InkLore/internal/platform/audit"
 	platformerr "InkLore/internal/platform/errors"
 	"InkLore/internal/platform/identity"
+	"InkLore/internal/platform/scope"
 	"InkLore/internal/platform/uow"
 )
 
@@ -42,6 +43,9 @@ func SetRootCredentials(ctx context.Context, manager *uow.Manager, email, passwo
 		if !isOperator {
 			return platformerr.Contract(403, "auth.forbidden", nil)
 		}
+		if err = db.Exec("UPDATE platform_users SET username=NULL,revision=revision+1,updated_at=clock_timestamp() WHERE lower(username)='root' AND id<>?", userID).Error; err != nil {
+			return err
+		}
 		if err = db.Exec("UPDATE platform_users SET username='root',global_roles=ARRAY['super_admin']::text[],password_hash=?,revision=revision+1,updated_at=clock_timestamp() WHERE id=?", hash, userID).Error; err != nil {
 			return err
 		}
@@ -53,6 +57,9 @@ func SetRootCredentials(ctx context.Context, manager *uow.Manager, email, passwo
 			return err
 		}
 		if err = db.Exec("UPDATE platform_sessions SET revoked_at=clock_timestamp(),revision=revision+1,updated_at=clock_timestamp() WHERE user_id=? AND revoked_at IS NULL", userID).Error; err != nil {
+			return err
+		}
+		if err = db.Exec("UPDATE platform_mcp_api_keys SET revoked_at=clock_timestamp(),revoked_by=? WHERE user_id=? AND revoked_at IS NULL", userID, userID).Error; err != nil {
 			return err
 		}
 		var tenantIDs []string
@@ -67,4 +74,118 @@ func SetRootCredentials(ctx context.Context, manager *uow.Manager, email, passwo
 		}
 		return nil
 	})
+}
+
+// CreateOperatorMCPKey creates a persistent HTTP MCP API Key for an active operator/super_admin user.
+func CreateOperatorMCPKey(ctx context.Context, manager *uow.Manager, email, username, tenantID, name string, readOnly bool, expiresInDays int) (identity.CreatedMCPAPIKey, error) {
+	email = strings.ToLower(strings.TrimSpace(email))
+	username = strings.ToLower(strings.TrimSpace(username))
+	tenantID = strings.TrimSpace(tenantID)
+	name = strings.TrimSpace(name)
+	if email != "" && username != "" {
+		return identity.CreatedMCPAPIKey{}, platformerr.Contract(400, "platform.validation_failed", nil)
+	}
+	if tenantID != "" && !scope.ValidID(tenantID) {
+		return identity.CreatedMCPAPIKey{}, platformerr.Contract(400, "platform.validation_failed", nil)
+	}
+	if name == "" {
+		name = "Antigravity 本地运维"
+	}
+	var created identity.CreatedMCPAPIKey
+	err := manager.Within(ctx, func(txctx context.Context) error {
+		db, err := manager.Require(txctx)
+		if err != nil {
+			return err
+		}
+		var userID string
+		switch {
+		case email != "":
+			q := db.Raw("SELECT id FROM platform_users WHERE lower(email)=? AND status='active'", email).Scan(&userID)
+			if q.Error != nil {
+				return q.Error
+			}
+			if q.RowsAffected != 1 {
+				return platformerr.Contract(404, "platform.resource_not_found", nil)
+			}
+		case username != "":
+			q := db.Raw("SELECT id FROM platform_users WHERE lower(username)=? AND status='active'", username).Scan(&userID)
+			if q.Error != nil {
+				return q.Error
+			}
+			if q.RowsAffected != 1 {
+				return platformerr.Contract(404, "platform.resource_not_found", nil)
+			}
+		default:
+			q := db.Raw("SELECT id FROM platform_users WHERE status='active' AND ('super_admin'=ANY(global_roles) OR username='root') ORDER BY created_at ASC LIMIT 1").Scan(&userID)
+			if q.Error != nil {
+				return q.Error
+			}
+			if q.RowsAffected != 1 {
+				return platformerr.Contract(404, "platform.resource_not_found", nil)
+			}
+		}
+		targetTenant := tenantID
+		if targetTenant == "" {
+			q := db.Raw(`
+				SELECT m.tenant_id
+				FROM platform_memberships m
+				JOIN platform_tenants t ON t.id = m.tenant_id
+				WHERE m.user_id = ? AND m.status = 'active' AND t.status = 'active'
+				  AND ('operator'=ANY(m.roles) OR 'auditor'=ANY(m.roles))
+				ORDER BY t.created_at ASC, m.created_at ASC LIMIT 1`, userID).Scan(&targetTenant)
+			if q.Error != nil {
+				return q.Error
+			}
+			if q.RowsAffected != 1 {
+				return platformerr.Contract(403, "auth.forbidden", nil)
+			}
+		}
+		var isOperator bool
+		if err := db.Raw(`
+			SELECT EXISTS(
+				SELECT 1 FROM platform_memberships m
+				JOIN platform_tenants t ON t.id = m.tenant_id
+				JOIN platform_users u ON u.id = m.user_id
+				WHERE m.tenant_id=? AND m.user_id=? AND m.status='active' AND t.status='active' AND u.status='active'
+				  AND ('operator'=ANY(m.roles) OR 'super_admin'=ANY(u.global_roles))
+			)`, targetTenant, userID).Scan(&isOperator).Error; err != nil {
+			return err
+		}
+		if !isOperator {
+			return platformerr.Contract(403, "auth.forbidden", nil)
+		}
+		res, err := identity.IssueMCPKeyDirect(txctx, manager, targetTenant, userID, identity.CreateMCPAPIKeyInput{
+			Name:          name,
+			ReadOnly:      readOnly,
+			ExpiresInDays: expiresInDays,
+		})
+		if err != nil {
+			return err
+		}
+		keyName := res.Key.Name
+		roStr := "false"
+		if res.Key.ReadOnly {
+			roStr = "true"
+		}
+		requestID, traceID := correlation(txctx)
+		if _, err := audit.New(manager).Append(txctx, audit.Record{
+			TenantID:   targetTenant,
+			ActorID:    &userID,
+			Audience:   "admin",
+			Action:     audit.ActionMCPKeyCreated,
+			Outcome:    "succeeded",
+			ResourceID: &res.Key.ID,
+			RequestID:  requestID,
+			TraceID:    traceID,
+			SafeChanges: []audit.SafeChange{
+				{Field: "mcp_server", After: &keyName},
+				{Field: "read_only", After: &roStr},
+			},
+		}); err != nil {
+			return err
+		}
+		created = res
+		return nil
+	})
+	return created, err
 }

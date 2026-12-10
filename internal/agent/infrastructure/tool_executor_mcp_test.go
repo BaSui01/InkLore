@@ -68,12 +68,15 @@ func TestMCPSecretSealAndDecrypt(t *testing.T) {
 		t.Fatalf("unexpected sealed secret output: cipher=%q fp=%q", cipherText, fp)
 	}
 
-	plain, err := DecryptMCPServerSecret(cipherText)
+	plain, err := DecryptMCPServerSecretForTenant(tenantID, cipherText)
 	if err != nil {
-		t.Fatalf("DecryptMCPServerSecret failed: %v", err)
+		t.Fatalf("DecryptMCPServerSecretForTenant failed: %v", err)
 	}
 	if plain != "Bearer super-secret-token" {
 		t.Fatalf("unexpected plaintext: %q", plain)
+	}
+	if _, err := DecryptMCPServerSecretForTenant("22222222-2222-4222-8222-222222222222", cipherText); err == nil {
+		t.Fatalf("expected decryption with mismatched tenant AAD to fail")
 	}
 
 	_, fpOther, err := EncryptMCPServerSecret("22222222-2222-4222-8222-222222222222", "Bearer super-secret-token")

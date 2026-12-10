@@ -56,6 +56,7 @@ type responsesRequest struct {
 	Seed              *int                 `json:"seed,omitempty"`
 	Stop              []string             `json:"stop,omitempty"`
 	MaxOutputTokens   int                  `json:"max_output_tokens"`
+	PromptCacheKey    string               `json:"prompt_cache_key,omitempty"`
 	Stream            bool                 `json:"stream,omitempty"`
 }
 
@@ -271,6 +272,7 @@ func buildResponsesRequest(req nativeTextRequest, stream bool) (responsesRequest
 		Seed:              req.Seed,
 		Stop:              req.Stop,
 		MaxOutputTokens:   req.MaxTokens,
+		PromptCacheKey:    strings.TrimSpace(req.RequestID),
 		Stream:            stream,
 	}, nil
 }
@@ -289,7 +291,7 @@ func (r *ProviderRouter) responsesChat(ctx context.Context, target upstreamTarge
 		return domain.TextGenerationResponse{}, err
 	}
 	if decoded.Error != nil && decoded.Error.Message != "" {
-		return domain.TextGenerationResponse{}, platformerr.New(http.StatusInternalServerError, "upstream_error", decoded.Error.Message)
+		return domain.TextGenerationResponse{}, platformerr.Wrap(newUpstreamStatusError(http.StatusBadGateway, decoded.Error.Message), http.StatusInternalServerError, "upstream_error", "llm.generation_failed")
 	}
 
 	result := domain.TextGenerationResponse{
@@ -355,7 +357,7 @@ func (r *ProviderRouter) responsesStream(ctx context.Context, target upstreamTar
 			if msg == "" {
 				msg = string(data)
 			}
-			return platformerr.New(http.StatusInternalServerError, "upstream_stream_error", msg)
+			return platformerr.Wrap(newUpstreamStatusError(http.StatusBadGateway, msg), http.StatusInternalServerError, "upstream_stream_error", "llm.generation_failed")
 		}
 
 		var ssePayload struct {

@@ -419,7 +419,7 @@ func (r *ProviderRouter) decideOpenAI(ctx context.Context, target upstreamTarget
 		return domain.DecisionResult{}, err
 	}
 	if decoded.Error != nil && decoded.Error.Message != "" {
-		return domain.DecisionResult{}, platformerr.New(http.StatusBadGateway, "upstream_error", decoded.Error.Message)
+		return domain.DecisionResult{}, platformerr.Wrap(newUpstreamStatusError(http.StatusBadGateway, decoded.Error.Message), http.StatusBadGateway, "upstream_error", "llm.generation_failed")
 	}
 
 	usage, err := parseDecisionUsage(decoded.Usage, nil)
@@ -614,7 +614,7 @@ func (r *ProviderRouter) decideGemini(ctx context.Context, target upstreamTarget
 		return domain.DecisionResult{}, err
 	}
 	if decoded.Error != nil && decoded.Error.Message != "" {
-		return domain.DecisionResult{}, platformerr.New(http.StatusBadGateway, "upstream_error", decoded.Error.Message)
+		return domain.DecisionResult{}, platformerr.Wrap(newUpstreamStatusError(http.StatusBadGateway, decoded.Error.Message), http.StatusBadGateway, "upstream_error", "llm.generation_failed")
 	}
 
 	usage, err := parseDecisionUsage(decoded.Usage, decoded.UsageMetadata)
@@ -729,7 +729,7 @@ func (r *ProviderRouter) decideTypeSafe(ctx context.Context, target upstreamTarg
 		return domain.DecisionResult{}, err
 	}
 	if decoded.Error != nil && decoded.Error.Message != "" {
-		return domain.DecisionResult{}, platformerr.New(http.StatusBadGateway, "upstream_error", decoded.Error.Message)
+		return domain.DecisionResult{}, platformerr.Wrap(newUpstreamStatusError(http.StatusBadGateway, decoded.Error.Message), http.StatusBadGateway, "upstream_error", "llm.generation_failed")
 	}
 
 	usage, err := parseDecisionUsage(decoded.Usage, nil)

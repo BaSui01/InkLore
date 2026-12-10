@@ -51,6 +51,7 @@ type ModelMessage struct {
 type ModelGenerateInput struct {
 	ExecutionKey      string
 	TenantID          string
+	OwnerUserID       string
 	RunID             string
 	NodeKey           string
 	TaskKey           string
@@ -60,6 +61,7 @@ type ModelGenerateInput struct {
 	UserInstruction   string
 	ContextText       string
 	Messages          []ModelMessage
+	StepMessages      []ModelMessage
 	Tools             []ToolView
 	ToolChoice        any
 	ParallelToolCalls *bool
@@ -86,6 +88,7 @@ type ModelGenerateOutput struct {
 	ToolCalls        []ToolCall
 	InputTokens      int64
 	OutputTokens     int64
+	CachedTokens     int64
 	CostMicros       int64
 	Estimated        bool
 	UsageReceiptID   *string
@@ -123,14 +126,17 @@ type ModelUsageSweepPort interface {
 
 // ToolCallInput is the input for Act phase tool execution.
 type ToolCallInput struct {
-	TenantID      string
-	RunID         string
-	NodeID        string
-	ExecutionKey  string
-	ToolKey       string
-	ToolVersionID string
-	Arguments     json.RawMessage
-	SideEffect    string
+	TenantID       string
+	OwnerUserID    string
+	OwnerSessionID string
+	NovelID        string
+	RunID          string
+	NodeID         string
+	ExecutionKey   string
+	ToolKey        string
+	ToolVersionID  string
+	Arguments      json.RawMessage
+	SideEffect     string
 }
 
 // ToolCallOutput is the result from a tool execution.
@@ -146,6 +152,33 @@ type ToolCallOutput struct {
 // ToolExecutionPort defines the boundary for executing tools.
 type ToolExecutionPort interface {
 	ExecuteTool(ctx context.Context, input ToolCallInput) (*ToolCallOutput, error)
+}
+
+// ToolGuardInput carries context for AI decision-model approval screening.
+type ToolGuardInput struct {
+	TenantID    string
+	OwnerUserID string
+	RunID       string
+	NodeID      string
+	ToolKey     string
+	SideEffect  string
+	HighRisk    bool
+	Arguments   json.RawMessage
+	Instruction string
+}
+
+// ToolGuardDecision is returned by a decision-model tool guard.
+// A nil decision signals that no decision model is configured so callers should degrade cleanly.
+type ToolGuardDecision struct {
+	Verdict    string  `json:"verdict"` // approve | require_human | reject
+	Confidence float64 `json:"confidence"`
+	Reason     string  `json:"reason,omitempty"`
+	Source     string  `json:"source"` // decision_model | fallback
+}
+
+// ToolGuardPort evaluates non-read-only tool invocations under decision_auto mode.
+type ToolGuardPort interface {
+	EvaluateToolCall(ctx context.Context, input ToolGuardInput) (*ToolGuardDecision, error)
 }
 
 // TaskResourcePort validates and prepares resource snapshots from content/outline/worldview/etc.
@@ -178,6 +211,7 @@ type RunRepository interface {
 	GetAuditRun(ctx context.Context, tenantID, runID string) (*AuditRunRecord, error)
 	CountActiveRunsByOwner(ctx context.Context, tenantID, ownerID string) (int, error)
 	UpdateRunStatus(ctx context.Context, tenantID, runID string, expectedRev int64, newStatus RunStatus) (*AgentRun, error)
+	BindRunNovel(ctx context.Context, tenantID, runID, novelID string) error
 	AppendUsageReceipt(ctx context.Context, tenantID, runID string, expectedRev int64, receiptID string) error
 	TerminateRun(ctx context.Context, tenantID, runID string, expectedRev int64, targetStatus RunStatus, reason, errorCode string, retryable bool, receiptIDs []string) (*AgentRun, error)
 	AllocateNextSeq(ctx context.Context, tenantID, runID string) (int64, error)
@@ -220,4 +254,9 @@ type RunRepository interface {
 	AppendEvents(ctx context.Context, tenantID string, events []*AgentRunEvent) error
 	GetEventsAfter(ctx context.Context, tenantID, runID string, afterSeq int64, limit int) ([]AgentRunEvent, error)
 	CheckEventCursorExpired(ctx context.Context, tenantID, runID string, cursorSeq int64) (bool, error)
+}
+
+// SubagentNodeRepository optionally inserts dynamic subagent child nodes during run execution.
+type SubagentNodeRepository interface {
+	InsertRunNode(ctx context.Context, tenantID string, node *AgentRunNode) error
 }

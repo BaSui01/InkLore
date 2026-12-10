@@ -43,6 +43,7 @@ type FilePort interface {
 
 type GenerationRequest struct {
 	TenantID        string
+	ActorUserID     string
 	TaskKind        string
 	ContextSegments []string
 	Brief           string

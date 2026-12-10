@@ -11,6 +11,7 @@ import (
 	"net/textproto"
 	"net/url"
 	"strings"
+	"time"
 
 	"InkLore/internal/llm/domain"
 	platformerr "InkLore/internal/platform/errors"
@@ -166,18 +167,27 @@ func (r *ProviderRouter) resolveTenantTarget(ctx context.Context, tenantID, mode
 
 // toUpstreamTarget adapts a TenantChannelTarget for ProviderRouter helpers.
 func toUpstreamTarget(target TenantChannelTarget) upstreamTarget {
+	modelKey := strings.TrimSpace(target.ModelID)
+	if modelKey == "" {
+		modelKey = strings.TrimSpace(target.UpstreamModel)
+	}
 	return upstreamTarget{
-		baseURL:  target.BaseURL,
-		apiKey:   target.APIKey,
-		protocol: target.Protocol,
-		channel:  target.ChannelID,
-		leaseID:  -1,
+		baseURL:     target.BaseURL,
+		apiKey:      target.APIKey,
+		tenantID:    target.TenantID,
+		protocol:    target.Protocol,
+		channel:     target.ChannelID,
+		channelUUID: target.ChannelID,
+		keyUUID:     target.KeyID,
+		model:       modelKey,
+		modelType:   target.ModelType,
+		leaseID:     -1,
 	}
 }
 
 // GenerateImage executes text-to-image and image-to-image generation strictly by
 // (target.Protocol, target.Metadata["image_api_mode"]) with zero model-name guessing.
-func (r *ProviderRouter) GenerateImage(ctx context.Context, req domain.ImageGenerationRequest) (domain.ImageGenerationResponse, error) {
+func (r *ProviderRouter) GenerateImage(ctx context.Context, req domain.ImageGenerationRequest) (resp domain.ImageGenerationResponse, err error) {
 	if r == nil || (!r.isLiveAPI && r.tenantDispatchResolver == nil && r.tenantResolver == nil) {
 		return domain.ImageGenerationResponse{}, domain.ErrProviderNotConfigured
 	}
@@ -209,6 +219,23 @@ func (r *ProviderRouter) GenerateImage(ctx context.Context, req domain.ImageGene
 	if strings.EqualFold(strings.TrimSpace(req.Background), "transparent") && format == "jpeg" {
 		return domain.ImageGenerationResponse{}, domain.ErrCapability
 	}
+
+	startedAt := time.Now()
+	upstream := toUpstreamTarget(target)
+	defer func() {
+		inTok, outTok := 0, 0
+		if err == nil && resp.Usage != nil {
+			inTok = resp.Usage.InputTokens
+			if inTok == 0 {
+				inTok = resp.Usage.PromptTokens
+			}
+			outTok = resp.Usage.OutputTokens
+			if outTok == 0 {
+				outTok = resp.Usage.CompletionTokens
+			}
+		}
+		r.recordUsage(ctx, req.RequestID, req.TaskKey, model, upstream, startedAt, inTok, outTok, err)
+	}()
 
 	mode := strings.ToLower(strings.TrimSpace(metadataString(target.Metadata, "image_api_mode")))
 	switch target.Protocol {
@@ -295,8 +322,9 @@ func (r *ProviderRouter) generateImageOpenAI(ctx context.Context, target TenantC
 	upstream := toUpstreamTarget(target)
 	resp, err := r.client.Do(httpReq)
 	if err != nil {
-		r.recordUpstream(upstream, err)
-		return domain.ImageGenerationResponse{}, platformerr.Internal("llm_call_failed", "llm.generation_failed", err.Error())
+		wrapped := wrapUpstreamTransportError(err)
+		r.recordUpstream(upstream, wrapped)
+		return domain.ImageGenerationResponse{}, wrapped
 	}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -308,17 +336,19 @@ func (r *ProviderRouter) generateImageOpenAI(ctx context.Context, target TenantC
 
 	var decoded openAIImageResponse
 	if err := json.NewDecoder(resp.Body).Decode(&decoded); err != nil {
-		r.recordUpstream(upstream, err)
-		return domain.ImageGenerationResponse{}, platformerr.Internal("llm_decode_failed", "llm.generation_failed", err.Error())
+		decodeErr := newUpstreamStatusError(http.StatusBadGateway, err.Error())
+		r.recordUpstream(upstream, decodeErr)
+		return domain.ImageGenerationResponse{}, platformerr.Wrap(decodeErr, http.StatusInternalServerError, "llm_decode_failed", "llm.generation_failed")
 	}
 	if decoded.Error != nil && decoded.Error.Message != "" {
 		err := newUpstreamStatusError(http.StatusBadGateway, decoded.Error.Message)
 		r.recordUpstream(upstream, err)
 		return domain.ImageGenerationResponse{}, platformerr.Wrap(err, http.StatusBadGateway, "upstream_error", "llm.generation_failed")
 	}
-	r.recordUpstream(upstream, nil)
 
 	if len(decoded.Data) == 0 {
+		noImgErr := newUpstreamStatusError(http.StatusBadGateway, "OpenAI images endpoint did not return any image")
+		r.recordUpstream(upstream, noImgErr)
 		return domain.ImageGenerationResponse{}, platformerr.New(http.StatusBadGateway, "upstream_no_image", "OpenAI images endpoint did not return any image")
 	}
 
@@ -333,6 +363,7 @@ func (r *ProviderRouter) generateImageOpenAI(ctx context.Context, target TenantC
 		})
 	}
 
+	r.recordUpstream(upstream, nil)
 	return domain.ImageGenerationResponse{
 		Images: images,
 		Usage:  mapOpenAIImageUsage(decoded.Usage, true),
@@ -408,8 +439,9 @@ func (r *ProviderRouter) generateImageOpenAIEdit(ctx context.Context, target Ten
 	upstream := toUpstreamTarget(target)
 	resp, err := r.client.Do(httpReq)
 	if err != nil {
-		r.recordUpstream(upstream, err)
-		return domain.ImageGenerationResponse{}, platformerr.Internal("llm_call_failed", "llm.generation_failed", err.Error())
+		wrapped := wrapUpstreamTransportError(err)
+		r.recordUpstream(upstream, wrapped)
+		return domain.ImageGenerationResponse{}, wrapped
 	}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -421,17 +453,19 @@ func (r *ProviderRouter) generateImageOpenAIEdit(ctx context.Context, target Ten
 
 	var decoded openAIImageResponse
 	if err := json.NewDecoder(resp.Body).Decode(&decoded); err != nil {
-		r.recordUpstream(upstream, err)
-		return domain.ImageGenerationResponse{}, platformerr.Internal("llm_decode_failed", "llm.generation_failed", err.Error())
+		decodeErr := newUpstreamStatusError(http.StatusBadGateway, err.Error())
+		r.recordUpstream(upstream, decodeErr)
+		return domain.ImageGenerationResponse{}, platformerr.Wrap(decodeErr, http.StatusInternalServerError, "llm_decode_failed", "llm.generation_failed")
 	}
 	if decoded.Error != nil && decoded.Error.Message != "" {
 		err := newUpstreamStatusError(http.StatusBadGateway, decoded.Error.Message)
 		r.recordUpstream(upstream, err)
 		return domain.ImageGenerationResponse{}, platformerr.Wrap(err, http.StatusBadGateway, "upstream_error", "llm.generation_failed")
 	}
-	r.recordUpstream(upstream, nil)
 
 	if len(decoded.Data) == 0 {
+		noImgErr := newUpstreamStatusError(http.StatusBadGateway, "OpenAI images edit endpoint did not return any image")
+		r.recordUpstream(upstream, noImgErr)
 		return domain.ImageGenerationResponse{}, platformerr.New(http.StatusBadGateway, "upstream_no_image", "OpenAI images edit endpoint did not return any image")
 	}
 
@@ -445,6 +479,7 @@ func (r *ProviderRouter) generateImageOpenAIEdit(ctx context.Context, target Ten
 			MimeType:      mimeType,
 		})
 	}
+	r.recordUpstream(upstream, nil)
 	return domain.ImageGenerationResponse{
 		Images: images,
 		Usage:  mapOpenAIImageUsage(decoded.Usage, true),
@@ -539,8 +574,9 @@ func (r *ProviderRouter) generateImageResponsesTool(ctx context.Context, target 
 	upstream := toUpstreamTarget(target)
 	resp, err := r.client.Do(httpReq)
 	if err != nil {
-		r.recordUpstream(upstream, err)
-		return domain.ImageGenerationResponse{}, platformerr.Internal("llm_call_failed", "llm.generation_failed", err.Error())
+		wrapped := wrapUpstreamTransportError(err)
+		r.recordUpstream(upstream, wrapped)
+		return domain.ImageGenerationResponse{}, wrapped
 	}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -590,15 +626,15 @@ func (r *ProviderRouter) generateImageResponsesTool(ctx context.Context, target 
 		} `json:"error,omitempty"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&decoded); err != nil {
-		r.recordUpstream(upstream, err)
-		return domain.ImageGenerationResponse{}, platformerr.Internal("llm_decode_failed", "llm.generation_failed", err.Error())
+		decodeErr := newUpstreamStatusError(http.StatusBadGateway, err.Error())
+		r.recordUpstream(upstream, decodeErr)
+		return domain.ImageGenerationResponse{}, platformerr.Wrap(decodeErr, http.StatusInternalServerError, "llm_decode_failed", "llm.generation_failed")
 	}
 	if decoded.Error != nil && decoded.Error.Message != "" {
 		err := newUpstreamStatusError(http.StatusBadGateway, decoded.Error.Message)
 		r.recordUpstream(upstream, err)
 		return domain.ImageGenerationResponse{}, platformerr.Wrap(err, http.StatusBadGateway, "upstream_error", "llm.generation_failed")
 	}
-	r.recordUpstream(upstream, nil)
 
 	defaultMime := mimeTypeForImageFormat(req.OutputFormat)
 	images := make([]domain.GeneratedImage, 0)
@@ -617,6 +653,8 @@ func (r *ProviderRouter) generateImageResponsesTool(ctx context.Context, target 
 		})
 	}
 	if len(images) == 0 {
+		noImgErr := newUpstreamStatusError(http.StatusBadGateway, "Responses API did not return any image_generation_call output")
+		r.recordUpstream(upstream, noImgErr)
 		return domain.ImageGenerationResponse{}, platformerr.New(http.StatusBadGateway, "upstream_no_image", "Responses API did not return any image_generation_call output")
 	}
 
@@ -656,6 +694,7 @@ func (r *ProviderRouter) generateImageResponsesTool(ctx context.Context, target 
 		}
 	}
 
+	r.recordUpstream(upstream, nil)
 	return domain.ImageGenerationResponse{
 		Images: images,
 		Usage:  usage,
@@ -727,8 +766,9 @@ func (r *ProviderRouter) generateImageGeminiContent(ctx context.Context, target 
 	upstream := toUpstreamTarget(target)
 	resp, err := r.client.Do(httpReq)
 	if err != nil {
-		r.recordUpstream(upstream, err)
-		return domain.ImageGenerationResponse{}, platformerr.Internal("llm_call_failed", "llm.generation_failed", err.Error())
+		wrapped := wrapUpstreamTransportError(err)
+		r.recordUpstream(upstream, wrapped)
+		return domain.ImageGenerationResponse{}, wrapped
 	}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -757,15 +797,15 @@ func (r *ProviderRouter) generateImageGeminiContent(ctx context.Context, target 
 		} `json:"error,omitempty"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&decoded); err != nil {
-		r.recordUpstream(upstream, err)
-		return domain.ImageGenerationResponse{}, platformerr.Internal("llm_decode_failed", "llm.generation_failed", err.Error())
+		decodeErr := newUpstreamStatusError(http.StatusBadGateway, err.Error())
+		r.recordUpstream(upstream, decodeErr)
+		return domain.ImageGenerationResponse{}, platformerr.Wrap(decodeErr, http.StatusInternalServerError, "llm_decode_failed", "llm.generation_failed")
 	}
 	if decoded.Error != nil && decoded.Error.Message != "" {
 		err := newUpstreamStatusError(http.StatusBadGateway, decoded.Error.Message)
 		r.recordUpstream(upstream, err)
 		return domain.ImageGenerationResponse{}, platformerr.Wrap(err, http.StatusBadGateway, "upstream_error", "llm.generation_failed")
 	}
-	r.recordUpstream(upstream, nil)
 
 	images := make([]domain.GeneratedImage, 0)
 	revisedPrompt := ""
@@ -793,9 +833,12 @@ func (r *ProviderRouter) generateImageGeminiContent(ctx context.Context, target 
 		if len(decoded.Candidates) > 0 && decoded.Candidates[0].FinishReason != "" {
 			finishReason = " (finish reason: " + decoded.Candidates[0].FinishReason + ")"
 		}
+		noImgErr := newUpstreamStatusError(http.StatusBadGateway, "Gemini did not return any image"+finishReason)
+		r.recordUpstream(upstream, noImgErr)
 		return domain.ImageGenerationResponse{}, platformerr.New(http.StatusBadGateway, "upstream_no_image", "Gemini did not return any image"+finishReason)
 	}
 
+	r.recordUpstream(upstream, nil)
 	return domain.ImageGenerationResponse{
 		Images: images,
 		Usage:  mapGeminiImageUsage(decoded.UsageMetadata),
@@ -846,8 +889,9 @@ func (r *ProviderRouter) generateImageGeminiPredict(ctx context.Context, target 
 	upstream := toUpstreamTarget(target)
 	resp, err := r.client.Do(httpReq)
 	if err != nil {
-		r.recordUpstream(upstream, err)
-		return domain.ImageGenerationResponse{}, platformerr.Internal("llm_call_failed", "llm.generation_failed", err.Error())
+		wrapped := wrapUpstreamTransportError(err)
+		r.recordUpstream(upstream, wrapped)
+		return domain.ImageGenerationResponse{}, wrapped
 	}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -869,15 +913,15 @@ func (r *ProviderRouter) generateImageGeminiPredict(ctx context.Context, target 
 		} `json:"error,omitempty"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&decoded); err != nil {
-		r.recordUpstream(upstream, err)
-		return domain.ImageGenerationResponse{}, platformerr.Internal("llm_decode_failed", "llm.generation_failed", err.Error())
+		decodeErr := newUpstreamStatusError(http.StatusBadGateway, err.Error())
+		r.recordUpstream(upstream, decodeErr)
+		return domain.ImageGenerationResponse{}, platformerr.Wrap(decodeErr, http.StatusInternalServerError, "llm_decode_failed", "llm.generation_failed")
 	}
 	if decoded.Error != nil && decoded.Error.Message != "" {
 		err := newUpstreamStatusError(http.StatusBadGateway, decoded.Error.Message)
 		r.recordUpstream(upstream, err)
 		return domain.ImageGenerationResponse{}, platformerr.Wrap(err, http.StatusBadGateway, "upstream_error", "llm.generation_failed")
 	}
-	r.recordUpstream(upstream, nil)
 
 	defaultMime := mimeTypeForImageFormat(req.OutputFormat)
 	images := make([]domain.GeneratedImage, 0, len(decoded.Predictions))
@@ -896,17 +940,21 @@ func (r *ProviderRouter) generateImageGeminiPredict(ctx context.Context, target 
 		})
 	}
 	if len(images) == 0 {
+		noImgErr := newUpstreamStatusError(http.StatusBadGateway, "Gemini :predict did not return any image")
+		r.recordUpstream(upstream, noImgErr)
 		return domain.ImageGenerationResponse{}, platformerr.New(http.StatusBadGateway, "upstream_no_image", "Gemini :predict did not return any image")
 	}
 
 	usage := mapGeminiImageUsage(decoded.UsageMetadata)
 	if usage == nil {
 		if strings.EqualFold(metadataString(target.Metadata, "pricing_mode"), "token") {
+			r.recordUpstream(upstream, domain.ErrUsageMissing)
 			return domain.ImageGenerationResponse{}, domain.ErrUsageMissing
 		}
 		usage = &domain.TokenUsage{}
 	}
 
+	r.recordUpstream(upstream, nil)
 	return domain.ImageGenerationResponse{
 		Images: images,
 		Usage:  usage,

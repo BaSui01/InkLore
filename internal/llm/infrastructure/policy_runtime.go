@@ -46,27 +46,64 @@ func (s *Store) ReadFrozenPolicy(ctx context.Context, tenantID, versionID string
 	return policy, nil
 }
 
+type enabledModelRow struct {
+	ID              string
+	Name            string
+	MaxOutputTokens int64
+}
+
 // ResolveEnabledModel checks explicit Creator model selections within the same tenant.
 func (s *Store) ResolveEnabledModel(ctx context.Context, tenantID, model string) (d.EnabledModel, error) {
 	db, err := s.manager.DB(ctx)
 	if err != nil {
 		return d.EnabledModel{}, err
 	}
-	var models []d.EnabledModel
+	var rows []enabledModelRow
 	err = db.Raw(`SELECT m.id::text AS id, m.upstream_name AS name, m.max_output_tokens AS max_output_tokens
 		FROM llm_models m
 		JOIN llm_providers pr ON pr.tenant_id=m.tenant_id AND pr.id=m.provider_id
 		WHERE m.tenant_id=? AND (m.id::text=? OR m.upstream_name=?)
 		  AND m.enabled=TRUE AND m.deleted_at IS NULL
 		  AND pr.enabled=TRUE AND pr.deleted_at IS NULL
-		ORDER BY m.id LIMIT 2`, tenantID, model, model).Scan(&models).Error
+		ORDER BY m.id LIMIT 2`, tenantID, model, model).Scan(&rows).Error
 	if err != nil {
 		return d.EnabledModel{}, err
 	}
-	if len(models) != 1 {
+	if len(rows) != 1 {
 		return d.EnabledModel{}, d.ErrNotFound
 	}
-	return models[0], nil
+	return d.EnabledModel{
+		ID:              rows[0].ID,
+		Name:            rows[0].Name,
+		MaxOutputTokens: rows[0].MaxOutputTokens,
+	}, nil
+}
+
+// ResolveFirstEnabledModelByType returns the highest-priority enabled model of the requested type within the tenant.
+func (s *Store) ResolveFirstEnabledModelByType(ctx context.Context, tenantID, modelType string) (d.EnabledModel, error) {
+	db, err := s.manager.DB(ctx)
+	if err != nil {
+		return d.EnabledModel{}, err
+	}
+	var rows []enabledModelRow
+	err = db.Raw(`SELECT m.id::text AS id, m.upstream_name AS name, m.max_output_tokens AS max_output_tokens
+		FROM llm_models m
+		JOIN llm_providers pr ON pr.tenant_id=m.tenant_id AND pr.id=m.provider_id
+		WHERE m.tenant_id=? AND m.model_type=?
+		  AND m.enabled=TRUE AND m.deleted_at IS NULL
+		  AND pr.enabled=TRUE AND pr.deleted_at IS NULL
+		ORDER BY m.created_at ASC, m.id ASC LIMIT 1`, tenantID, modelType).Scan(&rows).Error
+	if err != nil {
+		return d.EnabledModel{}, err
+	}
+	if len(rows) == 0 {
+		return d.EnabledModel{}, d.ErrNotFound
+	}
+	return d.EnabledModel{
+		ID:              rows[0].ID,
+		Name:            rows[0].Name,
+		MaxOutputTokens: rows[0].MaxOutputTokens,
+	}, nil
 }
 
 // RecordPolicyVersionReference pins a frozen policy version on behalf of an

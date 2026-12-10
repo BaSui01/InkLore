@@ -29,6 +29,8 @@ type Policy struct {
 	// Fake-IP addresses (198.18.0.0/15) in development environments while still
 	// rejecting raw IP literals and all other private/loopback/link-local ranges.
 	AllowFakeIP bool
+	// RequireHTTPS restricts validated URLs and redirect targets to HTTPS only.
+	RequireHTTPS bool
 }
 
 type Resolver interface {
@@ -53,7 +55,11 @@ func ValidateURL(ctx context.Context, rawURL string, policy Policy) (*url.URL, e
 		return nil, errors.New("url userinfo is not allowed")
 	}
 	switch strings.ToLower(parsed.Scheme) {
-	case "http", "https":
+	case "https":
+	case "http":
+		if policy.RequireHTTPS {
+			return nil, fmt.Errorf("url scheme %q is not allowed when HTTPS is required", parsed.Scheme)
+		}
 	default:
 		return nil, fmt.Errorf("url scheme %q is not allowed", parsed.Scheme)
 	}
@@ -159,6 +165,17 @@ func NewClient(policy Policy) *http.Client {
 			}
 			if req == nil || req.URL == nil {
 				return errors.New("redirect target is empty")
+			}
+			if len(via) > 0 && via[0].URL != nil {
+				if strings.EqualFold(via[0].URL.Scheme, "https") && !strings.EqualFold(req.URL.Scheme, "https") {
+					return errors.New("https to http redirect downgrade is forbidden")
+				}
+				if !strings.EqualFold(req.URL.Host, via[0].URL.Host) {
+					req.Header.Del("Authorization")
+					req.Header.Del("Cookie")
+					req.Header.Del("X-API-Key")
+					req.Header.Del("X-MCP-API-Key")
+				}
 			}
 			_, err := ValidateURL(req.Context(), req.URL.String(), policy)
 			return err

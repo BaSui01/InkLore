@@ -17,6 +17,8 @@ type workflowRow struct {
 	WorkflowKey      string     `gorm:"column:workflow_key"`
 	Title            string     `gorm:"column:title"`
 	Enabled          bool       `gorm:"column:enabled"`
+	IsDefault        bool       `gorm:"column:is_default"`
+	Scene            string     `gorm:"column:scene"`
 	CurrentVersionID *string    `gorm:"column:current_version_id"`
 	DeletedAt        *time.Time `gorm:"column:deleted_at"`
 	Version          int        `gorm:"column:version"`
@@ -32,7 +34,8 @@ func (r *Repository) GetWorkflow(ctx context.Context, tenantID, id string) (*d.A
 
 	var row workflowRow
 	query := `
-		SELECT w.id, w.tenant_id, w.created_at, w.updated_at, w.revision, w.workflow_key, w.title, w.enabled, w.current_version_id, w.deleted_at,
+		SELECT w.id, w.tenant_id, w.created_at, w.updated_at, w.revision, w.workflow_key, w.title, w.enabled,
+		       w.is_default, w.scene, w.current_version_id, w.deleted_at,
 		       v.version, v.manifest, v.manifest_hash
 		FROM agent_workflows w
 		JOIN agent_workflow_versions v ON v.tenant_id = w.tenant_id AND v.id = w.current_version_id
@@ -51,6 +54,8 @@ func (r *Repository) GetWorkflow(ctx context.Context, tenantID, id string) (*d.A
 		WorkflowKey:      row.WorkflowKey,
 		Title:            row.Title,
 		Enabled:          row.Enabled,
+		IsDefault:        row.IsDefault,
+		Scene:            row.Scene,
 		CurrentVersionID: row.CurrentVersionID,
 		DeletedAt:        row.DeletedAt,
 	}
@@ -92,7 +97,8 @@ func (r *Repository) GetWorkflowByKey(ctx context.Context, tenantID, key string)
 
 	var row workflowRow
 	query := `
-		SELECT w.id, w.tenant_id, w.created_at, w.updated_at, w.revision, w.workflow_key, w.title, w.enabled, w.current_version_id, w.deleted_at,
+		SELECT w.id, w.tenant_id, w.created_at, w.updated_at, w.revision, w.workflow_key, w.title, w.enabled,
+		       w.is_default, w.scene, w.current_version_id, w.deleted_at,
 		       v.version, v.manifest, v.manifest_hash
 		FROM agent_workflows w
 		JOIN agent_workflow_versions v ON v.tenant_id = w.tenant_id AND v.id = w.current_version_id
@@ -111,6 +117,8 @@ func (r *Repository) GetWorkflowByKey(ctx context.Context, tenantID, key string)
 		WorkflowKey:      row.WorkflowKey,
 		Title:            row.Title,
 		Enabled:          row.Enabled,
+		IsDefault:        row.IsDefault,
+		Scene:            row.Scene,
 		CurrentVersionID: row.CurrentVersionID,
 		DeletedAt:        row.DeletedAt,
 	}
@@ -156,7 +164,8 @@ func (r *Repository) ListWorkflows(ctx context.Context, tenantID string, query d
 	}
 
 	sql := `
-		SELECT w.id, w.tenant_id, w.created_at, w.updated_at, w.revision, w.workflow_key, w.title, w.enabled, w.current_version_id, w.deleted_at,
+		SELECT w.id, w.tenant_id, w.created_at, w.updated_at, w.revision, w.workflow_key, w.title, w.enabled,
+		       w.is_default, w.scene, w.current_version_id, w.deleted_at,
 		       v.version, v.manifest, v.manifest_hash
 		FROM agent_workflows w
 		JOIN agent_workflow_versions v ON v.tenant_id = w.tenant_id AND v.id = w.current_version_id
@@ -208,6 +217,8 @@ func (r *Repository) ListWorkflows(ctx context.Context, tenantID string, query d
 			WorkflowKey:      r.WorkflowKey,
 			Title:            r.Title,
 			Enabled:          r.Enabled,
+			IsDefault:        r.IsDefault,
+			Scene:            r.Scene,
 			Manifest:         manifest,
 			CurrentVersionID: curVerID,
 			Version:          r.Version,
@@ -231,16 +242,26 @@ func (r *Repository) CreateWorkflow(ctx context.Context, tenantID string, wf *d.
 		return err
 	}
 
+	if wf.IsDefault {
+		if err := db.Exec(`
+			UPDATE agent_workflows
+			SET is_default = false
+			WHERE tenant_id = ? AND id <> ? AND scene = ? AND is_default = true AND deleted_at IS NULL
+		`, tenantID, wf.ID, wf.Scene).Error; err != nil {
+			return err
+		}
+	}
+
 	manifestRaw, err := json.Marshal(ver.Manifest)
 	if err != nil {
 		return err
 	}
 
 	insertWfSQL := `
-		INSERT INTO agent_workflows (id, tenant_id, created_at, updated_at, revision, workflow_key, title, enabled, current_version_id)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO agent_workflows (id, tenant_id, created_at, updated_at, revision, workflow_key, title, enabled, is_default, scene, current_version_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`
-	if err := db.Exec(insertWfSQL, wf.ID, tenantID, wf.CreatedAt, wf.UpdatedAt, wf.Revision, wf.WorkflowKey, wf.Title, wf.Enabled, wf.CurrentVersionID).Error; err != nil {
+	if err := db.Exec(insertWfSQL, wf.ID, tenantID, wf.CreatedAt, wf.UpdatedAt, wf.Revision, wf.WorkflowKey, wf.Title, wf.Enabled, wf.IsDefault, wf.Scene, wf.CurrentVersionID).Error; err != nil {
 		return err
 	}
 
@@ -255,6 +276,16 @@ func (r *Repository) UpdateWorkflow(ctx context.Context, tenantID string, wf *d.
 	db, err := r.db(ctx, true)
 	if err != nil {
 		return err
+	}
+
+	if wf.IsDefault {
+		if err := db.Exec(`
+			UPDATE agent_workflows
+			SET is_default = false
+			WHERE tenant_id = ? AND id <> ? AND scene = ? AND is_default = true AND deleted_at IS NULL
+		`, tenantID, wf.ID, wf.Scene).Error; err != nil {
+			return err
+		}
 	}
 
 	manifestRaw, err := json.Marshal(ver.Manifest)
@@ -272,10 +303,10 @@ func (r *Repository) UpdateWorkflow(ctx context.Context, tenantID string, wf *d.
 
 	updateWfSQL := `
 		UPDATE agent_workflows
-		SET title = ?, enabled = ?, current_version_id = ?, revision = revision + 1, updated_at = ?
+		SET title = ?, enabled = ?, is_default = ?, scene = ?, current_version_id = ?, revision = revision + 1, updated_at = ?
 		WHERE tenant_id = ? AND id = ? AND revision = ? AND deleted_at IS NULL
 	`
-	res := db.Exec(updateWfSQL, wf.Title, wf.Enabled, ver.ID, wf.UpdatedAt, tenantID, wf.ID, expectedRev)
+	res := db.Exec(updateWfSQL, wf.Title, wf.Enabled, wf.IsDefault, wf.Scene, ver.ID, wf.UpdatedAt, tenantID, wf.ID, expectedRev)
 	if res.Error != nil {
 		return res.Error
 	}
@@ -295,7 +326,7 @@ func (r *Repository) DeleteWorkflow(ctx context.Context, tenantID, id string, ex
 
 	now := time.Now().UTC()
 	res := db.Exec(`UPDATE agent_workflows
-		SET enabled = false, deleted_at = ?, updated_at = ?, revision = revision + 1
+		SET enabled = false, is_default = false, deleted_at = ?, updated_at = ?, revision = revision + 1
 		WHERE tenant_id = ? AND id = ? AND revision = ? AND deleted_at IS NULL`,
 		now, now, tenantID, id, expectedRev)
 	if res.Error != nil {
@@ -304,6 +335,10 @@ func (r *Repository) DeleteWorkflow(ctx context.Context, tenantID, id string, ex
 	if res.RowsAffected == 0 {
 		return d.ErrVersionConflict(map[string]any{"expected": expectedRev})
 	}
+	_ = db.Exec(`UPDATE agent_definitions
+		SET default_workflow_id = NULL
+		WHERE tenant_id = ? AND default_workflow_id = ?`,
+		tenantID, id)
 	return nil
 }
 
@@ -319,26 +354,31 @@ func (r *Repository) ListCatalogWorkflows(ctx context.Context, tenantID string, 
 	}
 
 	sql := `
-		SELECT id, title, current_version_id, updated_at
-		FROM agent_workflows
-		WHERE tenant_id = ? AND enabled = true AND deleted_at IS NULL
+		SELECT w.id, w.workflow_key, w.title, w.is_default, w.scene, w.current_version_id, v.manifest, w.updated_at
+		FROM agent_workflows w
+		JOIN agent_workflow_versions v ON v.tenant_id = w.tenant_id AND v.id = w.current_version_id
+		WHERE w.tenant_id = ? AND w.enabled = true AND w.deleted_at IS NULL
 	`
 	args := []any{tenantID}
 
 	if beforeTime, beforeID, hasCursor, err := parseListCursor(query); err != nil {
 		return nil, nil, false, err
 	} else if hasCursor {
-		sql += " AND (updated_at < ? OR (updated_at = ? AND id < ?))"
+		sql += " AND (w.updated_at < ? OR (w.updated_at = ? AND w.id < ?))"
 		args = append(args, beforeTime, beforeTime, beforeID)
 	}
 
-	sql += " ORDER BY updated_at DESC, id DESC LIMIT ?"
+	sql += " ORDER BY w.updated_at DESC, w.id DESC LIMIT ?"
 	args = append(args, limit+1)
 
 	type catalogWfRow struct {
 		ID               string    `gorm:"column:id"`
+		WorkflowKey      string    `gorm:"column:workflow_key"`
 		Title            string    `gorm:"column:title"`
+		IsDefault        bool      `gorm:"column:is_default"`
+		Scene            string    `gorm:"column:scene"`
 		CurrentVersionID string    `gorm:"column:current_version_id"`
+		Manifest         JSONB     `gorm:"column:manifest"`
 		UpdatedAt        time.Time `gorm:"column:updated_at"`
 	}
 
@@ -352,12 +392,91 @@ func (r *Repository) ListCatalogWorkflows(ctx context.Context, tenantID string, 
 		rows = rows[:limit]
 	}
 
+	defVerSet := make(map[string]struct{})
+	parsedManifests := make([]d.WorkflowManifest, len(rows))
+	for i, r := range rows {
+		var manifest d.WorkflowManifest
+		if len(r.Manifest) > 0 {
+			if err := json.Unmarshal(r.Manifest, &manifest); err != nil {
+				return nil, nil, false, err
+			}
+		}
+		parsedManifests[i] = manifest
+		for _, n := range manifest.Nodes {
+			if n.DefinitionVersionID != nil && *n.DefinitionVersionID != "" {
+				defVerSet[*n.DefinitionVersionID] = struct{}{}
+			}
+		}
+	}
+
+	type defMeta struct {
+		DefinitionID    string    `gorm:"column:definition_id"`
+		DefinitionKey   string    `gorm:"column:definition_key"`
+		DefinitionTitle string    `gorm:"column:definition_title"`
+		VersionID       string    `gorm:"column:version_id"`
+		TaskKinds       TextArray `gorm:"column:task_kinds"`
+	}
+	defMetaByVerID := make(map[string]defMeta, len(defVerSet))
+	if len(defVerSet) > 0 {
+		verIDs := make([]string, 0, len(defVerSet))
+		for id := range defVerSet {
+			verIDs = append(verIDs, id)
+		}
+		var metas []defMeta
+		if err := db.Raw(`
+			SELECT dv.id AS version_id, dv.task_kinds, d.id AS definition_id, d.definition_key, d.title AS definition_title
+			FROM agent_definition_versions dv
+			JOIN agent_definitions d ON d.tenant_id = dv.tenant_id AND d.id = dv.definition_id
+			WHERE dv.tenant_id = ? AND dv.id IN ? AND d.deleted_at IS NULL
+		`, tenantID, verIDs).Scan(&metas).Error; err != nil {
+			return nil, nil, false, err
+		}
+		for _, m := range metas {
+			defMetaByVerID[m.VersionID] = m
+		}
+	}
+
 	items := make([]d.CatalogWorkflow, len(rows))
 	for i, r := range rows {
+		manifest := parsedManifests[i]
+		catNodes := make([]d.CatalogWorkflowNode, 0, len(manifest.Nodes))
+		taskKindSet := make(map[string]struct{})
+		taskKinds := make([]string, 0)
+		for _, n := range manifest.Nodes {
+			cn := d.CatalogWorkflowNode{
+				NodeKey:   n.NodeKey,
+				Role:      n.Role,
+				DependsOn: n.DependsOn,
+				Required:  n.Required,
+			}
+			if cn.DependsOn == nil {
+				cn.DependsOn = []string{}
+			}
+			if n.DefinitionVersionID != nil {
+				if meta, ok := defMetaByVerID[*n.DefinitionVersionID]; ok {
+					cn.DefinitionID = meta.DefinitionID
+					cn.DefinitionKey = meta.DefinitionKey
+					cn.DefinitionTitle = meta.DefinitionTitle
+					for _, tk := range meta.TaskKinds {
+						if _, seen := taskKindSet[tk]; !seen {
+							taskKindSet[tk] = struct{}{}
+							taskKinds = append(taskKinds, tk)
+						}
+					}
+				}
+			}
+			catNodes = append(catNodes, cn)
+		}
 		items[i] = d.CatalogWorkflow{
-			ID:        r.ID,
-			Title:     r.Title,
-			VersionID: r.CurrentVersionID,
+			ID:          r.ID,
+			WorkflowKey: r.WorkflowKey,
+			Title:       r.Title,
+			VersionID:   r.CurrentVersionID,
+			NodeCount:   len(catNodes),
+			IsDefault:   r.IsDefault,
+			Scene:       r.Scene,
+			TaskKinds:   taskKinds,
+			Nodes:       catNodes,
 		}
 	}
 

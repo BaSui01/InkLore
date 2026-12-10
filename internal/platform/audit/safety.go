@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	apperrors "InkLore/internal/platform/errors"
 
@@ -16,6 +17,7 @@ import (
 )
 
 var tracePattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
+var safeMCPIdentPattern = regexp.MustCompile(`^[a-zA-Z0-9_.:/-]{1,80}$`)
 
 func invalid() error       { return apperrors.Contract(400, "platform.validation_failed", nil) }
 func invalidStored() error { return errors.New("audit: stored event violates safe schema") }
@@ -66,12 +68,33 @@ func safeValue(field string, value *string) bool {
 		return err == nil && canonical == *value
 	case "status":
 		return value == nil || *value == "active" || *value == "disabled"
-	case "revision", "revoked_count":
+	case "revision", "revoked_count", "synced_count", "retention_days":
 		if value == nil {
 			return true
 		}
 		n, err := strconv.ParseInt(*value, 10, 64)
-		return err == nil && n >= 0 && (field != "revision" || n > 0) && strconv.FormatInt(n, 10) == *value
+		if err != nil || n < 0 || strconv.FormatInt(n, 10) != *value {
+			return false
+		}
+		if field == "revision" && n <= 0 {
+			return false
+		}
+		if field == "retention_days" && (n < 1 || n > 365) {
+			return false
+		}
+		return true
+	case "log_level":
+		return value == nil || *value == "DEBUG" || *value == "INFO" || *value == "WARN" || *value == "ERROR"
+	case "enabled", "read_only", "routing_headers", "project_logs_enabled":
+		return value == nil || *value == "true" || *value == "false"
+	case "mcp_tool", "mcp_operation", "mcp_resource":
+		return value == nil || safeMCPIdentPattern.MatchString(*value)
+	case "mcp_server":
+		if value == nil {
+			return true
+		}
+		trimmed := strings.TrimSpace(*value)
+		return trimmed != "" && utf8.RuneCountInString(trimmed) <= 120 && !strings.ContainsAny(trimmed, "\x00\r\n")
 	}
 	return false
 }

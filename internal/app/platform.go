@@ -110,6 +110,7 @@ func NewWithConfig(cfg *config.Config) (*App, error) {
 	}
 	if redisAddress != "" {
 		platform.Redis = redis.NewClient(&redis.Options{Addr: redisAddress, Password: os.Getenv("REDIS_PASSWORD"), DB: cfg.Redis.DB, DialTimeout: 500 * time.Millisecond, ReadTimeout: 500 * time.Millisecond, WriteTimeout: 500 * time.Millisecond, MaxRetries: -1})
+		platform.Captcha = captcha.NewServiceWithRedis(platform.Redis)
 		limiter = identity.NewRedisLoginLimiter(platform.Redis)
 		authCache = platform.Redis
 		defer func() {
@@ -143,7 +144,8 @@ func NewWithConfig(cfg *config.Config) (*App, error) {
 	if err := engine.SetTrustedProxies(cfg.RateLimit.TrustedProxyCIDRs); err != nil {
 		return nil, fmt.Errorf("invalid API trusted proxy CIDRs: %w", err)
 	}
-	engine.Use(middleware.Contract(), middleware.Logger(), middleware.Recovery(), middleware.ContractCORS(origins))
+	application := &App{config: cfg, db: db, router: engine, platform: platform}
+	engine.Use(middleware.Contract(), middleware.Logger(), middleware.Recovery(), middleware.ContractCORSWithOriginCheck(origins, application.isMCPOriginAllowedForCORS))
 	engine.NoRoute(func(c *gin.Context) { response.Fail(c, platformerr.Contract(404, "platform.resource_not_found", nil)) })
 	engine.NoMethod(func(c *gin.Context) {
 		middleware.CompleteAllow(c)
@@ -167,7 +169,6 @@ func NewWithConfig(cfg *config.Config) (*App, error) {
 		}
 		response.OK(c, http.StatusOK, gin.H{"state": state, "database": "ok"})
 	})
-	application := &App{config: cfg, db: db, router: engine, platform: platform}
 	application.registerIdentityRoutes(engine)
 	application.registerProfileRoutes(engine)
 	application.registerMailRoutes(engine)

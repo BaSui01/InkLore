@@ -56,6 +56,16 @@ type geminiThinkingConfig struct {
 	ThinkingLevel   string `json:"thinkingLevel,omitempty"`
 }
 
+type geminiFunctionDeclaration struct {
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	Parameters  any    `json:"parameters,omitempty"`
+}
+
+type geminiTool struct {
+	FunctionDeclarations []geminiFunctionDeclaration `json:"functionDeclarations"`
+}
+
 type geminiRequest struct {
 	SystemInstruction *struct {
 		Parts []geminiPart `json:"parts"`
@@ -64,13 +74,7 @@ type geminiRequest struct {
 		Role  string       `json:"role"`
 		Parts []geminiPart `json:"parts"`
 	} `json:"contents"`
-	Tools []struct {
-		FunctionDeclarations []struct {
-			Name        string `json:"name"`
-			Description string `json:"description,omitempty"`
-			Parameters  any    `json:"parameters,omitempty"`
-		} `json:"function_declarations"`
-	} `json:"tools,omitempty"`
+	Tools            []geminiTool          `json:"tools,omitempty"`
 	ToolConfig       *geminiToolConfig     `json:"toolConfig,omitempty"`
 	SafetySettings   []geminiSafetySetting `json:"safetySettings,omitempty"`
 	GenerationConfig struct {
@@ -275,23 +279,16 @@ func toGeminiRequest(req nativeTextRequest) (geminiRequest, error) {
 		}{Role: role, Parts: parts})
 	}
 
-	for _, tool := range req.Tools {
-		declaration := struct {
-			Name        string `json:"name"`
-			Description string `json:"description,omitempty"`
-			Parameters  any    `json:"parameters,omitempty"`
-		}{Name: tool.Function.Name, Description: tool.Function.Description, Parameters: tool.Function.Parameters}
-		result.Tools = append(result.Tools, struct {
-			FunctionDeclarations []struct {
-				Name        string `json:"name"`
-				Description string `json:"description,omitempty"`
-				Parameters  any    `json:"parameters,omitempty"`
-			} `json:"function_declarations"`
-		}{FunctionDeclarations: []struct {
-			Name        string `json:"name"`
-			Description string `json:"description,omitempty"`
-			Parameters  any    `json:"parameters,omitempty"`
-		}{declaration}})
+	if len(req.Tools) > 0 {
+		decls := make([]geminiFunctionDeclaration, 0, len(req.Tools))
+		for _, tool := range req.Tools {
+			decls = append(decls, geminiFunctionDeclaration{
+				Name:        tool.Function.Name,
+				Description: tool.Function.Description,
+				Parameters:  sanitizeGeminiToolParameters(tool.Function.Parameters),
+			})
+		}
+		result.Tools = []geminiTool{{FunctionDeclarations: decls}}
 	}
 
 	result.ToolConfig = toGeminiToolConfig(req.ToolChoice)
@@ -309,7 +306,7 @@ func toGeminiRequest(req nativeTextRequest) (geminiRequest, error) {
 				return geminiRequest{}, fmt.Errorf("%w: json_schema response_format requires schema", domain.ErrStructured)
 			}
 			result.GenerationConfig.ResponseMimeType = "application/json"
-			result.GenerationConfig.ResponseSchema = req.ResponseFormat.JSONSchema.Schema
+			result.GenerationConfig.ResponseSchema = sanitizeGeminiSchema(req.ResponseFormat.JSONSchema.Schema)
 		case domain.ResponseFormatJSONObject:
 			result.GenerationConfig.ResponseMimeType = "application/json"
 		case domain.ResponseFormatText:
@@ -379,7 +376,7 @@ func (r *ProviderRouter) geminiChat(ctx context.Context, target upstreamTarget, 
 		return domain.TextGenerationResponse{}, err
 	}
 	if decoded.Error != nil && decoded.Error.Message != "" {
-		return domain.TextGenerationResponse{}, platformerr.New(http.StatusInternalServerError, "upstream_error", decoded.Error.Message)
+		return domain.TextGenerationResponse{}, platformerr.Wrap(newUpstreamStatusError(http.StatusBadGateway, decoded.Error.Message), http.StatusInternalServerError, "upstream_error", "llm.generation_failed")
 	}
 	return geminiResult(decoded, req.Model), nil
 }
@@ -436,7 +433,7 @@ func (r *ProviderRouter) geminiStream(ctx context.Context, target upstreamTarget
 			return nil
 		}
 		if ssePayload.Error != nil && ssePayload.Error.Message != "" {
-			return platformerr.New(http.StatusInternalServerError, "upstream_stream_error", ssePayload.Error.Message)
+			return platformerr.Wrap(newUpstreamStatusError(http.StatusBadGateway, ssePayload.Error.Message), http.StatusInternalServerError, "upstream_stream_error", "llm.generation_failed")
 		}
 		if len(ssePayload.Candidates) > 0 {
 			for _, part := range ssePayload.Candidates[0].Content.Parts {
@@ -746,7 +743,7 @@ func (r *ProviderRouter) geminiInteractionsChat(ctx context.Context, target upst
 		return domain.TextGenerationResponse{}, err
 	}
 	if decoded.Error != nil && decoded.Error.Message != "" {
-		return domain.TextGenerationResponse{}, platformerr.New(http.StatusInternalServerError, "upstream_error", decoded.Error.Message)
+		return domain.TextGenerationResponse{}, platformerr.Wrap(newUpstreamStatusError(http.StatusBadGateway, decoded.Error.Message), http.StatusInternalServerError, "upstream_error", "llm.generation_failed")
 	}
 
 	cached := decoded.Usage.CachedTokens
@@ -837,7 +834,7 @@ func (r *ProviderRouter) geminiInteractionsStream(ctx context.Context, target up
 			if msg == "" {
 				msg = string(data)
 			}
-			return platformerr.New(http.StatusInternalServerError, "upstream_stream_error", msg)
+			return platformerr.Wrap(newUpstreamStatusError(http.StatusBadGateway, msg), http.StatusInternalServerError, "upstream_stream_error", "llm.generation_failed")
 		}
 
 		var ssePayload struct {
@@ -933,4 +930,205 @@ func (r *ProviderRouter) geminiInteractionsStream(ctx context.Context, target up
 		err = onEvent(domain.StreamEvent{Type: domain.StreamEventDone, Usage: &usage})
 	}
 	return err
+}
+
+func decodeSchemaMap(raw any) map[string]any {
+	if raw == nil {
+		return nil
+	}
+	var bytesData []byte
+	switch v := raw.(type) {
+	case map[string]any:
+		return v
+	case json.RawMessage:
+		bytesData = v
+	case []byte:
+		bytesData = v
+	case string:
+		bytesData = []byte(v)
+	default:
+		encoded, err := json.Marshal(v)
+		if err != nil {
+			return nil
+		}
+		bytesData = encoded
+	}
+	trimmed := strings.TrimSpace(string(bytesData))
+	if trimmed == "" || trimmed == "null" {
+		return nil
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal([]byte(trimmed), &decoded); err != nil {
+		return nil
+	}
+	return decoded
+}
+
+func sanitizeGeminiToolParameters(raw any) any {
+	node := decodeSchemaMap(raw)
+	if len(node) == 0 {
+		return nil
+	}
+	sanitized := sanitizeGeminiSchemaMap(node, true)
+	if len(sanitized) == 0 {
+		return nil
+	}
+	return sanitized
+}
+
+func sanitizeGeminiSchema(raw any) any {
+	node := decodeSchemaMap(raw)
+	if len(node) == 0 {
+		return nil
+	}
+	sanitized := sanitizeGeminiSchemaMap(node, false)
+	if len(sanitized) == 0 {
+		return nil
+	}
+	return sanitized
+}
+
+func sanitizeGeminiSchemaMap(node map[string]any, isTopLevelTool bool) map[string]any {
+	if len(node) == 0 {
+		return nil
+	}
+	out := make(map[string]any)
+
+	var schemaType string
+	switch tv := node["type"].(type) {
+	case string:
+		if t := strings.ToLower(strings.TrimSpace(tv)); t != "" {
+			schemaType = t
+			out["type"] = t
+		}
+	case []any:
+		hasNull := false
+		for _, elem := range tv {
+			s, ok := elem.(string)
+			if !ok {
+				continue
+			}
+			norm := strings.ToLower(strings.TrimSpace(s))
+			if norm == "null" {
+				hasNull = true
+			} else if schemaType == "" && norm != "" {
+				schemaType = norm
+			}
+		}
+		if schemaType != "" {
+			out["type"] = schemaType
+		}
+		if hasNull {
+			out["nullable"] = true
+		}
+	}
+
+	for _, key := range []string{"format", "title", "description"} {
+		if val, ok := node[key].(string); ok && val != "" {
+			out[key] = val
+		}
+	}
+	if nullable, ok := node["nullable"].(bool); ok {
+		out["nullable"] = nullable
+	}
+
+	if rawEnum, ok := node["enum"].([]any); ok {
+		enums := make([]string, 0, len(rawEnum))
+		seen := make(map[string]struct{}, len(rawEnum))
+		for _, item := range rawEnum {
+			if s, ok := item.(string); ok && strings.TrimSpace(s) != "" {
+				if _, exists := seen[s]; !exists {
+					seen[s] = struct{}{}
+					enums = append(enums, s)
+				}
+			}
+		}
+		if len(enums) > 0 {
+			out["enum"] = enums
+		}
+	}
+
+	if schemaType == "integer" || schemaType == "number" {
+		for _, key := range []string{"minimum", "maximum"} {
+			if val, ok := node[key]; ok && val != nil {
+				out[key] = val
+			}
+		}
+	}
+
+	if schemaType == "array" {
+		for _, key := range []string{"minItems", "maxItems"} {
+			if val, ok := node[key]; ok && val != nil {
+				out[key] = val
+			}
+		}
+		var sanitizedItems map[string]any
+		if itemsMap, ok := node["items"].(map[string]any); ok {
+			sanitizedItems = sanitizeGeminiSchemaMap(itemsMap, false)
+		}
+		if len(sanitizedItems) == 0 {
+			sanitizedItems = map[string]any{"type": "string"}
+		}
+		out["items"] = sanitizedItems
+	} else if itemsMap, ok := node["items"].(map[string]any); ok {
+		if sanitizedItems := sanitizeGeminiSchemaMap(itemsMap, false); len(sanitizedItems) > 0 {
+			out["items"] = sanitizedItems
+		}
+	}
+
+	if rawAnyOf, ok := node["anyOf"].([]any); ok {
+		sanitizedAnyOf := make([]map[string]any, 0, len(rawAnyOf))
+		for _, elem := range rawAnyOf {
+			if m, ok := elem.(map[string]any); ok {
+				if s := sanitizeGeminiSchemaMap(m, false); len(s) > 0 {
+					sanitizedAnyOf = append(sanitizedAnyOf, s)
+				}
+			}
+		}
+		if len(sanitizedAnyOf) > 0 {
+			out["anyOf"] = sanitizedAnyOf
+		}
+	}
+
+	sanitizedProps := make(map[string]any)
+	if rawProps, ok := node["properties"].(map[string]any); ok {
+		for propName, propRaw := range rawProps {
+			if propMap, ok := propRaw.(map[string]any); ok {
+				if s := sanitizeGeminiSchemaMap(propMap, false); len(s) > 0 {
+					sanitizedProps[propName] = s
+				}
+			}
+		}
+	}
+	if len(sanitizedProps) > 0 {
+		out["properties"] = sanitizedProps
+	}
+
+	if rawReq, ok := node["required"].([]any); ok && len(sanitizedProps) > 0 {
+		reqKeys := make([]string, 0, len(rawReq))
+		for _, item := range rawReq {
+			if s, ok := item.(string); ok {
+				if _, exists := sanitizedProps[s]; exists {
+					reqKeys = append(reqKeys, s)
+				}
+			}
+		}
+		if len(reqKeys) > 0 {
+			out["required"] = reqKeys
+		}
+	}
+
+	if schemaType == "object" && len(sanitizedProps) == 0 {
+		if isTopLevelTool {
+			return nil
+		}
+		out["properties"] = map[string]any{
+			"summary": map[string]any{
+				"type":        "string",
+				"description": "Optional attribute value",
+			},
+		}
+	}
+
+	return out
 }

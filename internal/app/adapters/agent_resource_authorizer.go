@@ -27,6 +27,9 @@ func (a AgentTaskResources) AuthorizeResource(ctx context.Context, p identity.Pr
 		return err
 	}
 	switch ref.ResourceType {
+	case "workspace":
+		// checkNovel(ref.NovelID) above already verified ownership once a novel is bound to the workspace run.
+		return nil
 	case "chapter", "novel":
 		actual, err := a.Scope.Assert(ctx, principal, scope.Resource{Kind: ref.ResourceType, ID: ref.ResourceID}, scope.Read)
 		if err != nil {

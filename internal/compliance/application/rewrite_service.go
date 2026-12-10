@@ -188,7 +188,11 @@ func (s *Service) ExecuteRewrite(ctx context.Context, in ExecutionInput) (d.Rewr
 		var roundPatches []d.Patch
 
 		if s.opts.Generation != nil {
-			llmRes, err := s.opts.Generation.GenerateRewrite(ctx, in.TenantID, rewrite.ID, report.NovelID, report.ChapterID, sourceText, issues, round, rewrite.Budget)
+			ownerUserID := rewrite.OwnerUserID
+			if ownerUserID == "" {
+				ownerUserID = report.OwnerUserID
+			}
+			llmRes, err := s.opts.Generation.GenerateRewrite(ctx, in.TenantID, ownerUserID, rewrite.ID, report.NovelID, report.ChapterID, sourceText, issues, round, rewrite.Budget)
 			if err != nil {
 				// Model, budget and unknown-dispatch failures must not become a
 				// successful deterministic rewrite. Persist the real failed state

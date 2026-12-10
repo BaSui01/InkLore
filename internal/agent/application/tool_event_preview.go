@@ -1,0 +1,604 @@
+package application
+
+import (
+	"encoding/json"
+	"fmt"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+)
+
+const (
+	maxArgsPreviewBytes   = 1536
+	maxResultPreviewBytes = 2048
+	maxPreviewStringRunes = 140
+	maxLongBodyRunes      = 100
+	maxPreviewSliceItems  = 6
+	maxPreviewDepth       = 3
+)
+
+var sensitivePreviewKeyTokens = []string{
+	"token",
+	"secret",
+	"password",
+	"passwd",
+	"api_key",
+	"apikey",
+	"authorization",
+	"cookie",
+	"credential",
+	"private_key",
+}
+
+var longBodyPreviewKeys = map[string]bool{
+	"content":         true,
+	"body":            true,
+	"text":            true,
+	"chapter_content": true,
+	"html":            true,
+	"raw_text":        true,
+	"snippet":         true,
+	"summary":         true,
+	"description":     true,
+	"task_prompt":     true,
+}
+
+func isSensitivePreviewKey(key string) bool {
+	lower := strings.ToLower(strings.TrimSpace(key))
+	if lower == "" {
+		return false
+	}
+	for _, tok := range sensitivePreviewKeyTokens {
+		if strings.Contains(lower, tok) {
+			return true
+		}
+	}
+	return false
+}
+
+func truncatePreviewRunes(s string, maxRunes int) string {
+	s = strings.TrimSpace(s)
+	if maxRunes <= 0 || s == "" {
+		return ""
+	}
+	total := utf8.RuneCountInString(s)
+	if total <= maxRunes {
+		return s
+	}
+	runes := []rune(s)
+	return string(runes[:maxRunes]) + fmt.Sprintf("…（共 %d 字）", total)
+}
+
+func sanitizePreviewValue(key string, val any, depth int) any {
+	if isSensitivePreviewKey(key) {
+		return "[REDACTED]"
+	}
+	if depth >= maxPreviewDepth {
+		switch v := val.(type) {
+		case string:
+			return truncatePreviewRunes(v, 80)
+		case map[string]any:
+			return fmt.Sprintf("{...%d 字段}", len(v))
+		case []any:
+			return fmt.Sprintf("[...%d 项]", len(v))
+		default:
+			return v
+		}
+	}
+
+	switch v := val.(type) {
+	case string:
+		limit := maxPreviewStringRunes
+		if longBodyPreviewKeys[strings.ToLower(strings.TrimSpace(key))] {
+			limit = maxLongBodyRunes
+		}
+		return truncatePreviewRunes(v, limit)
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for k, sub := range v {
+			out[k] = sanitizePreviewValue(k, sub, depth+1)
+		}
+		return out
+	case []any:
+		if len(v) == 0 {
+			return v
+		}
+		limit := len(v)
+		truncated := false
+		if limit > maxPreviewSliceItems {
+			limit = maxPreviewSliceItems
+			truncated = true
+		}
+		out := make([]any, 0, limit+1)
+		for i := 0; i < limit; i++ {
+			out = append(out, sanitizePreviewValue(key, v[i], depth+1))
+		}
+		if truncated {
+			out = append(out, fmt.Sprintf("…另有 %d 项", len(v)-limit))
+		}
+		return out
+	default:
+		return val
+	}
+}
+
+func sanitizePreviewMap(raw map[string]any, maxBytes int) map[string]any {
+	if len(raw) == 0 {
+		return nil
+	}
+	clean := make(map[string]any, len(raw))
+	for k, v := range raw {
+		if v == nil {
+			continue
+		}
+		if str, ok := v.(string); ok && strings.TrimSpace(str) == "" {
+			continue
+		}
+		clean[k] = sanitizePreviewValue(k, v, 0)
+	}
+	if len(clean) == 0 {
+		return nil
+	}
+	enforceMapSizeBudget(clean, maxBytes)
+	return clean
+}
+
+func enforceMapSizeBudget(m map[string]any, maxBytes int) {
+	if maxBytes <= 0 || len(m) == 0 {
+		return
+	}
+	for {
+		b, err := json.Marshal(m)
+		if err != nil || len(b) <= maxBytes {
+			return
+		}
+		var longestKey string
+		longestLen := 0
+		for k, v := range m {
+			vb, mErr := json.Marshal(v)
+			if mErr == nil && len(vb) > longestLen {
+				longestLen = len(vb)
+				longestKey = k
+			}
+		}
+		if longestKey == "" || len(m) <= 1 {
+			if longestKey != "" {
+				m[longestKey] = truncatePreviewRunes(fmt.Sprintf("%v", m[longestKey]), 48)
+			}
+			return
+		}
+		delete(m, longestKey)
+	}
+}
+
+func previewString(m map[string]any, keys ...string) string {
+	for _, k := range keys {
+		if v, ok := m[k]; ok {
+			if s, ok := v.(string); ok {
+				if trimmed := strings.TrimSpace(s); trimmed != "" {
+					return trimmed
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func previewMap(m map[string]any, key string) map[string]any {
+	if m == nil {
+		return nil
+	}
+	if sub, ok := m[key].(map[string]any); ok {
+		return sub
+	}
+	return nil
+}
+
+func previewSliceLen(m map[string]any, keys ...string) (int, bool) {
+	for _, k := range keys {
+		if v, ok := m[k]; ok {
+			if arr, ok := v.([]any); ok {
+				return len(arr), true
+			}
+		}
+	}
+	return 0, false
+}
+
+func buildToolArgsPreview(toolKey string, rawArgs json.RawMessage) (string, map[string]any) {
+	trimmed := strings.TrimSpace(string(rawArgs))
+	if trimmed == "" || trimmed == "null" || trimmed == "{}" {
+		return defaultEmptyArgsSummary(toolKey), nil
+	}
+
+	var parsed map[string]any
+	if err := json.Unmarshal(rawArgs, &parsed); err != nil {
+		preview := map[string]any{"raw": truncatePreviewRunes(trimmed, maxLongBodyRunes)}
+		return defaultEmptyArgsSummary(toolKey), preview
+	}
+
+	preview := sanitizePreviewMap(parsed, maxArgsPreviewBytes)
+	action := strings.ToLower(previewString(parsed, "action"))
+	title := truncatePreviewRunes(previewString(parsed, "title", "volume_title", "name"), 28)
+	query := truncatePreviewRunes(previewString(parsed, "query", "keyword"), 24)
+
+	switch toolKey {
+	case "novel_project":
+		switch action {
+		case "get", "":
+			return "读取当前作品信息", preview
+		case "create":
+			if title != "" {
+				return fmt.Sprintf("创建作品《%s》", title), preview
+			}
+			return "创建新作品", preview
+		case "update", "update_meta":
+			if title != "" {
+				return fmt.Sprintf("更新作品《%s》设定", title), preview
+			}
+			return "更新作品设定", preview
+		case "upsert_volume":
+			if title != "" {
+				return fmt.Sprintf("保存分卷《%s》", title), preview
+			}
+			return "保存分卷信息", preview
+		case "delete_volume":
+			return "删除分卷", preview
+		}
+	case "novel_chapters":
+		switch action {
+		case "list", "":
+			return "列出章节目录", preview
+		case "search":
+			if query != "" {
+				return fmt.Sprintf("检索章节「%s」", query), preview
+			}
+			return "检索章节内容", preview
+		case "read", "get":
+			if title != "" {
+				return fmt.Sprintf("读取章节《%s》", title), preview
+			}
+			return "读取章节详情", preview
+		case "create":
+			if title != "" {
+				return fmt.Sprintf("新建章节《%s》", title), preview
+			}
+			return "新建章节", preview
+		case "write_draft":
+			if title != "" {
+				return fmt.Sprintf("写入草稿《%s》", title), preview
+			}
+			return "写入章节草稿", preview
+		case "update_meta":
+			return "更新章节元信息", preview
+		}
+	case "novel_chapter_delete":
+		return "删除指定章节", preview
+	case "novel_outline":
+		switch action {
+		case "", "read", "get", "list":
+			return "读取大纲与伏笔", preview
+		case "upsert_node":
+			if title != "" {
+				return fmt.Sprintf("保存大纲节点《%s》", title), preview
+			}
+			return "保存大纲节点", preview
+		case "upsert_beat":
+			if title != "" {
+				return fmt.Sprintf("保存节拍「%s」", title), preview
+			}
+			return "保存剧情节拍", preview
+		case "upsert_scene":
+			if title != "" {
+				return fmt.Sprintf("保存场景「%s」", title), preview
+			}
+			return "保存场景设计", preview
+		case "upsert_clue", "upsert_foreshadowing":
+			clue := truncatePreviewRunes(previewString(parsed, "title", "description", "summary"), 24)
+			if clue != "" {
+				return fmt.Sprintf("记录伏笔「%s」", clue), preview
+			}
+			return "记录伏笔线索", preview
+		case "resolve_foreshadowing":
+			return "回收伏笔线索", preview
+		}
+	case "novel_worldview":
+		switch action {
+		case "", "query", "list", "search", "get":
+			if query != "" {
+				return fmt.Sprintf("检索设定「%s」", query), preview
+			}
+			return "检索角色与世界观设定", preview
+		case "upsert_character", "upsert_entity":
+			if title != "" {
+				return fmt.Sprintf("写入角色「%s」", title), preview
+			}
+			return "写入角色设定", preview
+		case "upsert_lore":
+			if title != "" {
+				return fmt.Sprintf("写入设定「%s」", title), preview
+			}
+			return "写入世界观设定", preview
+		case "upsert_relation":
+			return "建立角色关系", preview
+		case "check_facts", "validate":
+			return "校验设定事实一致性", preview
+		}
+	case "novel_knowledge":
+		switch action {
+		case "search":
+			if query != "" {
+				return fmt.Sprintf("检索知识库「%s」", query), preview
+			}
+			return "检索知识库资料", preview
+		case "list", "":
+			if query != "" {
+				return fmt.Sprintf("筛选资料「%s」", query), preview
+			}
+			return "列出知识库文档", preview
+		case "read", "get":
+			if title != "" {
+				return fmt.Sprintf("读取资料《%s》", title), preview
+			}
+			return "读取知识库文档", preview
+		case "save_note", "upsert", "create", "save":
+			if title != "" {
+				return fmt.Sprintf("保存资料《%s》", title), preview
+			}
+			return "保存资料笔记", preview
+		case "delete":
+			return "删除知识库文档", preview
+		}
+	case "novel_generate_image":
+		prompt := truncatePreviewRunes(previewString(parsed, "prompt", "title"), 26)
+		if prompt != "" {
+			return fmt.Sprintf("生成配图「%s」", prompt), preview
+		}
+		return "生成作品配图", preview
+	case "list_subagents":
+		if rf := previewString(parsed, "role_filter"); rf != "" {
+			return fmt.Sprintf("查询「%s」子智能体", rf), preview
+		}
+		return "查询可用专职子智能体", preview
+	case "delegate_subagent":
+		agentKey := previewString(parsed, "agent_key")
+		task := truncatePreviewRunes(previewString(parsed, "task_prompt"), 30)
+		if agentKey != "" && task != "" {
+			return fmt.Sprintf("委派「%s」：%s", agentKey, task), preview
+		}
+		if agentKey != "" {
+			return fmt.Sprintf("委派「%s」", agentKey), preview
+		}
+		return "委派子智能体", preview
+	case "ask_user":
+		return "向作者发起确认提问", preview
+	case "web_research":
+		target := truncatePreviewRunes(previewString(parsed, "query", "url"), 26)
+		if target != "" {
+			return fmt.Sprintf("联网调研「%s」", target), preview
+		}
+		return "执行联网调研", preview
+	}
+
+	if action != "" {
+		if title != "" {
+			return fmt.Sprintf("操作 %s · %s", action, title), preview
+		}
+		if query != "" {
+			return fmt.Sprintf("操作 %s · %s", action, query), preview
+		}
+		return fmt.Sprintf("操作：%s", action), preview
+	}
+	if title != "" {
+		return title, preview
+	}
+	if query != "" {
+		return query, preview
+	}
+	return "", preview
+}
+
+func defaultEmptyArgsSummary(toolKey string) string {
+	switch toolKey {
+	case "list_subagents":
+		return "查询可用专职子智能体"
+	case "novel_project":
+		return "读取当前作品信息"
+	case "novel_outline":
+		return "读取大纲与伏笔"
+	case "novel_worldview":
+		return "检索角色与世界观设定"
+	case "novel_knowledge":
+		return "列出知识库文档"
+	default:
+		return ""
+	}
+}
+
+func buildToolResultPreview(toolKey string, resultText string, success bool, errCode string, errMsg string) (string, map[string]any) {
+	trimmedErr := strings.TrimSpace(errMsg)
+	trimmedCode := strings.TrimSpace(errCode)
+	trimmedText := strings.TrimSpace(resultText)
+
+	if !success || trimmedCode != "" || trimmedErr != "" {
+		preview := map[string]any{
+			"ok": false,
+		}
+		if trimmedCode != "" {
+			preview["error_code"] = trimmedCode
+		}
+		if trimmedErr != "" {
+			preview["error"] = truncatePreviewRunes(trimmedErr, 160)
+		} else if trimmedText != "" {
+			preview["message"] = truncatePreviewRunes(trimmedText, 160)
+		}
+		enforceMapSizeBudget(preview, maxResultPreviewBytes)
+		if trimmedCode == "agent.tool_arguments_invalid" {
+			return "参数校验未通过，等待模型修正重试", preview
+		}
+		if trimmedErr != "" {
+			return "执行失败：" + truncatePreviewRunes(trimmedErr, 40), preview
+		}
+		if trimmedCode != "" {
+			return "执行失败：" + trimmedCode, preview
+		}
+		return "执行失败", preview
+	}
+
+	if trimmedText == "" {
+		return "已完成", nil
+	}
+
+	var parsed map[string]any
+	if err := json.Unmarshal([]byte(trimmedText), &parsed); err != nil {
+		var arr []any
+		if arrErr := json.Unmarshal([]byte(trimmedText), &arr); arrErr == nil {
+			preview := sanitizePreviewMap(map[string]any{
+				"count": len(arr),
+				"items": arr,
+			}, maxResultPreviewBytes)
+			return fmt.Sprintf("返回 %d 条记录", len(arr)), preview
+		}
+		preview := map[string]any{
+			"text": truncatePreviewRunes(trimmedText, maxLongBodyRunes),
+		}
+		return truncatePreviewRunes(trimmedText, 48), preview
+	}
+
+	preview := sanitizePreviewMap(parsed, maxResultPreviewBytes)
+	summary := summarizeToolResultJSON(toolKey, parsed)
+	return summary, preview
+}
+
+func summarizeToolResultJSON(toolKey string, parsed map[string]any) string {
+	okVal, hasOK := parsed["ok"].(bool)
+	action := strings.ToLower(previewString(parsed, "action"))
+	msg := previewString(parsed, "message", "error")
+
+	if hasOK && !okVal {
+		if previewString(parsed, "novel_id") == "" && strings.Contains(msg, "未绑定") {
+			return "当前会话尚未绑定作品"
+		}
+		if msg != "" {
+			return truncatePreviewRunes(msg, 48)
+		}
+		return "未完成"
+	}
+
+	switch toolKey {
+	case "novel_project":
+		novelMap := previewMap(parsed, "novel")
+		title := previewString(novelMap, "title")
+		if title == "" {
+			title = previewString(parsed, "title")
+		}
+		if action == "create" && title != "" {
+			return fmt.Sprintf("已创建并绑定《%s》", truncatePreviewRunes(title, 24))
+		}
+		if volCount, ok := previewSliceLen(parsed, "volumes"); ok && title != "" {
+			return fmt.Sprintf("《%s》· 共 %d 卷", truncatePreviewRunes(title, 20), volCount)
+		}
+		if volMap := previewMap(parsed, "volume"); volMap != nil {
+			if vt := previewString(volMap, "title"); vt != "" {
+				return fmt.Sprintf("已保存分卷《%s》", truncatePreviewRunes(vt, 22))
+			}
+		}
+		if title != "" {
+			return fmt.Sprintf("已读取《%s》", truncatePreviewRunes(title, 24))
+		}
+	case "novel_chapters":
+		if count, ok := previewSliceLen(parsed, "chapters"); ok {
+			return fmt.Sprintf("返回 %d 个章节", count)
+		}
+		if count, ok := previewSliceLen(parsed, "matches", "hits", "results", "items"); ok {
+			return fmt.Sprintf("命中 %d 处章节内容", count)
+		}
+		chMap := previewMap(parsed, "chapter")
+		title := previewString(chMap, "title")
+		if title == "" {
+			title = previewString(parsed, "title")
+		}
+		if rev, hasRev := parsed["revision"]; hasRev {
+			if title != "" {
+				return fmt.Sprintf("已保存《%s》· rev.%v", truncatePreviewRunes(title, 18), rev)
+			}
+			return fmt.Sprintf("已保存章节草稿（rev.%v）", rev)
+		}
+		if title != "" {
+			return fmt.Sprintf("已处理《%s》", truncatePreviewRunes(title, 24))
+		}
+	case "list_subagents":
+		if arr, ok := parsed["subagents"].([]any); ok {
+			return fmt.Sprintf("找到 %d 个可用子智能体", len(arr))
+		}
+		if countVal, ok := parsed["count"]; ok {
+			return fmt.Sprintf("找到 %s 个可用子智能体", strconv.FormatFloat(toFloat64(countVal), 'f', 0, 64))
+		}
+	case "delegate_subagent":
+		agentTitle := previewString(parsed, "agent_title", "agent_key")
+		if agentTitle != "" {
+			return fmt.Sprintf("「%s」已完成协作", truncatePreviewRunes(agentTitle, 20))
+		}
+		return "子智能体协作完成"
+	case "novel_worldview":
+		entCount, hasEnt := previewSliceLen(parsed, "entities", "characters")
+		relCount, hasRel := previewSliceLen(parsed, "relations")
+		if hasEnt || hasRel {
+			return fmt.Sprintf("返回 %d 条设定 · %d 条关系", entCount, relCount)
+		}
+		if ent := previewMap(parsed, "entity"); ent != nil {
+			if n := previewString(ent, "name", "title"); n != "" {
+				return fmt.Sprintf("已保存设定「%s」", truncatePreviewRunes(n, 20))
+			}
+		}
+		if action == "check_facts" {
+			return "完成事实一致性校验"
+		}
+	case "novel_outline":
+		nodeCount, hasNodes := previewSliceLen(parsed, "nodes")
+		clueCount, hasClues := previewSliceLen(parsed, "clues", "foreshadowings")
+		if hasNodes || hasClues {
+			return fmt.Sprintf("返回 %d 个大纲节点 · %d 条伏笔", nodeCount, clueCount)
+		}
+		for _, k := range []string{"node", "beat", "scene", "clue"} {
+			if sub := previewMap(parsed, k); sub != nil {
+				if t := previewString(sub, "title", "description"); t != "" {
+					return fmt.Sprintf("已保存「%s」", truncatePreviewRunes(t, 22))
+				}
+			}
+		}
+	case "novel_knowledge":
+		if count, ok := previewSliceLen(parsed, "hits", "results", "chunks"); ok {
+			if count == 0 {
+				return "未命中相关知识库资料"
+			}
+			return fmt.Sprintf("命中 %d 条知识库资料", count)
+		}
+		if count, ok := previewSliceLen(parsed, "docs", "documents", "items"); ok {
+			return fmt.Sprintf("返回 %d 篇资料文档", count)
+		}
+		if doc := previewMap(parsed, "doc"); doc != nil {
+			if t := previewString(doc, "title"); t != "" {
+				return fmt.Sprintf("已处理《%s》", truncatePreviewRunes(t, 22))
+			}
+		}
+	}
+
+	if summary := previewString(parsed, "summary", "message"); summary != "" {
+		return truncatePreviewRunes(summary, 44)
+	}
+	return "已完成"
+}
+
+func toFloat64(v any) float64 {
+	switch n := v.(type) {
+	case float64:
+		return n
+	case int:
+		return float64(n)
+	case int64:
+		return float64(n)
+	default:
+		return 0
+	}
+}

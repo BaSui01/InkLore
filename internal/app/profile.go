@@ -2,7 +2,6 @@ package app
 
 import (
 	"net/http"
-	"strings"
 
 	pe "InkLore/internal/platform/errors"
 	"InkLore/internal/platform/httpguard"
@@ -18,12 +17,11 @@ func (a *App) registerProfileRoutes(engine *gin.Engine) {
 }
 
 func (a *App) authenticateAnyAudience(c *gin.Context) (identity.Principal, bool) {
-	header := c.GetHeader("Authorization")
-	if !strings.HasPrefix(header, "Bearer ") || strings.Count(header, " ") != 1 {
+	token := extractBearerOrAPIKey(c)
+	if token == "" {
 		response.Fail(c, pe.Contract(401, "auth.unauthenticated", nil))
 		return identity.Principal{}, false
 	}
-	token := strings.TrimPrefix(header, "Bearer ")
 	p, err := a.platform.Identity.Authenticate(c.Request.Context(), token, "either")
 	if err != nil {
 		response.Fail(c, err)
@@ -52,6 +50,10 @@ func (a *App) getProfile(c *gin.Context) {
 func (a *App) updateProfile(c *gin.Context) {
 	p, ok := a.authenticateAnyAudience(c)
 	if !ok {
+		return
+	}
+	if p.MCPKeyID != "" {
+		response.Fail(c, pe.Contract(403, "auth.forbidden", nil))
 		return
 	}
 	if len(c.Request.URL.Query()) != 0 {

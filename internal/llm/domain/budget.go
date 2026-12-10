@@ -106,7 +106,7 @@ type Settlement struct {
 }
 
 type Selection struct {
-	ChannelID, KeyID, Protocol                             string
+	ChannelID, KeyID, Protocol, BaseURL                    string
 	ChannelPriority, ChannelWeight, KeyWeight              int
 	ChannelRPM, KeyRPM, ChannelConcurrency, KeyConcurrency int
 }
@@ -229,6 +229,7 @@ type BudgetEvent struct {
 
 type DispatchInput struct {
 	TenantID, ReservationID, ChannelID, KeyID string
+	Protocol                                  string
 	SecretVersion                             string
 	Deadline                                  time.Time
 	InputTokens                               int64
@@ -289,9 +290,9 @@ type AdmissionRequest struct {
 }
 
 type AdmissionLease struct {
-	TenantID, InvocationID, ModelID, ChannelID, KeyID, Token, KeyVersion string
-	Attempt                                                              int
-	ExpiresAt                                                            time.Time
+	TenantID, InvocationID, ModelID, ChannelID, KeyID, Protocol, Token, KeyVersion, BaseURL string
+	Attempt                                                                                 int
+	ExpiresAt                                                                               time.Time
 }
 
 type AdmissionFailure struct {
@@ -308,11 +309,13 @@ type ProviderOutcome struct {
 }
 
 const (
-	OutcomeSuccess           = "success"
-	OutcomeServiceFailure    = "service_failure"
-	OutcomeRateLimited       = "rate_limited"
-	OutcomeCredentialInvalid = "credential_invalid"
-	OutcomeNeutral           = "neutral"
+	OutcomeSuccess            = "success"
+	OutcomeServiceFailure     = "service_failure"
+	OutcomeRateLimited        = "rate_limited"
+	OutcomeCredentialInvalid  = "credential_invalid"
+	OutcomeKeyUnavailable     = "key_unavailable"
+	OutcomeBaseURLUnavailable = "base_url_unavailable"
+	OutcomeNeutral            = "neutral"
 )
 
 type AdmissionPort interface {

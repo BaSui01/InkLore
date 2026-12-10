@@ -9,6 +9,7 @@ import (
 	"time"
 
 	d "InkLore/internal/agent/domain"
+	"InkLore/internal/platform/scope"
 	"InkLore/internal/platform/uow"
 
 	"gorm.io/gorm"
@@ -51,6 +52,7 @@ type runRow struct {
 	UpdatedAt              time.Time      `gorm:"column:updated_at"`
 	Revision               int64          `gorm:"column:revision"`
 	OwnerUserID            string         `gorm:"column:owner_user_id"`
+	OwnerSessionID         sql.NullString `gorm:"column:owner_session_id"`
 	PlatformJobID          string         `gorm:"column:platform_job_id"`
 	Kind                   string         `gorm:"column:kind"`
 	TaskKind               string         `gorm:"column:task_kind"`
@@ -70,6 +72,7 @@ type runRow struct {
 	DefinitionVersionID    sql.NullString `gorm:"column:definition_version_id"`
 	WorkflowVersionID      sql.NullString `gorm:"column:workflow_version_id"`
 	PolicyVersionID        string         `gorm:"column:policy_version_id"`
+	ApprovalMode           string         `gorm:"column:approval_mode"`
 	Status                 string         `gorm:"column:status"`
 	NextSeq                int64          `gorm:"column:next_seq"`
 	RetainedFromSeq        int64          `gorm:"column:retained_from_seq"`
@@ -152,6 +155,7 @@ func (row *runRow) toDomain() *d.AgentRun {
 		UpdatedAt:              row.UpdatedAt,
 		Revision:               row.Revision,
 		OwnerUserID:            row.OwnerUserID,
+		OwnerSessionID:         row.OwnerSessionID.String,
 		PlatformJobID:          row.PlatformJobID,
 		Kind:                   row.Kind,
 		TaskKind:               row.TaskKind,
@@ -169,6 +173,7 @@ func (row *runRow) toDomain() *d.AgentRun {
 		DefinitionVersionID:    defVerID,
 		WorkflowVersionID:      wfVerID,
 		PolicyVersionID:        row.PolicyVersionID,
+		ApprovalMode:           d.ApprovalMode(row.ApprovalMode),
 		Status:                 d.RunStatus(row.Status),
 		NextSeq:                row.NextSeq,
 		RetainedFromSeq:        row.RetainedFromSeq,
@@ -198,30 +203,40 @@ func (r *RunRepositoryPostgres) CreateRun(ctx context.Context, tenantID string, 
 		receipts = TextArray{}
 	}
 
+	approvalMode := string(run.ApprovalMode)
+	if approvalMode == "" {
+		approvalMode = string(d.ApprovalModeDecisionAuto)
+	}
+
+	var ownerSessionID any
+	if scope.ValidID(run.OwnerSessionID) {
+		ownerSessionID = run.OwnerSessionID
+	}
+
 	q := db.Exec(`
 		INSERT INTO agent_runs (
-			id, tenant_id, created_at, updated_at, revision, owner_user_id, platform_job_id,
+			id, tenant_id, created_at, updated_at, revision, owner_user_id, owner_session_id, platform_job_id,
 			kind, task_kind, diagnostic_probe_key, task_key, resource_type, resource_id,
 			novel_id, chapter_id, source_revision, source_hash, instruction,
 			selection_start_offset, selection_end_offset, selection_source_hash, selection_scope_verified,
-			definition_version_id, workflow_version_id, policy_version_id, status,
+			definition_version_id, workflow_version_id, policy_version_id, approval_mode, status,
 			next_seq, retained_from_seq, deadline_at, started_at, finished_at,
 			error_code, terminal_reason, retryable, usage_receipt_ids
 		) VALUES (
-			?, ?, ?, ?, ?, ?, ?,
+			?, ?, ?, ?, ?, ?, ?, ?,
 			?, ?, ?, ?, ?, ?,
 			?, ?, ?, ?, ?,
 			?, ?, ?, ?,
-			?, ?, ?, ?,
+			?, ?, ?, ?, ?,
 			?, ?, ?, ?, ?,
 			?, ?, ?, ?
 		)
 	`,
-		run.ID, tenantID, run.CreatedAt, run.UpdatedAt, run.Revision, run.OwnerUserID, run.PlatformJobID,
+		run.ID, tenantID, run.CreatedAt, run.UpdatedAt, run.Revision, run.OwnerUserID, ownerSessionID, run.PlatformJobID,
 		run.Kind, run.TaskKind, run.DiagnosticProbeKey, run.TaskKey, run.ResourceType, run.ResourceID,
 		run.NovelID, run.ChapterID, run.SourceRevision, run.SourceHash, run.Instruction,
 		selectionStart, selectionEnd, selectionHash, run.SelectionScopeVerified,
-		run.DefinitionVersionID, run.WorkflowVersionID, run.PolicyVersionID, string(run.Status),
+		run.DefinitionVersionID, run.WorkflowVersionID, run.PolicyVersionID, approvalMode, string(run.Status),
 		run.NextSeq, run.RetainedFromSeq, run.DeadlineAt, run.StartedAt, run.FinishedAt,
 		run.ErrorCode, run.TerminalReason, run.Retryable, receipts,
 	)
@@ -261,6 +276,43 @@ func (r *RunRepositoryPostgres) CreateRun(ctx context.Context, tenantID string, 
 	}
 
 	return nil
+}
+
+// InsertRunNode persists a dynamically spawned subagent node inside an active run.
+func (r *RunRepositoryPostgres) InsertRunNode(ctx context.Context, tenantID string, n *d.AgentRunNode) error {
+	db, err := r.db(ctx, true)
+	if err != nil {
+		return err
+	}
+	deps := TextArray(n.DependsOn)
+	if deps == nil {
+		deps = TextArray{}
+	}
+	checkpoint := "{}"
+	if len(n.Checkpoint) > 0 {
+		checkpoint = string(n.Checkpoint)
+	}
+	return db.Exec(`
+		INSERT INTO agent_run_nodes (
+			id, tenant_id, created_at, updated_at, revision, run_id, node_key,
+			role, depends_on, required, definition_version_id, tool_version_id,
+			status, phase, iteration, attempt, lease_owner, lease_until,
+			fencing_token, job_epoch, next_attempt_at, checkpoint, error_code,
+			started_at, finished_at
+		) VALUES (
+			?, ?, ?, ?, ?, ?, ?,
+			?, ?, ?, ?, ?,
+			?, ?, ?, ?, ?, ?,
+			?, ?, ?, ?::jsonb, ?,
+			?, ?
+		)
+	`,
+		n.ID, tenantID, n.CreatedAt, n.UpdatedAt, n.Revision, n.RunID, n.NodeKey,
+		string(n.Role), deps, n.Required, n.DefinitionVersionID, n.ToolVersionID,
+		string(n.Status), string(n.Phase), n.Iteration, n.Attempt, n.LeaseOwner, n.LeaseUntil,
+		n.FencingToken, n.JobEpoch, n.NextAttemptAt, checkpoint, n.ErrorCode,
+		n.StartedAt, n.FinishedAt,
+	).Error
 }
 
 func (r *RunRepositoryPostgres) FindRunIDByNode(ctx context.Context, tenantID, nodeID string) (string, error) {
@@ -371,14 +423,15 @@ func (r *RunRepositoryPostgres) ListRunsByOwner(ctx context.Context, tenantID, o
 			}
 		}
 		views = append(views, d.RunSummaryView{
-			ID:        dom.ID,
-			Revision:  dom.Revision,
-			CreatedAt: dom.CreatedAt,
-			UpdatedAt: dom.UpdatedAt,
-			TaskKind:  dom.TaskKind,
-			Status:    dom.Status,
-			Resource:  res,
-			ErrorCode: dom.ErrorCode,
+			ID:           dom.ID,
+			Revision:     dom.Revision,
+			CreatedAt:    dom.CreatedAt,
+			UpdatedAt:    dom.UpdatedAt,
+			TaskKind:     dom.TaskKind,
+			Status:       dom.Status,
+			ApprovalMode: dom.ApprovalMode,
+			Resource:     res,
+			ErrorCode:    dom.ErrorCode,
 		})
 	}
 
@@ -405,6 +458,35 @@ func (r *RunRepositoryPostgres) CountActiveRunsByOwner(ctx context.Context, tena
 		  AND deleted_at IS NULL
 	`, tenantID, ownerID).Scan(&count).Error
 	return int(count), err
+}
+
+// BindRunNovel attaches a newly created novel to an existing workspace run.
+func (r *RunRepositoryPostgres) BindRunNovel(ctx context.Context, tenantID, runID, novelID string) error {
+	exec := func(txCtx context.Context) error {
+		db, err := r.db(txCtx, true)
+		if err != nil {
+			return err
+		}
+		q := db.Exec(`
+			UPDATE agent_runs
+			SET novel_id = ?,
+			    resource_type = COALESCE(NULLIF(resource_type, ''), 'novel'),
+			    resource_id = COALESCE(resource_id, ?::uuid),
+			    updated_at = NOW()
+			WHERE tenant_id = ? AND id = ? AND deleted_at IS NULL
+		`, novelID, novelID, tenantID, runID)
+		if q.Error != nil {
+			return q.Error
+		}
+		if q.RowsAffected == 0 {
+			return d.ErrNotFound()
+		}
+		return nil
+	}
+	if uow.InTransaction(ctx) {
+		return exec(ctx)
+	}
+	return r.manager.Within(ctx, exec)
 }
 
 func (r *RunRepositoryPostgres) UpdateRunStatus(ctx context.Context, tenantID, runID string, expectedRev int64, newStatus d.RunStatus) (*d.AgentRun, error) {

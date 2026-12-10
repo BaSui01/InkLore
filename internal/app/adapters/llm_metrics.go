@@ -2,6 +2,7 @@ package adapters
 
 import (
 	"strings"
+	"sync"
 
 	llmdomain "InkLore/internal/llm/domain"
 	"InkLore/internal/platform/metrics"
@@ -12,16 +13,18 @@ var llmLatencyBucketsMS = []float64{50, 100, 250, 500, 1000, 2500, 5000, 10000, 
 
 // 指标名：对外契约，改名等于破坏监控面板，因此集中在这里声明。
 const (
-	metricLLMRequestsTotal = "inklore_llm_requests_total"
-	metricLLMTokensTotal   = "inklore_llm_tokens_total"
-	metricLLMLatency       = "inklore_llm_request_duration_ms"
-	metricBreakerKeys      = "inklore_llm_breaker_keys"
-	metricBreakerOpenKeys  = "inklore_llm_breaker_open_keys"
-	metricBreakerTrips     = "inklore_llm_breaker_trips"
-	metricBuildInfo        = "inklore_build_info"
-	metricUptimeSeconds    = "inklore_uptime_seconds"
-	metricDBConfigured     = "inklore_database_configured"
-	metricRedisConfigured  = "inklore_redis_configured"
+	metricLLMRequestsTotal   = "inklore_llm_requests_total"
+	metricLLMTokensTotal     = "inklore_llm_tokens_total"
+	metricLLMLatency         = "inklore_llm_request_duration_ms"
+	metricBreakerKeys        = "inklore_llm_breaker_keys"
+	metricBreakerOpenKeys    = "inklore_llm_breaker_open_keys"
+	metricBreakerOpenModels  = "inklore_llm_breaker_open_models"
+	metricBreakerBaseURLOpen = "inklore_llm_breaker_baseurl_open"
+	metricBreakerTrips       = "inklore_llm_breaker_trips"
+	metricBuildInfo          = "inklore_build_info"
+	metricUptimeSeconds      = "inklore_uptime_seconds"
+	metricDBConfigured       = "inklore_database_configured"
+	metricRedisConfigured    = "inklore_redis_configured"
 )
 
 // LLMMetrics 把模型基座域的调用样本与选路熔断状态桥接到 platform/metrics（INK-056）。
@@ -32,6 +35,7 @@ const (
 //
 // 标签只含模型名与渠道名（低基数、非敏感）：请求 ID、Prompt 正文与密钥一律不入标签（ADR-0004）。
 type LLMMetrics struct {
+	mu       sync.RWMutex
 	registry *metrics.Registry
 	breakers func() []llmdomain.ChannelBreakerSnapshot
 }
@@ -50,7 +54,9 @@ func (m *LLMMetrics) SetBreakerSource(source func() []llmdomain.ChannelBreakerSn
 	if m == nil {
 		return
 	}
+	m.mu.Lock()
 	m.breakers = source
+	m.mu.Unlock()
 }
 
 // RecordCall 实现 llm/domain.MetricsRecorder。
@@ -80,13 +86,21 @@ func (m *LLMMetrics) RecordCall(call llmdomain.CallMetric) {
 
 // collectBreakers 是拉取式采集：渠道池为空时不导出任何熔断序列。
 func (m *LLMMetrics) collectBreakers(registry *metrics.Registry) {
-	if m == nil || m.breakers == nil {
+	if m == nil {
 		return
 	}
-	for _, snapshot := range m.breakers() {
+	m.mu.RLock()
+	source := m.breakers
+	m.mu.RUnlock()
+	if source == nil {
+		return
+	}
+	for _, snapshot := range source() {
 		labels := map[string]string{"channel": labelValue(snapshot.Channel, "unknown")}
 		registry.SetGauge(metricBreakerKeys, labels, float64(snapshot.Keys))
 		registry.SetGauge(metricBreakerOpenKeys, labels, float64(snapshot.OpenKeys))
+		registry.SetGauge(metricBreakerOpenModels, labels, float64(snapshot.OpenModels))
+		registry.SetGauge(metricBreakerBaseURLOpen, labels, boolValue(snapshot.BaseURLOpen))
 		registry.SetGauge(metricBreakerTrips, labels, float64(snapshot.TripsTotal))
 	}
 }

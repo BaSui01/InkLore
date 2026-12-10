@@ -6,6 +6,7 @@ import (
 	d "InkLore/internal/content/domain"
 	"InkLore/internal/platform/uow"
 	"context"
+	"encoding/json"
 	"reflect"
 	"time"
 
@@ -66,7 +67,11 @@ func (r *Repository) Novel(ctx context.Context, o a.Owner, id string, exclusive 
 	if e != nil {
 		return d.Novel{}, e
 	}
-	return one[d.Novel](lock(owned(db, o, "content_novels").Select(novelColumns).Where("id = ?", id), exclusive))
+	row, err := one[novelRow](lock(owned(db, o, "content_novels").Select(novelColumns).Where("id = ?", id), exclusive))
+	if err != nil {
+		return d.Novel{}, err
+	}
+	return row.toDomain()
 }
 func (r *Repository) Volume(ctx context.Context, o a.Owner, id string, exclusive bool) (d.Volume, error) {
 	db, e := r.db(ctx, exclusive)
@@ -84,9 +89,25 @@ func (r *Repository) Chapter(ctx context.Context, o a.Owner, id string, exclusiv
 }
 
 // Cast DATE explicitly so the API exposes a calendar date, never a timezone-dependent timestamp.
-const novelColumns = "id,tenant_id,created_at,updated_at,revision,owner_id,title,summary,category,status,previous_status,target_words,target_completion_date::text AS target_completion_date,word_count,deleted_at"
+const novelColumns = "id,tenant_id,created_at,updated_at,revision,owner_id,title,summary,category,status,previous_status,target_words,target_completion_date::text AS target_completion_date,word_count,logline,COALESCE(array_to_json(tags),'[]')::text AS tags_json,tone,narrative_pov,target_audience,cover_file_id,cover_prompt,deleted_at"
 
-const chapterColumns = "id,tenant_id,created_at,updated_at,revision,novel_id,volume_id,title,position,status,current_version_id,confirmed_version_id,content_hash,word_count,deleted_at"
+type novelRow struct {
+	d.Novel
+	TagsJSON string `gorm:"column:tags_json"`
+}
+
+func (v novelRow) toDomain() (d.Novel, error) {
+	tags := []string{}
+	if v.TagsJSON != "" {
+		if err := json.Unmarshal([]byte(v.TagsJSON), &tags); err != nil {
+			return d.Novel{}, err
+		}
+	}
+	v.Novel.Tags = tags
+	return v.Novel, nil
+}
+
+const chapterColumns = "id,tenant_id,created_at,updated_at,revision,novel_id,volume_id,title,position,status,current_version_id,confirmed_version_id,content_hash,word_count,outline_summary,chapter_summary,story_time,deleted_at"
 const versionColumns = "id,tenant_id,created_at,updated_at,chapter_id,novel_id,chapter_revision,title,content_hash,word_count,source,actor_id,restored_from_version_id"
 
 func (r *Repository) Organization(ctx context.Context, o a.Owner) (d.Organization, error) {
@@ -132,7 +153,19 @@ func (r *Repository) ListNovels(ctx context.Context, o a.Owner, p a.Query) ([]d.
 	if p.Status == "deleted" {
 		q = trash(q, true)
 	}
-	return many[d.Novel](page(q.Select(novelColumns), p, "updated_at"))
+	rows, err := many[novelRow](page(q.Select(novelColumns), p, "updated_at"))
+	if err != nil {
+		return nil, err
+	}
+	out := make([]d.Novel, 0, len(rows))
+	for _, row := range rows {
+		n, convErr := row.toDomain()
+		if convErr != nil {
+			return nil, convErr
+		}
+		out = append(out, n)
+	}
+	return out, nil
 }
 func (r *Repository) ListVolumes(ctx context.Context, o a.Owner, p a.Query) ([]d.Volume, error) {
 	db, e := r.db(ctx, false)
@@ -177,7 +210,34 @@ func (r *Repository) InsertNovel(ctx context.Context, o a.Owner, n d.Novel) erro
 	if e != nil {
 		return e
 	}
-	return db.Table("content_novels").Create(&n).Error
+	tags := StringArray(n.Tags)
+	if tags == nil {
+		tags = StringArray{}
+	}
+	return db.Table("content_novels").Create(map[string]any{
+		"id":                     n.ID,
+		"tenant_id":              n.TenantID,
+		"created_at":             n.CreatedAt,
+		"updated_at":             n.UpdatedAt,
+		"revision":               n.Revision,
+		"owner_id":               n.OwnerID,
+		"title":                  n.Title,
+		"summary":                n.Summary,
+		"category":               n.Category,
+		"status":                 n.Status,
+		"previous_status":        n.PreviousStatus,
+		"target_words":           n.TargetWords,
+		"target_completion_date": n.TargetCompletionDate,
+		"word_count":             n.WordCount,
+		"logline":                n.Logline,
+		"tags":                   tags,
+		"tone":                   n.Tone,
+		"narrative_pov":          n.NarrativePOV,
+		"target_audience":        n.TargetAudience,
+		"cover_file_id":          n.CoverFileID,
+		"cover_prompt":           n.CoverPrompt,
+		"deleted_at":             n.DeletedAt,
+	}).Error
 }
 func (r *Repository) InsertVolume(ctx context.Context, o a.Owner, v d.Volume) error {
 	if v.TenantID != o.TenantID || v.NovelID != o.NovelID {
@@ -218,13 +278,30 @@ func (r *Repository) put(ctx context.Context, o a.Owner, table, id string, revis
 	return nil
 }
 func (r *Repository) PutNovel(ctx context.Context, o a.Owner, n d.Novel, expected int64) error {
-	return r.put(ctx, o, "content_novels", n.ID, expected, map[string]any{"title": n.Title, "summary": n.Summary, "category": n.Category, "target_words": n.TargetWords, "target_completion_date": n.TargetCompletionDate, "word_count": n.WordCount, "status": n.Status, "previous_status": n.PreviousStatus, "deleted_at": n.DeletedAt, "revision": n.Revision, "updated_at": n.UpdatedAt})
+	tags := StringArray(n.Tags)
+	if tags == nil {
+		tags = StringArray{}
+	}
+	return r.put(ctx, o, "content_novels", n.ID, expected, map[string]any{
+		"title": n.Title, "summary": n.Summary, "category": n.Category,
+		"target_words": n.TargetWords, "target_completion_date": n.TargetCompletionDate,
+		"word_count": n.WordCount, "status": n.Status, "previous_status": n.PreviousStatus,
+		"logline": n.Logline, "tags": tags, "tone": n.Tone, "narrative_pov": n.NarrativePOV,
+		"target_audience": n.TargetAudience, "cover_file_id": n.CoverFileID, "cover_prompt": n.CoverPrompt,
+		"deleted_at": n.DeletedAt, "revision": n.Revision, "updated_at": n.UpdatedAt,
+	})
 }
 func (r *Repository) PutVolume(ctx context.Context, o a.Owner, v d.Volume, expected int64) error {
 	return r.put(ctx, o, "content_volumes", v.ID, expected, map[string]any{"title": v.Title, "summary": v.Summary, "position": v.Position, "deleted_at": v.DeletedAt, "revision": v.Revision, "updated_at": v.UpdatedAt})
 }
 func (r *Repository) PutChapter(ctx context.Context, o a.Owner, c d.ChapterRecord, expected int64) error {
-	return r.put(ctx, o, "content_chapters", c.ID, expected, map[string]any{"title": c.Title, "volume_id": c.VolumeID, "position": c.Position, "body": c.Body, "status": c.Status, "current_version_id": c.CurrentVersionID, "confirmed_version_id": c.ConfirmedVersionID, "content_hash": c.ContentHash, "word_count": c.WordCount, "deleted_at": c.DeletedAt, "revision": c.Revision, "updated_at": c.UpdatedAt})
+	return r.put(ctx, o, "content_chapters", c.ID, expected, map[string]any{
+		"title": c.Title, "volume_id": c.VolumeID, "position": c.Position, "body": c.Body,
+		"status": c.Status, "current_version_id": c.CurrentVersionID, "confirmed_version_id": c.ConfirmedVersionID,
+		"content_hash": c.ContentHash, "word_count": c.WordCount,
+		"outline_summary": c.OutlineSummary, "chapter_summary": c.ChapterSummary, "story_time": c.StoryTime,
+		"deleted_at": c.DeletedAt, "revision": c.Revision, "updated_at": c.UpdatedAt,
+	})
 }
 func (r *Repository) HasActiveImport(ctx context.Context, o a.Owner) (bool, error) {
 	db, e := r.db(ctx, false)

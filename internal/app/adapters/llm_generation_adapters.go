@@ -40,6 +40,9 @@ func (g *InspirationGeneration) Generate(ctx context.Context, req inspapp.Genera
 	if err != nil {
 		return inspapp.GenerationResponse{}, err
 	}
+	if uid := strings.TrimSpace(req.ActorUserID); uid != "" {
+		ctx = llmdomain.WithGatewayActorUserID(ctx, uid)
+	}
 	response, err := g.llm.GenerateChat(ctx, llmdomain.TextGenerationRequest{
 		TenantID:        req.TenantID,
 		PolicyVersionID: policy.VersionID,
@@ -104,7 +107,7 @@ func NewComplianceGeneration(llm *llmapp.GatewayService, catalog *llmapp.Catalog
 	return &ComplianceGeneration{llm: llm, catalog: catalog}
 }
 
-func (g *ComplianceGeneration) GenerateAudit(ctx context.Context, tenantID, reportID, novelID, chapterID, text string, budget compdomain.Budget) (compapp.AuditLLMResult, error) {
+func (g *ComplianceGeneration) GenerateAudit(ctx context.Context, tenantID, ownerUserID, reportID, novelID, chapterID, text string, budget compdomain.Budget) (compapp.AuditLLMResult, error) {
 	if g == nil || g.llm == nil || g.catalog == nil {
 		return compapp.AuditLLMResult{}, errors.New("compliance model gateway is not configured")
 	}
@@ -115,6 +118,9 @@ func (g *ComplianceGeneration) GenerateAudit(ctx context.Context, tenantID, repo
 	policy, err := g.catalog.CurrentPolicySnapshot(ctx, tenantID, "review")
 	if err != nil {
 		return compapp.AuditLLMResult{}, err
+	}
+	if uid := strings.TrimSpace(ownerUserID); uid != "" {
+		ctx = llmdomain.WithGatewayActorUserID(ctx, uid)
 	}
 	response, err := g.llm.GenerateChat(ctx, llmdomain.TextGenerationRequest{
 		TenantID:        tenantID,
@@ -156,7 +162,7 @@ func (g *ComplianceGeneration) GenerateAudit(ctx context.Context, tenantID, repo
 	return compapp.AuditLLMResult{Summary: payload.Summary, Issues: payload.Issues, UsedTokens: responseTokens(response.Usage), CallsUsed: 1}, nil
 }
 
-func (g *ComplianceGeneration) GenerateRewrite(ctx context.Context, tenantID, rewriteID, novelID, chapterID, text string, issues []compdomain.Issue, round int, budget compdomain.Budget) (compapp.RewriteLLMResult, error) {
+func (g *ComplianceGeneration) GenerateRewrite(ctx context.Context, tenantID, ownerUserID, rewriteID, novelID, chapterID, text string, issues []compdomain.Issue, round int, budget compdomain.Budget) (compapp.RewriteLLMResult, error) {
 	if g == nil || g.llm == nil || g.catalog == nil {
 		return compapp.RewriteLLMResult{}, errors.New("compliance model gateway is not configured")
 	}
@@ -174,6 +180,9 @@ func (g *ComplianceGeneration) GenerateRewrite(ctx context.Context, tenantID, re
 	policy, err := g.catalog.CurrentPolicySnapshot(ctx, tenantID, "review")
 	if err != nil {
 		return compapp.RewriteLLMResult{}, err
+	}
+	if uid := strings.TrimSpace(ownerUserID); uid != "" {
+		ctx = llmdomain.WithGatewayActorUserID(ctx, uid)
 	}
 	response, err := g.llm.GenerateChat(ctx, llmdomain.TextGenerationRequest{
 		TenantID:        tenantID,

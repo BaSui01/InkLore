@@ -38,6 +38,11 @@ func Contract() gin.HandlerFunc {
 }
 
 func ContractCORS(origins []string) gin.HandlerFunc {
+	return ContractCORSWithOriginCheck(origins, nil)
+}
+
+// ContractCORSWithOriginCheck validates CORS Origin against static origins or an optional dynamic route-aware predicate.
+func ContractCORSWithOriginCheck(origins []string, dynamicCheck func(origin, path, host string) bool) gin.HandlerFunc {
 	allowed := make(map[string]bool, len(origins))
 	for _, origin := range origins {
 		allowed[origin] = true
@@ -45,14 +50,18 @@ func ContractCORS(origins []string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		origin := c.GetHeader("Origin")
 		if origin != "" {
-			if !allowed[origin] {
+			ok := allowed[origin]
+			if !ok && dynamicCheck != nil {
+				ok = dynamicCheck(origin, c.Request.URL.Path, c.Request.Host)
+			}
+			if !ok {
 				response.Fail(c, platformerr.Contract(403, "auth.forbidden", nil))
 				return
 			}
 			c.Header("Access-Control-Allow-Origin", origin)
 			c.Header("Vary", "Origin")
 			c.Header("Access-Control-Allow-Credentials", "true")
-			c.Header("Access-Control-Allow-Headers", "Authorization, Content-Type, Idempotency-Key, X-CSRF-Token, Last-Event-ID, X-Request-ID, traceparent, MCP-Protocol-Version, Mcp-Session-Id")
+			c.Header("Access-Control-Allow-Headers", "Authorization, Content-Type, Idempotency-Key, X-CSRF-Token, Last-Event-ID, X-Request-ID, traceparent, MCP-Protocol-Version, Mcp-Session-Id, Mcp-Method, Mcp-Name, X-API-Key, X-MCP-API-Key")
 			c.Header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 			c.Header("Access-Control-Expose-Headers", "X-Request-ID, X-Trace-ID, Traceparent, Idempotent-Replay, Retry-After, Content-Disposition, ETag, MCP-Protocol-Version, Mcp-Session-Id")
 		}

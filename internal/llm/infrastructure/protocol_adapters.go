@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"InkLore/internal/llm/domain"
+	platformerr "InkLore/internal/platform/errors"
 )
 
 const (
@@ -241,6 +242,7 @@ func metadataInt(meta map[string]any, key string) (int, bool) {
 
 func nativeToolRequest(target upstreamTarget, req domain.TextGenerationRequest, model string) nativeTextRequest {
 	return nativeTextRequest{
+		RequestID:                req.RequestID,
 		Model:                    model,
 		SystemPrompt:             req.SystemPrompt,
 		Messages:                 req.Messages,
@@ -278,6 +280,7 @@ func (r *ProviderRouter) generateNativeToolChat(ctx context.Context, target upst
 }
 
 type nativeTextRequest struct {
+	RequestID                string
 	Model                    string
 	SystemPrompt             string
 	Messages                 []domain.ChatMessage
@@ -352,14 +355,14 @@ func (r *ProviderRouter) doJSON(ctx context.Context, target upstreamTarget, path
 	}
 	response, err := r.client.Do(request)
 	if err != nil {
-		return "", err
+		return "", wrapUpstreamTransportError(err)
 	}
 	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return "", parseUpstreamHTTPError(response)
 	}
 	if err := json.NewDecoder(response.Body).Decode(out); err != nil {
-		return "", err
+		return "", platformerr.Wrap(newUpstreamStatusError(http.StatusBadGateway, err.Error()), http.StatusBadGateway, "llm_decode_failed", "llm.generation_failed")
 	}
 	return response.Header.Get("x-request-id"), nil
 }
@@ -386,7 +389,7 @@ func (r *ProviderRouter) nativeSSE(ctx context.Context, target upstreamTarget, p
 	}
 	response, err := r.client.Do(request)
 	if err != nil {
-		return err
+		return wrapUpstreamTransportError(err)
 	}
 	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
