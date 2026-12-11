@@ -254,6 +254,37 @@ function describeRunFailure(code?: string): { title: string; hint: string } {
         title: '未配置可用的模型供应商',
         hint: '请前往管理端检查模型渠道与 API Key 配置是否已启用。',
       };
+    case 'llm.capacity_exceeded':
+      return {
+        title: '上游模型配额或并发已达上限',
+        hint: '当前模型通道或 API Key 已触达限流或消费上限（429），请切换其他可用模型或在管理端补充可用渠道密钥后重试。',
+      };
+    case 'llm.capacity_unavailable':
+      return {
+        title: '模型通道暂不可用（保护窗口）',
+        hint: '上游通道触发熔断保护或正在等待恢复窗口，请稍候片刻再重试或切换备用模型。',
+      };
+    case 'llm.upstream_timeout':
+      return {
+        title: '模型响应超时',
+        hint: '上游模型生成耗时超出任务策略限制，请稍后重试或适当拆小单次指令范围。',
+      };
+    case 'llm.upstream_protocol_error':
+      return {
+        title: '上游模型协议或服务异常',
+        hint: '上游接口返回异常响应（已自动退回本次预扣额度），请检查模型/渠道配置或重试。',
+      };
+    case 'agent.budget_exceeded':
+      return {
+        title: '已达到单次运行预算上限',
+        hint: '本次运行累计消耗已触达工作台设置的单次预算上限，可在工作台设置中调高预算后重试。',
+      };
+    case 'llm_call_failed':
+    case 'llm.upstream_outcome_unknown':
+      return {
+        title: '上游连接意外中断（EOF）',
+        hint: '模型服务端在返回完整内容前断开了连接（已自动全额退回本次预扣额度），请点击重试。',
+      };
     case 'agent.execution_outcome_unknown':
       return {
         title: '执行中断，结果未知',

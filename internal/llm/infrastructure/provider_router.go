@@ -89,7 +89,7 @@ func NewProviderRouter() *ProviderRouter {
 
 	return &ProviderRouter{
 		client: &http.Client{
-			Timeout:       90 * time.Second,
+			Timeout:       0,
 			CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse },
 		},
 		apiKey:    apiKey,

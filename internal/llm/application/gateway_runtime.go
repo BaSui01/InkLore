@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"strings"
 	"time"
 
@@ -287,6 +288,64 @@ func isRetryableFailoverError(err error) bool {
 	return false
 }
 
+func isTransientSingleCandidateError(err error) bool {
+	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	if errors.Is(err, d.ErrOutcomeUnknown) || errors.Is(err, d.ErrUsageMissing) ||
+		errors.Is(err, d.ErrSecret) || errors.Is(err, d.ErrPolicy) || errors.Is(err, d.ErrCapability) ||
+		errors.Is(err, d.ErrVisionNotSupported) || errors.Is(err, d.ErrOutputTokensExceeded) ||
+		errors.Is(err, d.ErrInputTokensExceeded) || errors.Is(err, d.ErrInvalid) ||
+		errors.Is(err, d.ErrWalletInsufficient) || errors.Is(err, d.ErrBudget) {
+		return false
+	}
+	var upstream d.HTTPStatusError
+	if errors.As(err, &upstream) {
+		return false
+	}
+	var netErr net.Error
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.As(err, &netErr) {
+		return true
+	}
+	return strings.Contains(err.Error(), "llm_call_failed")
+}
+
+func waitRetryBackoff(ctx context.Context, attempt int) bool {
+	delay := time.Duration(attempt) * 350 * time.Millisecond
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}
+
+func (s *GatewayRuntime) shouldRetryAttempt(
+	ctx context.Context,
+	a *activeInvocation,
+	attempt, maxAttempts int,
+	hadOutput bool,
+	callErr error,
+	excluded map[string]bool,
+	remainingCandidates []d.Selection,
+) bool {
+	if callErr == nil || hadOutput || attempt >= maxAttempts || ctx.Err() != nil {
+		return false
+	}
+	moreCandidates := len(remainingCandidates) > 0
+	if moreCandidates && isRetryableFailoverError(callErr) {
+		return true
+	}
+	if !moreCandidates && isTransientSingleCandidateError(callErr) {
+		// Allow healthy single-channel retry on transient pre-output transport drops (e.g. EOF).
+		delete(excluded, a.pending.Lease.ChannelID+"|"+a.pending.Lease.KeyID)
+		return waitRetryBackoff(ctx, attempt)
+	}
+	return false
+}
+
 func (s *GatewayRuntime) prepareChatPlanAndBind(ctx context.Context, kind d.InvocationKind, req d.TextGenerationRequest) (*activeInvocation, d.TextGenerationRequest, error) {
 	if req.Dispatch != nil {
 		return nil, d.TextGenerationRequest{}, d.ErrInvalid
@@ -413,8 +472,8 @@ func (s *GatewayRuntime) generate(ctx context.Context, driver d.Gateway, req d.T
 		hadOutput := callErr == nil || strings.TrimSpace(response.Content) != "" || len(response.ToolCalls) > 0
 		nextExcluded := a.pending.Lease.ChannelID + "|" + a.pending.Lease.KeyID
 		excluded[nextExcluded] = true
-		moreCandidates := len(excludeCandidatePair(a.plan.Candidates, excluded)) > 0
-		if callErr != nil && !hadOutput && attempt < maxAttempts && moreCandidates && ctx.Err() == nil && isRetryableFailoverError(callErr) {
+		nextRemaining := excludeCandidatePair(a.plan.Candidates, excluded)
+		if s.shouldRetryAttempt(ctx, a, attempt, maxAttempts, hadOutput, callErr, excluded, nextRemaining) {
 			_ = s.finishInvocation(ctx, a, response.Usage, 0, true, false, false, callErr, nil, nil)
 			err = callErr
 			continue
@@ -498,8 +557,8 @@ func (s *GatewayRuntime) generateStream(ctx context.Context, driver d.Gateway, r
 		hadOutput := callErr == nil || emittedToCaller || len(response.ToolCalls) > 0
 		nextExcluded := a.pending.Lease.ChannelID + "|" + a.pending.Lease.KeyID
 		excluded[nextExcluded] = true
-		moreCandidates := len(excludeCandidatePair(a.plan.Candidates, excluded)) > 0
-		if callErr != nil && !hadOutput && attempt < maxAttempts && moreCandidates && ctx.Err() == nil && isRetryableFailoverError(callErr) {
+		nextRemaining := excludeCandidatePair(a.plan.Candidates, excluded)
+		if s.shouldRetryAttempt(ctx, a, attempt, maxAttempts, hadOutput, callErr, excluded, nextRemaining) {
 			_ = s.finishInvocation(ctx, a, response.Usage, 0, true, false, false, callErr, nil, nil)
 			err = callErr
 			continue
@@ -1194,7 +1253,7 @@ func runtimePublicError(err error) error {
 	if errors.Is(err, context.Canceled) {
 		return pe.Wrap(context.Canceled, 502, "llm.upstream_outcome_unknown", "errors.llm.upstream_outcome_unknown")
 	}
-	if errors.Is(err, io.ErrUnexpectedEOF) {
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || strings.Contains(err.Error(), "llm_call_failed") {
 		return budgetPublic(d.ErrOutcomeUnknown)
 	}
 	var upstream d.HTTPStatusError

@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"testing"
 	"time"
 
 	"InkLore/internal/llm/billingexpr"
 	d "InkLore/internal/llm/domain"
+	pe "InkLore/internal/platform/errors"
 
 	"github.com/google/uuid"
 )
@@ -301,6 +303,71 @@ func TestGatewayRuntimeFailoverAndPreOutputRefund(t *testing.T) {
 					t.Fatalf("expected %s full-refund zero RawUsage, got: %+v", tc.wantStatus, s)
 				}
 			})
+		}
+	})
+
+	t.Run("single candidate transient EOF retries with 0-cost attempt 1 and succeeds", func(t *testing.T) {
+		singlePlan := plan
+		singlePlan.Candidates = plan.Candidates[:1]
+		rt, budgetRepo, _, _ := newFailoverTestRuntime(singlePlan)
+		attempts := 0
+		drv := &stubDriver{
+			onChat: func(_ context.Context, _ d.TextGenerationRequest) (d.TextGenerationResponse, error) {
+				attempts++
+				if attempts == 1 {
+					return d.TextGenerationResponse{}, io.EOF
+				}
+				return d.TextGenerationResponse{
+					Content: "recovered after eof",
+					Usage:   &d.TokenUsage{PromptTokens: 12, CompletionTokens: 6, TotalTokens: 18, InputTokens: 12, OutputTokens: 6},
+				}, nil
+			},
+		}
+		resp, err := rt.generate(context.Background(), drv, d.TextGenerationRequest{
+			TenantID:     tenantID,
+			ModelID:      modelID,
+			ExecutionKey: "single-eof-retry",
+			Model:        "test-llm",
+			Messages:     []d.ChatMessage{{Role: "user", Content: "hi"}},
+		})
+		if err != nil {
+			t.Fatalf("expected single-channel transient EOF retry to succeed, got: %v", err)
+		}
+		if resp.Content != "recovered after eof" || attempts != 2 {
+			t.Fatalf("unexpected resp/attempts: %q %d", resp.Content, attempts)
+		}
+		if len(budgetRepo.settlements) != 2 {
+			t.Fatalf("expected 2 settlements, got %d", len(budgetRepo.settlements))
+		}
+		if budgetRepo.settlements[0].Status != "failed" || budgetRepo.settlements[0].RawUsage == nil || *budgetRepo.settlements[0].RawUsage != (billingexpr.RawUsage{}) {
+			t.Fatalf("attempt 1 EOF should refund with zero RawUsage, got: %+v", budgetRepo.settlements[0])
+		}
+	})
+
+	t.Run("single candidate 429 does not retry and runtimePublicError normalizes EOF", func(t *testing.T) {
+		singlePlan := plan
+		singlePlan.Candidates = plan.Candidates[:1]
+		rt, budgetRepo, _, _ := newFailoverTestRuntime(singlePlan)
+		attempts := 0
+		drv := &stubDriver{
+			onChat: func(_ context.Context, _ d.TextGenerationRequest) (d.TextGenerationResponse, error) {
+				attempts++
+				return d.TextGenerationResponse{}, fakeFailoverHTTPStatusErr{code: 429, msg: "rate limit"}
+			},
+		}
+		_, err := rt.generate(context.Background(), drv, d.TextGenerationRequest{
+			TenantID:     tenantID,
+			ModelID:      modelID,
+			ExecutionKey: "single-429-no-retry",
+			Model:        "test-llm",
+			Messages:     []d.ChatMessage{{Role: "user", Content: "hi"}},
+		})
+		if err == nil || attempts != 1 || len(budgetRepo.settlements) != 1 {
+			t.Fatalf("expected single 429 attempt without retry, got err=%v attempts=%d settlements=%d", err, attempts, len(budgetRepo.settlements))
+		}
+		var appErr *pe.AppError
+		if pub := runtimePublicError(io.EOF); !errors.As(pub, &appErr) || appErr.Code != "llm.upstream_outcome_unknown" {
+			t.Fatalf("expected runtimePublicError(io.EOF) AppError code llm.upstream_outcome_unknown, got %v", pub)
 		}
 	})
 }
