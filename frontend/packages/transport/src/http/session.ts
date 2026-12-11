@@ -67,11 +67,27 @@ export class AuthSession {
   private bootstrapPromise: Promise<SessionSnapshot> | null = null;
   private refreshTimer: number | null = null;
   private readonly listeners = new Set<SessionListener>();
+  private broadcastChannel: BroadcastChannel | null = null;
 
   constructor(options: AuthSessionOptions) {
     this.audience = options.audience;
     this.baseUrl = stripTrailingSlashes(options.baseUrl || "");
     this.onSessionInvalidCallback = options.onSessionInvalid;
+    if (typeof BroadcastChannel !== "undefined") {
+      try {
+        this.broadcastChannel = new BroadcastChannel(`inklore_auth_${this.audience}`);
+        this.broadcastChannel.onmessage = (event: MessageEvent<{ type?: string }>) => {
+          const msgType = event.data?.type;
+          if (msgType === "logout") {
+            this.clearCredentials("anonymous");
+          } else if (msgType === "session_changed" && this.status === "anonymous") {
+            void this.bootstrap();
+          }
+        };
+      } catch {
+        this.broadcastChannel = null;
+      }
+    }
   }
 
   /** 获取当前端别 (creator 或 admin) */
@@ -653,6 +669,9 @@ export class AuthSession {
     } finally {
       // 无论后端是否返回 200，前端立即清除内存凭据并推进纪元
       this.clearCredentials("anonymous");
+      try {
+        this.broadcastChannel?.postMessage({ type: "logout" });
+      } catch {}
     }
   }
 
@@ -708,6 +727,11 @@ export class AuthSession {
 
     this.scheduleSilentRefresh(expiresInMs);
     this.notify();
+    if (params.incrementEpoch) {
+      try {
+        this.broadcastChannel?.postMessage({ type: "session_changed" });
+      } catch {}
+    }
   }
 
   /** 在访问令牌过期前 ~90 秒静默续期，防止写作者/管理员操作途中突遇 401 */
