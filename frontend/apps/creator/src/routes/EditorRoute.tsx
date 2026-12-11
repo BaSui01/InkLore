@@ -187,32 +187,11 @@ export function EditorRoute({
       ? window.matchMedia("(min-width: 768px)").matches
       : true
   );
-  const [sidebarOpen, setSidebarOpen] = useState(() =>
+  const [isWideDesktop, setIsWideDesktop] = useState(() =>
     typeof window !== "undefined" && typeof window.matchMedia === "function"
-      ? window.matchMedia("(min-width: 768px)").matches
+      ? window.matchMedia("(min-width: 1180px)").matches
       : true
   );
-  const [sidebarWidth, setSidebarWidth] = useState<number>(readStoredSidebarWidth);
-  const [zenMode, setZenMode] = useState(false);
-  const [isResizingSidebar, setIsResizingSidebar] = useState(false);
-  const [mobileTab, setMobileTab] = useState<MobileTab>("writing");
-
-  useEffect(() => {
-    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
-    const wide = window.matchMedia("(min-width: 768px)");
-    const handleChange = () => {
-      setIsDesktop(wide.matches);
-      setSidebarOpen(wide.matches);
-    };
-    handleChange();
-    wide.addEventListener("change", handleChange);
-    return () => wide.removeEventListener("change", handleChange);
-  }, []);
-
-  const [activeTab, setActiveTab] = useState<"settings" | "outline" | "catalog" | "docs">("catalog");
-  const [sidebarRefreshSeq, setSidebarRefreshSeq] = useState(0);
-  const [centerSelection, setCenterSelection] = useState<CenterWorkspaceSelection>({ kind: "chapter" });
-  const [fontSize, setFontSize] = useState(18);
   const [workbenchOpen, setWorkbenchOpen] = useState(() => {
     const params = new URL(window.location.href).searchParams;
     if (
@@ -230,6 +209,61 @@ export function EditorRoute({
     }
     return false;
   });
+  const [sidebarOpen, setSidebarOpen] = useState(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return true;
+    if (window.matchMedia("(min-width: 1180px)").matches) return true;
+    if (!window.matchMedia("(min-width: 768px)").matches) return false;
+    const params = new URL(window.location.href).searchParams;
+    const agentStartsOpen =
+      params.has("agentRun") ||
+      params.has("agentCreate") ||
+      params.get("agentOpen") === "1" ||
+      Boolean(initialAgentLaunch) ||
+      (readStoredWorkbenchOpen() ?? true);
+    return !agentStartsOpen;
+  });
+  const [sidebarWidth, setSidebarWidth] = useState<number>(readStoredSidebarWidth);
+  const [zenMode, setZenMode] = useState(false);
+  const [isResizingSidebar, setIsResizingSidebar] = useState(false);
+  const [mobileTab, setMobileTab] = useState<MobileTab>("writing");
+
+  const workbenchOpenRef = useRef(workbenchOpen);
+  workbenchOpenRef.current = workbenchOpen;
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const desktopMq = window.matchMedia("(min-width: 768px)");
+    const wideMq = window.matchMedia("(min-width: 1180px)");
+    const handleChange = () => {
+      setIsDesktop(desktopMq.matches);
+      setIsWideDesktop(wideMq.matches);
+      if (!desktopMq.matches) {
+        setSidebarOpen(false);
+      } else if (wideMq.matches) {
+        setSidebarOpen(true);
+      } else {
+        setSidebarOpen(!workbenchOpenRef.current);
+      }
+    };
+    handleChange();
+    desktopMq.addEventListener("change", handleChange);
+    wideMq.addEventListener("change", handleChange);
+    return () => {
+      desktopMq.removeEventListener("change", handleChange);
+      wideMq.removeEventListener("change", handleChange);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (workbenchOpen && isDesktop && !isWideDesktop) {
+      setSidebarOpen(false);
+    }
+  }, [workbenchOpen, isDesktop, isWideDesktop]);
+
+  const [activeTab, setActiveTab] = useState<"settings" | "outline" | "catalog" | "docs">("catalog");
+  const [sidebarRefreshSeq, setSidebarRefreshSeq] = useState(0);
+  const [centerSelection, setCenterSelection] = useState<CenterWorkspaceSelection>({ kind: "chapter" });
+  const [fontSize, setFontSize] = useState(18);
   const initialAgentRole = (() => {
     if (initialAgentLaunch?.role) return initialAgentLaunch.role;
     const param = new URL(window.location.href).searchParams.get("agentRole");
@@ -1787,7 +1821,15 @@ export function EditorRoute({
               type="button"
               variant="ghost"
               size="icon"
-              onClick={() => setSidebarOpen((prev) => !prev)}
+              onClick={() => {
+                setSidebarOpen((prev) => {
+                  const next = !prev;
+                  if (next && isDesktop && !isWideDesktop) {
+                    setWorkbenchOpen(false);
+                  }
+                  return next;
+                });
+              }}
               aria-label={sidebarOpen ? t("editor.sidebarCollapse") : t("editor.sidebarExpand")}
               title={sidebarOpen ? t("editor.sidebarCollapse") : t("editor.sidebarExpand")}
               className="hidden md:inline-flex h-8 w-8 shrink-0"
@@ -1901,11 +1943,15 @@ export function EditorRoute({
               if (zenMode) {
                 setZenMode(false);
                 setWorkbenchOpen(true);
+                if (isDesktop && !isWideDesktop) setSidebarOpen(false);
                 writeStoredWorkbenchOpen(true);
                 return;
               }
               setWorkbenchOpen((prev) => {
                 const next = !prev;
+                if (next && isDesktop && !isWideDesktop) {
+                  setSidebarOpen(false);
+                }
                 writeStoredWorkbenchOpen(next);
                 return next;
               });

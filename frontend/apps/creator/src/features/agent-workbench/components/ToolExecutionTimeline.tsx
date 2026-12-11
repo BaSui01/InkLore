@@ -822,9 +822,9 @@ export const ToolExecutionTimeline: React.FC<ToolExecutionTimelineProps> = ({
                   onClick={() => toggleItem(rowKey)}
                   aria-expanded={isExpanded}
                   title={argSummary ? `${toolLabel} · ${argSummary}` : toolLabel}
-                  className='flex w-full items-center justify-between gap-2 rounded px-1 py-1 text-left text-xs transition-colors hover:bg-[var(--bg-subtle)]/35 cursor-pointer'
+                  className='flex w-full flex-wrap sm:flex-nowrap items-center justify-between gap-x-2 gap-y-0.5 rounded px-1 py-1 text-left text-xs transition-colors hover:bg-[var(--bg-subtle)]/35 cursor-pointer'
                 >
-                  <span className='flex min-w-0 items-center gap-2'>
+                  <span className='flex min-w-0 flex-1 items-center gap-2'>
                     <ToolGlyph
                       toolKey={toolKey}
                       action={action}
@@ -841,7 +841,7 @@ export const ToolExecutionTimeline: React.FC<ToolExecutionTimelineProps> = ({
                     </span>
                   </span>
 
-                  <span className='flex max-w-[46%] shrink-0 items-center gap-1.5'>
+                  <span className='flex max-w-full sm:max-w-[46%] shrink-0 items-center gap-1.5'>
                     <span
                       className={cn(
                         'truncate text-[11px]',

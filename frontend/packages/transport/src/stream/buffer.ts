@@ -50,9 +50,17 @@ export interface AggregatedRunState {
   pendingQuestionId: string | null;
   nodeStates: Map<string, NodeUpdatedPayload>;
   usage: UsageUpdatedPayload | null;
+  usageRounds: UsageUpdatedPayload[];
+  llmRounds: number;
+  latestInputTokens: number;
+  latestCachedTokens: number;
   workspaceChanges: WorkspaceChangedPayload[];
   streamStartedAt: number | null;
   lastEventAt: number | null;
+  firstEventOccurredAt: number | null;
+  firstTextOccurredAt: number | null;
+  lastEventOccurredAt: number | null;
+  terminalDurationMs: number | null;
   isCompleted: boolean;
   terminalEvent: RunEventType | null;
   isTruncated: boolean;
@@ -87,9 +95,17 @@ export class RunEventBuffer {
   private pendingQuestionId: string | null = null;
   private nodeStates = new Map<string, NodeUpdatedPayload>();
   private usage: UsageUpdatedPayload | null = null;
+  private usageRounds: UsageUpdatedPayload[] = [];
+  private llmRounds = 0;
+  private latestInputTokens = 0;
+  private latestCachedTokens = 0;
   private workspaceChanges: WorkspaceChangedPayload[] = [];
   private streamStartedAt: number | null = null;
   private lastEventAt: number | null = null;
+  private firstEventOccurredAt: number | null = null;
+  private firstTextOccurredAt: number | null = null;
+  private lastEventOccurredAt: number | null = null;
+  private terminalDurationMs: number | null = null;
   private isCompleted = false;
   private terminalEvent: RunEventType | null = null;
 
@@ -130,6 +146,13 @@ export class RunEventBuffer {
   private aggregate(envelope: RunEventEnvelope): void {
     const { event, payload } = envelope;
     const now = Date.now();
+    const occurredMs = envelope.occurred_at ? Date.parse(envelope.occurred_at) : NaN;
+    if (Number.isFinite(occurredMs)) {
+      if (this.firstEventOccurredAt === null) {
+        this.firstEventOccurredAt = occurredMs;
+      }
+      this.lastEventOccurredAt = occurredMs;
+    }
     if (this.streamStartedAt === null && (event === "text.delta" || event === "reasoning.summary" || event === "tool.started")) {
       this.streamStartedAt = now;
     }
@@ -141,6 +164,9 @@ export class RunEventBuffer {
       case "text.delta": {
         const p = payload as { delta: string };
         if (p?.delta) {
+          if (this.firstTextOccurredAt === null && Number.isFinite(occurredMs)) {
+            this.firstTextOccurredAt = occurredMs;
+          }
           this.textAccumulator += p.delta;
         }
         break;
@@ -213,13 +239,23 @@ export class RunEventBuffer {
       }
       case "usage.updated": {
         const update = payload as UsageUpdatedPayload;
+        this.llmRounds += 1;
+        this.latestInputTokens = update.input_tokens ?? 0;
+        this.latestCachedTokens = update.cached_tokens ?? 0;
+        this.usageRounds.push({ ...update });
         this.usage = this.usage ? {
           ...update,
           input_tokens: this.usage.input_tokens + update.input_tokens,
           output_tokens: this.usage.output_tokens + update.output_tokens,
+          cached_tokens: (this.usage.cached_tokens ?? 0) + (update.cached_tokens ?? 0),
+          reasoning_tokens: (this.usage.reasoning_tokens ?? 0) + (update.reasoning_tokens ?? 0),
           cost_micros: this.usage.cost_micros + update.cost_micros,
           estimated: this.usage.estimated || update.estimated,
-        } : { ...update };
+        } : {
+          ...update,
+          cached_tokens: update.cached_tokens ?? 0,
+          reasoning_tokens: update.reasoning_tokens ?? 0,
+        };
         break;
       }
       case "workspace.changed": {
@@ -235,6 +271,10 @@ export class RunEventBuffer {
       case "run.succeeded":
       case "run.failed":
       case "run.cancelled": {
+        const duration = (payload as { duration_ms?: number } | undefined)?.duration_ms;
+        if (typeof duration === "number" && Number.isFinite(duration) && duration >= 0) {
+          this.terminalDurationMs = duration;
+        }
         this.isCompleted = true;
         this.terminalEvent = event;
         this.activeTools.clear();
@@ -257,7 +297,11 @@ export class RunEventBuffer {
       // its aggregate would leave unbounded text/tool memory behind.
       this.textAccumulator = ""; this.reasoningSummary = "";
       this.activeTools.clear(); this.completedTools = []; this.guardDecisions = []; this.nodeStates.clear();
-      this.usage = null; this.workspaceChanges = []; this.activeApproval = null; this.pendingQuestionId = null;
+      this.usage = null; this.usageRounds = []; this.llmRounds = 0;
+      this.latestInputTokens = 0; this.latestCachedTokens = 0;
+      this.firstEventOccurredAt = null; this.firstTextOccurredAt = null;
+      this.lastEventOccurredAt = null; this.terminalDurationMs = null;
+      this.workspaceChanges = []; this.activeApproval = null; this.pendingQuestionId = null;
       for (const event of this.events) this.aggregate(event);
     }
   }
@@ -293,9 +337,17 @@ export class RunEventBuffer {
       pendingQuestionId: this.pendingQuestionId,
       nodeStates: new Map(this.nodeStates),
       usage: this.usage ? { ...this.usage } : null,
+      usageRounds: this.usageRounds.map((item) => ({ ...item })),
+      llmRounds: this.llmRounds,
+      latestInputTokens: this.latestInputTokens,
+      latestCachedTokens: this.latestCachedTokens,
       workspaceChanges: [...this.workspaceChanges],
       streamStartedAt: this.streamStartedAt,
       lastEventAt: this.lastEventAt,
+      firstEventOccurredAt: this.firstEventOccurredAt,
+      firstTextOccurredAt: this.firstTextOccurredAt,
+      lastEventOccurredAt: this.lastEventOccurredAt,
+      terminalDurationMs: this.terminalDurationMs,
       isCompleted: this.isCompleted,
       terminalEvent: this.terminalEvent,
       isTruncated: this.isTruncated,
@@ -317,8 +369,16 @@ export class RunEventBuffer {
     this.nodeStates.clear();
     this.workspaceChanges = [];
     this.usage = null;
+    this.usageRounds = [];
+    this.llmRounds = 0;
+    this.latestInputTokens = 0;
+    this.latestCachedTokens = 0;
     this.streamStartedAt = null;
     this.lastEventAt = null;
+    this.firstEventOccurredAt = null;
+    this.firstTextOccurredAt = null;
+    this.lastEventOccurredAt = null;
+    this.terminalDurationMs = null;
     this.isCompleted = false;
     this.terminalEvent = null;
     this.isTruncated = false;

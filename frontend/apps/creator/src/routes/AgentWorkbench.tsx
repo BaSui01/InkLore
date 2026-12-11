@@ -27,6 +27,7 @@ import {
   type LlmModel,
   type AgentRunSummary,
   type ToolCompletedPayload,
+  type UsageUpdatedPayload,
   type WorkspaceChangedPayload,
   NetworkError,
   isApiError,
@@ -59,6 +60,7 @@ import {
   resolveDefaultOrchestrator,
   resolveDefaultWorkflow,
   resolveEffectiveAgentModel,
+  RunTelemetryStrip,
   THINK_LABELS,
   TIER_LABELS,
   ToolExecutionTimeline,
@@ -239,6 +241,15 @@ interface ArchivedTurn {
   completedTools: ToolCompletedPayload[];
   textBuffer: string;
   artifacts: ArtifactView[];
+  usage?: UsageUpdatedPayload | null;
+  usageRounds?: UsageUpdatedPayload[];
+  llmRounds?: number;
+  latestInputTokens?: number;
+  firstEventOccurredAt?: number | null;
+  firstTextOccurredAt?: number | null;
+  lastEventOccurredAt?: number | null;
+  terminalDurationMs?: number | null;
+  contextWindow?: number;
 }
 
 function describeRunFailure(code?: string): { title: string; hint: string } {
@@ -1304,6 +1315,15 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
           }),
           textBuffer: snapshot?.textBuffer ?? '',
           artifacts,
+          usage: snapshot?.usage ?? null,
+          usageRounds: snapshot?.usageRounds ?? [],
+          llmRounds: snapshot?.llmRounds ?? 0,
+          latestInputTokens: snapshot?.latestInputTokens ?? 0,
+          firstEventOccurredAt: snapshot?.firstEventOccurredAt ?? null,
+          firstTextOccurredAt: snapshot?.firstTextOccurredAt ?? null,
+          lastEventOccurredAt: snapshot?.lastEventOccurredAt ?? null,
+          terminalDurationMs: snapshot?.terminalDurationMs ?? null,
+          contextWindow: activeContextWindow,
         },
       ]);
       state.clear();
@@ -1632,7 +1652,7 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
 
   const panelStyle: React.CSSProperties | undefined = isDesktop
     ? props.open
-      ? { width: `${drawerWidth}px`, maxWidth: 'min(780px, 55vw)' }
+      ? { width: `${drawerWidth}px`, maxWidth: 'min(780px, calc(100vw - 420px))' }
       : undefined
     : isSheetDragging || sheetDragOffset > 0
       ? { transform: `translateY(${sheetDragOffset}px)`, transition: isSheetDragging ? 'none' : 'transform 220ms var(--ease-fluid)' }
@@ -1765,14 +1785,14 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
     guardDecisions.some((d) => d.tool_key === 'novel_chapters' && d.verdict !== 'reject');
   const usage = snapshot?.usage;
   const totalSteps = completedTools.length + activeTools.length;
-  const streamElapsedSec =
-    snapshot?.streamStartedAt && snapshot?.lastEventAt && snapshot.lastEventAt > snapshot.streamStartedAt
-      ? (snapshot.lastEventAt - snapshot.streamStartedAt) / 1000
-      : 0;
-  const tokensPerSec =
-    usage && usage.output_tokens > 0 && streamElapsedSec > 0.05
-      ? (usage.output_tokens / streamElapsedSec).toFixed(1)
-      : null;
+  const activeContextWindow = useMemo(() => {
+    const matched = modelSpecs.find(
+      (m) =>
+        m.id === leadNode?.model_id ||
+        (usage?.model_used && (m.label === usage.model_used || m.upstreamName === usage.model_used))
+    );
+    return matched?.contextWindow ?? selectedModel?.contextWindow;
+  }, [modelSpecs, leadNode?.model_id, usage?.model_used, selectedModel?.contextWindow]);
 
   const workbenchPanel = (
     <section
@@ -1995,6 +2015,20 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                       />
                     </div>
                   ) : null}
+                  <RunTelemetryStrip
+                    usage={turn.usage}
+                    usageRounds={turn.usageRounds}
+                    llmRounds={turn.llmRounds}
+                    latestInputTokens={turn.latestInputTokens}
+                    totalSteps={turn.completedTools.length}
+                    contextWindow={turn.contextWindow}
+                    isRunning={false}
+                    firstEventOccurredAt={turn.firstEventOccurredAt}
+                    firstTextOccurredAt={turn.firstTextOccurredAt}
+                    lastEventOccurredAt={turn.lastEventOccurredAt}
+                    terminalDurationMs={turn.terminalDurationMs}
+                    fallbackNodes={turn.nodes}
+                  />
                   {turnFail ? (
                     <div className='rounded-lg bg-[var(--status-danger-bg)]/80 px-2.5 py-1.5 text-[11px] text-[var(--status-danger)]'>
                       {turnFail.title}：{turnFail.hint}
@@ -2301,6 +2335,24 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                     </div>
                   ) : null}
 
+                  <RunTelemetryStrip
+                    usage={usage}
+                    usageRounds={snapshot?.usageRounds}
+                    llmRounds={snapshot?.llmRounds}
+                    latestInputTokens={snapshot?.latestInputTokens}
+                    totalSteps={totalSteps}
+                    contextWindow={activeContextWindow}
+                    isRunning={isRunActive}
+                    streamChars={snapshot?.textBuffer.length ?? 0}
+                    firstEventOccurredAt={snapshot?.firstEventOccurredAt}
+                    firstTextOccurredAt={snapshot?.firstTextOccurredAt}
+                    lastEventOccurredAt={snapshot?.lastEventOccurredAt}
+                    terminalDurationMs={snapshot?.terminalDurationMs}
+                    runCreatedAt={run.created_at}
+                    maxBudgetMicros={effectiveWorkspacePrefs.max_budget_micros}
+                    fallbackNodes={nodes}
+                  />
+
                   {/* Run Failure Diagnostic Card */}
                   {activeRunStatus === 'failed' ? (() => {
                     const failInfo = describeRunFailure(run.error_code);
@@ -2455,7 +2507,10 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
           ) : null}
         </div>
 
-        <div className='shrink-0 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-2.5'>
+        <div className={cn(
+          'shrink-0 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-2 sm:px-3.5 sm:py-2.5',
+          !isDesktop && 'pb-[max(0.625rem,env(safe-area-inset-bottom))]'
+        )}>
           <form
             onSubmit={submit}
             className='relative flex flex-col rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-paper)] transition-colors focus-within:border-[var(--action-primary)] focus-within:ring-2 focus-within:ring-[var(--focus-ring)]/20'
@@ -2711,8 +2766,8 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
               />
             </div>
 
-            <div className='flex flex-wrap items-center justify-between gap-1.5 border-t border-[var(--border-subtle)] px-2.5 py-2'>
-              <div className='flex min-w-0 flex-wrap items-center gap-1.5'>
+            <div className='flex flex-wrap items-center justify-between gap-1 sm:gap-1.5 border-t border-[var(--border-subtle)] px-2 sm:px-2.5 py-2'>
+              <div className='flex min-w-0 flex-wrap items-center gap-1 sm:gap-1.5'>
                 <WorkbenchOrchestratorDropdown
                   definitions={catalog.definitions}
                   workflows={catalog.workflows}

@@ -240,7 +240,7 @@ export const WorkbenchOrchestratorDropdown: React.FC<WorkbenchOrchestratorDropdo
                     <span>编辑部待命子代理 ({specialistDefinitions.length})</span>
                     <span className="font-normal">点击直连锁定</span>
                   </div>
-                  <div className="grid grid-cols-2 gap-1.5">
+                  <div className="grid grid-cols-1 min-[420px]:grid-cols-2 gap-1.5">
                     {specialistDefinitions.map((item) => {
                       const compatible = isDefinitionCompatibleWithScene(item, scene);
                       const isLocked = mode === "manual" && item.id === definitionId;

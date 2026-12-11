@@ -6,6 +6,7 @@ export * from "./components/ClarificationTabs";
 export * from "./components/ModelCapabilityCascade";
 export * from "./components/WorkbenchOrchestratorDropdown";
 export * from "./components/AgentSessionStream";
+export * from "./components/RunTelemetryStrip";
 export * from "./components/ToolExecutionTimeline";
 export * from "./components/WorkbenchSettingsModal";
 export {
