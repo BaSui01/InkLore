@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, useCallback } from "react";
 import {
   BookOpen,
   PanelLeft,
+  PanelRight,
   ArrowLeft,
   Edit3,
   Search,
@@ -56,6 +57,7 @@ import { countCodePoints, normalizeLf, downloadEditorDraft } from "./editorText"
 import { useWorkbenchPrefs } from "../features/agent-workbench";
 import { AgentWorkbench } from "./AgentWorkbench";
 import { EditorSidebar } from "../components/editor/EditorSidebar";
+import { CharacterCardPanel } from "../components/editor/CharacterCardPanel";
 import { PlainTextEditor, type SelectionAIAction } from "./PlainTextEditor";
 import { ChapterVersionDrawer } from "../components/editor/ChapterVersionDrawer";
 import { CreatorCommandPalette, type CommandPaletteAction } from "../components/CreatorCommandPalette";
@@ -82,6 +84,7 @@ export interface EditorRouteProps {
 }
 
 const SIDEBAR_WIDTH_KEY = "inklore.creator.editorSidebarWidth";
+const WORKBENCH_OPEN_STORAGE_KEY = "inklore.creator.workbenchOpen";
 const DEFAULT_SIDEBAR_WIDTH = 260;
 const MIN_SIDEBAR_WIDTH = 200;
 const MAX_SIDEBAR_WIDTH = 360;
@@ -109,6 +112,27 @@ function writeStoredSidebarWidth(width: number): void {
   if (typeof window === "undefined") return;
   try {
     window.localStorage.setItem(SIDEBAR_WIDTH_KEY, String(width));
+  } catch {
+    // Ignore storage quota or private browsing errors
+  }
+}
+
+function readStoredWorkbenchOpen(): boolean | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(WORKBENCH_OPEN_STORAGE_KEY);
+    if (raw === "1") return true;
+    if (raw === "0") return false;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredWorkbenchOpen(open: boolean): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(WORKBENCH_OPEN_STORAGE_KEY, open ? "1" : "0");
   } catch {
     // Ignore storage quota or private browsing errors
   }
@@ -148,6 +172,9 @@ export function EditorRoute({
     if (novelId) setBoundNovelId(novelId);
   }, [novelId]);
   const effectiveNovelId = novelId || boundNovelId;
+  useEffect(() => {
+    setSelectedCharacterId(null);
+  }, [effectiveNovelId]);
 
   const [isDesktop, setIsDesktop] = useState(() =>
     typeof window !== "undefined" && typeof window.matchMedia === "function"
@@ -178,15 +205,24 @@ export function EditorRoute({
 
   const [activeTab, setActiveTab] = useState<"settings" | "outline" | "catalog" | "docs">("catalog");
   const [sidebarRefreshSeq, setSidebarRefreshSeq] = useState(0);
+  const [selectedCharacterId, setSelectedCharacterId] = useState<string | null>(null);
   const [fontSize, setFontSize] = useState(18);
   const [workbenchOpen, setWorkbenchOpen] = useState(() => {
     const params = new URL(window.location.href).searchParams;
-    return (
+    if (
       params.has("agentRun") ||
       params.has("agentCreate") ||
       params.get("agentOpen") === "1" ||
       Boolean(initialAgentLaunch)
-    );
+    ) {
+      return true;
+    }
+    if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
+      if (window.matchMedia("(min-width: 768px)").matches) {
+        return readStoredWorkbenchOpen() ?? true;
+      }
+    }
+    return false;
   });
   const initialAgentRole = (() => {
     if (initialAgentLaunch?.role) return initialAgentLaunch.role;
@@ -238,6 +274,9 @@ export function EditorRoute({
   const [activeChapter, setActiveChapter] = useState<Chapter | null>(null);
   const [characters, setCharacters] = useState<Character[]>([]);
   const [lore, setLore] = useState<LoreEntry[]>([]);
+  const selectedCharacter = selectedCharacterId
+    ? characters.find((c) => c.id === selectedCharacterId) ?? null
+    : null;
   const [currentRevision, setCurrentRevision] = useState<number | null>(null);
   const [saveStatus, setSaveStatus] = useState<"saved" | "saving" | "unsaved">("unsaved");
   const [lastSaveTime, setLastSaveTime] = useState("");
@@ -604,6 +643,7 @@ export function EditorRoute({
       toast.warning(t("editor.switchBlocked"));
       return;
     }
+    setSelectedCharacterId(null);
     if (chapter.id === loadedChapterIdRef.current && !bodyLoadError) {
       if (!isDesktop) setMobileTab("writing");
       return;
@@ -612,7 +652,7 @@ export function EditorRoute({
       const url = new URL(window.location.href);
       for (const key of ["agentRun", "agentCreate", "agentChapter"]) url.searchParams.delete(key);
       window.history.replaceState(window.history.state, "", url);
-      setWorkbenchOpen(false);
+      if (!isDesktop) setWorkbenchOpen(false);
     }
     if (recoveryTimerRef.current) {
       clearTimeout(recoveryTimerRef.current);
@@ -1081,6 +1121,7 @@ export function EditorRoute({
       setWorkbenchSelection(null);
     }
     setWorkbenchOpen(true);
+    if (isDesktop) writeStoredWorkbenchOpen(true);
     if (!isDesktop) setMobileTab("ai");
   };
 
@@ -1561,12 +1602,16 @@ export function EditorRoute({
         setActiveTab("outline");
       } else if (rt === "character" || rt === "lore" || rt === "relation" || rt === "worldview_fact") {
         setActiveTab("settings");
+        if (rt === "character" && change.resource_id) {
+          const matchedChar = characters.find((c) => c.id === change.resource_id);
+          if (matchedChar) setSelectedCharacterId(matchedChar.id);
+        }
       } else if (rt === "knowledge_doc" || rt === "media_asset") {
         setActiveTab("docs");
       }
       setSidebarOpen(true);
     },
-    [chapters]
+    [chapters, characters]
   );
 
   const hasPrevVersion = Boolean(activeChapter && isChapterLoaded && chapterVersions.length >= 2);
@@ -1756,6 +1801,32 @@ export function EditorRoute({
           >
             {t("export.title")}
           </Button>
+
+          <Button
+            type="button"
+            variant={workbenchOpen && !zenMode ? "secondary" : "ghost"}
+            size="sm"
+            aria-pressed={workbenchOpen && !zenMode}
+            aria-label="切换右侧 Agent 栏"
+            title={workbenchOpen && !zenMode ? "收起右侧 Agent 栏" : "展开右侧 Agent 栏"}
+            onClick={() => {
+              if (zenMode) {
+                setZenMode(false);
+                setWorkbenchOpen(true);
+                writeStoredWorkbenchOpen(true);
+                return;
+              }
+              setWorkbenchOpen((prev) => {
+                const next = !prev;
+                writeStoredWorkbenchOpen(next);
+                return next;
+              });
+            }}
+            icon={<PanelRight className="h-3.5 w-3.5" />}
+            className="hidden md:inline-flex h-7 px-2 text-xs"
+          >
+            Agent 栏
+          </Button>
         </div>
       </header>
 
@@ -1860,6 +1931,11 @@ export function EditorRoute({
               onActiveChapterDeleted={handleActiveChapterDeleted}
               onCharactersChange={setCharacters}
               onLoreChange={setLore}
+              selectedCharacterId={selectedCharacterId}
+              onSelectCharacter={(char) => {
+                setSelectedCharacterId(char ? char.id : null);
+                if (char && !isDesktop) setMobileTab("writing");
+              }}
               onRequestRefreshAll={handleRefreshWorkspace}
               refreshSeq={sidebarRefreshSeq}
             />
@@ -1896,196 +1972,212 @@ export function EditorRoute({
 
         {/* Center Main Writing Area */}
         {showMainWritingPanel && (
-          <main className="min-w-0 flex-1 flex flex-col overflow-y-auto bg-[var(--bg-canvas)]">
-            <div className="w-full max-w-4xl mx-auto px-3 sm:px-8 py-4 sm:py-6 space-y-4">
-              {/* Non-blocking Dirty-Editor Non-Overwrite Guard Banner */}
-              {remoteChapterUpdateBanner && activeChapter && (
-                <StatusBanner
-                  tone="warning"
-                  action={
-                    <div className="flex items-center gap-2">
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="primary"
-                        onClick={() => {
-                          setRemoteChapterUpdateBanner(null);
-                          setConflictModalOpen(true);
-                        }}
-                      >
-                        查看对比并合并
-                      </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        onClick={() => setRemoteChapterUpdateBanner(null)}
-                      >
-                        保留本地修改
-                      </Button>
-                    </div>
-                  }
-                >
-                  Agent 已更新章节「{remoteChapterUpdateBanner.title || activeChapter.title}」的云端版本，为防止覆盖您的未保存内容已保留本地草稿
-                </StatusBanner>
-              )}
-
-              {/* Offline IndexedDB Draft Recovery Banner */}
-              {recoveryDraft && isChapterLoaded && activeChapter?.id === recoveryDraft.snapshot.chapter_id && (
-                <StatusBanner
-                  tone="warning"
-                  action={
-                    <div className="flex items-center gap-2">
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="primary"
-                        onClick={() => setRecoveryDiffOpen(true)}
-                      >
-                        对比并恢复
-                      </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        loading={clearingRecovery}
-                        onClick={() => void handleDismissRecoveryDraft()}
-                      >
-                        忽略并清理
-                      </Button>
-                    </div>
-                  }
-                >
-                  检测到未同步的本地离线草稿，保存于 {formatRecoveryHHMM(recoveryDraft.snapshot.saved_at)}
-                </StatusBanner>
-              )}
-
-              {/* Body Text Editor Area (原生纯文本多行文本框) */}
-              <div className="rounded-2xl border border-[var(--border-decorative)] bg-[var(--bg-paper)] shadow-xs min-h-[520px] focus-within:border-[var(--action-primary)]/50 transition-colors">
-                {!effectiveNovelId ? (
-                  <div className="p-12 text-center text-[var(--text-muted)] space-y-3">
-                    <Sparkles className="w-8 h-8 mx-auto text-[var(--action-primary)]" />
-                    <p className="text-sm font-medium text-[var(--text-primary)]">
-                      {t("home.startWorkspaceRun")}
-                    </p>
-                    <p className="text-xs text-[var(--text-muted)] max-w-md mx-auto leading-relaxed">
-                      {t("agentWorkbench.description")}
-                    </p>
-                    <Button
-                      variant="primary"
-                      size="sm"
-                      icon={<Bot className="w-3.5 h-3.5" />}
-                      onClick={() => openAgentWorkbench()}
-                    >
-                      {t("agentWorkbench.open")}
-                    </Button>
-                  </div>
-                ) : !chaptersLoaded ? (
-                  <div className="p-12 text-center text-sm text-[var(--text-muted)]" role="status">
-                    {loadError != null ? t("editor.loadFailed") : t("common.loading")}
-                  </div>
-                ) : chapters.length === 0 ? (
-                  <div className="p-12 text-center text-[var(--text-muted)] space-y-3">
-                    <FileText className="w-8 h-8 mx-auto text-[var(--text-muted)]/60" />
-                    <p className="text-sm font-medium text-[var(--text-primary)]">
-                      当前作品暂无章节正文
-                    </p>
-                    <p className="text-xs text-[var(--text-muted)]">
-                      点击下方按钮在数据库中创建第一章
-                    </p>
-                    <Button
-                      variant="primary"
-                      size="sm"
-                      icon={<Plus className="w-3.5 h-3.5" />}
-                      disabled={loadError != null || dirtyRef.current || saveInFlightRef.current}
-                      onClick={() => {
-                        setCreateChapterError(null);
-                        setCreateChapterModalOpen(true);
-                      }}
-                    >
-                      新建第一章
-                    </Button>
-                  </div>
-                ) : isChapterLoaded ? (
-                  <>
-                    {activeChapter && (
-                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)]/80 px-4 sm:px-6 py-3">
-                        {inlineTitleEditing ? (
-                          <input
-                            type="text"
-                            autoFocus
-                            value={inlineTitleValue}
-                            onChange={(e) => setInlineTitleValue(e.target.value)}
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter") {
-                                e.preventDefault();
-                                void handleCommitInlineTitle();
-                              } else if (e.key === "Escape") {
-                                e.preventDefault();
-                                setInlineTitleEditing(false);
-                              }
-                            }}
-                            onBlur={() => void handleCommitInlineTitle()}
-                            aria-label="编辑当前章节标题"
-                            className="flex-1 min-w-[200px] rounded-lg border border-[var(--action-primary)] bg-[var(--bg-canvas)] px-2.5 py-1 text-base font-bold text-[var(--text-primary)] outline-none"
-                          />
-                        ) : (
-                          <button
-                            type="button"
-                            onDoubleClick={() => {
-                              setInlineTitleValue(activeChapter.title);
-                              setInlineTitleEditing(true);
-                            }}
-                            onClick={() => {
-                              setInlineTitleValue(activeChapter.title);
-                              setInlineTitleEditing(true);
-                            }}
-                            title="点击修改章节标题"
-                            className="group inline-flex items-center gap-2 text-left text-base font-bold text-[var(--text-primary)] hover:text-[var(--action-primary)] transition-colors cursor-pointer"
-                          >
-                            <span>{activeChapter.title}</span>
-                            <Edit3 className="w-3.5 h-3.5 text-[var(--text-muted)] opacity-0 group-hover:opacity-100 transition-opacity" />
-                          </button>
-                        )}
-                        <div className="flex items-center gap-1.5">
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="ghost"
-                            icon={<History className="w-3.5 h-3.5" />}
-                            onClick={() => {
-                              if (activeChapter) void refreshChapterVersions(activeChapter.id);
-                              setVersionDrawerOpen(true);
-                            }}
-                          >
-                            版本时间轴
-                            {chapterVersions.length > 0 ? ` (${chapterVersions.length})` : ""}
-                          </Button>
-                        </div>
+          <main className="min-w-0 flex-1 flex flex-col overflow-hidden bg-[var(--bg-paper)]">
+            {((remoteChapterUpdateBanner && activeChapter) ||
+              (recoveryDraft && isChapterLoaded && activeChapter?.id === recoveryDraft.snapshot.chapter_id)) && (
+              <div className="shrink-0 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-2 space-y-2">
+                {/* Non-blocking Dirty-Editor Non-Overwrite Guard Banner */}
+                {remoteChapterUpdateBanner && activeChapter && (
+                  <StatusBanner
+                    tone="warning"
+                    action={
+                      <div className="flex items-center gap-2">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="primary"
+                          onClick={() => {
+                            setRemoteChapterUpdateBanner(null);
+                            setConflictModalOpen(true);
+                          }}
+                        >
+                          查看对比并合并
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setRemoteChapterUpdateBanner(null)}
+                        >
+                          保留本地修改
+                        </Button>
                       </div>
-                    )}
-                    <PlainTextEditor
-                      value={bodyText}
-                      onChange={handleBodyChange}
-                      onSave={() => void handleAutoSave(bodyText)}
-                      onOpenWorkbench={handleOpenWorkbench}
-                      onSelectionAction={handleSelectionAIAction}
-                      fontSize={fontSize}
-                      disabled={bodyLoading}
-                    />
-                  </>
-                ) : (
-                  <div className="p-12 text-center text-sm text-[var(--text-muted)]" role="status">
-                    {bodyLoading ? t("editor.bodyLoading") : t("editor.bodyUnavailable")}
-                  </div>
+                    }
+                  >
+                    Agent 已更新章节「{remoteChapterUpdateBanner.title || activeChapter.title}」的云端版本，为防止覆盖您的未保存内容已保留本地草稿
+                  </StatusBanner>
+                )}
+
+                {/* Offline IndexedDB Draft Recovery Banner */}
+                {recoveryDraft && isChapterLoaded && activeChapter?.id === recoveryDraft.snapshot.chapter_id && (
+                  <StatusBanner
+                    tone="warning"
+                    action={
+                      <div className="flex items-center gap-2">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="primary"
+                          onClick={() => setRecoveryDiffOpen(true)}
+                        >
+                          对比并恢复
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          loading={clearingRecovery}
+                          onClick={() => void handleDismissRecoveryDraft()}
+                        >
+                          忽略并清理
+                        </Button>
+                      </div>
+                    }
+                  >
+                    检测到未同步的本地离线草稿，保存于 {formatRecoveryHHMM(recoveryDraft.snapshot.saved_at)}
+                  </StatusBanner>
                 )}
               </div>
+            )}
+
+            {/* Full-Bleed Center Content: Character Card Detail OR Prose Editor */}
+            <div className="flex-1 min-h-0 flex flex-col w-full bg-[var(--bg-paper)] overflow-hidden">
+              {selectedCharacter && effectiveNovelId ? (
+                <CharacterCardPanel
+                  novelId={effectiveNovelId}
+                  character={selectedCharacter}
+                  allCharacters={characters}
+                  activeChapterTitle={activeChapter?.title}
+                  refreshKey={sidebarRefreshSeq}
+                  onBackToEditor={() => setSelectedCharacterId(null)}
+                  onCharacterUpdated={(updated) => {
+                    setCharacters((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+                  }}
+                  onSelectCharacter={(nextChar) => setSelectedCharacterId(nextChar.id)}
+                />
+              ) : !effectiveNovelId ? (
+                <div className="flex-1 flex flex-col items-center justify-center p-8 text-center text-[var(--text-muted)] space-y-3">
+                  <Sparkles className="w-8 h-8 mx-auto text-[var(--action-primary)]" />
+                  <p className="text-sm font-medium text-[var(--text-primary)]">
+                    {t("home.startWorkspaceRun")}
+                  </p>
+                  <p className="text-xs text-[var(--text-muted)] max-w-md mx-auto leading-relaxed">
+                    {t("agentWorkbench.description")}
+                  </p>
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    icon={<Bot className="w-3.5 h-3.5" />}
+                    onClick={() => openAgentWorkbench()}
+                  >
+                    {t("agentWorkbench.open")}
+                  </Button>
+                </div>
+              ) : !chaptersLoaded ? (
+                <div className="flex-1 flex items-center justify-center p-8 text-center text-sm text-[var(--text-muted)]" role="status">
+                  {loadError != null ? t("editor.loadFailed") : t("common.loading")}
+                </div>
+              ) : chapters.length === 0 ? (
+                <div className="flex-1 flex flex-col items-center justify-center p-8 text-center text-[var(--text-muted)] space-y-3">
+                  <FileText className="w-8 h-8 mx-auto text-[var(--text-muted)]/60" />
+                  <p className="text-sm font-medium text-[var(--text-primary)]">
+                    当前作品暂无章节正文
+                  </p>
+                  <p className="text-xs text-[var(--text-muted)]">
+                    点击下方按钮在数据库中创建第一章
+                  </p>
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    icon={<Plus className="w-3.5 h-3.5" />}
+                    disabled={loadError != null || dirtyRef.current || saveInFlightRef.current}
+                    onClick={() => {
+                      setCreateChapterError(null);
+                      setCreateChapterModalOpen(true);
+                    }}
+                  >
+                    新建第一章
+                  </Button>
+                </div>
+              ) : isChapterLoaded ? (
+                <>
+                  {activeChapter && (
+                    <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)]/80 px-5 sm:px-7 py-2.5 bg-[var(--bg-paper)]">
+                      {inlineTitleEditing ? (
+                        <input
+                          type="text"
+                          autoFocus
+                          value={inlineTitleValue}
+                          onChange={(e) => setInlineTitleValue(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              void handleCommitInlineTitle();
+                            } else if (e.key === "Escape") {
+                              e.preventDefault();
+                              setInlineTitleEditing(false);
+                            }
+                          }}
+                          onBlur={() => void handleCommitInlineTitle()}
+                          aria-label="编辑当前章节标题"
+                          className="flex-1 min-w-[200px] rounded-lg border border-[var(--action-primary)] bg-[var(--bg-canvas)] px-2.5 py-1 text-base font-bold text-[var(--text-primary)] outline-none"
+                        />
+                      ) : (
+                        <button
+                          type="button"
+                          onDoubleClick={() => {
+                            setInlineTitleValue(activeChapter.title);
+                            setInlineTitleEditing(true);
+                          }}
+                          onClick={() => {
+                            setInlineTitleValue(activeChapter.title);
+                            setInlineTitleEditing(true);
+                          }}
+                          title="点击修改章节标题"
+                          className="group inline-flex items-center gap-2 text-left text-base font-bold text-[var(--text-primary)] hover:text-[var(--action-primary)] transition-colors cursor-pointer"
+                        >
+                          <span>{activeChapter.title}</span>
+                          <Edit3 className="w-3.5 h-3.5 text-[var(--text-muted)] opacity-0 group-hover:opacity-100 transition-opacity" />
+                        </button>
+                      )}
+                      <div className="flex items-center gap-1.5">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          icon={<History className="w-3.5 h-3.5" />}
+                          onClick={() => {
+                            if (activeChapter) void refreshChapterVersions(activeChapter.id);
+                            setVersionDrawerOpen(true);
+                          }}
+                        >
+                          版本时间轴
+                          {chapterVersions.length > 0 ? ` (${chapterVersions.length})` : ""}
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+                  <PlainTextEditor
+                    value={bodyText}
+                    onChange={handleBodyChange}
+                    onSave={() => void handleAutoSave(bodyText)}
+                    onOpenWorkbench={handleOpenWorkbench}
+                    onSelectionAction={handleSelectionAIAction}
+                    fontSize={fontSize}
+                    disabled={bodyLoading}
+                  />
+                </>
+              ) : (
+                <div className="flex-1 flex items-center justify-center p-8 text-center text-sm text-[var(--text-muted)]" role="status">
+                  {bodyLoading ? t("editor.bodyLoading") : t("editor.bodyUnavailable")}
+                </div>
+              )}
             </div>
           </main>
         )}
 
         <AgentWorkbench
-          open={workbenchOpen}
+          open={isDesktop ? workbenchOpen && !zenMode : workbenchOpen}
           novelId={effectiveNovelId}
           novelRevision={novel?.revision ?? null}
           chapterId={activeChapter?.id || ""}
@@ -2113,6 +2205,7 @@ export function EditorRoute({
           onRollbackChapter={activeChapter && hasPrevVersion ? () => setRollbackConfirmOpen(true) : undefined}
           onClose={() => {
             setWorkbenchOpen(false);
+            if (isDesktop) writeStoredWorkbenchOpen(false);
             const url = new URL(window.location.href);
             if (url.searchParams.has("agentOpen") || url.searchParams.has("agentRole")) {
               url.searchParams.delete("agentOpen");
@@ -2515,8 +2608,12 @@ export function EditorRoute({
             label: workbenchOpen ? "收起 Agent 作战室" : "打开 Agent 作战室",
             icon: <Bot className="w-3.5 h-3.5" />,
             onSelect: () => {
-              if (workbenchOpen) setWorkbenchOpen(false);
-              else openAgentWorkbench();
+              if (workbenchOpen) {
+                setWorkbenchOpen(false);
+                if (isDesktop) writeStoredWorkbenchOpen(false);
+              } else {
+                openAgentWorkbench();
+              }
             },
           },
           {

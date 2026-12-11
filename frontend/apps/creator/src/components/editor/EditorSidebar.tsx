@@ -48,6 +48,8 @@ export interface EditorSidebarProps {
   onActiveChapterDeleted: (remainingChapters: Chapter[]) => void;
   onCharactersChange: React.Dispatch<React.SetStateAction<Character[]>>;
   onLoreChange: React.Dispatch<React.SetStateAction<LoreEntry[]>>;
+  selectedCharacterId?: string | null;
+  onSelectCharacter?: (character: Character | null) => void;
   onRequestRefreshAll: () => void;
   refreshSeq: number;
 }
@@ -76,6 +78,8 @@ export function EditorSidebar({
   onActiveChapterDeleted,
   onCharactersChange,
   onLoreChange,
+  selectedCharacterId,
+  onSelectCharacter,
   onRequestRefreshAll,
   refreshSeq,
 }: EditorSidebarProps) {
@@ -363,6 +367,8 @@ export function EditorSidebar({
                 relations={relations}
                 loadingExtra={extraLoading}
                 searchQuery={debouncedSearch}
+                selectedCharacterId={selectedCharacterId}
+                onSelectCharacter={onSelectCharacter}
                 onNovelUpdated={onNovelUpdated}
                 onCharactersChange={onCharactersChange}
                 onLoreChange={onLoreChange}

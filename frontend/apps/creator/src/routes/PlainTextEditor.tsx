@@ -84,9 +84,9 @@ export function PlainTextEditor({
   };
 
   return (
-    <div className="relative flex min-h-[500px] w-full flex-col">
+    <div className="relative flex flex-1 min-h-0 w-full flex-col">
       {selection && (
-        <div className="sticky top-2 z-30 mb-2 self-start flex flex-wrap items-center gap-1 rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-surface)]/95 px-2.5 py-1.5 text-xs font-medium text-[var(--text-primary)] shadow-lg backdrop-blur-md">
+        <div className="sticky top-2 z-30 mx-4 sm:mx-6 mt-2 mb-1 self-start flex flex-wrap items-center gap-1 rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-surface)]/95 px-2.5 py-1.5 text-xs font-medium text-[var(--text-primary)] shadow-lg backdrop-blur-md">
           <span className="border-r border-[var(--border-subtle)] pr-2 mr-0.5 font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
             {t("agentWorkbench.selectionCount", Array.from(selection.text).length)}
           </span>
@@ -134,7 +134,7 @@ export function PlainTextEditor({
         }}
         placeholder={placeholder || t("agentWorkbench.editorPlaceholder")}
         style={{ fontSize: `${fontSize}px`, lineHeight: 1.9 }}
-        className="novel-reading-font min-h-[550px] w-full flex-1 resize-none border-none bg-transparent p-4 sm:p-6 tracking-wide text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)]/75 focus:outline-none selection:bg-[var(--action-primary)]/20 caret-[var(--action-primary)]"
+        className="novel-reading-font h-full min-h-0 w-full flex-1 resize-none overflow-y-auto border-none bg-transparent px-5 py-4 sm:px-8 sm:py-6 tracking-wide text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)]/75 focus:outline-none selection:bg-[var(--action-primary)]/20 caret-[var(--action-primary)]"
       />
     </div>
   );

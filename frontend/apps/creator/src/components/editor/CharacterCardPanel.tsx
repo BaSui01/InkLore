@@ -1,0 +1,578 @@
+import React, { useEffect, useMemo, useState } from "react";
+import {
+  ArrowLeft,
+  ArrowRight,
+  Check,
+  GitFork,
+  Pencil,
+  Sparkles,
+  User,
+  X,
+} from "lucide-react";
+import { Badge, Button, Input, Textarea, cn, useToast } from "@inklore/ui";
+import { getApiSDK, reportSafeDiagnostic, safeErrorText } from "@inklore/transport";
+import { useTranslation } from "@inklore/i18n";
+import { Character, CharacterProfile, WorldRelation } from "@inklore/contracts";
+
+export interface CharacterCardPanelProps {
+  novelId: string;
+  character: Character;
+  allCharacters: Character[];
+  activeChapterTitle?: string;
+  refreshKey?: number;
+  onBackToEditor: () => void;
+  onCharacterUpdated: (updated: Character) => void;
+  onSelectCharacter?: (character: Character) => void;
+}
+
+type BackendRoleType = "protagonist" | "supporting" | "antagonist" | "other";
+
+const ROLE_OPTIONS: Array<{ value: BackendRoleType; label: string }> = [
+  { value: "protagonist", label: "主角 (protagonist)" },
+  { value: "supporting", label: "配角 (supporting)" },
+  { value: "antagonist", label: "反派 (antagonist)" },
+  { value: "other", label: "龙套/其他 (other)" },
+];
+
+const PROFILE_FIELD_LABELS: Array<{ key: string; label: string }> = [
+  { key: "summary", label: "核心定位 / 一句话摘要" },
+  { key: "faction", label: "所属势力 / 阵营" },
+  { key: "personality", label: "性格特质" },
+  { key: "abilities", label: "能力 / 技能 / 法宝" },
+  { key: "motivation", label: "核心动机" },
+  { key: "appearance", label: "外貌特征" },
+  { key: "speech_style", label: "语言风格" },
+  { key: "catchphrase", label: "口头禅" },
+  { key: "flaw", label: "性格缺陷 / 弱点" },
+  { key: "secret", label: "隐藏秘密" },
+  { key: "background", label: "背景经历" },
+  { key: "arc", label: "成长弧光" },
+  { key: "notes", label: "作者备注" },
+];
+
+const KNOWN_PROFILE_KEYS = new Set(PROFILE_FIELD_LABELS.map((item) => item.key));
+
+function normalizeRoleForBackend(role: string | undefined): BackendRoleType {
+  if (role === "protagonist" || role === "supporting" || role === "antagonist") return role;
+  return "other";
+}
+
+function roleLabel(role: string | undefined): string {
+  switch (role) {
+    case "protagonist":
+      return "主角";
+    case "antagonist":
+      return "反派";
+    case "supporting":
+      return "配角";
+    default:
+      return "其他";
+  }
+}
+
+function lifeStatusLabel(status: string | undefined): string {
+  switch (status) {
+    case "alive":
+      return "存世";
+    case "deceased":
+    case "dead":
+      return "已故";
+    case "missing":
+      return "下落不明";
+    case "sealed":
+      return "已封印";
+    case "unknown":
+      return "未知";
+    default:
+      return status || "";
+  }
+}
+
+function profileStr(profile: CharacterProfile | undefined, key: string): string {
+  const val = profile?.[key];
+  return typeof val === "string" ? val : "";
+}
+
+function parseAliases(raw: string): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const part of raw.split(/[,，\n]+/)) {
+    const trimmed = part.trim().slice(0, 60);
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    result.push(trimmed);
+    if (result.length >= 20) break;
+  }
+  return result;
+}
+
+export function CharacterCardPanel({
+  novelId,
+  character,
+  allCharacters,
+  activeChapterTitle,
+  refreshKey = 0,
+  onBackToEditor,
+  onCharacterUpdated,
+  onSelectCharacter,
+}: CharacterCardPanelProps) {
+  const { t } = useTranslation();
+  const toast = useToast();
+  const api = getApiSDK();
+
+  const [editing, setEditing] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [relations, setRelations] = useState<WorldRelation[]>([]);
+  const [relationsLoading, setRelationsLoading] = useState(false);
+
+  // Edit form fields
+  const [name, setName] = useState(character.name);
+  const [roleType, setRoleType] = useState<BackendRoleType>(normalizeRoleForBackend(character.role_type));
+  const [status, setStatus] = useState<"active" | "archived">(
+    character.status === "archived" ? "archived" : "active"
+  );
+  const [aliasesRaw, setAliasesRaw] = useState((character.aliases || []).join(", "));
+  const [description, setDescription] = useState(character.description || character.summary || "");
+  const [faction, setFaction] = useState(profileStr(character.profile, "faction"));
+  const [personality, setPersonality] = useState(profileStr(character.profile, "personality"));
+  const [abilities, setAbilities] = useState(profileStr(character.profile, "abilities"));
+  const [motivation, setMotivation] = useState(profileStr(character.profile, "motivation"));
+
+  // Sync form state whenever selected character switches or revision updates
+  useEffect(() => {
+    setEditing(false);
+    setName(character.name);
+    setRoleType(normalizeRoleForBackend(character.role_type));
+    setStatus(character.status === "archived" ? "archived" : "active");
+    setAliasesRaw((character.aliases || []).join(", "));
+    setDescription(character.description || character.summary || "");
+    setFaction(profileStr(character.profile, "faction"));
+    setPersonality(profileStr(character.profile, "personality"));
+    setAbilities(profileStr(character.profile, "abilities"));
+    setMotivation(profileStr(character.profile, "motivation"));
+  }, [character.id, character.revision]);
+
+  useEffect(() => {
+    if (!novelId) {
+      setRelations([]);
+      return;
+    }
+    let alive = true;
+    setRelationsLoading(true);
+    api.worldview
+      .listRelations(novelId, 100)
+      .then((list) => {
+        if (alive) setRelations(list);
+      })
+      .catch((err) => {
+        if (alive) reportSafeDiagnostic("creator.character_card_relations_failed", err);
+      })
+      .finally(() => {
+        if (alive) setRelationsLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [api, novelId, refreshKey]);
+
+  const charById = useMemo(() => {
+    const map = new Map<string, Character>();
+    for (const c of allCharacters) map.set(c.id, c);
+    return map;
+  }, [allCharacters]);
+
+  const relatedLinks = useMemo(() => {
+    return relations.filter((r) => r.subject_id === character.id || r.object_id === character.id);
+  }, [relations, character.id]);
+
+  const extraProfileFields = useMemo(() => {
+    const profile = character.profile;
+    if (!profile) return [];
+    const items: Array<{ key: string; label: string; value: string }> = [];
+    for (const field of PROFILE_FIELD_LABELS) {
+      const value = profileStr(profile, field.key).trim();
+      if (value) items.push({ key: field.key, label: field.label, value });
+    }
+    for (const [key, rawVal] of Object.entries(profile)) {
+      if (KNOWN_PROFILE_KEYS.has(key)) continue;
+      if (typeof rawVal === "string" && rawVal.trim()) {
+        items.push({ key, label: key, value: rawVal.trim() });
+      }
+    }
+    return items;
+  }, [character.profile]);
+
+  const handleSave = async () => {
+    if (!name.trim()) {
+      toast.warning("请填写角色名称");
+      return;
+    }
+    setSaving(true);
+    try {
+      const nextProfile: Record<string, unknown> = { ...(character.profile || {}) };
+      if (faction.trim()) nextProfile.faction = faction.trim();
+      else delete nextProfile.faction;
+      if (personality.trim()) nextProfile.personality = personality.trim();
+      else delete nextProfile.personality;
+      if (abilities.trim()) nextProfile.abilities = abilities.trim();
+      else delete nextProfile.abilities;
+      if (motivation.trim()) nextProfile.motivation = motivation.trim();
+      else delete nextProfile.motivation;
+
+      const updated = await api.worldview.updateCharacter(character.id, {
+        expected_revision: character.revision,
+        name: name.trim().slice(0, 60),
+        description: description.trim(),
+        aliases: parseAliases(aliasesRaw),
+        role_type: roleType,
+        status,
+        portrait_file_id: character.portrait_file_id ?? null,
+        profile: nextProfile,
+      });
+      onCharacterUpdated(updated);
+      setEditing(false);
+      toast.success(`已更新角色卡：${updated.name}`);
+    } catch (err) {
+      reportSafeDiagnostic("creator.character_card_update_failed", err);
+      toast.error(safeErrorText(err, t));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const initialChar = character.name.trim().slice(0, 1) || "角";
+
+  return (
+    <div className="flex-1 min-h-0 flex flex-col w-full bg-[var(--bg-paper)] overflow-hidden">
+      {/* Top Action & Identity Header */}
+      <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)]/80 bg-[var(--bg-surface)]/45 px-5 sm:px-7 py-2.5">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            icon={<ArrowLeft className="w-3.5 h-3.5" />}
+            onClick={onBackToEditor}
+            className="shrink-0"
+          >
+            {activeChapterTitle ? `返回正文 · ${activeChapterTitle}` : "返回正文"}
+          </Button>
+          <span className="h-4 w-px bg-[var(--border-subtle)] shrink-0" aria-hidden="true" />
+          <div className="flex items-center gap-2 min-w-0">
+            <span
+              aria-hidden="true"
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--action-primary)]/12 text-xs font-bold text-[var(--action-primary)]"
+            >
+              {initialChar}
+            </span>
+            <h2 className="truncate text-base font-bold text-[var(--text-primary)]">
+              {character.name}
+            </h2>
+            <Badge
+              size="sm"
+              variant={character.role_type === "protagonist" ? "success" : "secondary"}
+            >
+              {roleLabel(character.role_type)}
+            </Badge>
+            <Badge size="sm" variant={character.status === "archived" ? "warning" : "default"}>
+              {character.status === "archived" ? "已归档" : "活跃"}
+            </Badge>
+            <span className="hidden sm:inline font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
+              rev.{character.revision}
+            </span>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          {editing ? (
+            <>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                icon={<X className="w-3.5 h-3.5" />}
+                disabled={saving}
+                onClick={() => {
+                  setEditing(false);
+                  setName(character.name);
+                  setRoleType(normalizeRoleForBackend(character.role_type));
+                  setStatus(character.status === "archived" ? "archived" : "active");
+                  setAliasesRaw((character.aliases || []).join(", "));
+                  setDescription(character.description || character.summary || "");
+                  setFaction(profileStr(character.profile, "faction"));
+                  setPersonality(profileStr(character.profile, "personality"));
+                  setAbilities(profileStr(character.profile, "abilities"));
+                  setMotivation(profileStr(character.profile, "motivation"));
+                }}
+              >
+                取消
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="primary"
+                icon={<Check className="w-3.5 h-3.5" />}
+                loading={saving}
+                disabled={!name.trim()}
+                onClick={() => void handleSave()}
+              >
+                保存角色卡
+              </Button>
+            </>
+          ) : (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              icon={<Pencil className="w-3.5 h-3.5" />}
+              onClick={() => setEditing(true)}
+            >
+              编辑角色
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {/* Main Scrollable Dossier Body */}
+      <div className="flex-1 min-h-0 overflow-y-auto px-5 sm:px-8 py-6">
+        {editing ? (
+          <div className="max-w-4xl space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-[var(--text-secondary)]">角色名称 *</label>
+                <Input
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="角色姓名"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-[var(--text-secondary)]">角色定位</label>
+                <select
+                  value={roleType}
+                  onChange={(e) => setRoleType(e.target.value as BackendRoleType)}
+                  className="h-9 w-full rounded-lg border border-[var(--border-control)] bg-[var(--bg-surface)] px-2.5 text-sm text-[var(--text-primary)] outline-none focus:border-[var(--action-primary)]"
+                >
+                  {ROLE_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-[var(--text-secondary)]">角色状态</label>
+                <select
+                  value={status}
+                  onChange={(e) => setStatus(e.target.value === "archived" ? "archived" : "active")}
+                  className="h-9 w-full rounded-lg border border-[var(--border-control)] bg-[var(--bg-surface)] px-2.5 text-sm text-[var(--text-primary)] outline-none focus:border-[var(--action-primary)]"
+                >
+                  <option value="active">活跃 (active)</option>
+                  <option value="archived">已归档 (archived)</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-[var(--text-secondary)]">别名 / 称号（逗号分隔）</label>
+              <Input
+                value={aliasesRaw}
+                onChange={(e) => setAliasesRaw(e.target.value)}
+                placeholder="例如：沈七，七师弟"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-[var(--text-secondary)]">人物小传与核心设定</label>
+              <Textarea
+                rows={5}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="角色出身、性格弧光、核心矛盾与关键剧情定位..."
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-[var(--text-secondary)]">所属势力 / 阵营</label>
+                <Input
+                  value={faction}
+                  onChange={(e) => setFaction(e.target.value)}
+                  placeholder="例如：青云门大竹峰"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-[var(--text-secondary)]">性格特质</label>
+                <Input
+                  value={personality}
+                  onChange={(e) => setPersonality(e.target.value)}
+                  placeholder="例如：冷静理智、重情守诺"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-[var(--text-secondary)]">能力 / 技能 / 法宝</label>
+                <Input
+                  value={abilities}
+                  onChange={(e) => setAbilities(e.target.value)}
+                  placeholder="例如：灵气测绘、法宝改造"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-[var(--text-secondary)]">核心动机</label>
+                <Input
+                  value={motivation}
+                  onChange={(e) => setMotivation(e.target.value)}
+                  placeholder="角色驱使行动的核心诉求"
+                />
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div className="max-w-5xl space-y-6 select-text">
+            {/* Aliases & Meta */}
+            {((character.aliases?.length || 0) > 0 || character.gender || character.life_status) && (
+              <div className="flex flex-wrap items-center gap-2">
+                {character.gender && (
+                  <span className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1 text-xs text-[var(--text-secondary)]">
+                    <User className="w-3 h-3 text-[var(--text-muted)]" />
+                    {character.gender}
+                  </span>
+                )}
+                {character.life_status && (
+                  <span className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1 text-xs text-[var(--text-secondary)]">
+                    状态：{lifeStatusLabel(character.life_status)}
+                  </span>
+                )}
+                {(character.aliases || []).map((alias) => (
+                  <span
+                    key={alias}
+                    className="inline-flex items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/70 px-2.5 py-1 text-xs text-[var(--text-secondary)]"
+                  >
+                    别名 · {alias}
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {/* Core Description */}
+            <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/55 p-4 sm:p-5 space-y-2">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-muted)]">
+                <Sparkles className="w-3.5 h-3.5 text-[var(--action-primary)]" />
+                <span>人物小传与核心设定</span>
+              </div>
+              <p className="text-sm text-[var(--text-primary)] leading-relaxed whitespace-pre-wrap">
+                {character.description || character.summary || "暂无人物描述，可点击右上角「编辑角色」补充详细设定。"}
+              </p>
+            </section>
+
+            {/* Goals (if present) */}
+            {(character.goals?.length || 0) > 0 && (
+              <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/45 p-4 space-y-2">
+                <h3 className="text-xs font-semibold text-[var(--text-muted)]">角色阶段目标</h3>
+                <ul className="space-y-1.5 text-sm text-[var(--text-primary)]">
+                  {(character.goals || []).map((goal, idx) => (
+                    <li key={`${goal}-${idx}`} className="flex items-start gap-2">
+                      <span className="mt-1.5 h-1.5 w-1.5 rounded-full bg-[var(--action-primary)] shrink-0" />
+                      <span>{goal}</span>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+
+            {/* Structured Profile Attributes */}
+            {extraProfileFields.length > 0 && (
+              <section className="space-y-2.5">
+                <h3 className="text-xs font-semibold text-[var(--text-muted)]">角色档案维度</h3>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {extraProfileFields.map((field) => (
+                    <div
+                      key={field.key}
+                      className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/45 p-3.5 space-y-1"
+                    >
+                      <div className="text-[11px] font-semibold text-[var(--text-muted)]">
+                        {field.label}
+                      </div>
+                      <div className="text-sm text-[var(--text-primary)] leading-relaxed whitespace-pre-wrap">
+                        {field.value}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {/* Character Relationships */}
+            <section className="space-y-2.5">
+              <div className="flex items-center justify-between">
+                <h3 className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--text-muted)]">
+                  <GitFork className="w-3.5 h-3.5" />
+                  <span>关联人物关系 ({relatedLinks.length})</span>
+                </h3>
+                {relationsLoading && (
+                  <span className="text-[11px] text-[var(--text-muted)]">{t("common.loading")}</span>
+                )}
+              </div>
+              {relatedLinks.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-[var(--border-subtle)] px-4 py-3 text-xs text-[var(--text-muted)]">
+                  暂无关联人物关系，可在左侧「设定 → 关系」中添加或由智能体自动抽取。
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                  {relatedLinks.map((rel) => {
+                    const isSubject = rel.subject_id === character.id;
+                    const otherId = isSubject ? rel.object_id : rel.subject_id;
+                    const otherChar = charById.get(otherId);
+                    const subjectName = isSubject ? character.name : otherChar?.name || rel.subject_id.slice(0, 8);
+                    const objectName = isSubject ? otherChar?.name || rel.object_id.slice(0, 8) : character.name;
+                    return (
+                      <div
+                        key={rel.id}
+                        className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/45 p-3 space-y-1.5"
+                      >
+                        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                          <span
+                            className={cn(
+                              "font-semibold",
+                              isSubject ? "text-[var(--action-primary)]" : "text-[var(--text-primary)]"
+                            )}
+                          >
+                            {subjectName}
+                          </span>
+                          <ArrowRight className="w-3 h-3 text-[var(--text-muted)]" />
+                          <Badge size="sm" variant="default">
+                            {rel.predicate}
+                          </Badge>
+                          <ArrowRight className="w-3 h-3 text-[var(--text-muted)]" />
+                          {otherChar && onSelectCharacter ? (
+                            <button
+                              type="button"
+                              onClick={() => onSelectCharacter(otherChar)}
+                              className={cn(
+                                "font-semibold hover:underline cursor-pointer",
+                                !isSubject ? "text-[var(--action-primary)]" : "text-[var(--text-primary)]"
+                              )}
+                            >
+                              {isSubject ? otherChar.name : objectName}
+                            </button>
+                          ) : (
+                            <span className="font-semibold text-[var(--text-primary)]">{objectName}</span>
+                          )}
+                        </div>
+                        {rel.description && (
+                          <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                            {rel.description}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

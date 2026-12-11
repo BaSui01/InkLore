@@ -8,6 +8,7 @@ import {
   Modal,
   SegmentedControl,
   Textarea,
+  cn,
   useToast,
 } from "@inklore/ui";
 import { getApiSDK, reportSafeDiagnostic, safeErrorText } from "@inklore/transport";
@@ -26,6 +27,8 @@ export interface SidebarWorldviewTabProps {
   relations: WorldRelation[];
   loadingExtra: boolean;
   searchQuery: string;
+  selectedCharacterId?: string | null;
+  onSelectCharacter?: (character: Character | null) => void;
   onNovelUpdated: (novel: Novel) => void;
   onCharactersChange: React.Dispatch<React.SetStateAction<Character[]>>;
   onLoreChange: React.Dispatch<React.SetStateAction<LoreEntry[]>>;
@@ -132,6 +135,8 @@ export function SidebarWorldviewTab({
   relations,
   loadingExtra,
   searchQuery,
+  selectedCharacterId,
+  onSelectCharacter,
   onNovelUpdated,
   onCharactersChange,
   onLoreChange,
@@ -383,6 +388,9 @@ export function SidebarWorldviewTab({
       const removedId = deletingChar.id;
       onCharactersChange((prev) => prev.filter((c) => c.id !== removedId));
       onRelationsChange((prev) => prev.filter((r) => r.subject_id !== removedId && r.object_id !== removedId));
+      if (selectedCharacterId === removedId) {
+        onSelectCharacter?.(null);
+      }
       setDeletingChar(null);
       toast.success("角色已删除");
     } catch (err) {
@@ -673,10 +681,27 @@ export function SidebarWorldviewTab({
             </div>
           ) : (
             <div className="space-y-1.5">
-              {filteredCharacters.map((c) => (
+              {filteredCharacters.map((c) => {
+                const isSelected = selectedCharacterId === c.id;
+                return (
                 <div
                   key={c.id}
-                  className="p-2 rounded-xl bg-[var(--bg-subtle)]/45 border border-[var(--border-decorative)] space-y-1"
+                  role="button"
+                  tabIndex={0}
+                  aria-pressed={isSelected}
+                  onClick={() => onSelectCharacter?.(c)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      onSelectCharacter?.(c);
+                    }
+                  }}
+                  className={cn(
+                    "p-2 rounded-xl border space-y-1 transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]/40",
+                    isSelected
+                      ? "border-[var(--action-primary)] bg-[var(--action-primary)]/8 ring-1 ring-[var(--action-primary)]/25"
+                      : "bg-[var(--bg-subtle)]/45 border-[var(--border-decorative)] hover:bg-[var(--bg-subtle)]/80 hover:border-[var(--border-control)]"
+                  )}
                 >
                   <div className="flex items-center justify-between gap-1.5">
                     <div className="flex items-center gap-1.5 min-w-0">
@@ -693,7 +718,10 @@ export function SidebarWorldviewTab({
                     <div className="flex items-center gap-0.5 shrink-0">
                       <button
                         type="button"
-                        onClick={() => openEditChar(c)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openEditChar(c);
+                        }}
                         aria-label={`编辑角色 ${c.name}`}
                         className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
                       >
@@ -701,7 +729,10 @@ export function SidebarWorldviewTab({
                       </button>
                       <button
                         type="button"
-                        onClick={() => setDeletingChar(c)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setDeletingChar(c);
+                        }}
                         aria-label={`删除角色 ${c.name}`}
                         className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--status-danger)] cursor-pointer"
                       >
@@ -729,7 +760,8 @@ export function SidebarWorldviewTab({
                     <span>rev.{c.revision}</span>
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
