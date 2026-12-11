@@ -9,7 +9,6 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
-  GitCompare,
   History,
   ImagePlus,
   Maximize2,
@@ -85,7 +84,6 @@ import {
   type WorkbenchImageAttachment,
   type WorkbenchSettingsTab,
 } from '../features/agent-workbench';
-import { ArtifactReviewModal } from './ArtifactReviewModal';
 import { terminalRun, useAgentRun } from './useAgentRun';
 
 export interface AgentWorkbenchProps {
@@ -674,7 +672,6 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
   const [recoveringCreate, setRecoveringCreate] = useState(() =>
     new URL(window.location.href).searchParams.has('agentCreate')
   );
-  const [review, setReview] = useState<ArtifactView | null>(null);
   const [sourceSnapshot, setSourceSnapshot] = useState('');
   const [sourceHash, setSourceHash] = useState('');
   const [sourceVerified, setSourceVerified] = useState(false);
@@ -684,41 +681,6 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
   const [sourceRefresh, setSourceRefresh] = useState(0);
   const [sourceSelection, setSourceSelection] =
     useState<AgentWorkbenchProps['initialSelection']>(null);
-  const [learningPref, setLearningPref] = useState(false);
-
-  const handleLearnStylePreference = useCallback(async () => {
-    if (!review || learningPref) return;
-    setLearningPref(true);
-    try {
-      const res = await api.agent.learnPreferences({
-        novel_id: props.novelId || undefined,
-        chapter_id: props.chapterId || undefined,
-        original_text: review.text_content ?? '',
-        edited_text: sourceSelection?.text ?? sourceSnapshot ?? '',
-      });
-      const first = res.proposals?.[0];
-      if (first) {
-        await api.content.createKnowledgeDoc(props.novelId || null, {
-          title: first.title,
-          category: 'style_bible',
-          content: first.content,
-          tags: first.tags,
-          pinned: true,
-        });
-        publishChange({
-          novel_id: props.novelId || undefined,
-          resource_type: 'knowledge_doc',
-          action: 'created',
-          title: first.title,
-        });
-        toast.success(`已沉淀文风规则「${first.title}」并置顶注入后续创作`);
-      }
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : '沉淀文风偏好失败');
-    } finally {
-      setLearningPref(false);
-    }
-  }, [review, learningPref, api, props.novelId, props.chapterId, sourceSelection, sourceSnapshot, publishChange, toast]);
   const [offline, setOffline] = useState(!navigator.onLine);
 
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -1276,7 +1238,6 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
       setSourceSelection(null);
       setVerifiedRunId(null);
       setScopeUnknown(false);
-      setReview(null);
       createIntent.current = null;
       cancelIntent.current = null;
       setHistory([]);
@@ -1296,7 +1257,7 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
   }, [props.open, isDesktop]);
 
   useEffect(() => {
-    if (!props.open || review || settingsOpen) return;
+    if (!props.open || settingsOpen) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (
         event.key === 'Escape' &&
@@ -1313,7 +1274,7 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [props.open, isDesktop, review, settingsOpen, attemptClose, ime]);
+  }, [props.open, isDesktop, settingsOpen, attemptClose, ime]);
 
   const handleSplitterPointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
@@ -3009,50 +2970,6 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                   />
                 </div>
               ) : null}
-
-              {(() => {
-                const nonChapterToolsOnly =
-                  completedTools.length > 0 &&
-                  completedTools.every((toolItem) => {
-                    const key =
-                      toolItem.tool_key ?? seenToolsRef.current.get(toolItem.invocation_id)?.key;
-                    return (
-                      key === 'novel_worldview' ||
-                      key === 'novel_outline' ||
-                      key === 'novel_project' ||
-                      key === 'novel_knowledge'
-                    );
-                  });
-                const adoptableChapterArtifact = nonChapterToolsOnly
-                  ? null
-                  : artifacts.find(
-                      (artifact) =>
-                        (artifact.kind === 'chapter_draft' ||
-                          artifact.kind === 'rewrite_suggestion') &&
-                        !artifact.is_partial &&
-                        Boolean(artifact.text_content) &&
-                        artifact.target_resource_id === props.chapterId &&
-                        artifact.source_revision === props.chapterRevision &&
-                        Boolean(sourceHash) &&
-                        sourceVerified &&
-                        verifiedRunId === run.id &&
-                        !scopeUnknown
-                    ) ?? null;
-                if (!adoptableChapterArtifact) return null;
-                return (
-                  <div className='pt-1 flex items-center justify-end'>
-                    <Button
-                      type='button'
-                      variant='outline'
-                      size='sm'
-                      icon={<GitCompare size={12} />}
-                      onClick={() => setReview(adoptableChapterArtifact)}
-                    >
-                      对比并采纳至正文
-                    </Button>
-                  </div>
-                );
-              })()}
             </div>
           ) : null}
           </div>
@@ -3586,23 +3503,6 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
           onResetWidths={resetColumnWidths}
           onClose={() => setSettingsOpen(false)}
         />
-
-        {review && !scopeUnknown && verifiedRunId === run?.id ? (
-          <ArtifactReviewModal
-            open={props.open}
-            originalText={sourceSelection?.text ?? sourceSnapshot}
-            suggestedText={review.text_content ?? ''}
-            actionTitle={t('agentWorkbench.artifactReview')}
-            sourceRevision={review.source_revision}
-            sourceHash={sourceHash}
-            artifactHash={review.content_hash}
-            partial={review.is_partial}
-            learningPreference={learningPref}
-            onLearnPreference={() => void handleLearnStylePreference()}
-            onClose={() => setReview(null)}
-            onAdopt={() => { props.onAdopt(review, sourceSelection, sourceSnapshot); setReview(null); }}
-          />
-        ) : null}
       </section>
   );
 
