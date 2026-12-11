@@ -1,6 +1,7 @@
 package adapters
 
 import (
+	"strings"
 	"testing"
 
 	agentdomain "InkLore/internal/agent/domain"
@@ -64,6 +65,53 @@ func TestBuildAgentTextGenerationRequest_PrefixOrderAndToolSorting(t *testing.T)
 	for i, name := range wantTools {
 		if req.Tools[i].Function.Name != name {
 			t.Fatalf("tool[%d] = %q, want %q", i, req.Tools[i].Function.Name, name)
+		}
+	}
+	askDesc := req.Tools[0].Function.Description
+	for _, needle := range []string{"^[a-zA-Z0-9_.-]{1,160}$", "context_summary", "response_schema"} {
+		if !strings.Contains(askDesc, needle) {
+			t.Fatalf("expected ask_user description to contain %q, got %q", needle, askDesc)
+		}
+	}
+}
+
+func TestBuildAgentTextGenerationRequest_StaticContextPrefixStableAcrossIterations(t *testing.T) {
+	baseInput := agentdomain.ModelGenerateInput{
+		TenantID:          "t1",
+		RunID:             "run-cache-1",
+		SystemInstruction: "sys\n\n<available_subagents>\n- chapter_writer\n</available_subagents>",
+		Messages: []agentdomain.ModelMessage{
+			{Role: "user", Content: "prior-turn"},
+			{Role: "assistant", Content: "prior-reply"},
+		},
+		UserInstruction: "<compiled_context>\nstatic 12K context\n</compiled_context>\n\nauthor-goal",
+		Tools: []agentdomain.ToolView{
+			{ToolKey: "novel_worldview", Title: "Worldview"},
+			{ToolKey: "novel_chapters", Title: "Chapters"},
+		},
+	}
+
+	iter0 := buildAgentTextGenerationRequest(baseInput, "m1", "gemini-4-hydrogen", 4096, 0.7, nil, "low")
+
+	iter1Input := baseInput
+	iter1Input.StepMessages = []agentdomain.ModelMessage{
+		{Role: "assistant", Content: "[Step 1]"},
+		{Role: "user", Content: "[Step 1 obs]"},
+	}
+	iter1 := buildAgentTextGenerationRequest(iter1Input, "m1", "gemini-4-hydrogen", 4096, 0.7, nil, "low")
+
+	if iter0.SystemPrompt != iter1.SystemPrompt {
+		t.Fatalf("expected identical SystemPrompt across iterations")
+	}
+	if len(iter0.Tools) != len(iter1.Tools) {
+		t.Fatalf("expected identical tools slice length")
+	}
+	if len(iter1.Messages) <= len(iter0.Messages) {
+		t.Fatalf("expected iter1 messages (%d) to extend iter0 (%d)", len(iter1.Messages), len(iter0.Messages))
+	}
+	for i := range iter0.Messages {
+		if iter0.Messages[i].Role != iter1.Messages[i].Role || iter0.Messages[i].Content != iter1.Messages[i].Content {
+			t.Fatalf("prefix mismatch at msg[%d]: iter0=%+v iter1=%+v", i, iter0.Messages[i], iter1.Messages[i])
 		}
 	}
 }

@@ -458,74 +458,98 @@ function UserPromptBubble({
   );
 }
 
-function describeRunFailure(code?: string): { title: string; hint: string } {
+function describeRunFailure(
+  code: string | undefined,
+  t: (key: string, ...args: string[]) => string
+): { badge: string; title: string; hint: string } {
   switch (code) {
     case 'llm.budget_exceeded':
       return {
-        title: '租户每日模型预算不足',
-        hint: '当前租户已触发每日预算上限，请前往管理端「用户与计费 → 计费规则与配额」调高每日限额（或设为 0 仅按用户钱包扣费）后重试。',
+        badge: t('agentWorkbench.failure.budgetExceeded.badge'),
+        title: t('agentWorkbench.failure.budgetExceeded.title'),
+        hint: t('agentWorkbench.failure.budgetExceeded.hint'),
       };
     case 'llm.wallet_insufficient':
       return {
-        title: '账户钱包余额不足',
-        hint: '当前账号钱包未开通或余额不足，请联系管理员在管理端充值后重试。',
+        badge: t('agentWorkbench.failure.walletInsufficient.badge'),
+        title: t('agentWorkbench.failure.walletInsufficient.title'),
+        hint: t('agentWorkbench.failure.walletInsufficient.hint'),
       };
     case 'llm.provider_not_configured':
     case 'llm_provider_not_configured':
       return {
-        title: '未配置可用的模型供应商',
-        hint: '请前往管理端检查模型渠道与 API Key 配置是否已启用。',
+        badge: t('agentWorkbench.failure.providerNotConfigured.badge'),
+        title: t('agentWorkbench.failure.providerNotConfigured.title'),
+        hint: t('agentWorkbench.failure.providerNotConfigured.hint'),
       };
     case 'llm.capacity_exceeded':
       return {
-        title: '上游模型配额或并发已达上限',
-        hint: '当前模型通道或 API Key 已触达限流或消费上限（429），请切换其他可用模型或在管理端补充可用渠道密钥后重试。',
+        badge: t('agentWorkbench.failure.capacityExceeded.badge'),
+        title: t('agentWorkbench.failure.capacityExceeded.title'),
+        hint: t('agentWorkbench.failure.capacityExceeded.hint'),
       };
     case 'llm.capacity_unavailable':
       return {
-        title: '模型通道暂不可用（保护窗口）',
-        hint: '上游通道触发熔断保护或正在等待恢复窗口，请稍候片刻再重试或切换备用模型。',
+        badge: t('agentWorkbench.failure.capacityUnavailable.badge'),
+        title: t('agentWorkbench.failure.capacityUnavailable.title'),
+        hint: t('agentWorkbench.failure.capacityUnavailable.hint'),
       };
     case 'llm.upstream_timeout':
       return {
-        title: '模型响应超时',
-        hint: '上游模型生成耗时超出任务策略限制，请稍后重试或适当拆小单次指令范围。',
+        badge: t('agentWorkbench.failure.upstreamTimeout.badge'),
+        title: t('agentWorkbench.failure.upstreamTimeout.title'),
+        hint: t('agentWorkbench.failure.upstreamTimeout.hint'),
       };
     case 'llm.upstream_protocol_error':
       return {
-        title: '上游模型协议或服务异常',
-        hint: '上游接口返回异常响应（已自动退回本次预扣额度），请检查模型/渠道配置或重试。',
+        badge: t('agentWorkbench.failure.upstreamProtocolError.badge'),
+        title: t('agentWorkbench.failure.upstreamProtocolError.title'),
+        hint: t('agentWorkbench.failure.upstreamProtocolError.hint'),
       };
     case 'agent.budget_exceeded':
       return {
-        title: '已达到单次运行预算上限',
-        hint: '本次运行累计消耗已触达工作台设置的单次预算上限，可在工作台设置中调高预算后重试。',
+        badge: t('agentWorkbench.failure.agentBudgetExceeded.badge'),
+        title: t('agentWorkbench.failure.agentBudgetExceeded.title'),
+        hint: t('agentWorkbench.failure.agentBudgetExceeded.hint'),
       };
     case 'llm_call_failed':
     case 'llm.upstream_outcome_unknown':
       return {
-        title: '上游连接意外中断（EOF）',
-        hint: '模型服务端在返回完整内容前断开了连接（已自动全额退回本次预扣额度），请点击重试。',
+        badge: t('agentWorkbench.failure.upstreamDisconnected.badge'),
+        title: t('agentWorkbench.failure.upstreamDisconnected.title'),
+        hint: t('agentWorkbench.failure.upstreamDisconnected.hint'),
       };
     case 'agent.execution_outcome_unknown':
       return {
-        title: '执行中断，结果未知',
-        hint: '模型或工具调用过程发生异常中断，请检查后端日志或稍后重试。',
+        badge: t('agentWorkbench.failure.executionOutcomeUnknown.badge'),
+        title: t('agentWorkbench.failure.executionOutcomeUnknown.title'),
+        hint: t('agentWorkbench.failure.executionOutcomeUnknown.hint'),
+      };
+    case 'agent.loop_detected':
+      return {
+        badge: t('agentWorkbench.failure.loopDetected.badge'),
+        title: t('agentWorkbench.failure.loopDetected.title'),
+        hint: t('agentWorkbench.failure.loopDetected.hint'),
       };
     case 'agent.timeout':
       return {
-        title: '执行耗时超时',
-        hint: '当前指令执行总时长超出运行期限，请适当拆分任务范围后重试。',
+        badge: t('agentWorkbench.failure.timeout.badge'),
+        title: t('agentWorkbench.failure.timeout.title'),
+        hint: t('agentWorkbench.failure.timeout.hint'),
       };
     case 'agent.invalid_configuration':
       return {
-        title: '智能体调用参数或配置无效',
-        hint: '智能体节点配置或工具调用参数未通过校验（例如澄清卡片参数异常），请核对选中范围/配置后重试。',
+        badge: t('agentWorkbench.failure.invalidConfiguration.badge'),
+        title: t('agentWorkbench.failure.invalidConfiguration.title'),
+        hint: t('agentWorkbench.failure.invalidConfiguration.hint'),
       };
     default:
       return {
-        title: '智能体运行未完成',
-        hint: code ? `失败代码：${code}` : '执行过程中断，请查看详细日志或重试。',
+        badge: t('agentWorkbench.failure.generic.badge'),
+        title: t('agentWorkbench.failure.generic.title'),
+        hint: code
+          ? t('agentWorkbench.failure.generic.hintWithCode', code)
+          : t('agentWorkbench.failure.generic.hint'),
       };
   }
 }
@@ -2549,7 +2573,7 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
           ) : null}
 
           {conversationTurns.map((turn, turnIdx) => {
-            const turnFail = turn.status === 'failed' ? describeRunFailure(turn.errorCode) : null;
+            const turnFail = turn.status === 'failed' ? describeRunFailure(turn.errorCode, t) : null;
             const isConfirmingRollback =
               pendingRollbackTarget?.kind === 'archived' && pendingRollbackTarget.index === turnIdx;
             const rollbackMeta = isConfirmingRollback
@@ -2927,7 +2951,7 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
 
                   {/* Run Failure Diagnostic Card */}
                   {activeRunStatus === 'failed' ? (() => {
-                    const failInfo = describeRunFailure(run.error_code);
+                    const failInfo = describeRunFailure(run.error_code, t);
                     const retryText = activePrompt || run.instruction || run.prompt || '';
                     return (
                       <div role='alert' className='space-y-2 rounded-xl border border-[var(--status-danger)]/35 bg-[var(--status-danger-bg)] p-3 text-xs'>
@@ -2939,9 +2963,12 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                               <p className='mt-0.5 text-[11.5px] leading-relaxed opacity-90'>{failInfo.hint}</p>
                             </div>
                           </div>
-                          {run.error_code ? (
-                            <span className='shrink-0 rounded border border-[var(--status-danger)]/30 bg-[var(--bg-surface)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--status-danger)]'>
-                              {run.error_code}
+                          {failInfo.badge ? (
+                            <span
+                              title={run.error_code || undefined}
+                              className='shrink-0 rounded-full border border-[var(--status-danger)]/25 bg-[var(--bg-surface)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--status-danger)]'
+                            >
+                              {failInfo.badge}
                             </span>
                           ) : null}
                         </div>
@@ -2955,7 +2982,7 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                               disabled={offline || creating}
                               onClick={() => void executeSubmit(retryText)}
                             >
-                              重试本次指令
+                              {t('agentWorkbench.failure.retryButton')}
                             </Button>
                           </div>
                         ) : null}
@@ -3298,6 +3325,7 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                   }
                   workflowId={effectiveWorkflowId}
                   models={modelSpecs}
+                  defaultModel={modelSpecs.find((m) => m.id === prefs.modelId) ?? selectedModel ?? null}
                   agentModelPrefs={prefs.agentModelPrefs}
                   hasChapterResource={hasChapterResource}
                   preferredPlacement='up'
@@ -3378,11 +3406,15 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                   disabled={creating || uncertain || isRunActive}
                   preferredPlacement='up'
                   onSelect={(next) => {
-                    if (definitionId && prefs.agentModelPrefs?.[definitionId]) {
+                    const targetDefId = effectiveModelDefId;
+                    if (
+                      (orchestrationMode === 'manual' && targetDefId) ||
+                      (targetDefId && prefs.agentModelPrefs?.[targetDefId])
+                    ) {
                       updatePrefs({
                         agentModelPrefs: {
                           ...prefs.agentModelPrefs,
-                          [definitionId]: {
+                          [targetDefId]: {
                             modelId: next.modelId,
                             thinkingEffort: next.thinkingEffort,
                             serviceTier: next.serviceTier,

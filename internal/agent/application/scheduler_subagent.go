@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -255,6 +256,45 @@ func subagentResultJSON(payload map[string]any) *d.ToolCallOutput {
 	}
 }
 
+func (s *Scheduler) buildSubagentRosterBlock(ctx context.Context, tenantID, selfDefKey string) string {
+	if s == nil || s.govRepo == nil {
+		return ""
+	}
+	defs, _, _, err := s.govRepo.ListDefinitions(ctx, tenantID, d.ListQuery{Limit: 100})
+	if err != nil {
+		return ""
+	}
+	entries := make([]subagentDirectoryEntry, 0, len(defs))
+	for _, def := range defs {
+		if !def.Enabled || def.DefinitionKey == "" || def.DefinitionKey == selfDefKey || def.IsDefaultOrchestrator || def.DefinitionKey == "chief_orchestrator" {
+			continue
+		}
+		entries = append(entries, subagentDirectoryEntry{
+			AgentKey:  def.DefinitionKey,
+			Title:     def.Title,
+			NodeRole:  def.NodeRole,
+			TaskKinds: append([]string(nil), def.TaskKinds...),
+		})
+	}
+	if len(entries) == 0 {
+		return ""
+	}
+	sort.Slice(entries, func(i, j int) bool {
+		return entries[i].AgentKey < entries[j].AgentKey
+	})
+	var sb strings.Builder
+	sb.WriteString("<available_subagents>\n当前可直接通过 `delegate_subagent` 委派的专职子智能体（无需再调用 `list_subagents`）：\n")
+	for _, entry := range entries {
+		sb.WriteString(fmt.Sprintf("- %s (%s): role=%s", entry.AgentKey, entry.Title, entry.NodeRole))
+		if len(entry.TaskKinds) > 0 {
+			sb.WriteString(", tasks=" + strings.Join(entry.TaskKinds, "/"))
+		}
+		sb.WriteString("\n")
+	}
+	sb.WriteString("</available_subagents>")
+	return sb.String()
+}
+
 func resolveSubagentNodeRole(def *d.AgentDefinition, ver *d.DefinitionVersion) d.NodeRole {
 	if def != nil {
 		if role, err := d.NormalizeNodeRole(def.NodeRole, def.IsOrchestrator, ver.TaskKinds); err == nil && def.NodeRole != "" {
@@ -370,11 +410,39 @@ func (s *Scheduler) executeSubagentDelegation(
 	}
 
 	savedPrefs := map[string]d.CreatorAgentPreference{}
+	effWS := defaultWorkspacePrefs("global")
 	if s.runs != nil {
 		savedPrefs = s.runs.loadCreatorPreferencesMap(ctx, lease.TenantID, run.OwnerUserID, runNovelID(run))
+		effWS = s.runs.loadEffectiveWorkspacePreferences(ctx, lease.TenantID, run.OwnerUserID, runNovelID(run))
+	}
+	parentHasOverride := false
+	for _, key := range []string{parentCP.DefinitionID, parentCP.DefinitionKey, parentNode.NodeKey} {
+		if key == "" {
+			continue
+		}
+		if ov, ok := run.AgentOverrides[key]; ok && ov.ModelID != nil && strings.TrimSpace(*ov.ModelID) != "" {
+			parentHasOverride = true
+			break
+		}
+	}
+	if !parentHasOverride && parentCP.DefinitionID != "" {
+		if pref, ok := savedPrefs[parentCP.DefinitionID]; ok && pref.ModelID != nil && strings.TrimSpace(*pref.ModelID) != "" {
+			parentHasOverride = true
+		}
+	}
+	var inheritedModelID *string
+	if !parentHasOverride && strings.TrimSpace(parentCP.UserModel) != "" {
+		m := strings.TrimSpace(parentCP.UserModel)
+		inheritedModelID = &m
+	} else if effWS.LeadModelID != nil && strings.TrimSpace(*effWS.LeadModelID) != "" {
+		m := strings.TrimSpace(*effWS.LeadModelID)
+		inheritedModelID = &m
+	} else if strings.TrimSpace(parentCP.UserModel) != "" {
+		m := strings.TrimSpace(parentCP.UserModel)
+		inheritedModelID = &m
 	}
 	subOverrideInput := d.CreateRunInput{
-		ModelID:         nil,
+		ModelID:         inheritedModelID,
 		ThinkingEnabled: parentCP.ThinkingEnabled,
 		ReasoningEffort: parentCP.ReasoningEffort,
 		ServiceTier:     parentCP.ServiceTier,

@@ -674,7 +674,7 @@ func TestCreatorPreferencesBundleInheritanceAndValidator(t *testing.T) {
 	}
 }
 
-func TestSubagentModelFallsBackToPlatformDefault(t *testing.T) {
+func TestSubagentInheritsLeadDefaultModelWhenNoOverride(t *testing.T) {
 	mgr := newTestUoWManager(t)
 	tenantID := uuid.NewString()
 	userID := uuid.NewString()
@@ -747,7 +747,84 @@ func TestSubagentModelFallsBackToPlatformDefault(t *testing.T) {
 	if err != nil {
 		t.Fatalf("executeSubagentDelegation: %v", err)
 	}
+	if !out.Success || len(observedSubModels) != 1 || observedSubModels[0] != leadModel {
+		t.Fatalf("expected subagent without override to inherit lead/default model %q, got %v out=%+v", leadModel, observedSubModels, out)
+	}
+}
+
+func TestSubagentModelFallsBackToPlatformDefaultWhenParentEmpty(t *testing.T) {
+	mgr := newTestUoWManager(t)
+	tenantID := uuid.NewString()
+	userID := uuid.NewString()
+	runID := uuid.NewString()
+	leadNodeID := uuid.NewString()
+	leadDefID, leadVerID := uuid.NewString(), uuid.NewString()
+	subDefID, subVerID := uuid.NewString(), uuid.NewString()
+	delToolID, delVerID := uuid.NewString(), uuid.NewString()
+
+	gov := &multiDefGovRepo{
+		defsByID: map[string]d.AgentDefinition{
+			leadDefID: {ID: leadDefID, DefinitionKey: "chief_orchestrator", Title: "总控编排官", Enabled: true, CurrentVersionID: &leadVerID},
+			subDefID:  {ID: subDefID, DefinitionKey: "prose_polisher", Title: "文风润色官", Enabled: true, CurrentVersionID: &subVerID},
+		},
+		defsByKey: map[string]d.AgentDefinition{
+			"chief_orchestrator": {ID: leadDefID, DefinitionKey: "chief_orchestrator", Title: "总控编排官", Enabled: true, CurrentVersionID: &leadVerID},
+			"prose_polisher":     {ID: subDefID, DefinitionKey: "prose_polisher", Title: "文风润色官", Enabled: true, CurrentVersionID: &subVerID},
+		},
+		defVers: map[string]d.DefinitionVersion{
+			leadVerID: {ID: leadVerID, DefinitionID: leadDefID, SystemInstruction: "Lead", ToolVersionIDs: []string{delVerID}},
+			subVerID:  {ID: subVerID, DefinitionID: subDefID, SystemInstruction: "Polish", ToolVersionIDs: []string{}},
+		},
+		tools: map[string]d.AgentTool{
+			delToolID: {ID: delToolID, ToolKey: d.SubagentDelegationToolKey, Title: "Delegate", Enabled: true},
+		},
+		toolVers: map[string]d.ToolVersion{
+			delVerID: {ID: delVerID, ToolID: delToolID, SideEffect: string(d.SideEffectReadOnly)},
+		},
+	}
+
+	var observedSubModels []string
+	runRepo := &subagentAwareRunRepo{memRunRepo: &memRunRepo{
+		run: &d.AgentRun{
+			ID:          runID,
+			TenantID:    tenantID,
+			OwnerUserID: userID,
+			TaskKey:     "chapter_rewrite",
+			TaskKind:    "chapter_rewrite",
+			DeadlineAt:  time.Now().Add(time.Minute),
+			Revision:    1,
+		},
+		node: d.AgentRunNode{
+			ID:      leadNodeID,
+			RunID:   runID,
+			NodeKey: "lead",
+			Status:  d.NodeStatusRunning,
+		},
+		nextSeq: 1,
+	}}
+	gw := &stubModelGateway{reply: func(_ int, in d.ModelGenerateInput) (*d.ModelGenerateOutput, error) {
+		observedSubModels = append(observedSubModels, in.Model)
+		txt := "润色完成"
+		return &d.ModelGenerateOutput{FinalText: &txt}, nil
+	}}
+	runSvc, err := NewRunService(runRepo, gov, noopJobsPort{}, gw, noopResourcePort{}, mgr)
+	if err != nil {
+		t.Fatalf("NewRunService: %v", err)
+	}
+	sched, err := NewScheduler(runRepo, gov, noopJobsPort{}, gw, &stubToolExecutor{repo: runRepo.memRunRepo}, runSvc, mgr)
+	if err != nil {
+		t.Fatalf("NewScheduler: %v", err)
+	}
+	lease := &d.RunJobLease{TenantID: tenantID, RunID: runID, WorkerID: uuid.NewString(), LeaseEpoch: 1}
+	cp := nodeCheckpoint{DefinitionID: leadDefID, DefinitionKey: "chief_orchestrator", UserModel: ""}
+	out, err := sched.executeSubagentDelegation(context.Background(), lease, runRepo.run, runRepo.node, cp, d.ToolCall{
+		ToolKey:   d.SubagentDelegationToolKey,
+		Arguments: json.RawMessage(`{"agent_key":"prose_polisher","task_prompt":"润色这段对白"}`),
+	})
+	if err != nil {
+		t.Fatalf("executeSubagentDelegation: %v", err)
+	}
 	if !out.Success || len(observedSubModels) != 1 || observedSubModels[0] != "" {
-		t.Fatalf("expected subagent without override to pass empty model (platform default), got %v out=%+v", observedSubModels, out)
+		t.Fatalf("expected subagent without lead/default model to pass empty model (platform default), got %v out=%+v", observedSubModels, out)
 	}
 }

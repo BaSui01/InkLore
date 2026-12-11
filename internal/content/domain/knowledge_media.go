@@ -68,7 +68,7 @@ type KnowledgeDoc struct {
 	Content     string     `json:"content"`
 	SourceURL   string     `json:"source_url"`
 	FileID      *string    `json:"file_id"`
-	Tags        []string   `json:"tags"`
+	Tags        []string   `json:"tags" gorm:"-"`
 	Pinned      bool       `json:"pinned"`
 	Revision    int64      `json:"revision"`
 	CreatedAt   time.Time  `json:"created_at"`
