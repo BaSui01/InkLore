@@ -773,11 +773,42 @@ func (h *Handler) creatorWallet(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if query, err := parseQuery(c); err != nil || len(query) != 0 || !noBody(c) {
+	query, err := parseQuery(c)
+	if err != nil || !noBody(c) {
 		response.Fail(c, bad())
 		return
 	}
-	out, err := h.Budget.GetCreatorWalletSummary(c.Request.Context(), p)
+	page, pageSize := 1, 20
+	for key, vals := range query {
+		switch key {
+		case "page":
+			if len(vals) != 1 {
+				response.Fail(c, bad())
+				return
+			}
+			v, convErr := strconv.Atoi(vals[0])
+			if convErr != nil || v < 1 {
+				response.Fail(c, bad())
+				return
+			}
+			page = v
+		case "page_size":
+			if len(vals) != 1 {
+				response.Fail(c, bad())
+				return
+			}
+			v, convErr := strconv.Atoi(vals[0])
+			if convErr != nil || v < 1 || v > 100 {
+				response.Fail(c, bad())
+				return
+			}
+			pageSize = v
+		default:
+			response.Fail(c, bad())
+			return
+		}
+	}
+	out, err := h.Budget.GetCreatorWalletSummaryPage(c.Request.Context(), p, page, pageSize)
 	if err != nil {
 		response.Fail(c, err)
 		return

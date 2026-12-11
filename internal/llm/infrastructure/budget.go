@@ -1645,6 +1645,18 @@ func (r *BudgetRepository) AdjustWallet(ctx context.Context, tenant, userID stri
 }
 
 func (r *BudgetRepository) GetCreatorWalletSummary(ctx context.Context, tenant, userID string) (d.CreatorWalletSummary, error) {
+	return r.GetCreatorWalletSummaryPage(ctx, tenant, userID, 1, 20)
+}
+
+func (r *BudgetRepository) GetCreatorWalletSummaryPage(ctx context.Context, tenant, userID string, page, pageSize int) (d.CreatorWalletSummary, error) {
+	if page < 1 {
+		page = 1
+	}
+	if pageSize < 1 {
+		pageSize = 20
+	} else if pageSize > 100 {
+		pageSize = 100
+	}
 	db, err := r.budgetDB(ctx, false)
 	if err != nil {
 		return d.CreatorWalletSummary{}, err
@@ -1731,12 +1743,18 @@ func (r *BudgetRepository) GetCreatorWalletSummary(ctx context.Context, tenant, 
 		BillingTraceJSON  string
 		CreatedAt         time.Time
 	}
+	var totalReceipts int64
+	if err = db.Raw(`SELECT COUNT(*) FROM llm_usage_records WHERE tenant_id=? AND actor_user_id=?`, tenant, userID).Scan(&totalReceipts).Error; err != nil {
+		return d.CreatorWalletSummary{}, err
+	}
+
+	offset := (page - 1) * pageSize
 	if err = db.Raw(`SELECT id AS usage_id,model_id,COALESCE(billing_trace->>'matched_tier','') AS matched_tier,
 			input_tokens,output_tokens,cached_input_tokens,cost_nano_usd,cost_micros,currency,
 			billing_trace::text AS billing_trace_json,created_at
 		FROM llm_usage_records
 		WHERE tenant_id=? AND actor_user_id=?
-		ORDER BY created_at DESC,id DESC LIMIT 20`, tenant, userID).Scan(&recRows).Error; err != nil {
+		ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?`, tenant, userID, pageSize, offset).Scan(&recRows).Error; err != nil {
 		return d.CreatorWalletSummary{}, err
 	}
 	receipts := make([]d.CreatorWalletReceipt, 0, len(recRows))
@@ -1766,6 +1784,9 @@ func (r *BudgetRepository) GetCreatorWalletSummary(ctx context.Context, tenant, 
 		PreConsumeMultiplier: row.PreConsumeMultiplier,
 		USDToCNYRate:         usdToCNYRate,
 		RecentReceipts:       receipts,
+		ReceiptsTotal:        totalReceipts,
+		ReceiptsPage:         page,
+		ReceiptsPageSize:     pageSize,
 	}, nil
 }
 

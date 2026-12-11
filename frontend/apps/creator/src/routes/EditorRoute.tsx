@@ -10,7 +10,6 @@ import {
   History,
   Sparkles,
   FileText,
-  CheckCircle2,
   CloudUpload,
   Plus,
   Download,
@@ -1840,55 +1839,26 @@ export function EditorRoute({
           >
             {zenMode ? t("editor.zenExit") : t("editor.zenEnter")}
           </Button>
-          {/* Metrics & Save Status */}
-          <div className="hidden lg:flex items-center gap-2.5">
-            <span
-              aria-hidden="true"
-              title={
-                saveStatus === "saving"
-                  ? t("editor.statusSyncing")
-                  : saveStatus === "saved"
-                    ? t("editor.statusSynced")
-                    : t("editor.statusUnsaved")
-              }
-              className={`h-2 w-2 rounded-full shrink-0 ${
-                saveStatus === "saving"
-                  ? "bg-[var(--action-primary)] inklore-pulse-dot"
-                  : saveStatus === "saved"
-                    ? "bg-[var(--status-success)]"
-                    : "bg-[var(--accent-gold)]"
-              }`}
-            />
-            <span className="font-mono text-[var(--text-primary)] font-medium tabular-nums">
-              {isChapterLoaded ? wordCount.toLocaleString() : "—"} {t("common.words")}
-            </span>
-          </div>
-
-          <div className="flex items-center gap-1.5 text-xs font-medium tabular-nums">
-            {!isChapterLoaded ? (
-              <span className="hidden sm:inline text-[var(--text-muted)]" role="status">
-                {bodyLoading ? t("editor.bodyLoading") : t("editor.bodyUnavailable")}
-              </span>
-            ) : saveStatus === "saving" ? (
-              <span className="inline-flex items-center gap-1 text-[var(--status-warning)]">
-                <CloudUpload className="w-3.5 h-3.5 animate-pulse" />
-                <span className="hidden sm:inline">{t("common.saving")}</span>
-              </span>
-            ) : saveStatus === "saved" ? (
-              <span
-                className="inline-flex items-center text-[var(--status-success)]"
-                title={lastSaveTime ? t("editor.savedAt", lastSaveTime) : t("editor.statusSynced")}
-                aria-label={lastSaveTime ? t("editor.savedAt", lastSaveTime) : t("editor.statusSynced")}
-              >
-                <CheckCircle2 className="w-3.5 h-3.5" />
-              </span>
-            ) : (
-              <span className="inline-flex items-center gap-1 text-[var(--status-warning)]" role="status">
-                <span className="h-2 w-2 rounded-full bg-[var(--status-warning)]" aria-hidden="true" />
-                <span className="hidden sm:inline">{t("editor.unsaved")}</span>
-              </span>
-            )}
-          </div>
+          {/* Save Status (only shown while loading, saving, or unsaved) */}
+          {(!isChapterLoaded || saveStatus !== "saved") && (
+            <div className="flex items-center gap-1.5 text-xs font-medium tabular-nums">
+              {!isChapterLoaded ? (
+                <span className="hidden sm:inline text-[var(--text-muted)]" role="status">
+                  {bodyLoading ? t("editor.bodyLoading") : t("editor.bodyUnavailable")}
+                </span>
+              ) : saveStatus === "saving" ? (
+                <span className="inline-flex items-center gap-1 text-[var(--status-warning)]">
+                  <CloudUpload className="w-3.5 h-3.5 animate-pulse" />
+                  <span className="hidden sm:inline">{t("common.saving")}</span>
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 text-[var(--status-warning)]" role="status">
+                  <span className="h-2 w-2 rounded-full bg-[var(--status-warning)]" aria-hidden="true" />
+                  <span className="hidden sm:inline">{t("editor.unsaved")}</span>
+                </span>
+              )}
+            </div>
+          )}
 
           <div className="hidden sm:block h-4 w-px bg-[var(--border-subtle)]" />
 
@@ -2409,7 +2379,14 @@ export function EditorRoute({
                           <Edit3 className="w-3.5 h-3.5 text-[var(--text-muted)] opacity-0 group-hover:opacity-100 transition-opacity" />
                         </button>
                       )}
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex items-center gap-3 shrink-0">
+                        <span
+                          className="text-xs font-mono tabular-nums text-[var(--text-muted)]"
+                          title={lastSaveTime ? t("editor.savedAt", lastSaveTime) : undefined}
+                        >
+                          {wordCount.toLocaleString()} {t("common.words")}
+                        </span>
+                        <span className="h-3.5 w-px bg-[var(--border-subtle)]" aria-hidden="true" />
                         <Button
                           type="button"
                           size="sm"

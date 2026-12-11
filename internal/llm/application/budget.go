@@ -422,6 +422,10 @@ func (s *Budget) AdjustWallet(ctx context.Context, p identity.Principal, userID 
 }
 
 func (s *Budget) GetCreatorWalletSummary(ctx context.Context, p identity.Principal) (d.CreatorWalletSummary, error) {
+	return s.GetCreatorWalletSummaryPage(ctx, p, 1, 20)
+}
+
+func (s *Budget) GetCreatorWalletSummaryPage(ctx context.Context, p identity.Principal, page, pageSize int) (d.CreatorWalletSummary, error) {
 	var out d.CreatorWalletSummary
 	p, err := s.opts.Identity.Authorize(ctx, p, "creator", "creator")
 	if err != nil {
@@ -434,6 +438,6 @@ func (s *Budget) GetCreatorWalletSummary(ctx context.Context, p identity.Princip
 	if err != nil {
 		return out, budgetPublic(err)
 	}
-	out, err = repo.GetCreatorWalletSummary(ctx, p.TenantID, p.UserID)
+	out, err = repo.GetCreatorWalletSummaryPage(ctx, p.TenantID, p.UserID, page, pageSize)
 	return out, budgetPublic(err)
 }

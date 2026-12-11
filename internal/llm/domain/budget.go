@@ -199,6 +199,9 @@ type CreatorWalletSummary struct {
 	PreConsumeMultiplier float64                `json:"pre_consume_multiplier"`
 	USDToCNYRate         float64                `json:"usd_to_cny_rate"`
 	RecentReceipts       []CreatorWalletReceipt `json:"recent_receipts"`
+	ReceiptsTotal        int64                  `json:"receipts_total"`
+	ReceiptsPage         int                    `json:"receipts_page"`
+	ReceiptsPageSize     int                    `json:"receipts_page_size"`
 }
 
 type BillingGroupListQuery struct {
@@ -269,6 +272,7 @@ type WalletRepository interface {
 	ListWalletTransactions(context.Context, string, WalletTransactionListQuery) ([]WalletTransaction, error)
 	AdjustWallet(context.Context, string, string, WalletAdjustInput, time.Time) (UserWallet, error)
 	GetCreatorWalletSummary(context.Context, string, string) (CreatorWalletSummary, error)
+	GetCreatorWalletSummaryPage(context.Context, string, string, int, int) (CreatorWalletSummary, error)
 }
 
 // DependencyGap identifies missing trusted inputs without inventing a policy or receipt.

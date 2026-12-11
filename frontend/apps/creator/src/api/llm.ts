@@ -1,23 +1,50 @@
 import type { LlmAPI } from "@inklore/contracts";
 import { ApiClient, getApiSDK } from "@inklore/transport";
 
-export type CreatorWalletSummary = LlmAPI.components["schemas"]["CreatorWalletSummary"];
+export type CreatorWalletSummary = LlmAPI.components["schemas"]["CreatorWalletSummary"] & {
+  receipts_total?: number;
+  receipts_page?: number;
+  receipts_page_size?: number;
+};
 export type CreatorWalletReceipt = LlmAPI.components["schemas"]["CreatorWalletReceipt"];
 
+export interface CreatorWalletQueryOptions {
+  signal?: AbortSignal;
+  page?: number;
+  pageSize?: number;
+}
+
+function isAbortSignal(value: unknown): value is AbortSignal {
+  return Boolean(value && typeof value === "object" && "aborted" in value && "addEventListener" in value);
+}
+
 /**
- * Fetches the authenticated creator's wallet balance, billing group, and recent run receipts.
+ * Fetches the authenticated creator's wallet balance, billing group, and paginated run receipts.
  */
-export async function getCreatorWalletSummary(signal?: AbortSignal): Promise<CreatorWalletSummary> {
+export async function getCreatorWalletSummary(
+  signalOrOpts?: AbortSignal | CreatorWalletQueryOptions
+): Promise<CreatorWalletSummary> {
   const session = getApiSDK().getSession();
   if (!session) {
     throw new Error("Auth session unavailable");
   }
+  const opts: CreatorWalletQueryOptions = isAbortSignal(signalOrOpts)
+    ? { signal: signalOrOpts }
+    : (signalOrOpts ?? {});
+  const params = new URLSearchParams();
+  if (typeof opts.page === "number" && opts.page >= 1) {
+    params.set("page", String(Math.floor(opts.page)));
+  }
+  if (typeof opts.pageSize === "number" && opts.pageSize >= 1) {
+    params.set("page_size", String(Math.floor(opts.pageSize)));
+  }
+  const query = params.toString();
   const client = new ApiClient({ session });
   const res = await client.request<undefined, CreatorWalletSummary>({
     operationId: "llm_get_creator_wallet",
     method: "GET",
-    path: "/v1/llm/creator/wallet",
-    signal,
+    path: query ? `/v1/llm/creator/wallet?${query}` : "/v1/llm/creator/wallet",
+    signal: opts.signal,
   });
   return res.data;
 }

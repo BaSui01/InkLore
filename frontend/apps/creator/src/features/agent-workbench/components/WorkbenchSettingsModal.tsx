@@ -2,6 +2,8 @@ import React, { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   Bot,
+  ChevronLeft,
+  ChevronRight,
   FileText,
   LayoutPanelLeft,
   RefreshCw,
@@ -18,8 +20,12 @@ import type {
   CatalogWorkflow,
   CreatorWorkspacePreferences,
 } from "@inklore/contracts";
-import type { CreatorWalletSummary } from "../../../api/llm";
-import { formatCnyFromMicros, formatUsdFromNano } from "../../../api/llm";
+import {
+  formatCnyFromMicros,
+  formatUsdFromNano,
+  getCreatorWalletSummary,
+  type CreatorWalletSummary,
+} from "../../../api/llm";
 import type { AgentMotionPack, ModelCapabilitySpec } from "../types";
 import type { PreferenceScopeMode } from "../store/useAgentModelPreferences";
 import {
@@ -120,6 +126,54 @@ function formatReceiptTime(iso: string): string {
   });
 }
 
+function formatBillingTier(tier: string, zh: boolean): string {
+  const normalized = tier.trim().toLowerCase();
+  if (!normalized) return "";
+  switch (normalized) {
+    case "standard":
+      return zh ? "标准" : "Standard";
+    case "fast":
+      return zh ? "极速" : "Fast";
+    case "ultrafast":
+      return zh ? "超速" : "Ultrafast";
+    case "batch":
+      return zh ? "批处理" : "Batch";
+    case "economy":
+    case "eco":
+      return zh ? "经济" : "Economy";
+    case "priority":
+      return zh ? "优先" : "Priority";
+    default:
+      return tier;
+  }
+}
+
+function formatWalletStatus(status: string, zh: boolean): string {
+  const normalized = status.trim().toLowerCase();
+  if (normalized === "frozen") return zh ? "已冻结" : "Frozen";
+  if (normalized === "disabled") return zh ? "已停用" : "Disabled";
+  return zh ? "正常" : "Active";
+}
+
+function formatBillingGroupName(groupName: string, groupCode: string, zh: boolean): string {
+  const trimmedName = groupName.trim();
+  const trimmedCode = groupCode.trim().toLowerCase();
+  if (trimmedName && trimmedName.toLowerCase() !== "default") return trimmedName;
+  if (!trimmedCode || trimmedCode === "default") {
+    return zh ? "默认分组" : "Default Group";
+  }
+  return groupCode;
+}
+
+function formatBillingGroupMeta(groupCode: string, groupName: string, ratio: number, zh: boolean): string {
+  const code = groupCode.trim();
+  const ratioLabel = zh ? `倍率 ${ratio}x` : `${ratio}x Multiplier`;
+  if (!code || code.toLowerCase() === "default" || code === groupName.trim()) {
+    return ratioLabel;
+  }
+  return `${code} · ${ratioLabel}`;
+}
+
 export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
   open,
   prefs,
@@ -158,6 +212,12 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
     () => workspacePrefs ?? {}
   );
   const [agentDirty, setAgentDirty] = useState(false);
+  const [receiptsPage, setReceiptsPage] = useState(1);
+  const [receiptsPageSize, setReceiptsPageSize] = useState(10);
+  const [pagedWallet, setPagedWallet] = useState<CreatorWalletSummary | null>(null);
+  const [pagedLoading, setPagedLoading] = useState(false);
+  const [pagedError, setPagedError] = useState<unknown>(null);
+  const [billingRefreshSeq, setBillingRefreshSeq] = useState(0);
 
   useEffect(() => {
     if (open) {
@@ -165,8 +225,37 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
       setDraftAgentPrefs(prefs.agentModelPrefs ?? {});
       setDraftWsPrefs(workspacePrefs ?? {});
       setAgentDirty(false);
+      setReceiptsPage(1);
     }
   }, [open, initialTab]);
+
+  useEffect(() => {
+    if (!open || tab !== "billing") return;
+    const controller = new AbortController();
+    setPagedLoading(true);
+    setPagedError(null);
+    getCreatorWalletSummary({
+      signal: controller.signal,
+      page: receiptsPage,
+      pageSize: receiptsPageSize,
+    })
+      .then((summary) => {
+        if (!controller.signal.aborted) {
+          setPagedWallet(summary);
+        }
+      })
+      .catch((err) => {
+        if (!controller.signal.aborted) {
+          setPagedError(err);
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setPagedLoading(false);
+        }
+      });
+    return () => controller.abort();
+  }, [open, tab, receiptsPage, receiptsPageSize, billingRefreshSeq]);
 
   useEffect(() => {
     if (open && !agentDirty) {
@@ -291,8 +380,19 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
     },
   ];
 
+  const resolveModelSpec = (modelId: string) =>
+    models.find((m) => m.id === modelId) ?? null;
+
   const resolveModelLabel = (modelId: string) =>
-    models.find((m) => m.id === modelId)?.label ?? modelId.slice(0, 8);
+    resolveModelSpec(modelId)?.label ?? modelId.slice(0, 8);
+
+  const effectiveWallet = pagedWallet ?? wallet;
+  const effectiveWalletLoading = pagedLoading || (walletLoading && !effectiveWallet);
+  const effectiveWalletError = pagedError ?? walletError;
+  const handleRefreshBilling = () => {
+    setBillingRefreshSeq((prev) => prev + 1);
+    onRefreshWallet?.();
+  };
 
   const modalContent = (
     <div
@@ -346,79 +446,270 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
             ))}
           </div>
 
-          <div className="flex flex-col gap-4 overflow-y-auto p-5">
+          <div
+            className={
+              tab === "billing"
+                ? "flex min-h-0 flex-col gap-4 overflow-hidden p-5"
+                : "flex min-h-0 flex-col gap-4 overflow-y-auto p-5"
+            }
+          >
             {tab === "layout" ? (
-              <>
-                <div className="flex flex-col gap-2">
-                  <div className="text-xs font-bold text-[var(--text-primary)]">
-                    {zh ? "主工作区布局与位置切换" : "Workspace Layout & Swap"}
+              <div className="flex flex-col gap-4">
+                <div className="flex flex-col gap-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="text-xs font-bold text-[var(--text-primary)]">
+                      {zh ? "主工作区布局与位置切换" : "Workspace Layout & Swap"}
+                    </div>
+                    <span className="text-[11px] text-[var(--text-muted)]">
+                      {zh ? "切换即时生效，无需刷新页面" : "Applies immediately without reload"}
+                    </span>
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                     <button
                       type="button"
-                      className={`rounded-xl border p-3 text-left transition-colors cursor-pointer ${
+                      className={`group rounded-xl border p-3 text-left transition-all cursor-pointer ${
                         !prefs.agentFirst && !prefs.agentFullWidth
-                          ? "border-[var(--action-primary)] bg-[var(--action-primary)]/8"
-                          : "border-[var(--border-decorative)] bg-[var(--bg-paper)] hover:bg-[var(--bg-subtle)]/50"
+                          ? "border-[var(--action-primary)] bg-[var(--action-primary)]/8 ring-1 ring-[var(--action-primary)]/25"
+                          : "border-[var(--border-decorative)] bg-[var(--bg-paper)] hover:border-[var(--border-decorative)] hover:bg-[var(--bg-subtle)]/50"
                       }`}
                       onClick={() => onUpdate({ agentFirst: false, agentFullWidth: false })}
                     >
-                      <div className="text-xs font-bold text-[var(--action-primary)]">
-                        {zh ? "正文编辑居中（传统写作）" : "Manuscript-First"}
+                      <div className="mb-2.5 flex h-12 w-full gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/90 p-1.5">
+                        <div className="w-[18%] rounded bg-[var(--border-subtle)]/80" />
+                        <div className="flex-1 rounded border border-[var(--action-primary)]/40 bg-[var(--action-primary)]/18" />
+                        <div className="w-[28%] rounded bg-[var(--border-subtle)]/65" />
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-[var(--text-primary)]">
+                          {zh ? "正文编辑居中" : "Manuscript-First"}
+                        </span>
+                        {!prefs.agentFirst && !prefs.agentFullWidth ? (
+                          <span className="rounded-full bg-[var(--action-primary)]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[var(--action-primary)]">
+                            {zh ? "当前" : "Active"}
+                          </span>
+                        ) : null}
                       </div>
                       <div className="mt-1 text-[11px] text-[var(--text-muted)]">
-                        {zh ? "正文居中沉浸写作，助手在右侧" : "Distraction-free writing center"}
+                        {zh ? "传统三栏写作布局，正文居于中心主视野" : "Distraction-free writing center"}
                       </div>
                     </button>
+
                     <button
                       type="button"
-                      className={`rounded-xl border p-3 text-left transition-colors cursor-pointer ${
+                      className={`group rounded-xl border p-3 text-left transition-all cursor-pointer ${
                         prefs.agentFirst && !prefs.agentFullWidth
-                          ? "border-[var(--action-primary)] bg-[var(--action-primary)]/8"
+                          ? "border-[var(--action-primary)] bg-[var(--action-primary)]/8 ring-1 ring-[var(--action-primary)]/25"
                           : "border-[var(--border-decorative)] bg-[var(--bg-paper)] hover:bg-[var(--bg-subtle)]/50"
                       }`}
                       onClick={() => onUpdate({ agentFirst: true, agentFullWidth: false })}
                     >
-                      <div className="text-xs font-bold text-[var(--action-primary)]">
-                        {zh ? "智能助手居中（协同优先）" : "Assistant-First"}
+                      <div className="mb-2.5 flex h-12 w-full gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/90 p-1.5">
+                        <div className="w-[18%] rounded bg-[var(--border-subtle)]/80" />
+                        <div className="flex-1 rounded border border-[var(--action-primary)]/45 bg-[var(--action-primary)]/25" />
+                        <div className="w-[28%] rounded bg-[var(--border-subtle)]/65" />
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-[var(--text-primary)]">
+                          {zh ? "智能助手居中" : "Assistant-First"}
+                        </span>
+                        {prefs.agentFirst && !prefs.agentFullWidth ? (
+                          <span className="rounded-full bg-[var(--action-primary)]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[var(--action-primary)]">
+                            {zh ? "当前" : "Active"}
+                          </span>
+                        ) : null}
                       </div>
                       <div className="mt-1 text-[11px] text-[var(--text-muted)]">
-                        {zh ? "主/子代理与工具流占中心主视野" : "Agent stream takes center stage"}
+                        {zh ? "主/子代理协作流占中心视野，右侧参照正文" : "Agent stream takes center stage"}
                       </div>
                     </button>
+
                     <button
                       type="button"
-                      className={`rounded-xl border p-3 text-left transition-colors cursor-pointer ${
+                      className={`group rounded-xl border p-3 text-left transition-all cursor-pointer ${
                         prefs.agentFullWidth
-                          ? "border-[var(--action-primary)] bg-[var(--action-primary)]/8"
+                          ? "border-[var(--action-primary)] bg-[var(--action-primary)]/8 ring-1 ring-[var(--action-primary)]/25"
                           : "border-[var(--border-decorative)] bg-[var(--bg-paper)] hover:bg-[var(--bg-subtle)]/50"
                       }`}
                       onClick={() => onUpdate({ agentFullWidth: true })}
                     >
-                      <div className="text-xs font-bold text-[var(--action-primary)]">
-                        {zh ? "智能助手全页（全屏协作）" : "Full-Page Agent"}
+                      <div className="mb-2.5 flex h-12 w-full gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/90 p-1.5">
+                        <div className="flex-1 rounded border border-[var(--action-primary)]/45 bg-[var(--action-primary)]/25" />
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-[var(--text-primary)]">
+                          {zh ? "智能助手全页" : "Full-Page Agent"}
+                        </span>
+                        {prefs.agentFullWidth ? (
+                          <span className="rounded-full bg-[var(--action-primary)]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[var(--action-primary)]">
+                            {zh ? "当前" : "Active"}
+                          </span>
+                        ) : null}
                       </div>
                       <div className="mt-1 text-[11px] text-[var(--text-muted)]">
-                        {zh ? "工作台铺满整个页面宽度专注协同" : "Expand Agent across full page width"}
+                        {zh ? "铺满整页开展长篇规划、推演与多轮审校" : "Expand Agent across full page width"}
                       </div>
                     </button>
                   </div>
                 </div>
-                <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] px-3 py-2.5">
-                  <span className="text-[11px] tabular-nums text-[var(--text-muted)]">
-                    {zh
-                      ? `当前已自动记忆：左栏 ${prefs.navWidth} px · 侧栏 ${prefs.sideWidth} px`
-                      : `Persisted: Nav ${prefs.navWidth} px · Side ${prefs.sideWidth} px`}
-                  </span>
-                  <button
-                    type="button"
-                    className="rounded-lg bg-[var(--action-primary)] px-2.5 py-1 text-xs font-semibold text-[var(--action-on-primary)]"
-                    onClick={onResetWidths}
-                  >
-                    {zh ? "恢复默认宽度" : "Reset Widths"}
-                  </button>
+
+                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] p-3.5 space-y-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="text-xs font-bold text-[var(--text-primary)]">
+                        {zh ? "栏宽比例精调" : "Column Width Tuning"}
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                        {zh
+                          ? "支持拖拽分隔条调整，也可在此直接拉动滑块或套用预设"
+                          : "Drag splitters in editor or adjust sliders and presets below"}
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {[
+                        { label: zh ? "紧凑" : "Compact", navWidth: 220, sideWidth: 400 },
+                        { label: zh ? "标准" : "Standard", navWidth: 252, sideWidth: 480 },
+                        { label: zh ? "宽屏协同" : "Wide", navWidth: 240, sideWidth: 660 },
+                      ].map((preset) => {
+                        const active =
+                          !prefs.agentFullWidth &&
+                          Math.abs(prefs.navWidth - preset.navWidth) <= 4 &&
+                          Math.abs(prefs.sideWidth - preset.sideWidth) <= 10;
+                        return (
+                          <button
+                            key={preset.label}
+                            type="button"
+                            onClick={() =>
+                              onUpdate({
+                                navWidth: preset.navWidth,
+                                sideWidth: preset.sideWidth,
+                                agentFullWidth: false,
+                              })
+                            }
+                            className={`rounded-md border px-2 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                              active
+                                ? "border-[var(--action-primary)] bg-[var(--action-primary)]/12 text-[var(--action-primary)]"
+                                : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]"
+                            }`}
+                          >
+                            {preset.label}
+                          </button>
+                        );
+                      })}
+                      <button
+                        type="button"
+                        className="inline-flex items-center gap-1 rounded-md border border-[var(--border-decorative)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] font-semibold text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] cursor-pointer"
+                        onClick={onResetWidths}
+                      >
+                        <RotateCcw size={11} aria-hidden="true" />
+                        <span>{zh ? "恢复默认" : "Reset"}</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <label className="flex flex-col gap-1.5 rounded-lg border border-[var(--border-subtle)]/80 bg-[var(--bg-surface)] px-3 py-2.5">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="font-semibold text-[var(--text-primary)]">
+                          {zh ? "左侧作品目录栏" : "Left Navigation Rail"}
+                        </span>
+                        <span className="font-mono tabular-nums text-[var(--action-primary)] font-semibold">
+                          {prefs.navWidth} px
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={210}
+                        max={380}
+                        step={2}
+                        value={prefs.navWidth}
+                        onChange={(e) => onUpdate({ navWidth: Number(e.target.value) })}
+                        aria-label={zh ? "左侧作品目录栏宽度" : "Left navigation width"}
+                        className="w-full accent-[var(--action-primary)] cursor-pointer"
+                      />
+                    </label>
+
+                    <label className="flex flex-col gap-1.5 rounded-lg border border-[var(--border-subtle)]/80 bg-[var(--bg-surface)] px-3 py-2.5">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="font-semibold text-[var(--text-primary)]">
+                          {zh ? "右侧协作 / 副屏栏" : "Right Workbench Width"}
+                        </span>
+                        <span className="font-mono tabular-nums text-[var(--action-primary)] font-semibold">
+                          {prefs.agentFullWidth
+                            ? zh
+                              ? "全页自适应"
+                              : "Full width"
+                            : `${prefs.sideWidth} px`}
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={360}
+                        max={Math.max(960, prefs.sideWidth)}
+                        step={10}
+                        value={prefs.sideWidth}
+                        disabled={prefs.agentFullWidth}
+                        onChange={(e) => onUpdate({ sideWidth: Number(e.target.value) })}
+                        aria-label={zh ? "右侧协作栏宽度" : "Right workbench width"}
+                        className="w-full accent-[var(--action-primary)] cursor-pointer disabled:cursor-not-allowed disabled:opacity-45"
+                      />
+                    </label>
+                  </div>
                 </div>
-              </>
+
+                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] p-3.5 space-y-2.5">
+                  <div className="text-xs font-bold text-[var(--text-primary)]">
+                    {zh ? "面板显隐与响应式行为" : "Pane Visibility & Responsive Behavior"}
+                  </div>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                    {[
+                      {
+                        key: "navOpen" as const,
+                        title: zh ? "展示左侧目录栏" : "Show Left Rail",
+                        desc: zh ? "快速切换设定、大纲与章节" : "Catalog, outline & worldview",
+                        checked: prefs.navOpen,
+                      },
+                      {
+                        key: "assistantOpen" as const,
+                        title: zh ? "展示智能助手栏" : "Show Agent Workbench",
+                        desc: zh ? "常驻开启右侧编排协同流" : "Keep AI workbench open",
+                        checked: prefs.assistantOpen,
+                      },
+                      {
+                        key: "autoCompact" as const,
+                        title: zh ? "窄屏自动互斥" : "Auto-Compact Narrow",
+                        desc: zh ? "屏幕不足时自动收敛边栏" : "Collapse side rails on narrow viewports",
+                        checked: prefs.autoCompact,
+                      },
+                    ].map((item) => (
+                      <button
+                        key={item.key}
+                        type="button"
+                        onClick={() => onUpdate({ [item.key]: !item.checked })}
+                        className="flex items-center justify-between gap-2.5 rounded-lg border border-[var(--border-subtle)]/80 bg-[var(--bg-surface)] px-3 py-2 text-left transition-colors hover:bg-[var(--bg-subtle)]/40 cursor-pointer"
+                      >
+                        <div className="min-w-0">
+                          <div className="truncate text-[11.5px] font-semibold text-[var(--text-primary)]">
+                            {item.title}
+                          </div>
+                          <div className="mt-0.5 truncate text-[10.5px] text-[var(--text-muted)]">
+                            {item.desc}
+                          </div>
+                        </div>
+                        <span
+                          aria-hidden="true"
+                          className={`inline-flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors ${
+                            item.checked
+                              ? "justify-end bg-[var(--action-primary)]"
+                              : "justify-start bg-[var(--border-subtle)]"
+                          }`}
+                        >
+                          <span className="h-4 w-4 rounded-full bg-[var(--action-on-primary)]" />
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
             ) : null}
 
             {tab === "editor" ? (
@@ -929,66 +1220,62 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
             ) : null}
 
             {tab === "billing" ? (
-              <div className="flex flex-col gap-3">
-                <div className="flex items-center justify-between">
+              <div className="flex min-h-0 flex-1 flex-col gap-3.5">
+                <div className="flex shrink-0 items-center justify-between">
                   <div className="flex items-center gap-2 text-xs font-bold text-[var(--text-primary)]">
                     <Wallet size={14} className="text-[var(--action-primary)]" aria-hidden="true" />
                     <span>{t("agentWorkbench.walletBalance")}</span>
                   </div>
-                  {onRefreshWallet ? (
-                    <button
-                      type="button"
-                      disabled={walletLoading}
-                      onClick={onRefreshWallet}
-                      className="inline-flex items-center gap-1 rounded-md border border-[var(--border-decorative)] px-2 py-1 text-[11px] font-semibold text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] disabled:opacity-50"
-                    >
-                      <RefreshCw
-                        size={11}
-                        className={walletLoading ? "animate-spin" : ""}
-                        aria-hidden="true"
-                      />
-                      <span>{t("common.refresh")}</span>
-                    </button>
-                  ) : null}
+                  <button
+                    type="button"
+                    disabled={effectiveWalletLoading}
+                    onClick={handleRefreshBilling}
+                    className="inline-flex items-center gap-1 rounded-md border border-[var(--border-decorative)] px-2 py-1 text-[11px] font-semibold text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-subtle)] disabled:opacity-50 cursor-pointer"
+                  >
+                    <RefreshCw
+                      size={11}
+                      className={effectiveWalletLoading ? "animate-spin" : ""}
+                      aria-hidden="true"
+                    />
+                    <span>{t("common.refresh")}</span>
+                  </button>
                 </div>
 
-                {walletLoading && !wallet ? (
+                {effectiveWalletLoading && !effectiveWallet ? (
                   <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] p-4 text-xs text-[var(--text-muted)]">
                     {t("agentWorkbench.walletLoading")}
                   </div>
-                ) : walletError != null && !wallet ? (
+                ) : effectiveWalletError != null && !effectiveWallet ? (
                   <ErrorPresenter
-                    error={walletError}
+                    error={effectiveWalletError}
                     variant="inline"
-                    onRetry={onRefreshWallet}
+                    onRetry={handleRefreshBilling}
                   />
-                ) : wallet ? (
+                ) : effectiveWallet ? (
                   <>
-                    {walletError != null ? (
+                    {effectiveWalletError != null ? (
                       <ErrorPresenter
-                        error={walletError}
+                        error={effectiveWalletError}
                         variant="inline"
-                        onRetry={onRefreshWallet}
+                        onRetry={handleRefreshBilling}
                       />
                     ) : null}
-                    <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                    <div className="grid shrink-0 grid-cols-2 gap-2.5 sm:grid-cols-4">
                       <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] p-3">
                         <div className="text-[10.5px] text-[var(--text-muted)]">
                           {t("agentWorkbench.walletBalance")}
                         </div>
                         <div className="mt-1 font-mono text-base font-bold tabular-nums text-[var(--text-primary)]">
-                          {formatUsdFromNano(wallet.wallet.balance_nano_usd)}
+                          {formatUsdFromNano(effectiveWallet.wallet.balance_nano_usd)}
                         </div>
                         <div
                           className={`mt-1 inline-block rounded px-1.5 py-0.5 text-[10px] font-semibold ${
-                            wallet.wallet.status === "frozen"
+                            effectiveWallet.wallet.status === "frozen"
                               ? "bg-[var(--status-danger-bg)] text-[var(--status-danger)]"
                               : "bg-[var(--status-success-bg)] text-[var(--status-success)]"
                           }`}
                         >
-                          {wallet.wallet.status === "frozen"
-                            ? t("agentWorkbench.walletFrozen")
-                            : t("agentWorkbench.walletActive")}
+                          {formatWalletStatus(effectiveWallet.wallet.status, zh)}
                         </div>
                       </div>
 
@@ -997,11 +1284,19 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                           {t("agentWorkbench.billingGroup")}
                         </div>
                         <div className="mt-1 truncate text-xs font-bold text-[var(--text-primary)]">
-                          {wallet.group_name || wallet.wallet.group_code}
+                          {formatBillingGroupName(
+                            effectiveWallet.group_name,
+                            effectiveWallet.wallet.group_code,
+                            zh
+                          )}
                         </div>
                         <div className="mt-1 font-mono text-[10.5px] tabular-nums text-[var(--text-secondary)]">
-                          {wallet.wallet.group_code} ·{" "}
-                          {t("agentWorkbench.groupRatio", wallet.group_ratio)}
+                          {formatBillingGroupMeta(
+                            effectiveWallet.wallet.group_code,
+                            effectiveWallet.group_name,
+                            effectiveWallet.group_ratio,
+                            zh
+                          )}
                         </div>
                       </div>
 
@@ -1010,11 +1305,11 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                           {t("agentWorkbench.totalRecharged")}
                         </div>
                         <div className="mt-1 font-mono text-xs font-bold tabular-nums text-[var(--text-primary)]">
-                          {formatUsdFromNano(wallet.wallet.total_recharged_nano_usd)}
+                          {formatUsdFromNano(effectiveWallet.wallet.total_recharged_nano_usd)}
                         </div>
                         <div className="mt-1 font-mono text-[10.5px] tabular-nums text-[var(--text-muted)]">
                           {t("agentWorkbench.preConsumeMultiplier")}:{" "}
-                          {wallet.pre_consume_multiplier}x
+                          {effectiveWallet.pre_consume_multiplier}x
                         </div>
                       </div>
 
@@ -1023,63 +1318,213 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                           {t("agentWorkbench.totalConsumed")}
                         </div>
                         <div className="mt-1 font-mono text-xs font-bold tabular-nums text-[var(--text-primary)]">
-                          {formatUsdFromNano(wallet.wallet.total_consumed_nano_usd)}
+                          {formatUsdFromNano(effectiveWallet.wallet.total_consumed_nano_usd)}
                         </div>
                         <div className="mt-1 font-mono text-[10.5px] tabular-nums text-[var(--text-muted)]">
-                          {t("agentWorkbench.exchangeRate")}: {wallet.usd_to_cny_rate}
+                          {t("agentWorkbench.exchangeRate")}: {effectiveWallet.usd_to_cny_rate}
                         </div>
                       </div>
                     </div>
 
-                    <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] p-3">
-                      <div className="mb-2 text-xs font-bold text-[var(--text-primary)]">
-                        {t("agentWorkbench.recentReceipts")}
-                      </div>
-                      {wallet.recent_receipts.length === 0 ? (
-                        <div className="py-3 text-center text-[11px] text-[var(--text-muted)]">
-                          {t("agentWorkbench.noReceipts")}
-                        </div>
-                      ) : (
-                        <div className="flex max-h-[210px] flex-col gap-1.5 overflow-y-auto">
-                          {wallet.recent_receipts.map((receipt) => (
-                            <div
-                              key={receipt.usage_id}
-                              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-2 text-[11px]"
-                            >
-                              <div className="min-w-0">
-                                <div className="flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
-                                  <span className="truncate">
-                                    {resolveModelLabel(receipt.model_id)}
-                                  </span>
-                                  {receipt.matched_tier ? (
-                                    <span className="rounded bg-[var(--accent-gold-subtle)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--accent-gold-text)]">
-                                      {receipt.matched_tier}
-                                    </span>
-                                  ) : null}
-                                </div>
-                                <div className="mt-0.5 font-mono text-[10px] tabular-nums text-[var(--text-muted)]">
-                                  {t(
-                                    "agentWorkbench.receiptTokens",
-                                    receipt.input_tokens.toLocaleString(),
-                                    receipt.output_tokens.toLocaleString(),
-                                    receipt.cached_input_tokens.toLocaleString()
-                                  )}{" "}
-                                  · {formatReceiptTime(receipt.created_at)}
-                                </div>
-                              </div>
-                              <div className="text-right font-mono tabular-nums">
-                                <div className="font-bold text-[var(--text-primary)]">
-                                  {formatUsdFromNano(receipt.cost_nano_usd)}
-                                </div>
-                                <div className="text-[10px] text-[var(--text-muted)]">
-                                  {formatCnyFromMicros(receipt.cost_micros)}
-                                </div>
+                    {(() => {
+                      const rows = effectiveWallet.recent_receipts ?? [];
+                      const totalReceipts =
+                        typeof effectiveWallet.receipts_total === "number" &&
+                        effectiveWallet.receipts_total >= rows.length
+                          ? effectiveWallet.receipts_total
+                          : rows.length;
+                      const currentPage = Math.max(
+                        1,
+                        effectiveWallet.receipts_page ?? receiptsPage
+                      );
+                      const currentPageSize = Math.max(
+                        1,
+                        effectiveWallet.receipts_page_size ?? receiptsPageSize
+                      );
+                      const totalPages = Math.max(1, Math.ceil(totalReceipts / currentPageSize));
+                      const startIdx =
+                        totalReceipts === 0 ? 0 : (currentPage - 1) * currentPageSize + 1;
+                      const endIdx =
+                        totalReceipts === 0
+                          ? 0
+                          : Math.min(totalReceipts, startIdx + rows.length - 1);
+
+                      return (
+                        <div className="flex min-h-[220px] flex-1 flex-col overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)]">
+                          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)]/55 px-3.5 py-2.5">
+                            <div className="flex items-center gap-2">
+                              <span className="text-xs font-bold text-[var(--text-primary)]">
+                                {zh ? "运行计费明细" : "Usage Billing Receipts"}
+                              </span>
+                              <span className="rounded-full bg-[var(--bg-subtle)] px-2 py-0.5 font-mono text-[10.5px] font-semibold tabular-nums text-[var(--text-secondary)]">
+                                {zh ? `共 ${totalReceipts} 条` : `${totalReceipts} total`}
+                              </span>
+                            </div>
+                            {pagedLoading ? (
+                              <span className="text-[11px] text-[var(--text-muted)]">
+                                {zh ? "加载中..." : "Loading..."}
+                              </span>
+                            ) : null}
+                          </div>
+
+                          {rows.length === 0 ? (
+                            <div className="flex flex-1 items-center justify-center p-6 text-center text-xs text-[var(--text-muted)]">
+                              {t("agentWorkbench.noReceipts")}
+                            </div>
+                          ) : (
+                            <div className="min-h-0 flex-1 overflow-y-auto">
+                              <table className="w-full border-collapse text-left text-xs">
+                                <thead className="sticky top-0 z-10 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)]/95 backdrop-blur-xs text-[10.5px] font-semibold text-[var(--text-muted)]">
+                                  <tr>
+                                    <th className="px-3.5 py-2 font-semibold">
+                                      {zh ? "模型与档位" : "Model & Tier"}
+                                    </th>
+                                    <th className="px-3 py-2 font-semibold">
+                                      {zh ? "Token 用量" : "Tokens"}
+                                    </th>
+                                    <th className="px-3 py-2 font-semibold">
+                                      {zh ? "记录时间" : "Recorded At"}
+                                    </th>
+                                    <th className="px-3.5 py-2 text-right font-semibold">
+                                      {zh ? "费用" : "Cost"}
+                                    </th>
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-[var(--border-subtle)]/65">
+                                  {rows.map((receipt) => {
+                                    const modelSpec = resolveModelSpec(receipt.model_id);
+                                    const modelLabel = resolveModelLabel(receipt.model_id);
+                                    const tierLabel = receipt.matched_tier
+                                      ? formatBillingTier(receipt.matched_tier, zh)
+                                      : "";
+                                    const cachePct =
+                                      receipt.input_tokens > 0 && receipt.cached_input_tokens > 0
+                                        ? Math.round(
+                                            (receipt.cached_input_tokens / receipt.input_tokens) *
+                                              100
+                                          )
+                                        : 0;
+                                    return (
+                                      <tr
+                                        key={receipt.usage_id}
+                                        className="transition-colors hover:bg-[var(--bg-subtle)]/45"
+                                      >
+                                        <td className="px-3.5 py-2.5">
+                                          <div className="flex items-center gap-2 min-w-0">
+                                            <ModelBrandIcon
+                                              name={
+                                                modelSpec?.upstreamName ||
+                                                modelSpec?.label ||
+                                                modelLabel
+                                              }
+                                              provider={modelSpec?.provider}
+                                              size={15}
+                                              className="shrink-0"
+                                            />
+                                            <span className="truncate font-semibold text-[var(--text-primary)]">
+                                              {modelLabel}
+                                            </span>
+                                            {tierLabel ? (
+                                              <span className="shrink-0 rounded bg-[var(--accent-gold-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--accent-gold-text)]">
+                                                {tierLabel}
+                                              </span>
+                                            ) : null}
+                                          </div>
+                                        </td>
+                                        <td className="px-3 py-2.5 font-mono text-[11px] tabular-nums text-[var(--text-secondary)]">
+                                          <div className="flex flex-wrap items-center gap-1.5">
+                                            <span>
+                                              ↑{receipt.input_tokens.toLocaleString()} · ↓
+                                              {receipt.output_tokens.toLocaleString()}
+                                            </span>
+                                            {receipt.cached_input_tokens > 0 ? (
+                                              <span className="rounded bg-[var(--action-primary)]/10 px-1.5 py-0.5 text-[10px] font-semibold text-[var(--action-primary)]">
+                                                {zh ? "缓存" : "Cache"} {cachePct}%
+                                              </span>
+                                            ) : null}
+                                          </div>
+                                        </td>
+                                        <td className="px-3 py-2.5 font-mono text-[11px] tabular-nums text-[var(--text-muted)] whitespace-nowrap">
+                                          {formatReceiptTime(receipt.created_at)}
+                                        </td>
+                                        <td className="px-3.5 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
+                                          <div className="text-[11.5px] font-bold text-[var(--text-primary)]">
+                                            {formatUsdFromNano(receipt.cost_nano_usd)}
+                                          </div>
+                                          <div className="text-[10px] text-[var(--text-muted)]">
+                                            {formatCnyFromMicros(receipt.cost_micros)}
+                                          </div>
+                                        </td>
+                                      </tr>
+                                    );
+                                  })}
+                                </tbody>
+                              </table>
+                            </div>
+                          )}
+
+                          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)]/55 px-3.5 py-2 text-[11px] text-[var(--text-muted)]">
+                            <div className="flex items-center gap-2.5">
+                              <span className="font-mono tabular-nums">
+                                {totalReceipts > 0
+                                  ? zh
+                                    ? `显示第 ${startIdx}–${endIdx} 条，共 ${totalReceipts} 条`
+                                    : `Showing ${startIdx}–${endIdx} of ${totalReceipts}`
+                                  : zh
+                                    ? "暂无记录"
+                                    : "No records"}
+                              </span>
+                              <div className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-0.5">
+                                {[10, 20, 50].map((size) => (
+                                  <button
+                                    key={size}
+                                    type="button"
+                                    onClick={() => {
+                                      setReceiptsPageSize(size);
+                                      setReceiptsPage(1);
+                                    }}
+                                    className={`rounded px-1.5 py-0.5 font-mono text-[10.5px] tabular-nums transition-colors cursor-pointer ${
+                                      receiptsPageSize === size
+                                        ? "bg-[var(--action-primary)] font-semibold text-[var(--action-on-primary)]"
+                                        : "text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]"
+                                    }`}
+                                  >
+                                    {size}
+                                    {zh ? "条" : ""}
+                                  </button>
+                                ))}
                               </div>
                             </div>
-                          ))}
+
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                disabled={currentPage <= 1 || pagedLoading}
+                                onClick={() => setReceiptsPage((p) => Math.max(1, p - 1))}
+                                className="inline-flex items-center gap-0.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-subtle)] disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
+                              >
+                                <ChevronLeft size={12} aria-hidden="true" />
+                                <span>{zh ? "上一页" : "Prev"}</span>
+                              </button>
+                              <span className="min-w-[68px] text-center font-mono tabular-nums text-[var(--text-primary)]">
+                                {currentPage} / {totalPages}
+                              </span>
+                              <button
+                                type="button"
+                                disabled={currentPage >= totalPages || pagedLoading}
+                                onClick={() =>
+                                  setReceiptsPage((p) => Math.min(totalPages, p + 1))
+                                }
+                                className="inline-flex items-center gap-0.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-subtle)] disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
+                              >
+                                <span>{zh ? "下一页" : "Next"}</span>
+                                <ChevronRight size={12} aria-hidden="true" />
+                              </button>
+                            </div>
+                          </div>
                         </div>
-                      )}
-                    </div>
+                      );
+                    })()}
                   </>
                 ) : (
                   <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] p-4 text-xs text-[var(--text-muted)]">

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight, ChevronUp, Clock, Gauge, Layers, Zap } from "lucide-react";
 import type { UsageUpdatedPayload } from "@inklore/contracts";
 import { cn } from "@inklore/ui";
@@ -146,20 +146,53 @@ export const RunTelemetryStrip: React.FC<RunTelemetryStripProps> = ({
   placement = "inline",
   className,
 }) => {
-  const [expanded, setExpanded] = useState(false);
+  const [hovered, setHovered] = useState(false);
+  const [pinned, setPinned] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const containerRef = useRef<HTMLDivElement>(null);
+  const closeTimerRef = useRef<number | null>(null);
   const isFooter = placement === "composer-footer";
+  const expanded = isFooter ? pinned || hovered : pinned;
+
+  const clearCloseTimer = useCallback(() => {
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => clearCloseTimer();
+  }, [clearCloseTimer]);
+
+  const handleMouseEnter = useCallback(() => {
+    if (!isFooter) return;
+    clearCloseTimer();
+    setHovered(true);
+  }, [isFooter, clearCloseTimer]);
+
+  const handleMouseLeave = useCallback(() => {
+    if (!isFooter) return;
+    clearCloseTimer();
+    closeTimerRef.current = window.setTimeout(() => {
+      setHovered(false);
+      closeTimerRef.current = null;
+    }, 180);
+  }, [isFooter, clearCloseTimer]);
 
   useEffect(() => {
     if (!isFooter || !expanded) return;
     const handleOutside = (e: MouseEvent) => {
       if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
-        setExpanded(false);
+        setPinned(false);
+        setHovered(false);
       }
     };
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setExpanded(false);
+      if (e.key === "Escape") {
+        setPinned(false);
+        setHovered(false);
+      }
     };
     window.addEventListener("mousedown", handleOutside);
     window.addEventListener("keydown", handleKey);
@@ -291,14 +324,14 @@ export const RunTelemetryStrip: React.FC<RunTelemetryStripProps> = ({
         ? "bg-[var(--status-warning)]"
         : "bg-[var(--action-primary)]";
 
-  const breakdownNode = expanded ? (
+  const breakdownCard = expanded ? (
     <div
       role={isFooter ? "dialog" : undefined}
       aria-label={isFooter ? "运行用量明细" : undefined}
       className={cn(
         "space-y-2.5 text-[10.5px]",
         isFooter
-          ? "absolute bottom-full inset-x-0 z-40 mb-2 max-h-72 overflow-y-auto rounded-2xl border border-[var(--border-decorative)] bg-[var(--bg-surface)]/96 p-3 shadow-[0_16px_40px_-10px_rgba(20,25,21,0.24)] backdrop-blur-xl"
+          ? "max-h-72 overflow-y-auto rounded-2xl border border-[var(--border-decorative)] bg-[var(--bg-surface)]/96 p-3 shadow-[0_16px_40px_-10px_rgba(20,25,21,0.24)] backdrop-blur-xl"
           : "ml-1 mt-2 border-l border-[var(--border-subtle)]/80 pl-2.5 py-0.5"
       )}
     >
@@ -430,9 +463,18 @@ export const RunTelemetryStrip: React.FC<RunTelemetryStripProps> = ({
     </div>
   ) : null;
 
+  const breakdownNode =
+    breakdownCard && isFooter ? (
+      <div className="absolute bottom-full inset-x-0 z-40 pb-2">{breakdownCard}</div>
+    ) : (
+      breakdownCard
+    );
+
   return (
     <div
       ref={containerRef}
+      onMouseEnter={handleMouseEnter}
+      onMouseLeave={handleMouseLeave}
       className={cn(
         isFooter
           ? "relative rounded-b-2xl border-t border-[var(--border-subtle)]/70 bg-[var(--bg-canvas)]/55 px-3 py-1.5 text-[10.5px] font-mono tabular-nums text-[var(--text-muted)]"
@@ -443,10 +485,22 @@ export const RunTelemetryStrip: React.FC<RunTelemetryStripProps> = ({
       {isFooter ? breakdownNode : null}
       <button
         type="button"
-        onClick={() => setExpanded((v) => !v)}
+        onClick={() => {
+          clearCloseTimer();
+          if (isFooter) {
+            if (pinned) {
+              setPinned(false);
+              setHovered(false);
+            } else {
+              setPinned(true);
+            }
+          } else {
+            setPinned((v) => !v);
+          }
+        }}
         aria-expanded={expanded}
         className="group/tel flex w-full flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded-md text-left transition-colors hover:text-[var(--text-secondary)] cursor-pointer"
-        title="点击查看或收起轮次用量明细"
+        title={isFooter ? "悬停或点击查看轮次用量明细" : "点击查看或收起轮次用量明细"}
       >
         <span className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
           {contextPct !== null ? (
