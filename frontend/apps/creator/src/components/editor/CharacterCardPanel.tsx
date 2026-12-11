@@ -14,6 +14,7 @@ import { getApiSDK, reportSafeDiagnostic, safeErrorText } from "@inklore/transpo
 import { useTranslation } from "@inklore/i18n";
 import { Character, CharacterProfile, LoreEntry, MediaAsset, WorldRelation } from "@inklore/contracts";
 import type { CenterWorkspaceSelection } from "./workspaceSelection";
+import { InlineEditableBlock } from "./InlineEditableBlock";
 import { VisualAssetFrame } from "./VisualAssetFrame";
 
 export interface CharacterCardPanelProps {
@@ -320,7 +321,7 @@ export function CharacterCardPanel({
 
       <div className="flex-1 min-h-0 overflow-y-auto px-5 sm:px-8 py-6">
         {editing ? (
-          <div className="max-w-4xl space-y-4">
+          <div className="w-full space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div className="space-y-1">
                 <label className="text-xs font-medium text-[var(--text-secondary)]">角色名称 *</label>
@@ -412,7 +413,7 @@ export function CharacterCardPanel({
             </div>
           </div>
         ) : (
-          <div className="max-w-5xl space-y-6 select-text">
+          <div className="w-full space-y-6 select-text">
             <div className="flex flex-col sm:flex-row gap-5 items-start">
               <VisualAssetFrame
                 novelId={novelId}
@@ -483,15 +484,33 @@ export function CharacterCardPanel({
                   </div>
                 )}
 
-                <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/55 p-4 sm:p-5 space-y-2">
-                  <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-muted)]">
-                    <Sparkles className="w-3.5 h-3.5 text-[var(--action-primary)]" />
-                    <span>人物小传与核心设定</span>
-                  </div>
-                  <p className="text-sm text-[var(--text-primary)] leading-relaxed whitespace-pre-wrap">
-                    {character.description || character.summary || "暂无人物描述，可点击右上角「编辑角色」补充详细设定。"}
-                  </p>
-                </section>
+                <InlineEditableBlock
+                  label="人物小传与核心设定"
+                  icon={<Sparkles className="w-3.5 h-3.5 text-[var(--action-primary)]" />}
+                  value={character.description || character.summary || ""}
+                  emptyText="暂无人物描述，点击此处直接填写..."
+                  minRows={5}
+                  onSave={async (nextDesc) => {
+                    try {
+                      const updated = await api.worldview.updateCharacter(character.id, {
+                        expected_revision: character.revision,
+                        name: character.name,
+                        description: nextDesc.trim(),
+                        aliases: character.aliases || [],
+                        role_type: normalizeRoleForBackend(character.role_type),
+                        status: character.status === "archived" ? "archived" : "active",
+                        portrait_file_id: character.portrait_file_id ?? null,
+                        profile: character.profile || {},
+                      });
+                      onCharacterUpdated(updated);
+                      toast.success("已更新人物设定");
+                    } catch (err) {
+                      reportSafeDiagnostic("creator.character_desc_inline_save_failed", err);
+                      toast.error(safeErrorText(err, t));
+                      throw err;
+                    }
+                  }}
+                />
               </div>
             </div>
 
@@ -514,17 +533,36 @@ export function CharacterCardPanel({
                 <h3 className="text-xs font-semibold text-[var(--text-muted)]">角色档案维度</h3>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   {extraProfileFields.map((field) => (
-                    <div
+                    <InlineEditableBlock
                       key={field.key}
-                      className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/45 p-3.5 space-y-1"
-                    >
-                      <div className="text-[11px] font-semibold text-[var(--text-muted)]">
-                        {field.label}
-                      </div>
-                      <div className="text-sm text-[var(--text-primary)] leading-relaxed whitespace-pre-wrap">
-                        {field.value}
-                      </div>
-                    </div>
+                      label={field.label}
+                      value={field.value}
+                      minRows={3}
+                      className="p-3.5"
+                      onSave={async (nextVal) => {
+                        const nextProfile: Record<string, unknown> = { ...(character.profile || {}) };
+                        if (nextVal.trim()) nextProfile[field.key] = nextVal.trim();
+                        else delete nextProfile[field.key];
+                        try {
+                          const updated = await api.worldview.updateCharacter(character.id, {
+                            expected_revision: character.revision,
+                            name: character.name,
+                            description: character.description || character.summary || "",
+                            aliases: character.aliases || [],
+                            role_type: normalizeRoleForBackend(character.role_type),
+                            status: character.status === "archived" ? "archived" : "active",
+                            portrait_file_id: character.portrait_file_id ?? null,
+                            profile: nextProfile,
+                          });
+                          onCharacterUpdated(updated);
+                          toast.success(`已更新${field.label}`);
+                        } catch (err) {
+                          reportSafeDiagnostic("creator.character_profile_inline_save_failed", err);
+                          toast.error(safeErrorText(err, t));
+                          throw err;
+                        }
+                      }}
+                    />
                   ))}
                 </div>
               </section>

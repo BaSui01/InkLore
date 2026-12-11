@@ -22,6 +22,7 @@ import type {
   WorldRelation,
 } from "@inklore/contracts";
 import type { CenterWorkspaceSelection } from "./workspaceSelection";
+import { InlineEditableBlock } from "./InlineEditableBlock";
 import { VisualAssetFrame } from "./VisualAssetFrame";
 
 export interface WorldviewDetailPanelProps {
@@ -382,7 +383,7 @@ export function WorldviewDetailPanel({
       <div className="flex-1 min-h-0 overflow-y-auto px-5 sm:px-8 py-6">
         {mode === "book" && novel && (
           editing ? (
-            <div className="max-w-4xl space-y-4">
+            <div className="w-full space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1">
                   <label className="text-xs font-medium text-[var(--text-secondary)]">作品书名 *</label>
@@ -449,7 +450,7 @@ export function WorldviewDetailPanel({
               </div>
             </div>
           ) : (
-            <div className="max-w-5xl space-y-6 select-text">
+            <div className="w-full space-y-6 select-text">
               <div className="flex flex-col sm:flex-row gap-5 items-start">
                 <VisualAssetFrame
                   novelId={novelId}
@@ -519,24 +520,72 @@ export function WorldviewDetailPanel({
                     </div>
                   </div>
 
-                  <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/55 p-4 sm:p-5 space-y-2">
-                    <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-muted)]">
-                      <Sparkles className="w-3.5 h-3.5 text-[var(--action-primary)]" />
-                      <span>核心卖点</span>
-                    </div>
-                    <p className="text-sm text-[var(--text-primary)] leading-relaxed">
-                      {novel.logline?.trim() || "暂未填写一句话核心卖点，点击右上角「编辑」补充。"}
-                    </p>
-                  </section>
+                  <InlineEditableBlock
+                    label="核心卖点"
+                    icon={<Sparkles className="w-3.5 h-3.5 text-[var(--action-primary)]" />}
+                    value={novel.logline || ""}
+                    emptyText="暂未填写一句话核心卖点，点击此处直接填写..."
+                    minRows={2}
+                    onSave={async (nextLogline) => {
+                      try {
+                        const updated = await api.content.updateNovel(novel.id, {
+                          expected_revision: novel.revision,
+                          title: novel.title,
+                          summary: novel.summary || "",
+                          category: novel.category || "未分类",
+                          target_words: novel.target_words ?? 100000,
+                          target_completion_date: novel.target_completion_date || null,
+                          logline: nextLogline.trim(),
+                          tags: novel.tags || [],
+                          tone: novel.tone || "",
+                          narrative_pov: novel.narrative_pov || "",
+                          target_audience: novel.target_audience || "",
+                          cover_file_id: novel.cover_file_id ?? null,
+                          cover_prompt: novel.cover_prompt ?? "",
+                        });
+                        onNovelUpdated(updated);
+                        toast.success("已更新核心卖点");
+                      } catch (err) {
+                        reportSafeDiagnostic("creator.book_logline_inline_save_failed", err);
+                        toast.error(safeErrorText(err, t));
+                        throw err;
+                      }
+                    }}
+                  />
                 </div>
               </div>
 
-              <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/55 p-4 sm:p-5 space-y-2">
-                <h3 className="text-xs font-semibold text-[var(--text-muted)]">书籍简介与大纲导读</h3>
-                <p className="text-sm text-[var(--text-primary)] leading-relaxed whitespace-pre-wrap">
-                  {novel.summary?.trim() || "暂未填写书籍简介。"}
-                </p>
-              </section>
+              <InlineEditableBlock
+                label="书籍简介与大纲导读"
+                value={novel.summary || ""}
+                emptyText="暂未填写书籍简介，点击此处直接填写..."
+                minRows={5}
+                onSave={async (nextSummary) => {
+                  try {
+                    const updated = await api.content.updateNovel(novel.id, {
+                      expected_revision: novel.revision,
+                      title: novel.title,
+                      summary: nextSummary.trim(),
+                      category: novel.category || "未分类",
+                      target_words: novel.target_words ?? 100000,
+                      target_completion_date: novel.target_completion_date || null,
+                      logline: novel.logline || "",
+                      tags: novel.tags || [],
+                      tone: novel.tone || "",
+                      narrative_pov: novel.narrative_pov || "",
+                      target_audience: novel.target_audience || "",
+                      cover_file_id: novel.cover_file_id ?? null,
+                      cover_prompt: novel.cover_prompt ?? "",
+                    });
+                    onNovelUpdated(updated);
+                    toast.success("已更新书籍简介");
+                  } catch (err) {
+                    reportSafeDiagnostic("creator.book_summary_inline_save_failed", err);
+                    toast.error(safeErrorText(err, t));
+                    throw err;
+                  }
+                }}
+              />
 
               {(novel.tags?.length || 0) > 0 && (
                 <div className="flex flex-wrap gap-2">
@@ -553,7 +602,7 @@ export function WorldviewDetailPanel({
 
         {mode === "lore" && loreItem && (
           editing ? (
-            <div className="max-w-4xl space-y-4">
+            <div className="w-full space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="sm:col-span-2 space-y-1">
                   <label className="text-xs font-medium text-[var(--text-secondary)]">词条标题 *</label>
@@ -591,7 +640,7 @@ export function WorldviewDetailPanel({
               </div>
             </div>
           ) : (
-            <div className="max-w-5xl space-y-6 select-text">
+            <div className="w-full space-y-6 select-text">
               <div className="flex flex-col sm:flex-row gap-5 items-start">
                 <VisualAssetFrame
                   novelId={novelId}
@@ -623,12 +672,32 @@ export function WorldviewDetailPanel({
                     onLoreUpdated(updated);
                   }}
                 />
-                <section className="flex-1 min-w-0 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/55 p-4 sm:p-5 space-y-2">
-                  <h3 className="text-xs font-semibold text-[var(--text-muted)]">世界观词条内容</h3>
-                  <p className="text-sm text-[var(--text-primary)] leading-relaxed whitespace-pre-wrap">
-                    {loreItem.description || loreItem.content || "暂无详细设定描述。"}
-                  </p>
-                </section>
+                <InlineEditableBlock
+                  label="世界观词条内容"
+                  value={loreItem.description || loreItem.content || ""}
+                  emptyText="暂无详细设定描述，点击此处直接填写..."
+                  minRows={6}
+                  className="flex-1 min-w-0"
+                  onSave={async (nextDesc) => {
+                    try {
+                      const updated = await api.worldview.updateLore(loreItem.id, {
+                        expected_revision: loreItem.revision,
+                        title: loreItem.title,
+                        description: nextDesc.trim(),
+                        category: normalizeLoreCategory(loreItem.category),
+                        status: loreItem.status === "archived" ? "archived" : "active",
+                        portrait_file_id: loreItem.portrait_file_id ?? null,
+                        profile: loreItem.profile || {},
+                      });
+                      onLoreUpdated(updated);
+                      toast.success("已更新词条内容");
+                    } catch (err) {
+                      reportSafeDiagnostic("creator.lore_inline_save_failed", err);
+                      toast.error(safeErrorText(err, t));
+                      throw err;
+                    }
+                  }}
+                />
               </div>
 
               {loreProfileEntries.length > 0 && (
@@ -688,7 +757,7 @@ export function WorldviewDetailPanel({
 
         {mode === "relation" && relationItem && (
           editing ? (
-            <div className="max-w-4xl space-y-4">
+            <div className="w-full space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="space-y-1">
                   <label className="text-xs font-medium text-[var(--text-secondary)]">主体</label>
@@ -752,7 +821,7 @@ export function WorldviewDetailPanel({
               </div>
             </div>
           ) : (
-            <div className="max-w-4xl space-y-6 select-text">
+            <div className="w-full space-y-6 select-text">
               <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/55 p-5 flex flex-wrap items-center justify-between gap-4">
                 <div className="flex flex-wrap items-center gap-2.5 text-base">
                   {renderEntityButton(relationItem.subject_id)}
@@ -769,12 +838,31 @@ export function WorldviewDetailPanel({
                 </div>
               </section>
 
-              <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/55 p-5 space-y-2">
-                <h3 className="text-xs font-semibold text-[var(--text-muted)]">关系脉络与背景说明</h3>
-                <p className="text-sm text-[var(--text-primary)] leading-relaxed whitespace-pre-wrap">
-                  {relationItem.description || "暂无关系说明，点击右上角「编辑」补充。"}
-                </p>
-              </section>
+              <InlineEditableBlock
+                label="关系脉络与背景说明"
+                value={relationItem.description || ""}
+                emptyText="暂无关系说明，点击此处直接填写..."
+                minRows={4}
+                onSave={async (nextDesc) => {
+                  try {
+                    const updated = await api.worldview.updateRelation(relationItem.id, {
+                      expected_revision: relationItem.revision,
+                      subject_id: relationItem.subject_id,
+                      predicate: relationItem.predicate,
+                      object_id: relationItem.object_id,
+                      description: nextDesc.trim().slice(0, 2000),
+                      weight: relationItem.weight,
+                      status: relationItem.status === "retired" ? "retired" : "active",
+                    });
+                    onRelationUpdated(updated);
+                    toast.success("已更新关系说明");
+                  } catch (err) {
+                    reportSafeDiagnostic("creator.relation_inline_save_failed", err);
+                    toast.error(safeErrorText(err, t));
+                    throw err;
+                  }
+                }}
+              />
             </div>
           )
         )}

@@ -1840,11 +1840,12 @@ export function EditorRoute({
                 <span className="hidden sm:inline">{t("common.saving")}</span>
               </span>
             ) : saveStatus === "saved" ? (
-              <span className="inline-flex items-center gap-1 text-[var(--status-success)]">
+              <span
+                className="inline-flex items-center text-[var(--status-success)]"
+                title={lastSaveTime ? t("editor.savedAt", lastSaveTime) : t("editor.statusSynced")}
+                aria-label={lastSaveTime ? t("editor.savedAt", lastSaveTime) : t("editor.statusSynced")}
+              >
                 <CheckCircle2 className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">
-                  {lastSaveTime ? t("editor.savedAt", lastSaveTime) : t("ws.saved")}
-                </span>
               </span>
             ) : (
               <span className="inline-flex items-center gap-1 text-[var(--status-warning)]" role="status">

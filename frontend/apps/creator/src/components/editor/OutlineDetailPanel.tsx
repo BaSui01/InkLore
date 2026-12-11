@@ -27,6 +27,7 @@ import type {
   Scene,
 } from "@inklore/contracts";
 import type { CenterWorkspaceSelection } from "./workspaceSelection";
+import { InlineEditableBlock } from "./InlineEditableBlock";
 
 export interface OutlineDetailPanelProps {
   mode: "outline_node" | "outline_beat" | "scene" | "clue";
@@ -487,7 +488,7 @@ export function OutlineDetailPanel({
         {/* Outline Node */}
         {mode === "outline_node" && node && (
           editing ? (
-            <div className="max-w-4xl space-y-4">
+            <div className="w-full space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="sm:col-span-2 space-y-1">
                   <label className="text-xs font-medium text-[var(--text-secondary)]">节点标题 *</label>
@@ -512,13 +513,29 @@ export function OutlineDetailPanel({
               </div>
             </div>
           ) : (
-            <div className="max-w-5xl space-y-6 select-text">
-              <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/55 p-4 sm:p-5 space-y-2">
-                <h3 className="text-xs font-semibold text-[var(--text-muted)]">大纲概要</h3>
-                <p className="text-sm text-[var(--text-primary)] leading-relaxed whitespace-pre-wrap">
-                  {node.summary || node.synopsis || "暂无大纲概要描述，点击右上角「编辑」补充。"}
-                </p>
-              </section>
+            <div className="w-full space-y-6 select-text">
+              <InlineEditableBlock
+                label="大纲概要"
+                value={node.summary || node.synopsis || ""}
+                emptyText="暂无大纲概要描述，点击此处直接填写..."
+                minRows={5}
+                onSave={async (nextSummary) => {
+                  try {
+                    const updated = await api.outline.updateNode(node.id, {
+                      expected_revision: node.revision,
+                      title: node.title,
+                      summary: nextSummary.trim(),
+                      status: (node.status as "draft" | "ready" | "archived") || "draft",
+                    });
+                    onNodeUpdated(updated as OutlineNode);
+                    toast.success("已更新大纲概要");
+                  } catch (err) {
+                    reportSafeDiagnostic("creator.outline_node_inline_save_failed", err);
+                    toast.error(safeErrorText(err, t));
+                    throw err;
+                  }
+                }}
+              />
 
               {childNodes.length > 0 && (
                 <section className="space-y-2.5">
@@ -615,7 +632,7 @@ export function OutlineDetailPanel({
         {/* Outline Beat */}
         {mode === "outline_beat" && beat && (
           editing ? (
-            <div className="max-w-4xl space-y-4">
+            <div className="w-full space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1">
                   <label className="text-xs font-medium text-[var(--text-secondary)]">节拍标题 *</label>
@@ -688,7 +705,7 @@ export function OutlineDetailPanel({
               </div>
             </div>
           ) : (
-            <div className="max-w-5xl space-y-6 select-text">
+            <div className="w-full space-y-6 select-text">
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/45 p-3.5">
                   <div className="text-[11px] font-semibold text-[var(--text-muted)]">节拍类型</div>
@@ -714,12 +731,33 @@ export function OutlineDetailPanel({
                 </div>
               </div>
 
-              <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/55 p-5 space-y-2">
-                <h3 className="text-xs font-semibold text-[var(--text-muted)]">节拍细纲内容</h3>
-                <p className="text-sm text-[var(--text-primary)] leading-relaxed whitespace-pre-wrap">
-                  {beat.description || "暂无节拍细节说明。"}
-                </p>
-              </section>
+              <InlineEditableBlock
+                label="节拍细纲内容"
+                value={beat.description || ""}
+                emptyText="暂无节拍细节说明，点击此处直接填写..."
+                minRows={5}
+                onSave={async (nextDesc) => {
+                  try {
+                    const updated = await api.outline.updateBeat(beat.id, {
+                      expected_revision: beat.revision,
+                      node_id: beat.node_id,
+                      title: beat.title,
+                      description: nextDesc.trim(),
+                      beat_type: (beat.beat_type as OutlineBeatType) || "setup",
+                      hook_type: (beat.hook_type as OutlineHookType) || "none",
+                      tension: beat.tension,
+                      expected_words: beat.expected_words,
+                      status: beat.status === "written" ? "written" : "planned",
+                    });
+                    onBeatUpdated(updated);
+                    toast.success("已更新节拍内容");
+                  } catch (err) {
+                    reportSafeDiagnostic("creator.outline_beat_inline_save_failed", err);
+                    toast.error(safeErrorText(err, t));
+                    throw err;
+                  }
+                }}
+              />
             </div>
           )
         )}
@@ -727,7 +765,7 @@ export function OutlineDetailPanel({
         {/* Scene */}
         {mode === "scene" && scene && (
           editing ? (
-            <div className="max-w-4xl space-y-4">
+            <div className="w-full space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1">
                   <label className="text-xs font-medium text-[var(--text-secondary)]">场景标题 *</label>
@@ -783,7 +821,7 @@ export function OutlineDetailPanel({
               </div>
             </div>
           ) : (
-            <div className="max-w-5xl space-y-6 select-text">
+            <div className="w-full space-y-6 select-text">
               <div className="flex flex-wrap items-center gap-2">
                 {scene.pov_entity_id && charById.get(scene.pov_entity_id) && (
                   <button
@@ -818,12 +856,36 @@ export function OutlineDetailPanel({
                 </Badge>
               </div>
 
-              <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/55 p-5 space-y-2">
-                <h3 className="text-xs font-semibold text-[var(--text-muted)]">场景演出安排</h3>
-                <p className="text-sm text-[var(--text-primary)] leading-relaxed whitespace-pre-wrap">
-                  {scene.summary || "暂无场景描述，点击右上角「编辑」补充。"}
-                </p>
-              </section>
+              <InlineEditableBlock
+                label="场景演出安排"
+                value={scene.summary || ""}
+                emptyText="暂无场景描述，点击此处直接填写..."
+                minRows={5}
+                onSave={async (nextSummary) => {
+                  if (!scene.node_id) return;
+                  try {
+                    const updated = await api.outline.updateScene(scene.id, {
+                      expected_revision: scene.revision ?? 1,
+                      node_id: scene.node_id,
+                      title: scene.title,
+                      summary: nextSummary.trim(),
+                      pov_entity_id: scene.pov_entity_id ?? null,
+                      location_entity_id: scene.location_entity_id ?? null,
+                      source_revision: scene.source_revision ?? null,
+                      source_hash: scene.source_hash ?? null,
+                      start_offset: scene.start_offset ?? null,
+                      end_offset: scene.end_offset ?? null,
+                      status: scene.status === "written" ? "written" : "planned",
+                    });
+                    onSceneUpdated({ ...scene, ...updated });
+                    toast.success("已更新场景演出安排");
+                  } catch (err) {
+                    reportSafeDiagnostic("creator.outline_scene_inline_save_failed", err);
+                    toast.error(safeErrorText(err, t));
+                    throw err;
+                  }
+                }}
+              />
             </div>
           )
         )}
@@ -893,7 +955,7 @@ export function OutlineDetailPanel({
             )}
 
             {editing ? (
-              <div className="max-w-4xl space-y-4">
+              <div className="w-full space-y-4">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="space-y-1">
                     <label className="text-xs font-medium text-[var(--text-secondary)]">伏笔标题 *</label>
@@ -921,12 +983,28 @@ export function OutlineDetailPanel({
                 </div>
               </div>
             ) : (
-              <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/55 p-5 space-y-2">
-                <h3 className="text-xs font-semibold text-[var(--text-muted)]">伏笔详情</h3>
-                <p className="text-sm text-[var(--text-primary)] leading-relaxed whitespace-pre-wrap">
-                  {clue.description || "暂无伏笔详情描述。"}
-                </p>
-              </section>
+              <InlineEditableBlock
+                label="伏笔详情"
+                value={clue.description || ""}
+                emptyText="暂无伏笔详情描述，点击此处直接填写..."
+                minRows={5}
+                onSave={async (nextDesc) => {
+                  try {
+                    const updated = await api.outline.updateClue(clue.id, {
+                      expected_revision: clue.revision,
+                      title: clue.title,
+                      description: nextDesc.trim(),
+                      planned_reveal_node_id: clue.planned_reveal_node_id ?? null,
+                    });
+                    onClueUpdated(updated);
+                    toast.success("已更新伏笔详情");
+                  } catch (err) {
+                    reportSafeDiagnostic("creator.outline_clue_inline_save_failed", err);
+                    toast.error(safeErrorText(err, t));
+                    throw err;
+                  }
+                }}
+              />
             )}
           </div>
         )}

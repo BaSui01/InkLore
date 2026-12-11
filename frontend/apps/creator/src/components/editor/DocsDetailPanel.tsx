@@ -14,6 +14,8 @@ import { Badge, Button, Input, Textarea, cn, useToast } from "@inklore/ui";
 import { getApiSDK, reportSafeDiagnostic, safeErrorText } from "@inklore/transport";
 import { useTranslation } from "@inklore/i18n";
 import type { KnowledgeCategory, KnowledgeDoc, MediaAsset } from "@inklore/contracts";
+import { InlineEditableBlock } from "./InlineEditableBlock";
+import { MarkdownPreview } from "./MarkdownPreview";
 
 export interface DocsDetailPanelProps {
   mode: "knowledge_doc" | "media_asset";
@@ -327,9 +329,9 @@ export function DocsDetailPanel({
             </div>
           </div>
         ) : (
-          <div className="flex-1 min-h-0 overflow-y-auto px-5 sm:px-8 py-6 space-y-5 select-text">
+          <div className="flex-1 min-h-0 flex flex-col w-full bg-[var(--bg-paper)] overflow-hidden select-text">
             {((doc.tags?.length || 0) > 0 || doc.source_url) && (
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="shrink-0 flex flex-wrap items-center gap-2 border-b border-[var(--border-subtle)]/60 px-5 sm:px-7 py-2 bg-[var(--bg-surface)]/25">
                 {(doc.tags || []).map((tag) => (
                   <Badge key={tag} size="sm" variant="outline">
                     {tag}
@@ -349,22 +351,49 @@ export function DocsDetailPanel({
               </div>
             )}
 
-            <div className="max-w-5xl rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/45 p-5 sm:p-6">
-              <div className="mb-3 flex items-center justify-between text-[11px] font-mono text-[var(--text-muted)] tabular-nums">
-                <span>文档内容</span>
-                <span>{doc.content.length.toLocaleString()} 字</span>
-              </div>
-              <div className="text-sm text-[var(--text-primary)] leading-relaxed whitespace-pre-wrap">
-                {doc.content}
-              </div>
-            </div>
+            <InlineEditableBlock
+              fullBleed
+              label="文档内容（支持 Markdown · 点击正文直接编辑）"
+              headerExtra={
+                <span className="font-mono text-[11px] text-[var(--text-muted)] tabular-nums">
+                  {doc.content.length.toLocaleString()} 字
+                </span>
+              }
+              value={doc.content}
+              placeholder="支持 Markdown 标题、加粗、列表与代码块..."
+              minRows={16}
+              renderPreview={(val) => <MarkdownPreview content={val} />}
+              onSave={async (nextContent) => {
+                if (!nextContent.trim()) {
+                  toast.warning("文档正文不能为空");
+                  throw new Error("empty doc content");
+                }
+                try {
+                  const updated = await api.content.updateKnowledgeDoc(doc.id, {
+                    expected_revision: doc.revision,
+                    category: doc.category,
+                    title: doc.title,
+                    content: nextContent,
+                    source_url: doc.source_url,
+                    tags: doc.tags,
+                    pinned: doc.pinned,
+                  });
+                  onDocUpdated(updated);
+                  toast.success("文档内容已保存");
+                } catch (err) {
+                  reportSafeDiagnostic("creator.docs_panel_inline_save_failed", err);
+                  toast.error(safeErrorText(err, t));
+                  throw err;
+                }
+              }}
+            />
           </div>
         )
       )}
 
       {mode === "media_asset" && media && (
-        <div className="flex-1 min-h-0 overflow-y-auto px-5 sm:px-8 py-6 space-y-5 select-text">
-          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/45 p-4 flex items-center justify-center">
+        <div className="flex-1 min-h-0 overflow-y-auto px-5 sm:px-8 py-6 space-y-5 select-text w-full">
+          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/45 p-4 flex items-center justify-center w-full">
             <img
               src={mediaUrl}
               alt={media.caption || media.kind}
@@ -372,7 +401,7 @@ export function DocsDetailPanel({
             />
           </div>
           {(media.caption || media.prompt) && (
-            <div className="max-w-4xl space-y-3">
+            <div className="w-full space-y-3">
               {media.caption && (
                 <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/45 p-4 space-y-1">
                   <div className="text-[11px] font-semibold text-[var(--text-muted)]">图片说明</div>
