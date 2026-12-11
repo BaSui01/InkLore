@@ -1,19 +1,39 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
-import cytoscape from "cytoscape";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
+  BookMarked,
+  Camera,
+  ChevronDown,
+  ChevronUp,
+  Compass,
   GitFork,
+  Link2,
+  MapPin,
   Maximize,
   RefreshCw,
+  Route,
+  ScrollText,
   Share2,
+  Shield,
+  Sparkles,
+  Wand2,
+  X,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
-import { Badge, Button, cn, useTheme } from "@inklore/ui";
+import { Badge, Button, cn } from "@inklore/ui";
 import { getApiSDK } from "@inklore/transport";
-import type { Character, LoreEntry, WorldRelation, WorldviewGraph } from "@inklore/contracts";
+import type {
+  Character,
+  LoreCategory,
+  LoreEntry,
+  MediaAsset,
+  WorldRelation,
+  WorldviewGraph,
+} from "@inklore/contracts";
 import type { CenterWorkspaceSelection } from "./workspaceSelection";
+import { VisualAssetFrame } from "./VisualAssetFrame";
 
 export interface WorldviewGraphPanelProps {
   novelId: string;
@@ -21,41 +41,65 @@ export interface WorldviewGraphPanelProps {
   characters: Character[];
   lore: LoreEntry[];
   relations: WorldRelation[];
+  mediaAssets?: MediaAsset[];
   activeChapterTitle?: string;
   onBackToEditor: () => void;
+  onCharacterUpdated?: (updated: Character) => void;
+  onLoreUpdated?: (updated: LoreEntry) => void;
+  onMediaGenerated?: () => void;
   onSelectCenter: (selection: CenterWorkspaceSelection) => void;
 }
 
 type GraphFilter = "all" | "characters" | "connected";
-type GraphLayout = "cose" | "circle" | "concentric";
+type GraphLayout = "core" | "force" | "circle";
+type Point = { x: number; y: number };
 
-function readLiveGraphPalette() {
-  if (typeof window === "undefined") {
-    return {
-      actionPrimary: "#2e5a44",
-      statusWarning: "#c47f17",
-      statusDanger: "#c93838",
-      statusSuccess: "#257a4c",
-      textPrimary: "#1d221f",
-      textSecondary: "#4e5650",
-      bgSurface: "#faf8f4",
-      bgPaper: "#fffdf9",
-      borderControl: "#d8d3c8",
-    };
-  }
-  const styles = getComputedStyle(document.documentElement);
-  const v = (name: string, fallback: string) => styles.getPropertyValue(name).trim() || fallback;
-  return {
-    actionPrimary: v("--action-primary", "#2e5a44"),
-    statusWarning: v("--status-warning", "#c47f17"),
-    statusDanger: v("--status-danger", "#c93838"),
-    statusSuccess: v("--status-success", "#257a4c"),
-    textPrimary: v("--text-primary", "#1d221f"),
-    textSecondary: v("--text-secondary", "#4e5650"),
-    bgSurface: v("--bg-surface", "#faf8f4"),
-    bgPaper: v("--bg-paper", "#fffdf9"),
-    borderControl: v("--border-control", "#d8d3c8"),
-  };
+interface GraphNodeItem {
+  id: string;
+  label: string;
+  entityKind: "character" | "lore" | "entity";
+  roleType?: string;
+  loreCategory?: string;
+  portraitFileId?: string | null;
+  degree: number;
+  weightScore: number;
+  character?: Character;
+  loreItem?: LoreEntry;
+}
+
+interface GraphEdgeItem {
+  id: string;
+  source: string;
+  target: string;
+  predicate: string;
+  weight: number;
+  description?: string;
+  relation?: WorldRelation;
+}
+
+interface PositionedEdge extends GraphEdgeItem {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  cx: number;
+  cy: number;
+  mx: number;
+  my: number;
+}
+
+interface PathTraceResult {
+  nodeIds: Set<string>;
+  edgeIds: Set<string>;
+  steps: Array<{
+    fromId: string;
+    fromLabel: string;
+    toId: string;
+    toLabel: string;
+    edgeId: string;
+    predicate: string;
+    reverse: boolean;
+  }>;
 }
 
 function roleLabel(role: string | undefined): string {
@@ -71,12 +115,386 @@ function roleLabel(role: string | undefined): string {
   }
 }
 
-type InspectState =
-  | { kind: "character"; item: Character; degree: number }
-  | { kind: "lore"; item: LoreEntry; degree: number }
-  | { kind: "relation"; item: WorldRelation; subjectName: string; objectName: string }
-  | { kind: "node"; id: string; label: string; nodeType: string; degree: number }
-  | null;
+function normalizeRoleForBackend(
+  role: string | undefined
+): "protagonist" | "supporting" | "antagonist" | "other" {
+  if (role === "protagonist" || role === "supporting" || role === "antagonist") return role;
+  return "other";
+}
+
+function normalizeLoreCategory(cat: string | undefined): LoreCategory {
+  if (
+    cat === "faction" ||
+    cat === "place" ||
+    cat === "system" ||
+    cat === "item" ||
+    cat === "history" ||
+    cat === "other"
+  ) {
+    return cat;
+  }
+  if (cat === "power_system") return "system";
+  if (cat === "geography") return "place";
+  return "other";
+}
+
+function loreCategoryLabel(cat: string | undefined): string {
+  switch (normalizeLoreCategory(cat)) {
+    case "faction":
+      return "势力";
+    case "place":
+      return "地域";
+    case "system":
+      return "体系";
+    case "item":
+      return "法宝";
+    case "history":
+      return "纪年";
+    default:
+      return "词条";
+  }
+}
+
+function renderLoreIcon(cat: string | undefined, className = "w-5 h-5") {
+  switch (normalizeLoreCategory(cat)) {
+    case "faction":
+      return <Shield className={className} />;
+    case "place":
+      return <MapPin className={className} />;
+    case "system":
+      return <Sparkles className={className} />;
+    case "item":
+      return <Wand2 className={className} />;
+    case "history":
+      return <ScrollText className={className} />;
+    default:
+      return <BookMarked className={className} />;
+  }
+}
+
+function roleAccentVar(node: GraphNodeItem): string {
+  if (node.entityKind === "lore") return "var(--status-success)";
+  if (node.roleType === "protagonist") return "var(--action-primary)";
+  if (node.roleType === "antagonist") return "var(--status-danger)";
+  return "var(--status-warning)";
+}
+
+function nodeRadius(node: GraphNodeItem, isCoreHub: boolean): number {
+  if (isCoreHub) return 38;
+  if (node.entityKind === "character") {
+    if (node.roleType === "protagonist") return 36;
+    if (node.degree > 0) return 31;
+    return 27;
+  }
+  return node.degree > 0 ? 30 : 27;
+}
+
+function findShortestPath(
+  startId: string,
+  targetId: string,
+  edges: GraphEdgeItem[],
+  nodeById: Map<string, GraphNodeItem>
+): PathTraceResult | null {
+  if (!startId || !targetId || startId === targetId) return null;
+  const adj = new Map<string, Array<{ nextId: string; edge: GraphEdgeItem; reverse: boolean }>>();
+  for (const e of edges) {
+    if (!adj.has(e.source)) adj.set(e.source, []);
+    if (!adj.has(e.target)) adj.set(e.target, []);
+    adj.get(e.source)!.push({ nextId: e.target, edge: e, reverse: false });
+    adj.get(e.target)!.push({ nextId: e.source, edge: e, reverse: true });
+  }
+
+  const visited = new Set<string>([startId]);
+  const prev = new Map<string, { fromId: string; edge: GraphEdgeItem; reverse: boolean }>();
+  const queue: string[] = [startId];
+  let found = false;
+
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    if (cur === targetId) {
+      found = true;
+      break;
+    }
+    for (const hop of adj.get(cur) || []) {
+      if (visited.has(hop.nextId)) continue;
+      visited.add(hop.nextId);
+      prev.set(hop.nextId, { fromId: cur, edge: hop.edge, reverse: hop.reverse });
+      queue.push(hop.nextId);
+    }
+  }
+
+  if (!found) return null;
+
+  const nodeIds = new Set<string>([startId, targetId]);
+  const edgeIds = new Set<string>();
+  const steps: PathTraceResult["steps"] = [];
+
+  let cursor = targetId;
+  while (cursor !== startId) {
+    const info = prev.get(cursor);
+    if (!info) break;
+    nodeIds.add(info.fromId);
+    nodeIds.add(cursor);
+    edgeIds.add(info.edge.id);
+    steps.unshift({
+      fromId: info.fromId,
+      fromLabel: nodeById.get(info.fromId)?.label || info.fromId.slice(0, 6),
+      toId: cursor,
+      toLabel: nodeById.get(cursor)?.label || cursor.slice(0, 6),
+      edgeId: info.edge.id,
+      predicate: info.edge.predicate,
+      reverse: info.reverse,
+    });
+    cursor = info.fromId;
+  }
+
+  return { nodeIds, edgeIds, steps };
+}
+
+function computeConstellationPositions(
+  nodes: GraphNodeItem[],
+  edges: GraphEdgeItem[],
+  coreHubId: string
+): { positions: Record<string, Point>; rings: number[] } {
+  const positions: Record<string, Point> = {};
+  if (nodes.length === 0) return { positions, rings: [] };
+
+  const hasEdges = edges.length > 0;
+  if (!hasEdges) {
+    const cols = Math.min(4, Math.max(1, Math.ceil(Math.sqrt(nodes.length))));
+    const rows = Math.ceil(nodes.length / cols);
+    const gapX = 185;
+    const gapY = 160;
+    nodes.forEach((n, idx) => {
+      const col = idx % cols;
+      const row = Math.floor(idx / cols);
+      positions[n.id] = {
+        x: (col - (cols - 1) / 2) * gapX,
+        y: (row - (rows - 1) / 2) * gapY,
+      };
+    });
+    return { positions, rings: [] };
+  }
+
+  const hubId = coreHubId || nodes[0].id;
+  const nodeSet = new Set(nodes.map((n) => n.id));
+  const adj = new Map<string, Set<string>>();
+  for (const id of nodeSet) adj.set(id, new Set());
+  for (const e of edges) {
+    if (!nodeSet.has(e.source) || !nodeSet.has(e.target)) continue;
+    adj.get(e.source)!.add(e.target);
+    adj.get(e.target)!.add(e.source);
+  }
+
+  const dist = new Map<string, number>([[hubId, 0]]);
+  const parent = new Map<string, string>();
+  const queue: string[] = [hubId];
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    const d = dist.get(cur) ?? 0;
+    for (const nb of adj.get(cur) || []) {
+      if (!dist.has(nb)) {
+        dist.set(nb, d + 1);
+        parent.set(nb, cur);
+        queue.push(nb);
+      }
+    }
+  }
+
+  positions[hubId] = { x: 0, y: 0 };
+
+  const ring1Raw = nodes.filter((n) => n.id !== hubId && dist.get(n.id) === 1);
+  const ring2Raw = nodes.filter((n) => n.id !== hubId && (dist.get(n.id) ?? 99) >= 2);
+
+  // Sort Ring 1 greedily to place mutually connected nodes adjacent
+  const ring1Ordered: GraphNodeItem[] = [];
+  const remaining = [...ring1Raw].sort((a, b) => b.degree - a.degree || a.label.localeCompare(b.label));
+  if (remaining.length > 0) {
+    ring1Ordered.push(remaining.shift()!);
+    while (remaining.length > 0) {
+      const last = ring1Ordered[ring1Ordered.length - 1];
+      let bestIdx = 0;
+      let bestScore = -1;
+      for (let i = 0; i < remaining.length; i++) {
+        const cand = remaining[i];
+        const linkedToLast = adj.get(last.id)?.has(cand.id) ? 10 : 0;
+        const score = linkedToLast + cand.degree * 0.1;
+        if (score > bestScore) {
+          bestScore = score;
+          bestIdx = i;
+        }
+      }
+      ring1Ordered.push(remaining.splice(bestIdx, 1)[0]);
+    }
+  }
+
+  const r1 = ring1Ordered.length > 0 ? Math.max(225, ring1Ordered.length * 44) : 225;
+  const r2 = r1 + 175;
+  const angleById = new Map<string, number>();
+
+  ring1Ordered.forEach((n, idx) => {
+    // Golden-tilt start angle avoids crowding vertical center text with hub caption
+    const angle = -Math.PI * 0.78 + (idx * 2 * Math.PI) / Math.max(1, ring1Ordered.length);
+    angleById.set(n.id, angle);
+    positions[n.id] = {
+      x: Math.cos(angle) * r1,
+      y: Math.sin(angle) * r1,
+    };
+  });
+
+  if (ring2Raw.length > 0) {
+    const sortedRing2 = [...ring2Raw].sort((a, b) => {
+      const pa = parent.get(a.id);
+      const pb = parent.get(b.id);
+      const aa = pa && angleById.has(pa) ? angleById.get(pa)! : 0;
+      const ab = pb && angleById.has(pb) ? angleById.get(pb)! : 0;
+      return aa - ab || b.degree - a.degree;
+    });
+
+    const minSep = (2 * Math.PI) / Math.max(6, sortedRing2.length * 1.4);
+    const usedAngles: number[] = [];
+    sortedRing2.forEach((n, idx) => {
+      const pId = parent.get(n.id);
+      let angle =
+        pId && angleById.has(pId)
+          ? angleById.get(pId)!
+          : -Math.PI * 0.65 + (idx * 2 * Math.PI) / Math.max(1, sortedRing2.length);
+      for (let attempt = 0; attempt < 24; attempt++) {
+        const conflict = usedAngles.some((u) => {
+          const diff = Math.abs(Math.atan2(Math.sin(angle - u), Math.cos(angle - u)));
+          return diff < minSep;
+        });
+        if (!conflict) break;
+        angle += minSep * (attempt % 2 === 0 ? 1 : -1) * Math.ceil((attempt + 1) / 2);
+      }
+      usedAngles.push(angle);
+      angleById.set(n.id, angle);
+      positions[n.id] = {
+        x: Math.cos(angle) * r2,
+        y: Math.sin(angle) * r2,
+      };
+    });
+  }
+
+  const rings = ring2Raw.length > 0 ? [r1, r2] : ring1Ordered.length > 0 ? [r1] : [];
+  return { positions, rings };
+}
+
+function computeForcePositions(nodes: GraphNodeItem[], edges: GraphEdgeItem[]): Record<string, Point> {
+  const positions: Record<string, Point> = {};
+  const n = nodes.length;
+  if (n === 0) return positions;
+  if (n === 1) {
+    positions[nodes[0].id] = { x: 0, y: 0 };
+    return positions;
+  }
+
+  const sorted = [...nodes].sort(
+    (a, b) => b.degree - a.degree || (a.roleType === "protagonist" ? -1 : 1) || a.label.localeCompare(b.label)
+  );
+
+  // Deterministic spiral seed
+  sorted.forEach((node, i) => {
+    if (i === 0 && node.degree > 0) {
+      positions[node.id] = { x: 0, y: 0 };
+    } else {
+      const angle = i * 2.39996;
+      const radius = 95 + Math.sqrt(i) * 95;
+      positions[node.id] = {
+        x: Math.cos(angle) * radius,
+        y: Math.sin(angle) * radius,
+      };
+    }
+  });
+
+  const k = 215;
+  const disp: Record<string, Point> = {};
+  for (let iter = 0; iter < 180; iter++) {
+    const temp = 42 * (1 - iter / 180) + 1.5;
+    for (const node of sorted) disp[node.id] = { x: 0, y: 0 };
+
+    // Pairwise repulsion
+    for (let i = 0; i < n; i++) {
+      const u = sorted[i];
+      for (let j = i + 1; j < n; j++) {
+        const v = sorted[j];
+        const dx = positions[u.id].x - positions[v.id].x;
+        const dy = positions[u.id].y - positions[v.id].y;
+        const dist = Math.max(12, Math.hypot(dx, dy));
+        const force = (k * k) / dist;
+        const fx = (dx / dist) * force;
+        const fy = (dy / dist) * force;
+        disp[u.id].x += fx;
+        disp[u.id].y += fy;
+        disp[v.id].x -= fx;
+        disp[v.id].y -= fy;
+      }
+    }
+
+    // Spring attraction along edges
+    for (const e of edges) {
+      const pu = positions[e.source];
+      const pv = positions[e.target];
+      if (!pu || !pv) continue;
+      const dx = pu.x - pv.x;
+      const dy = pu.y - pv.y;
+      const dist = Math.max(12, Math.hypot(dx, dy));
+      const ideal = 215;
+      const force = ((dist - ideal) * dist) / (k * 1.45);
+      const fx = (dx / dist) * force;
+      const fy = (dy / dist) * force;
+      disp[e.source].x -= fx;
+      disp[e.source].y -= fy;
+      disp[e.target].x += fx;
+      disp[e.target].y += fy;
+    }
+
+    // Gentle center gravity
+    for (const node of sorted) {
+      const p = positions[node.id];
+      disp[node.id].x -= p.x * 0.065;
+      disp[node.id].y -= p.y * 0.065;
+    }
+
+    for (const node of sorted) {
+      const d = disp[node.id];
+      const mag = Math.max(0.001, Math.hypot(d.x, d.y));
+      const step = Math.min(mag, temp);
+      positions[node.id].x += (d.x / mag) * step;
+      positions[node.id].y += (d.y / mag) * step;
+    }
+  }
+
+  return positions;
+}
+
+function computeCirclePositions(nodes: GraphNodeItem[]): Record<string, Point> {
+  const positions: Record<string, Point> = {};
+  if (nodes.length === 0) return positions;
+  if (nodes.length === 1) {
+    positions[nodes[0].id] = { x: 0, y: 0 };
+    return positions;
+  }
+  const rank = (n: GraphNodeItem) => {
+    if (n.entityKind === "character") {
+      if (n.roleType === "protagonist") return 0;
+      if (n.roleType === "supporting") return 1;
+      if (n.roleType === "antagonist") return 2;
+      return 3;
+    }
+    return 4;
+  };
+  const sorted = [...nodes].sort((a, b) => rank(a) - rank(b) || b.degree - a.degree || a.label.localeCompare(b.label));
+  const r = Math.max(210, sorted.length * 40);
+  sorted.forEach((n, idx) => {
+    const angle = -Math.PI / 2 + (idx * 2 * Math.PI) / sorted.length;
+    positions[n.id] = {
+      x: Math.cos(angle) * r,
+      y: Math.sin(angle) * r,
+    };
+  });
+  return positions;
+}
 
 export function WorldviewGraphPanel({
   novelId,
@@ -84,22 +502,59 @@ export function WorldviewGraphPanel({
   characters,
   lore,
   relations,
+  mediaAssets = [],
   activeChapterTitle,
   onBackToEditor,
+  onCharacterUpdated,
+  onLoreUpdated,
+  onMediaGenerated,
   onSelectCenter,
 }: WorldviewGraphPanelProps) {
   const api = getApiSDK();
-  const { mode: themeMode } = useTheme();
-  const containerRef = useRef<HTMLDivElement>(null);
-  const cyRef = useRef<cytoscape.Core | null>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const userMovedCameraRef = useRef(false);
+  const panDragRef = useRef<{
+    startClientX: number;
+    startClientY: number;
+    origPanX: number;
+    origPanY: number;
+    moved: boolean;
+  } | null>(null);
+  const nodeDragRef = useRef<{
+    id: string;
+    startClientX: number;
+    startClientY: number;
+    origX: number;
+    origY: number;
+    moved: boolean;
+  } | null>(null);
+  const lastDragEndAtRef = useRef(0);
 
   const [filter, setFilter] = useState<GraphFilter>("all");
-  const [layout, setLayout] = useState<GraphLayout>("cose");
+  const [layout, setLayout] = useState<GraphLayout>("core");
   const [graphData, setGraphData] = useState<WorldviewGraph | null>(null);
   const [loadingGraph, setLoadingGraph] = useState(false);
-  const [inspected, setInspected] = useState<InspectState>(null);
 
-  const loadGraph = async () => {
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
+  const [traceTargetId, setTraceTargetId] = useState<string>("");
+  const [dockExpanded, setDockExpanded] = useState(true);
+  const [failedPortraits, setFailedPortraits] = useState<Record<string, boolean>>({});
+  const [customPositions, setCustomPositions] = useState<Record<string, Point>>({});
+  const [pan, setPan] = useState<Point>({ x: 0, y: 0 });
+  const [zoom, setZoom] = useState(1);
+  const [reducedMotion, setReducedMotion] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.matchMedia) return;
+    const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
+    setReducedMotion(mq.matches);
+    const onChange = () => setReducedMotion(mq.matches);
+    mq.addEventListener?.("change", onChange);
+    return () => mq.removeEventListener?.("change", onChange);
+  }, []);
+
+  const loadGraph = useCallback(async () => {
     if (!novelId) return;
     setLoadingGraph(true);
     try {
@@ -110,121 +565,77 @@ export function WorldviewGraphPanel({
     } finally {
       setLoadingGraph(false);
     }
-  };
+  }, [api.worldview, novelId]);
 
   useEffect(() => {
     void loadGraph();
-  }, [novelId, characters.length, lore.length, relations.length]);
+  }, [loadGraph, characters.length, lore.length, relations.length]);
 
-  const charById = useMemo(() => {
-    const map = new Map<string, Character>();
-    for (const c of characters) map.set(c.id, c);
-    return map;
-  }, [characters]);
-
-  const loreById = useMemo(() => {
-    const map = new Map<string, LoreEntry>();
-    for (const l of lore) map.set(l.id, l);
-    return map;
-  }, [lore]);
-
-  const relById = useMemo(() => {
-    const map = new Map<string, WorldRelation>();
-    for (const r of relations) map.set(r.id, r);
-    return map;
-  }, [relations]);
-
-  // Build Cytoscape elements cleanly from live entities + relations (merging backend graph nodes if present)
-  const elements = useMemo(() => {
-    const palette = readLiveGraphPalette();
-    const nodesMap = new Map<string, cytoscape.NodeDefinition>();
-    const edgesList: cytoscape.EdgeDefinition[] = [];
-    const connectedIds = new Set<string>();
-
-    for (const r of relations) {
-      connectedIds.add(r.subject_id);
-      connectedIds.add(r.object_id);
-    }
-    if (graphData?.edges) {
-      for (const raw of graphData.edges) {
-        const e = raw as unknown as { source?: string; target?: string; subject_id?: string; object_id?: string };
-        const s = e.source || e.subject_id;
-        const t = e.target || e.object_id;
-        if (s) connectedIds.add(s);
-        if (t) connectedIds.add(t);
-      }
-    }
+  // Build normalized graph nodes & edges
+  const { allNodes, allEdges, nodeById, coreHubId, topHubs } = useMemo(() => {
+    const nodesMap = new Map<string, GraphNodeItem>();
+    const edgesList: GraphEdgeItem[] = [];
+    const edgeKeys = new Set<string>();
 
     for (const c of characters) {
-      if (filter === "connected" && !connectedIds.has(c.id)) continue;
-      const color =
-        c.role_type === "protagonist"
-          ? palette.actionPrimary
-          : c.role_type === "antagonist"
-            ? palette.statusDanger
-            : palette.statusWarning;
       nodesMap.set(c.id, {
-        data: {
-          id: c.id,
-          label: c.name,
-          entityKind: "character",
-          color,
-          shape: "ellipse",
-          ...(c.portrait_file_id
-            ? { portrait: `/v1/platform/files/${encodeURIComponent(c.portrait_file_id)}/download` }
-            : {}),
-        },
+        id: c.id,
+        label: c.name,
+        entityKind: "character",
+        roleType: c.role_type,
+        portraitFileId: c.portrait_file_id,
+        degree: 0,
+        weightScore: 0,
+        character: c,
       });
     }
 
-    if (filter !== "characters") {
-      for (const l of lore) {
-        if (filter === "connected" && !connectedIds.has(l.id)) continue;
-        nodesMap.set(l.id, {
-          data: {
-            id: l.id,
-            label: l.title,
-            entityKind: "lore",
-            color: palette.statusSuccess,
-            shape: "round-rectangle",
-            ...(l.portrait_file_id
-              ? { portrait: `/v1/platform/files/${encodeURIComponent(l.portrait_file_id)}/download` }
-              : {}),
-          },
-        });
-      }
+    for (const l of lore) {
+      nodesMap.set(l.id, {
+        id: l.id,
+        label: l.title,
+        entityKind: "lore",
+        loreCategory: l.category,
+        portraitFileId: l.portrait_file_id,
+        degree: 0,
+        weightScore: 0,
+        loreItem: l,
+      });
+    }
 
-      if (graphData?.nodes) {
-        for (const raw of graphData.nodes) {
-          const n = raw as unknown as { id: string; label?: string; name?: string; type?: string; kind?: string };
-          if (!n.id || nodesMap.has(n.id)) continue;
-          if (filter === "connected" && !connectedIds.has(n.id)) continue;
-          nodesMap.set(n.id, {
-            data: {
-              id: n.id,
-              label: n.label || n.name || n.id.slice(0, 8),
-              entityKind: n.type || n.kind || "entity",
-              color: palette.statusWarning,
-              shape: "round-rectangle",
-            },
-          });
-        }
+    if (graphData?.nodes) {
+      for (const raw of graphData.nodes) {
+        const n = raw as unknown as {
+          id?: string;
+          label?: string;
+          name?: string;
+          type?: string;
+          kind?: string;
+        };
+        if (!n.id || nodesMap.has(n.id)) continue;
+        nodesMap.set(n.id, {
+          id: n.id,
+          label: n.label || n.name || n.id.slice(0, 8),
+          entityKind: n.type === "lore" ? "lore" : "entity",
+          degree: 0,
+          weightScore: 0,
+        });
       }
     }
 
-    const edgeKeys = new Set<string>();
     for (const r of relations) {
       if (!nodesMap.has(r.subject_id) || !nodesMap.has(r.object_id)) continue;
       const key = `${r.subject_id}|${r.predicate}|${r.object_id}`;
+      if (edgeKeys.has(key)) continue;
       edgeKeys.add(key);
       edgesList.push({
-        data: {
-          id: r.id,
-          source: r.subject_id,
-          target: r.object_id,
-          label: r.predicate,
-          width: Math.max(1.5, Math.min(4.5, 1.5 + (r.weight ?? 50) / 35)),
-        },
+        id: r.id,
+        source: r.subject_id,
+        target: r.object_id,
+        predicate: r.predicate,
+        weight: r.weight ?? 60,
+        description: r.description,
+        relation: r,
       });
     }
 
@@ -238,234 +649,506 @@ export function WorldviewGraphPanel({
           subject_id?: string;
           object_id?: string;
           predicate?: string;
+          weight?: number;
         };
         const source = e.source || e.subject_id || "";
         const target = e.target || e.object_id || "";
-        const label = e.label || e.predicate || "";
-        const key = `${source}|${label}|${target}`;
+        const predicate = e.label || e.predicate || "关联";
+        const key = `${source}|${predicate}|${target}`;
         if (!source || !target || !nodesMap.has(source) || !nodesMap.has(target) || edgeKeys.has(key)) {
           continue;
         }
         edgeKeys.add(key);
         edgesList.push({
-          data: {
-            id: e.id || key,
-            source,
-            target,
-            label,
-            width: 2,
-          },
+          id: e.id || key,
+          source,
+          target,
+          predicate,
+          weight: typeof e.weight === "number" ? e.weight : 60,
         });
       }
     }
 
-    return {
-      nodes: Array.from(nodesMap.values()),
-      edges: edgesList,
-    };
-  }, [characters, lore, relations, graphData, filter, themeMode]);
-
-  useEffect(() => {
-    const el = containerRef.current;
-    if (!el || elements.nodes.length === 0) {
-      if (cyRef.current) {
-        cyRef.current.destroy();
-        cyRef.current = null;
+    for (const edge of edgesList) {
+      const sNode = nodesMap.get(edge.source);
+      const tNode = nodesMap.get(edge.target);
+      if (sNode) {
+        sNode.degree += 1;
+        sNode.weightScore += edge.weight;
       }
-      return;
+      if (tNode) {
+        tNode.degree += 1;
+        tNode.weightScore += edge.weight;
+      }
     }
 
-    const palette = readLiveGraphPalette();
-    const layoutConfig: cytoscape.LayoutOptions =
-      layout === "circle"
-        ? { name: "circle", padding: 56, spacingFactor: 1.35, animate: false }
-        : layout === "concentric"
-          ? { name: "concentric", padding: 56, spacingFactor: 1.4, minNodeSpacing: 60, animate: false }
-          : {
-              name: "cose",
-              padding: 56,
-              animate: false,
-              nodeRepulsion: () => 26000,
-              idealEdgeLength: () => 185,
-              nodeOverlap: 48,
-              componentSpacing: 110,
-              edgeElasticity: () => 120,
-            };
-
-    const cy = cytoscape({
-      container: el,
-      elements,
-      minZoom: 0.25,
-      maxZoom: 2.8,
-      style: [
-        {
-          selector: "node",
-          style: {
-            "background-color": "data(color)",
-            shape: "data(shape)" as unknown as cytoscape.Css.NodeShape,
-            "border-width": 2,
-            "border-color": palette.bgPaper,
-            label: "data(label)",
-            color: palette.textPrimary,
-            "font-size": "12px",
-            "font-weight": 600,
-            "text-valign": "bottom",
-            "text-halign": "center",
-            "text-margin-y": 8,
-            "text-max-width": "120px",
-            "text-wrap": "ellipsis",
-            "text-background-color": palette.bgPaper,
-            "text-background-opacity": 0.94,
-            "text-background-padding": "4px",
-            "text-background-shape": "roundrectangle",
-            width: 32,
-            height: 32,
-          },
-        },
-        {
-          selector: "node[portrait]",
-          style: {
-            "background-image": "data(portrait)",
-            "background-fit": "cover",
-            width: 44,
-            height: 44,
-          },
-        },
-        {
-          selector: "node:selected",
-          style: {
-            "border-width": 3,
-            "border-color": palette.actionPrimary,
-            width: 42,
-            height: 42,
-          },
-        },
-        {
-          selector: "edge",
-          style: {
-            width: "data(width)",
-            "line-color": palette.borderControl,
-            "target-arrow-color": palette.borderControl,
-            "target-arrow-shape": "triangle",
-            "curve-style": "bezier",
-            label: "data(label)",
-            "font-size": "10.5px",
-            "text-max-width": "92px",
-            "text-wrap": "ellipsis",
-            color: palette.textSecondary,
-            "text-background-opacity": 0.94,
-            "text-background-color": palette.bgPaper,
-            "text-background-padding": "3px",
-            "text-background-shape": "roundrectangle",
-          },
-        },
-        {
-          selector: "edge:selected",
-          style: {
-            "line-color": palette.actionPrimary,
-            "target-arrow-color": palette.actionPrimary,
-            color: palette.actionPrimary,
-          },
-        },
-        {
-          selector: ".dimmed",
-          style: {
-            opacity: 0.22,
-          },
-        },
-      ],
-      layout: layoutConfig,
+    const list = Array.from(nodesMap.values());
+    const connected = list.filter((n) => n.degree > 0);
+    const sortedHubs = [...connected].sort((a, b) => {
+      const ap = a.roleType === "protagonist" ? 1 : 0;
+      const bp = b.roleType === "protagonist" ? 1 : 0;
+      if (ap !== bp) return bp - ap;
+      if (a.degree !== b.degree) return b.degree - a.degree;
+      return b.weightScore - a.weightScore;
     });
 
-    cy.on("tap", "node", (evt) => {
-      const node = evt.target;
-      const nodeId = String(node.id());
-      const neighborhood = node.closedNeighborhood();
-      cy.elements().removeClass("dimmed");
-      cy.elements().not(neighborhood).addClass("dimmed");
-      const degree = node.connectedEdges().length;
+    const hubId =
+      sortedHubs[0]?.id ||
+      list.find((n) => n.roleType === "protagonist")?.id ||
+      list[0]?.id ||
+      "";
 
-      const matchedChar = charById.get(nodeId);
-      if (matchedChar) {
-        setInspected({ kind: "character", item: matchedChar, degree });
-        return;
+    return {
+      allNodes: list,
+      allEdges: edgesList,
+      nodeById: nodesMap,
+      coreHubId: hubId,
+      topHubs: sortedHubs.slice(0, 4),
+    };
+  }, [characters, lore, relations, graphData]);
+
+  // Apply filter
+  const { visibleNodes, visibleEdges, stageNodes, unlinkedNodes } = useMemo(() => {
+    const filteredNodes = allNodes.filter((n) => {
+      if (filter === "characters") return n.entityKind === "character";
+      if (filter === "connected") return n.degree > 0;
+      return true;
+    });
+    const visibleSet = new Set(filteredNodes.map((n) => n.id));
+    const filteredEdges = allEdges.filter((e) => visibleSet.has(e.source) && visibleSet.has(e.target));
+
+    if (layout === "core" && filteredEdges.length > 0) {
+      const connectedOnStage = filteredNodes.filter((n) =>
+        filteredEdges.some((e) => e.source === n.id || e.target === n.id)
+      );
+      const connectedSet = new Set(connectedOnStage.map((n) => n.id));
+      const unlinked = filteredNodes.filter((n) => !connectedSet.has(n.id));
+      return {
+        visibleNodes: filteredNodes,
+        visibleEdges: filteredEdges,
+        stageNodes: connectedOnStage.length > 0 ? connectedOnStage : filteredNodes,
+        unlinkedNodes: unlinked,
+      };
+    }
+
+    return {
+      visibleNodes: filteredNodes,
+      visibleEdges: filteredEdges,
+      stageNodes: filteredNodes,
+      unlinkedNodes: [] as GraphNodeItem[],
+    };
+  }, [allNodes, allEdges, filter, layout]);
+
+  // Reset manual overrides when layout/filter/data shape changes
+  useEffect(() => {
+    setCustomPositions({});
+    userMovedCameraRef.current = false;
+  }, [layout, filter, stageNodes.length, visibleEdges.length]);
+
+  const { basePositions, orbitalRings, activeHubId } = useMemo(() => {
+    if (stageNodes.length === 0) {
+      return { basePositions: {} as Record<string, Point>, orbitalRings: [] as number[], activeHubId: "" };
+    }
+    const stageSet = new Set(stageNodes.map((n) => n.id));
+    const hub = stageSet.has(coreHubId)
+      ? coreHubId
+      : [...stageNodes].sort((a, b) => b.degree - a.degree)[0]?.id || stageNodes[0].id;
+
+    if (layout === "core") {
+      const res = computeConstellationPositions(stageNodes, visibleEdges, hub);
+      return { basePositions: res.positions, orbitalRings: res.rings, activeHubId: hub };
+    }
+    if (layout === "force") {
+      return {
+        basePositions: computeForcePositions(stageNodes, visibleEdges),
+        orbitalRings: [],
+        activeHubId: hub,
+      };
+    }
+    return {
+      basePositions: computeCirclePositions(stageNodes),
+      orbitalRings: [],
+      activeHubId: hub,
+    };
+  }, [stageNodes, visibleEdges, coreHubId, layout]);
+
+  const positions = useMemo(() => {
+    const merged: Record<string, Point> = { ...basePositions };
+    for (const [id, pt] of Object.entries(customPositions)) {
+      if (merged[id]) merged[id] = pt;
+    }
+    return merged;
+  }, [basePositions, customPositions]);
+
+  // Compute curved Bezier paths for all visible edges
+  const positionedEdges = useMemo<PositionedEdge[]>(() => {
+    const pairBuckets = new Map<string, GraphEdgeItem[]>();
+    for (const edge of visibleEdges) {
+      const a = edge.source < edge.target ? edge.source : edge.target;
+      const b = edge.source < edge.target ? edge.target : edge.source;
+      const key = `${a}|${b}`;
+      if (!pairBuckets.has(key)) pairBuckets.set(key, []);
+      pairBuckets.get(key)!.push(edge);
+    }
+
+    const result: PositionedEdge[] = [];
+    for (const edge of visibleEdges) {
+      const p1 = positions[edge.source];
+      const p2 = positions[edge.target];
+      if (!p1 || !p2) continue;
+
+      const sNode = nodeById.get(edge.source);
+      const tNode = nodeById.get(edge.target);
+      const r1 = (sNode ? nodeRadius(sNode, sNode.id === activeHubId) : 30) + 6;
+      const r2 = (tNode ? nodeRadius(tNode, tNode.id === activeHubId) : 30) + 10;
+
+      const dx = p2.x - p1.x;
+      const dy = p2.y - p1.y;
+      const dist = Math.max(1, Math.hypot(dx, dy));
+      const ux = dx / dist;
+      const uy = dy / dist;
+
+      // Determine parallel curve offset
+      const a = edge.source < edge.target ? edge.source : edge.target;
+      const b = edge.source < edge.target ? edge.target : edge.source;
+      const bucket = pairBuckets.get(`${a}|${b}`) || [edge];
+      const idx = bucket.indexOf(edge);
+      let curveOffset = 22;
+      if (bucket.length > 1) {
+        const sign = idx % 2 === 0 ? 1 : -1;
+        const step = Math.floor(idx / 2) + 1;
+        curveOffset = sign * step * 40;
+      } else if (edge.source > edge.target) {
+        curveOffset = -22;
       }
-      const matchedLore = loreById.get(nodeId);
-      if (matchedLore) {
-        setInspected({ kind: "lore", item: matchedLore, degree });
-        return;
+
+      const nx = -uy;
+      const ny = ux;
+      const midX = (p1.x + p2.x) / 2;
+      const midY = (p1.y + p2.y) / 2;
+      const cx = midX + nx * curveOffset;
+      const cy = midY + ny * curveOffset;
+
+      // Start & end vectors aimed toward control point so arrowheads align smoothly
+      const sDx = cx - p1.x;
+      const sDy = cy - p1.y;
+      const sLen = Math.max(1, Math.hypot(sDx, sDy));
+      const x1 = p1.x + (sDx / sLen) * r1;
+      const y1 = p1.y + (sDy / sLen) * r1;
+
+      const tDx = cx - p2.x;
+      const tDy = cy - p2.y;
+      const tLen = Math.max(1, Math.hypot(tDx, tDy));
+      const x2 = p2.x + (tDx / tLen) * r2;
+      const y2 = p2.y + (tDy / tLen) * r2;
+
+      // Exact quadratic Bezier midpoint t = 0.5
+      const mx = 0.25 * x1 + 0.5 * cx + 0.25 * x2;
+      const my = 0.25 * y1 + 0.5 * cy + 0.25 * y2;
+
+      result.push({ ...edge, x1, y1, x2, y2, cx, cy, mx, my });
+    }
+    return result;
+  }, [visibleEdges, positions, nodeById, activeHubId]);
+
+  const inspectorOpen = Boolean(selectedNodeId || selectedEdgeId);
+  const unlinkedDockVisible = layout === "core" && unlinkedNodes.length > 0;
+
+  // Auto-fit view helper
+  const fitView = useCallback(
+    (forceResetOverrides = false) => {
+      const stage = stageRef.current;
+      if (!stage || stageNodes.length === 0) return;
+      const rect = stage.getBoundingClientRect();
+      if (rect.width < 120 || rect.height < 120) return;
+
+      const posMap = forceResetOverrides ? basePositions : positions;
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minY = Infinity;
+      let maxY = -Infinity;
+
+      for (const n of stageNodes) {
+        const pt = posMap[n.id];
+        if (!pt) continue;
+        minX = Math.min(minX, pt.x - 95);
+        maxX = Math.max(maxX, pt.x + 95);
+        minY = Math.min(minY, pt.y - 72);
+        maxY = Math.max(maxY, pt.y + 102);
       }
-      setInspected({
-        kind: "node",
-        id: nodeId,
-        label: String(node.data("label") || nodeId),
-        nodeType: String(node.data("entityKind") || "entity"),
-        degree,
+
+      if (!Number.isFinite(minX)) return;
+
+      const padLeft = 28;
+      const padRight = inspectorOpen && rect.width >= 768 ? 356 : 28;
+      const padTop = 76;
+      const padBottom = unlinkedDockVisible ? 76 : 28;
+
+      const availW = Math.max(220, rect.width - padLeft - padRight);
+      const availH = Math.max(220, rect.height - padTop - padBottom);
+      const boxW = Math.max(180, maxX - minX);
+      const boxH = Math.max(180, maxY - minY);
+
+      const nextZoom = Math.max(0.42, Math.min(1.22, Math.min(availW / boxW, availH / boxH)));
+      const centerX = (minX + maxX) / 2;
+      const centerY = (minY + maxY) / 2;
+
+      setZoom(nextZoom);
+      setPan({
+        x: padLeft + availW / 2 - centerX * nextZoom,
+        y: padTop + availH / 2 - centerY * nextZoom,
       });
-    });
+    },
+    [stageNodes, basePositions, positions, inspectorOpen, unlinkedDockVisible]
+  );
 
-    cy.on("dbltap", "node", (evt) => {
-      const nodeId = String(evt.target.id());
-      if (charById.has(nodeId)) {
-        onSelectCenter({ kind: "character", id: nodeId });
-      } else if (loreById.has(nodeId)) {
-        onSelectCenter({ kind: "lore", id: nodeId });
-      }
-    });
+  // Fit on initial mount / layout change / resize when user hasn't dragged camera
+  useEffect(() => {
+    if (!userMovedCameraRef.current) {
+      fitView();
+    }
+  }, [fitView]);
 
-    cy.on("tap", "edge", (evt) => {
-      const edge = evt.target;
-      const relId = String(edge.id());
-      cy.elements().removeClass("dimmed");
-      cy.elements().not(edge.connectedNodes().union(edge)).addClass("dimmed");
-
-      const matchedRel = relById.get(relId);
-      if (matchedRel) {
-        const sub = charById.get(matchedRel.subject_id)?.name || loreById.get(matchedRel.subject_id)?.title || matchedRel.subject_id.slice(0, 8);
-        const obj = charById.get(matchedRel.object_id)?.name || loreById.get(matchedRel.object_id)?.title || matchedRel.object_id.slice(0, 8);
-        setInspected({ kind: "relation", item: matchedRel, subjectName: sub, objectName: obj });
-      }
-    });
-
-    cy.on("tap", (evt) => {
-      if (evt.target === cy) {
-        cy.elements().removeClass("dimmed");
-        setInspected(null);
-      }
-    });
-
-    cyRef.current = cy;
-
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
     const ro = new ResizeObserver(() => {
-      cy.resize();
-      cy.fit(undefined, 36);
+      if (!userMovedCameraRef.current) {
+        fitView();
+      }
     });
     ro.observe(el);
+    return () => ro.disconnect();
+  }, [fitView]);
 
-    return () => {
-      ro.disconnect();
-      cy.destroy();
-      cyRef.current = null;
+  // Focus smoothly onto a hub or node without colliding with right inspector
+  const focusNodeOnCanvas = useCallback(
+    (nodeId: string) => {
+      const pt = positions[nodeId];
+      const stage = stageRef.current;
+      if (!pt || !stage) return;
+      const rect = stage.getBoundingClientRect();
+      const padRight = rect.width >= 768 ? 344 : 24;
+      const targetCenterX = (rect.width - padRight) / 2;
+      const targetCenterY = rect.height / 2;
+      userMovedCameraRef.current = true;
+      setPan({
+        x: targetCenterX - pt.x * zoom,
+        y: targetCenterY - pt.y * zoom,
+      });
+    },
+    [positions, zoom]
+  );
+
+  const selectNode = useCallback(
+    (nodeId: string, shiftKey = false) => {
+      if (shiftKey && selectedNodeId && selectedNodeId !== nodeId) {
+        setTraceTargetId(nodeId);
+        setSelectedEdgeId(null);
+        return;
+      }
+      setSelectedNodeId(nodeId);
+      setSelectedEdgeId(null);
+      setTraceTargetId("");
+
+      // Keep node visible if covered by right inspector
+      const stage = stageRef.current;
+      const pt = positions[nodeId];
+      if (stage && pt) {
+        const rect = stage.getBoundingClientRect();
+        if (rect.width >= 768) {
+          const screenX = pan.x + pt.x * zoom;
+          const safeRight = rect.width - 364;
+          if (screenX > safeRight) {
+            userMovedCameraRef.current = true;
+            setPan((prev) => ({
+              ...prev,
+              x: prev.x - (screenX - safeRight + 32),
+            }));
+          }
+        }
+      }
+    },
+    [selectedNodeId, positions, pan.x, zoom]
+  );
+
+  // Shortest-path trace & ego-network highlighting
+  const traceResult = useMemo(() => {
+    if (!selectedNodeId || !traceTargetId || selectedNodeId === traceTargetId) return null;
+    return findShortestPath(selectedNodeId, traceTargetId, visibleEdges, nodeById);
+  }, [selectedNodeId, traceTargetId, visibleEdges, nodeById]);
+
+  const { highlightedNodes, highlightedEdges } = useMemo(() => {
+    if (traceResult) {
+      return {
+        highlightedNodes: traceResult.nodeIds,
+        highlightedEdges: traceResult.edgeIds,
+      };
+    }
+    if (selectedNodeId) {
+      const nSet = new Set<string>([selectedNodeId]);
+      const eSet = new Set<string>();
+      for (const e of visibleEdges) {
+        if (e.source === selectedNodeId || e.target === selectedNodeId) {
+          eSet.add(e.id);
+          nSet.add(e.source);
+          nSet.add(e.target);
+        }
+      }
+      return { highlightedNodes: nSet, highlightedEdges: eSet };
+    }
+    if (selectedEdgeId) {
+      const edge = visibleEdges.find((e) => e.id === selectedEdgeId);
+      if (edge) {
+        return {
+          highlightedNodes: new Set([edge.source, edge.target]),
+          highlightedEdges: new Set([edge.id]),
+        };
+      }
+    }
+    return { highlightedNodes: null as Set<string> | null, highlightedEdges: null as Set<string> | null };
+  }, [traceResult, selectedNodeId, selectedEdgeId, visibleEdges]);
+
+  // Global window pointer listeners for smooth dragging
+  useEffect(() => {
+    const handlePointerMove = (e: PointerEvent) => {
+      if (nodeDragRef.current) {
+        const d = nodeDragRef.current;
+        const dx = e.clientX - d.startClientX;
+        const dy = e.clientY - d.startClientY;
+        if (!d.moved && Math.hypot(dx, dy) > 4) d.moved = true;
+        if (d.moved) {
+          setCustomPositions((prev) => ({
+            ...prev,
+            [d.id]: {
+              x: d.origX + dx / zoom,
+              y: d.origY + dy / zoom,
+            },
+          }));
+        }
+        return;
+      }
+      if (panDragRef.current) {
+        const p = panDragRef.current;
+        const dx = e.clientX - p.startClientX;
+        const dy = e.clientY - p.startClientY;
+        if (!p.moved && Math.hypot(dx, dy) > 4) {
+          p.moved = true;
+          userMovedCameraRef.current = true;
+        }
+        if (p.moved) {
+          setPan({ x: p.origPanX + dx, y: p.origPanY + dy });
+        }
+      }
     };
-  }, [elements, layout, themeMode, charById, loreById, relById, onSelectCenter]);
 
-  const handleZoom = (factor: number) => {
-    const cy = cyRef.current;
-    if (!cy) return;
-    cy.zoom({
-      level: cy.zoom() * factor,
-      renderedPosition: { x: cy.width() / 2, y: cy.height() / 2 },
+    const handlePointerUp = () => {
+      if (nodeDragRef.current?.moved || panDragRef.current?.moved) {
+        lastDragEndAtRef.current = Date.now();
+      }
+      nodeDragRef.current = null;
+      panDragRef.current = null;
+    };
+
+    window.addEventListener("pointermove", handlePointerMove);
+    window.addEventListener("pointerup", handlePointerUp);
+    window.addEventListener("pointercancel", handlePointerUp);
+    return () => {
+      window.removeEventListener("pointermove", handlePointerMove);
+      window.removeEventListener("pointerup", handlePointerUp);
+      window.removeEventListener("pointercancel", handlePointerUp);
+    };
+  }, [zoom]);
+
+  const handleStageWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    const stage = stageRef.current;
+    if (!stage) return;
+    e.preventDefault();
+    const rect = stage.getBoundingClientRect();
+    const mouseX = e.clientX - rect.left;
+    const mouseY = e.clientY - rect.top;
+    const scaleFactor = e.deltaY < 0 ? 1.1 : 0.9;
+    const nextZoom = Math.max(0.35, Math.min(2.2, zoom * scaleFactor));
+    const worldX = (mouseX - pan.x) / zoom;
+    const worldY = (mouseY - pan.y) / zoom;
+
+    userMovedCameraRef.current = true;
+    setZoom(nextZoom);
+    setPan({
+      x: mouseX - worldX * nextZoom,
+      y: mouseY - worldY * nextZoom,
     });
   };
 
-  const handleFit = () => {
-    cyRef.current?.fit(undefined, 36);
+  const handleZoomButton = (factor: number) => {
+    const stage = stageRef.current;
+    if (!stage) return;
+    const rect = stage.getBoundingClientRect();
+    const cx = rect.width / 2;
+    const cy = rect.height / 2;
+    const nextZoom = Math.max(0.35, Math.min(2.2, zoom * factor));
+    const worldX = (cx - pan.x) / zoom;
+    const worldY = (cy - pan.y) / zoom;
+    userMovedCameraRef.current = true;
+    setZoom(nextZoom);
+    setPan({ x: cx - worldX * nextZoom, y: cy - worldY * nextZoom });
+  };
+
+  const handleResetView = () => {
+    userMovedCameraRef.current = false;
+    setCustomPositions({});
+    fitView(true);
+  };
+
+  const inspectedNode = selectedNodeId ? nodeById.get(selectedNodeId) || null : null;
+  const inspectedEdge = selectedEdgeId ? visibleEdges.find((e) => e.id === selectedEdgeId) || null : null;
+
+  const inspectedNodeRelations = useMemo(() => {
+    if (!inspectedNode) return [];
+    return allEdges.filter((e) => e.source === inspectedNode.id || e.target === inspectedNode.id);
+  }, [inspectedNode, allEdges]);
+
+  const traceCandidateNodes = useMemo(() => {
+    if (!inspectedNode) return [];
+    return allNodes.filter((n) => n.id !== inspectedNode.id && n.degree > 0);
+  }, [inspectedNode, allNodes]);
+
+  const renderNodeAvatarMini = (node: GraphNodeItem, sizeClass = "w-7 h-7") => {
+    const portraitOk = Boolean(node.portraitFileId && !failedPortraits[node.id]);
+    const accent = roleAccentVar(node);
+    return (
+      <span
+        className={cn(
+          "relative inline-flex shrink-0 items-center justify-center overflow-hidden border",
+          sizeClass,
+          node.entityKind === "character" ? "rounded-full" : "rounded-lg"
+        )}
+        style={{
+          borderColor: `color-mix(in srgb, ${accent} 45%, var(--border-subtle))`,
+          backgroundColor: `color-mix(in srgb, ${accent} 12%, var(--bg-paper))`,
+          color: accent,
+        }}
+      >
+        {portraitOk ? (
+          <img
+            src={`/v1/platform/files/${encodeURIComponent(node.portraitFileId!)}/download`}
+            alt={node.label}
+            className="w-full h-full object-cover"
+            onError={() => setFailedPortraits((prev) => ({ ...prev, [node.id]: true }))}
+          />
+        ) : node.entityKind === "character" ? (
+          <span className="text-[11px] font-bold">{node.label.trim().slice(0, 1) || "角"}</span>
+        ) : (
+          renderLoreIcon(node.loreCategory, "w-3.5 h-3.5")
+        )}
+      </span>
+    );
   };
 
   return (
     <div className="flex-1 min-h-0 flex flex-col w-full bg-[var(--bg-paper)] overflow-hidden">
       {/* Top Toolbar */}
-      <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)]/80 bg-[var(--bg-surface)]/45 px-5 sm:px-7 py-2.5">
+      <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)]/80 bg-[var(--bg-surface)]/55 px-5 sm:px-7 py-2.5">
         <div className="flex items-center gap-2.5 min-w-0">
           <Button
             type="button"
@@ -484,7 +1167,7 @@ export function WorldviewGraphPanel({
               {novelTitle ? `${novelTitle} · 关系图谱` : "全书关系图谱"}
             </h2>
             <span className="hidden sm:inline font-mono text-[11px] text-[var(--text-muted)] tabular-nums">
-              {elements.nodes.length} 节点 · {elements.edges.length} 关系
+              {visibleNodes.length} 节点 · {visibleEdges.length} 关系
             </span>
           </div>
         </div>
@@ -496,7 +1179,7 @@ export function WorldviewGraphPanel({
               [
                 { key: "all", label: "全部" },
                 { key: "characters", label: "仅角色" },
-                { key: "connected", label: "已关联" },
+                { key: "connected", label: "核心链路" },
               ] as Array<{ key: GraphFilter; label: string }>
             ).map((opt) => (
               <button
@@ -519,9 +1202,9 @@ export function WorldviewGraphPanel({
           <div className="inline-flex items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-paper)] p-0.5 text-[11px]">
             {(
               [
-                { key: "cose", label: "力导向" },
+                { key: "core", label: "核心星图" },
+                { key: "force", label: "力导向" },
                 { key: "circle", label: "环形" },
-                { key: "concentric", label: "同心圆" },
               ] as Array<{ key: GraphLayout; label: string }>
             ).map((opt) => (
               <button
@@ -545,9 +1228,9 @@ export function WorldviewGraphPanel({
               type="button"
               size="icon"
               variant="ghost"
-              title="放大"
+              title="放大图谱"
               aria-label="放大图谱"
-              onClick={() => handleZoom(1.2)}
+              onClick={() => handleZoomButton(1.16)}
               className="h-7 w-7"
             >
               <ZoomIn className="w-3.5 h-3.5" />
@@ -556,9 +1239,9 @@ export function WorldviewGraphPanel({
               type="button"
               size="icon"
               variant="ghost"
-              title="缩小"
+              title="缩小图谱"
               aria-label="缩小图谱"
-              onClick={() => handleZoom(0.8)}
+              onClick={() => handleZoomButton(0.86)}
               className="h-7 w-7"
             >
               <ZoomOut className="w-3.5 h-3.5" />
@@ -567,9 +1250,9 @@ export function WorldviewGraphPanel({
               type="button"
               size="icon"
               variant="ghost"
-              title="适应画布"
+              title="重置并适应画布"
               aria-label="适应画布"
-              onClick={handleFit}
+              onClick={handleResetView}
               className="h-7 w-7"
             >
               <Maximize className="w-3.5 h-3.5" />
@@ -578,7 +1261,7 @@ export function WorldviewGraphPanel({
               type="button"
               size="icon"
               variant="ghost"
-              title="刷新图谱"
+              title="刷新图谱数据"
               aria-label="刷新图谱"
               onClick={() => void loadGraph()}
               className="h-7 w-7"
@@ -589,136 +1272,853 @@ export function WorldviewGraphPanel({
         </div>
       </div>
 
-      {/* Full-Bleed Graph Canvas */}
-      <div className="relative flex-1 min-h-0 w-full bg-[var(--bg-paper)] overflow-hidden">
-        {elements.nodes.length === 0 ? (
+      {/* Full-Bleed Constellation Stage */}
+      <div
+        ref={stageRef}
+        onWheel={handleStageWheel}
+        onPointerDown={(e) => {
+          if (e.button !== 0) return;
+          const target = e.target as HTMLElement | null;
+          if (target?.closest("[data-graph-interactive='true']")) return;
+          panDragRef.current = {
+            startClientX: e.clientX,
+            startClientY: e.clientY,
+            origPanX: pan.x,
+            origPanY: pan.y,
+            moved: false,
+          };
+        }}
+        onClick={(e) => {
+          if (Date.now() - lastDragEndAtRef.current < 160) return;
+          const target = e.target as HTMLElement | null;
+          if (target?.closest("[data-graph-interactive='true']")) return;
+          setSelectedNodeId(null);
+          setSelectedEdgeId(null);
+          setTraceTargetId("");
+        }}
+        className="relative flex-1 min-h-0 w-full overflow-hidden select-none cursor-grab active:cursor-grabbing"
+        style={{
+          backgroundColor: "var(--bg-paper)",
+          backgroundImage: `radial-gradient(circle at 46% 48%, color-mix(in srgb, var(--action-primary) 7%, transparent) 0%, transparent 56%), radial-gradient(color-mix(in srgb, var(--border-control) 55%, transparent) 1px, transparent 1px)`,
+          backgroundSize: "100% 100%, 24px 24px",
+        }}
+      >
+        {visibleNodes.length === 0 ? (
           <div className="flex h-full w-full flex-col items-center justify-center p-8 text-center text-[var(--text-muted)] space-y-2">
             <GitFork className="w-8 h-8 opacity-50" />
             <p className="text-sm font-medium text-[var(--text-primary)]">暂无可展示的人物或设定节点</p>
-            <p className="text-xs">可在左侧「设定」中添加角色、词条与关系边。</p>
+            <p className="text-xs">可在左侧「设定」中添加角色、词条与关系边，或切换为「全部」视图。</p>
           </div>
         ) : (
-          <div ref={containerRef} className="absolute inset-0 w-full h-full" />
-        )}
+          <div
+            className="absolute left-0 top-0 will-change-transform"
+            style={{
+              transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
+              transformOrigin: "0 0",
+            }}
+          >
+            {/* Vector SVG Layer: Orbital Guides + Bezier Links + Flow Animation */}
+            <svg
+              width={4800}
+              height={4800}
+              viewBox="-2400 -2400 4800 4800"
+              style={{ position: "absolute", left: -2400, top: -2400, overflow: "visible", pointerEvents: "none" }}
+            >
+              <defs>
+                <marker
+                  id="graph-arrow-default"
+                  viewBox="0 0 10 10"
+                  refX="8"
+                  refY="5"
+                  markerWidth="6.5"
+                  markerHeight="6.5"
+                  orient="auto-start-reverse"
+                >
+                  <path
+                    d="M 1 1.5 L 8.5 5 L 1 8.5 z"
+                    fill="color-mix(in srgb, var(--text-secondary) 55%, var(--border-control))"
+                  />
+                </marker>
+                <marker
+                  id="graph-arrow-active"
+                  viewBox="0 0 10 10"
+                  refX="8"
+                  refY="5"
+                  markerWidth="7"
+                  markerHeight="7"
+                  orient="auto-start-reverse"
+                >
+                  <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="var(--action-primary)" />
+                </marker>
+              </defs>
 
-        {/* Top-Left Legend */}
-        {elements.nodes.length > 0 && (
-          <div className="pointer-events-none absolute left-4 top-3 flex flex-wrap items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)]/90 px-2.5 py-1 text-[11px] text-[var(--text-secondary)] backdrop-blur-md">
-            <span className="inline-flex items-center gap-1">
-              <span className="h-2 w-2 rounded-full bg-[var(--action-primary)]" />
-              主角
-            </span>
-            <span className="inline-flex items-center gap-1">
-              <span className="h-2 w-2 rounded-full bg-[var(--status-warning)]" />
-              配角
-            </span>
-            <span className="inline-flex items-center gap-1">
-              <span className="h-2 w-2 rounded-full bg-[var(--status-danger)]" />
-              反派
-            </span>
-            <span className="inline-flex items-center gap-1">
-              <span className="h-2 w-2 rounded-xs bg-[var(--status-success)]" />
-              词条
-            </span>
-            <span className="text-[var(--text-muted)] hidden md:inline">· 单击高亮邻域，双击打开详情</span>
+              {/* Concentric Orbital Rings in Core Constellation Mode */}
+              {layout === "core" &&
+                orbitalRings.map((radius, idx) => (
+                  <circle
+                    key={`ring-${radius}`}
+                    cx={0}
+                    cy={0}
+                    r={radius}
+                    fill="none"
+                    stroke="var(--border-control)"
+                    strokeOpacity={idx === 0 ? 0.48 : 0.32}
+                    strokeWidth={1.2}
+                    strokeDasharray={idx === 0 ? "5 7" : "3 8"}
+                  />
+                ))}
+
+              {/* Soft Aura Ring Behind Active Core Hub */}
+              {layout === "core" && activeHubId && positions[activeHubId] && (
+                <circle
+                  cx={positions[activeHubId].x}
+                  cy={positions[activeHubId].y}
+                  r={66}
+                  fill="color-mix(in srgb, var(--action-primary) 7%, transparent)"
+                  stroke="color-mix(in srgb, var(--action-primary) 22%, transparent)"
+                  strokeWidth={1}
+                />
+              )}
+
+              {/* Curved Bezier Relation Links */}
+              {positionedEdges.map((edge) => {
+                const isSelected = selectedEdgeId === edge.id;
+                const isHighlighted = highlightedEdges ? highlightedEdges.has(edge.id) : false;
+                const isDimmed = Boolean(highlightedEdges && !isHighlighted);
+                const isStrong = edge.weight >= 80;
+                const pathD = `M ${edge.x1} ${edge.y1} Q ${edge.cx} ${edge.cy} ${edge.x2} ${edge.y2}`;
+                const strokeColor =
+                  isSelected || isHighlighted || isStrong
+                    ? "var(--action-primary)"
+                    : "color-mix(in srgb, var(--text-secondary) 46%, var(--border-control))";
+                const strokeWidth = isSelected || isHighlighted ? 2.8 : Math.max(1.6, Math.min(3.2, 1.3 + edge.weight / 55));
+
+                return (
+                  <g
+                    key={edge.id}
+                    style={{
+                      opacity: isDimmed ? 0.16 : isHighlighted || isSelected ? 1 : isStrong ? 0.88 : 0.72,
+                      transition: "opacity 180ms ease",
+                    }}
+                  >
+                    {/* Wide invisible hit target for easy edge selection */}
+                    <path
+                      d={pathD}
+                      fill="none"
+                      stroke="transparent"
+                      strokeWidth={16}
+                      style={{ pointerEvents: "stroke", cursor: "pointer" }}
+                      data-graph-interactive="true"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelectedEdgeId(edge.id);
+                        setSelectedNodeId(null);
+                        setTraceTargetId("");
+                      }}
+                    />
+
+                    {/* Main Bezier Path */}
+                    <path
+                      d={pathD}
+                      fill="none"
+                      stroke={strokeColor}
+                      strokeWidth={strokeWidth}
+                      strokeLinecap="round"
+                      markerEnd={
+                        isSelected || isHighlighted || isStrong
+                          ? "url(#graph-arrow-active)"
+                          : "url(#graph-arrow-default)"
+                      }
+                    />
+
+                    {/* Animated Flowing Light Pulse on Core / Traced Links */}
+                    {!reducedMotion && (isHighlighted || isSelected || (!highlightedEdges && isStrong)) && (
+                      <path
+                        d={pathD}
+                        fill="none"
+                        stroke="var(--bg-paper)"
+                        strokeOpacity={0.72}
+                        strokeWidth={Math.max(1.4, strokeWidth - 0.8)}
+                        strokeLinecap="round"
+                        strokeDasharray="6 14"
+                      >
+                        <animate
+                          attributeName="stroke-dashoffset"
+                          from="40"
+                          to="0"
+                          dur="1.5s"
+                          repeatCount="indefinite"
+                        />
+                      </path>
+                    )}
+                  </g>
+                );
+              })}
+            </svg>
+
+            {/* Glassmorphic Edge Predicate Pills */}
+            {positionedEdges.map((edge) => {
+              const isSelected = selectedEdgeId === edge.id;
+              const isHighlighted = highlightedEdges ? highlightedEdges.has(edge.id) : false;
+              const isDimmed = Boolean(highlightedEdges && !isHighlighted);
+              const isStrong = edge.weight >= 80;
+              return (
+                <button
+                  key={`pill-${edge.id}`}
+                  type="button"
+                  data-graph-interactive="true"
+                  title={`${edge.predicate}（羁绊强度 ${edge.weight}/100）`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setSelectedEdgeId(edge.id);
+                    setSelectedNodeId(null);
+                    setTraceTargetId("");
+                  }}
+                  style={{
+                    left: edge.mx,
+                    top: edge.my,
+                    transform: "translate(-50%, -50%)",
+                    opacity: isDimmed ? 0.18 : 1,
+                  }}
+                  className={cn(
+                    "absolute z-10 inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10.5px] font-medium backdrop-blur-md transition-all cursor-pointer shadow-xs",
+                    isSelected || isHighlighted
+                      ? "border-[var(--action-primary)] bg-[var(--bg-paper)] text-[var(--action-primary)] font-semibold shadow-sm"
+                      : isStrong
+                        ? "border-[var(--action-primary)]/35 bg-[var(--bg-surface)]/92 text-[var(--text-primary)] hover:border-[var(--action-primary)]"
+                        : "border-[var(--border-subtle)] bg-[var(--bg-paper)]/90 text-[var(--text-secondary)] hover:border-[var(--action-primary)]/60 hover:text-[var(--text-primary)]"
+                  )}
+                >
+                  <span className="max-w-[116px] truncate">{edge.predicate}</span>
+                  {(isSelected || isHighlighted) && (
+                    <span className="font-mono text-[9.5px] opacity-75 tabular-nums">{edge.weight}</span>
+                  )}
+                </button>
+              );
+            })}
+
+            {/* Portrait-First Node Medallions */}
+            {stageNodes.map((node) => {
+              const pt = positions[node.id];
+              if (!pt) return null;
+              const isCoreHub = node.id === activeHubId && layout === "core" && visibleEdges.length > 0;
+              const r = nodeRadius(node, isCoreHub);
+              const sizePx = r * 2;
+              const isSelected = selectedNodeId === node.id;
+              const isTraceEnd = traceTargetId === node.id;
+              const isHighlighted = highlightedNodes ? highlightedNodes.has(node.id) : false;
+              const isDimmed = Boolean(highlightedNodes && !isHighlighted);
+              const accent = roleAccentVar(node);
+              const portraitOk = Boolean(node.portraitFileId && !failedPortraits[node.id]);
+
+              return (
+                <div
+                  key={node.id}
+                  data-graph-interactive="true"
+                  onPointerDown={(e) => {
+                    if (e.button !== 0) return;
+                    e.stopPropagation();
+                    nodeDragRef.current = {
+                      id: node.id,
+                      startClientX: e.clientX,
+                      startClientY: e.clientY,
+                      origX: pt.x,
+                      origY: pt.y,
+                      moved: false,
+                    };
+                  }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (Date.now() - lastDragEndAtRef.current < 160) return;
+                    selectNode(node.id, e.shiftKey);
+                  }}
+                  onDoubleClick={(e) => {
+                    e.stopPropagation();
+                    if (node.character) {
+                      onSelectCenter({ kind: "character", id: node.id });
+                    } else if (node.loreItem) {
+                      onSelectCenter({ kind: "lore", id: node.id });
+                    }
+                  }}
+                  style={{
+                    left: pt.x,
+                    top: pt.y,
+                    transform: "translate(-50%, -50%)",
+                    opacity: isDimmed ? 0.24 : 1,
+                    transition: "opacity 180ms ease",
+                  }}
+                  className={cn(
+                    "group absolute flex flex-col items-center cursor-pointer",
+                    isSelected || isCoreHub ? "z-20" : "z-10"
+                  )}
+                >
+                  {/* Medallion Avatar / Seal */}
+                  <div
+                    style={{
+                      width: sizePx,
+                      height: sizePx,
+                      borderColor: isSelected || isTraceEnd ? "var(--action-primary)" : accent,
+                      boxShadow:
+                        isSelected || isTraceEnd
+                          ? `0 0 0 4px color-mix(in srgb, var(--action-primary) 22%, transparent), 0 10px 24px -6px color-mix(in srgb, var(--text-primary) 22%, transparent)`
+                          : isCoreHub
+                            ? `0 0 0 4px color-mix(in srgb, ${accent} 14%, transparent), 0 8px 20px -6px color-mix(in srgb, var(--text-primary) 16%, transparent)`
+                            : `0 6px 14px -6px color-mix(in srgb, var(--text-primary) 14%, transparent)`,
+                      background: portraitOk
+                        ? "var(--bg-paper)"
+                        : `radial-gradient(circle at 32% 28%, color-mix(in srgb, ${accent} 22%, var(--bg-paper)) 0%, color-mix(in srgb, ${accent} 9%, var(--bg-surface)) 100%)`,
+                    }}
+                    className={cn(
+                      "relative flex items-center justify-center overflow-hidden border-2 transition-transform duration-150 group-hover:scale-105",
+                      node.entityKind === "character" ? "rounded-full" : "rounded-2xl"
+                    )}
+                  >
+                    {portraitOk ? (
+                      <img
+                        src={`/v1/platform/files/${encodeURIComponent(node.portraitFileId!)}/download`}
+                        alt={node.label}
+                        draggable={false}
+                        className="w-full h-full object-cover"
+                        onError={() => setFailedPortraits((prev) => ({ ...prev, [node.id]: true }))}
+                      />
+                    ) : node.entityKind === "character" ? (
+                      <>
+                        <span
+                          aria-hidden="true"
+                          style={{ borderColor: `color-mix(in srgb, ${accent} 28%, transparent)` }}
+                          className="pointer-events-none absolute inset-1 rounded-full border border-dashed"
+                        />
+                        <span
+                          style={{ color: accent }}
+                          className="font-serif text-lg font-bold tracking-tight select-none"
+                        >
+                          {node.label.trim().slice(0, 1) || "角"}
+                        </span>
+                      </>
+                    ) : (
+                      <span style={{ color: accent }}>{renderLoreIcon(node.loreCategory, "w-6 h-6")}</span>
+                    )}
+
+                    {/* Subtle Bind-Portrait Hint Pill on Hover When Missing Image */}
+                    {!portraitOk && (node.character || node.loreItem) && (
+                      <span className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-center gap-0.5 bg-[var(--bg-paper)]/85 py-0.5 text-[9px] font-medium text-[var(--text-secondary)] opacity-0 group-hover:opacity-100 transition-opacity">
+                        <Camera className="w-2.5 h-2.5" />
+                        <span>挂图</span>
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Degree Hub Counter Pill */}
+                  {node.degree >= 2 && (
+                    <span
+                      style={{
+                        borderColor: "var(--bg-paper)",
+                        backgroundColor: isCoreHub || isSelected ? "var(--action-primary)" : "var(--bg-surface)",
+                        color: isCoreHub || isSelected ? "var(--bg-paper)" : "var(--text-primary)",
+                      }}
+                      className="absolute -right-1 -top-1 flex h-5 min-w-[20px] items-center justify-center rounded-full border px-1 font-mono text-[10px] font-bold shadow-xs tabular-nums"
+                    >
+                      {node.degree}
+                    </span>
+                  )}
+
+                  {/* Caption Glass Plate */}
+                  <div
+                    className={cn(
+                      "mt-1.5 flex w-max max-w-[176px] items-center gap-1 rounded-lg border px-2.5 py-0.5 backdrop-blur-md shadow-xs",
+                      isSelected || isTraceEnd
+                        ? "border-[var(--action-primary)] bg-[var(--bg-paper)] text-[var(--action-primary)]"
+                        : "border-[var(--border-subtle)]/90 bg-[var(--bg-paper)]/92 text-[var(--text-primary)]"
+                    )}
+                  >
+                    <span className="truncate whitespace-nowrap text-[12px] font-semibold leading-tight">
+                      {node.label}
+                    </span>
+                    <span className="shrink-0 whitespace-nowrap text-[9.5px] font-medium text-[var(--text-muted)]">
+                      {node.entityKind === "character"
+                        ? roleLabel(node.roleType)
+                        : loreCategoryLabel(node.loreCategory)}
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         )}
 
-        {/* Bottom Floating Inspection Card */}
-        {inspected && (
-          <div className="absolute bottom-4 left-4 right-4 sm:right-auto sm:max-w-md rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-surface)]/95 p-3.5 shadow-lg backdrop-blur-md space-y-2">
-            {inspected.kind === "character" && (
-              <>
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span className="font-bold text-sm text-[var(--text-primary)] truncate">
-                      {inspected.item.name}
-                    </span>
-                    <Badge size="sm" variant={inspected.item.role_type === "protagonist" ? "success" : "secondary"}>
-                      {roleLabel(inspected.item.role_type)}
-                    </Badge>
-                    <span className="text-[11px] font-mono text-[var(--text-muted)] tabular-nums">
-                      {inspected.degree} 条关联
-                    </span>
-                  </div>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="primary"
-                    onClick={() => onSelectCenter({ kind: "character", id: inspected.item.id })}
-                    className="h-7 px-2.5 text-xs shrink-0"
-                  >
-                    打开角色卡
-                  </Button>
-                </div>
-                <p className="text-xs text-[var(--text-secondary)] line-clamp-2 leading-relaxed">
-                  {inspected.item.description || inspected.item.summary || "暂无人物简介"}
-                </p>
-              </>
-            )}
-
-            {inspected.kind === "lore" && (
-              <>
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span className="font-bold text-sm text-[var(--text-primary)] truncate">
-                      {inspected.item.title}
-                    </span>
-                    <Badge size="sm" variant="secondary">词条</Badge>
-                    <span className="text-[11px] font-mono text-[var(--text-muted)] tabular-nums">
-                      {inspected.degree} 条关联
-                    </span>
-                  </div>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="primary"
-                    onClick={() => onSelectCenter({ kind: "lore", id: inspected.item.id })}
-                    className="h-7 px-2.5 text-xs shrink-0"
-                  >
-                    打开词条
-                  </Button>
-                </div>
-                <p className="text-xs text-[var(--text-secondary)] line-clamp-2 leading-relaxed">
-                  {inspected.item.description || inspected.item.content || "暂无词条详情"}
-                </p>
-              </>
-            )}
-
-            {inspected.kind === "relation" && (
-              <>
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
-                    <span>{inspected.subjectName}</span>
-                    <ArrowRight className="w-3 h-3 text-[var(--text-muted)]" />
-                    <Badge size="sm" variant="info">{inspected.item.predicate}</Badge>
-                    <ArrowRight className="w-3 h-3 text-[var(--text-muted)]" />
-                    <span>{inspected.objectName}</span>
-                  </div>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="primary"
-                    onClick={() => onSelectCenter({ kind: "relation", id: inspected.item.id })}
-                    className="h-7 px-2.5 text-xs shrink-0"
-                  >
-                    编辑关系
-                  </Button>
-                </div>
-                <p className="text-xs text-[var(--text-secondary)] line-clamp-2 leading-relaxed">
-                  {inspected.item.description || `羁绊权重 ${inspected.item.weight}/100`}
-                </p>
-              </>
-            )}
-
-            {inspected.kind === "node" && (
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-semibold text-sm text-[var(--text-primary)] truncate">
-                  {inspected.label}
+        {/* Top-Left Core Focus Hubs & Compact Legend */}
+        {visibleNodes.length > 0 && (
+          <div
+            data-graph-interactive="true"
+            className="absolute left-4 top-3 z-30 flex flex-wrap items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/88 px-3 py-1.5 text-[11px] text-[var(--text-secondary)] shadow-xs backdrop-blur-md max-w-[calc(100%-2rem)] md:max-w-[calc(100%-23rem)]"
+          >
+            {topHubs.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1">
+                <span className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-[var(--text-muted)] mr-0.5">
+                  <Compass className="w-3 h-3 text-[var(--action-primary)]" />
+                  <span>核心枢纽:</span>
                 </span>
-                <span className="text-xs text-[var(--text-muted)] tabular-nums">
-                  {inspected.degree} 条关联
+                {topHubs.map((hub) => (
+                  <button
+                    key={hub.id}
+                    type="button"
+                    onClick={() => {
+                      selectNode(hub.id);
+                      focusNodeOnCanvas(hub.id);
+                    }}
+                    className={cn(
+                      "inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10.5px] transition-colors cursor-pointer",
+                      selectedNodeId === hub.id
+                        ? "border-[var(--action-primary)] bg-[var(--action-primary)]/12 text-[var(--action-primary)] font-semibold"
+                        : "border-[var(--border-subtle)] bg-[var(--bg-paper)]/75 text-[var(--text-primary)] hover:border-[var(--action-primary)]/50"
+                    )}
+                  >
+                    <span>{hub.label}</span>
+                    <span className="font-mono text-[9.5px] text-[var(--text-muted)] tabular-nums">
+                      {hub.degree}
+                    </span>
+                  </button>
+                ))}
+                <span className="mx-1 h-3 w-px bg-[var(--border-subtle)] hidden sm:inline-block" />
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center gap-2 text-[10.5px]">
+              <span className="inline-flex items-center gap-1">
+                <span className="h-2 w-2 rounded-full bg-[var(--action-primary)]" />
+                主角
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="h-2 w-2 rounded-full bg-[var(--status-warning)]" />
+                配角
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="h-2 w-2 rounded-full bg-[var(--status-danger)]" />
+                反派
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="h-2 w-2 rounded-xs bg-[var(--status-success)]" />
+                词条
+              </span>
+              <span className="hidden lg:inline text-[var(--text-muted)]">
+                · 单击检视 · Shift+点击查链路 · 双击开卡
+              </span>
+            </div>
+          </div>
+        )}
+
+        {/* Right Floating Glass Inspector Panel (Portrait Binding + Core Chain Tracer) */}
+        {(inspectedNode || inspectedEdge) && (
+          <aside
+            data-graph-interactive="true"
+            className="absolute right-4 top-3 bottom-3 z-30 w-[calc(100%-2rem)] sm:w-80 flex flex-col rounded-2xl border border-[var(--border-decorative)] bg-[var(--bg-surface)]/92 shadow-xl backdrop-blur-xl overflow-hidden"
+          >
+            {inspectedNode && (
+              <>
+                <div className="shrink-0 flex items-center justify-between gap-2 border-b border-[var(--border-subtle)]/80 px-4 py-3">
+                  <div className="flex items-center gap-2 min-w-0">
+                    {renderNodeAvatarMini(inspectedNode, "w-7 h-7")}
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <h3 className="truncate text-sm font-bold text-[var(--text-primary)]">
+                          {inspectedNode.label}
+                        </h3>
+                        <Badge
+                          size="sm"
+                          variant={
+                            inspectedNode.roleType === "protagonist"
+                              ? "success"
+                              : inspectedNode.entityKind === "lore"
+                                ? "info"
+                                : "secondary"
+                          }
+                        >
+                          {inspectedNode.entityKind === "character"
+                            ? roleLabel(inspectedNode.roleType)
+                            : loreCategoryLabel(inspectedNode.loreCategory)}
+                        </Badge>
+                      </div>
+                      <p className="text-[11px] font-mono text-[var(--text-muted)] tabular-nums">
+                        {inspectedNode.degree} 条直接关联
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    {(inspectedNode.character || inspectedNode.loreItem) && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="primary"
+                        onClick={() =>
+                          onSelectCenter(
+                            inspectedNode.character
+                              ? { kind: "character", id: inspectedNode.id }
+                              : { kind: "lore", id: inspectedNode.id }
+                          )
+                        }
+                        className="h-7 px-2.5 text-[11px]"
+                      >
+                        打开详情卡
+                      </Button>
+                    )}
+                    <button
+                      type="button"
+                      aria-label="关闭检视面板"
+                      onClick={() => {
+                        setSelectedNodeId(null);
+                        setTraceTargetId("");
+                      }}
+                      className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex-1 min-h-0 overflow-y-auto px-4 py-3.5 space-y-4 select-text">
+                  {/* Direct Portrait / Concept Art Binder */}
+                  {inspectedNode.character && (
+                    <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)]/65 p-3 space-y-2">
+                      <div className="flex items-center justify-between text-[11px] font-semibold text-[var(--text-muted)]">
+                        <span>人物立绘形象</span>
+                        <span>{inspectedNode.portraitFileId ? "已挂载" : "未挂载"}</span>
+                      </div>
+                      <VisualAssetFrame
+                        compact
+                        roundedFull
+                        novelId={novelId}
+                        fileId={inspectedNode.character.portrait_file_id}
+                        title={inspectedNode.character.name}
+                        generateLabel="AI 生成形象图"
+                        emptyLabel="未挂图"
+                        mediaAssets={mediaAssets}
+                        onMediaGenerated={onMediaGenerated}
+                        buildDefaultPrompt={() =>
+                          [
+                            `小说角色立绘：${inspectedNode.character!.name}`,
+                            roleLabel(inspectedNode.character!.role_type),
+                            inspectedNode.character!.description || inspectedNode.character!.summary || "",
+                          ]
+                            .filter(Boolean)
+                            .join("，")
+                        }
+                        onBoundFileId={async (nextFileId) => {
+                          const c = inspectedNode.character!;
+                          const updated = await api.worldview.updateCharacter(c.id, {
+                            expected_revision: c.revision,
+                            name: c.name,
+                            description: c.description || c.summary || "",
+                            aliases: c.aliases || [],
+                            role_type: normalizeRoleForBackend(c.role_type),
+                            status: c.status === "archived" ? "archived" : "active",
+                            portrait_file_id: nextFileId,
+                            profile: c.profile || {},
+                          });
+                          onCharacterUpdated?.(updated);
+                        }}
+                      />
+                    </div>
+                  )}
+
+                  {inspectedNode.loreItem && (
+                    <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)]/65 p-3 space-y-2">
+                      <div className="flex items-center justify-between text-[11px] font-semibold text-[var(--text-muted)]">
+                        <span>设定概念配图</span>
+                        <span>{inspectedNode.portraitFileId ? "已挂载" : "未挂载"}</span>
+                      </div>
+                      <VisualAssetFrame
+                        compact
+                        novelId={novelId}
+                        fileId={inspectedNode.loreItem.portrait_file_id}
+                        title={inspectedNode.loreItem.title}
+                        generateLabel="AI 生成设定图"
+                        emptyLabel="未配图"
+                        mediaAssets={mediaAssets}
+                        onMediaGenerated={onMediaGenerated}
+                        buildDefaultPrompt={() =>
+                          [
+                            `世界观概念图：${inspectedNode.loreItem!.title}`,
+                            loreCategoryLabel(inspectedNode.loreItem!.category),
+                            inspectedNode.loreItem!.description || inspectedNode.loreItem!.content || "",
+                          ]
+                            .filter(Boolean)
+                            .join("，")
+                        }
+                        onBoundFileId={async (nextFileId) => {
+                          const l = inspectedNode.loreItem!;
+                          const updated = await api.worldview.updateLore(l.id, {
+                            expected_revision: l.revision,
+                            title: l.title,
+                            description: l.description || l.content || "",
+                            category: normalizeLoreCategory(l.category),
+                            status: l.status === "archived" ? "archived" : "active",
+                            portrait_file_id: nextFileId,
+                            profile: l.profile || {},
+                          });
+                          onLoreUpdated?.(updated);
+                        }}
+                      />
+                    </div>
+                  )}
+
+                  {/* Summary Preview */}
+                  {(inspectedNode.character || inspectedNode.loreItem) && (
+                    <p className="text-xs text-[var(--text-secondary)] leading-relaxed line-clamp-4">
+                      {inspectedNode.character
+                        ? inspectedNode.character.description || inspectedNode.character.summary || "暂无人物简介"
+                        : inspectedNode.loreItem!.description || inspectedNode.loreItem!.content || "暂无词条描述"}
+                    </p>
+                  )}
+
+                  {/* Core Chain / Shortest-Path Tracer */}
+                  {inspectedNode.degree > 0 && traceCandidateNodes.length > 0 && (
+                    <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)]/65 p-3 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--text-primary)]">
+                          <Route className="w-3.5 h-3.5 text-[var(--action-primary)]" />
+                          <span>关系链路追踪</span>
+                        </span>
+                        {traceTargetId && (
+                          <button
+                            type="button"
+                            onClick={() => setTraceTargetId("")}
+                            className="text-[10.5px] text-[var(--action-primary)] hover:underline cursor-pointer"
+                          >
+                            清除追踪
+                          </button>
+                        )}
+                      </div>
+                      <select
+                        aria-label="追踪目标节点"
+                        value={traceTargetId}
+                        onChange={(e) => setTraceTargetId(e.target.value)}
+                        className="h-8 w-full rounded-lg border border-[var(--border-control)] bg-[var(--bg-surface)] px-2 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--action-primary)]"
+                      >
+                        <option value="">选择另一节点追踪最短关系链...</option>
+                        {traceCandidateNodes.map((cand) => (
+                          <option key={cand.id} value={cand.id}>
+                            {cand.label} ({cand.entityKind === "character" ? roleLabel(cand.roleType) : loreCategoryLabel(cand.loreCategory)})
+                          </option>
+                        ))}
+                      </select>
+
+                      {traceTargetId &&
+                        (traceResult ? (
+                          <div className="space-y-1.5 pt-1">
+                            {traceResult.steps.map((step, i) => (
+                              <div
+                                key={`${step.edgeId}-${i}`}
+                                className="flex flex-wrap items-center gap-1 rounded-lg border border-[var(--action-primary)]/25 bg-[var(--action-primary)]/6 px-2 py-1 text-[11px]"
+                              >
+                                <span className="font-semibold text-[var(--text-primary)]">{step.fromLabel}</span>
+                                <ArrowRight className="w-3 h-3 text-[var(--action-primary)] shrink-0" />
+                                <Badge size="sm" variant="info">
+                                  {step.predicate}
+                                </Badge>
+                                <ArrowRight className="w-3 h-3 text-[var(--action-primary)] shrink-0" />
+                                <span className="font-semibold text-[var(--text-primary)]">{step.toLabel}</span>
+                              </div>
+                            ))}
+                          </div>
+                        ) : (
+                          <p className="text-[11px] text-[var(--text-muted)]">
+                            当前「{inspectedNode.label}」与所选目标之间暂无连通关系路径。
+                          </p>
+                        ))}
+                    </div>
+                  )}
+
+                  {/* Direct Relations */}
+                  <div className="space-y-2">
+                    <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--text-muted)]">
+                      <Link2 className="w-3.5 h-3.5" />
+                      <span>直接关联链路 ({inspectedNodeRelations.length})</span>
+                    </div>
+                    {inspectedNodeRelations.length === 0 ? (
+                      <div className="rounded-xl border border-dashed border-[var(--border-subtle)] px-3 py-2.5 text-[11px] text-[var(--text-muted)]">
+                        尚未建立任何关系连线，可在左侧「设定 → 关系」中新增关系将此节点接入网络。
+                      </div>
+                    ) : (
+                      <div className="space-y-1.5">
+                        {inspectedNodeRelations.map((rel) => {
+                          const isOut = rel.source === inspectedNode.id;
+                          const otherId = isOut ? rel.target : rel.source;
+                          const otherNode = nodeById.get(otherId);
+                          return (
+                            <div
+                              key={rel.id}
+                              className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)]/65 p-2.5 space-y-1"
+                            >
+                              <div className="flex items-center justify-between gap-2 text-xs">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    selectNode(otherId);
+                                    focusNodeOnCanvas(otherId);
+                                  }}
+                                  className="inline-flex items-center gap-1.5 font-semibold text-[var(--text-primary)] hover:text-[var(--action-primary)] truncate cursor-pointer"
+                                >
+                                  {otherNode && renderNodeAvatarMini(otherNode, "w-5 h-5")}
+                                  <span className="truncate">{otherNode?.label || otherId.slice(0, 6)}</span>
+                                </button>
+                                <span className="font-mono text-[10px] text-[var(--text-muted)] tabular-nums shrink-0">
+                                  强度 {rel.weight}
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-1 text-[11px] text-[var(--text-secondary)]">
+                                <span>{isOut ? "主动 ·" : "被动 ·"}</span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectedEdgeId(rel.id);
+                                    setSelectedNodeId(null);
+                                  }}
+                                  className="text-[var(--action-primary)] hover:underline cursor-pointer truncate"
+                                >
+                                  {rel.predicate}
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </>
+            )}
+
+            {inspectedEdge && !inspectedNode && (
+              <>
+                <div className="shrink-0 flex items-center justify-between gap-2 border-b border-[var(--border-subtle)]/80 px-4 py-3">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <GitFork className="w-4 h-4 text-[var(--action-primary)] shrink-0" />
+                    <h3 className="truncate text-sm font-bold text-[var(--text-primary)]">
+                      关系链路详情
+                    </h3>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    {inspectedEdge.relation && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="primary"
+                        onClick={() => onSelectCenter({ kind: "relation", id: inspectedEdge.id })}
+                        className="h-7 px-2.5 text-[11px]"
+                      >
+                        编辑关系
+                      </Button>
+                    )}
+                    <button
+                      type="button"
+                      aria-label="关闭检视面板"
+                      onClick={() => setSelectedEdgeId(null)}
+                      className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex-1 min-h-0 overflow-y-auto px-4 py-4 space-y-4 select-text">
+                  <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)]/70 p-3 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      {(() => {
+                        const s = nodeById.get(inspectedEdge.source);
+                        const t = nodeById.get(inspectedEdge.target);
+                        return (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => s && selectNode(s.id)}
+                              className="flex items-center gap-1.5 min-w-0 font-semibold text-xs text-[var(--text-primary)] hover:text-[var(--action-primary)] cursor-pointer"
+                            >
+                              {s && renderNodeAvatarMini(s, "w-7 h-7")}
+                              <span className="truncate">{s?.label || inspectedEdge.source.slice(0, 6)}</span>
+                            </button>
+                            <ArrowRight className="w-3.5 h-3.5 text-[var(--action-primary)] shrink-0" />
+                            <button
+                              type="button"
+                              onClick={() => t && selectNode(t.id)}
+                              className="flex items-center gap-1.5 min-w-0 font-semibold text-xs text-[var(--text-primary)] hover:text-[var(--action-primary)] cursor-pointer"
+                            >
+                              {t && renderNodeAvatarMini(t, "w-7 h-7")}
+                              <span className="truncate">{t?.label || inspectedEdge.target.slice(0, 6)}</span>
+                            </button>
+                          </>
+                        );
+                      })()}
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <Badge size="sm" variant="info">
+                        {inspectedEdge.predicate}
+                      </Badge>
+                      <span className="font-mono text-[11px] text-[var(--text-muted)] tabular-nums">
+                        羁绊强度 {inspectedEdge.weight} / 100
+                      </span>
+                    </div>
+                    <div className="h-1.5 w-full rounded-full bg-[var(--bg-subtle)] overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-[var(--action-primary)]"
+                        style={{ width: `${Math.max(4, Math.min(100, inspectedEdge.weight))}%` }}
+                      />
+                    </div>
+                  </div>
+
+                  <p className="text-xs text-[var(--text-secondary)] leading-relaxed whitespace-pre-wrap">
+                    {inspectedEdge.description || "暂无关系脉络补充说明，点击右上角「编辑关系」补充背景故事。"}
+                  </p>
+                </div>
+              </>
+            )}
+          </aside>
+        )}
+
+        {/* Bottom Collapsible Dock for Unlinked Entities in Core Constellation Mode */}
+        {unlinkedDockVisible && (
+          <div
+            data-graph-interactive="true"
+            className={cn(
+              "absolute left-4 bottom-3 z-20 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/88 px-3 py-2 backdrop-blur-md shadow-xs transition-all max-w-[calc(100%-2rem)]",
+              inspectorOpen && "md:max-w-[calc(100%-22.5rem)]"
+            )}
+          >
+            <div className="flex items-center justify-between gap-3">
+              <button
+                type="button"
+                onClick={() => setDockExpanded((prev) => !prev)}
+                className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                {dockExpanded ? (
+                  <ChevronDown className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                ) : (
+                  <ChevronUp className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                )}
+                <span>待建立关联实体 ({unlinkedNodes.length})</span>
+                <span className="font-normal text-[var(--text-muted)] hidden sm:inline">
+                  点击可在右侧直接挂载立绘或查看设定
                 </span>
+              </button>
+            </div>
+
+            {dockExpanded && (
+              <div className="mt-2 flex flex-wrap gap-1.5 max-h-20 overflow-y-auto">
+                {unlinkedNodes.map((n) => (
+                  <button
+                    key={n.id}
+                    type="button"
+                    onClick={() => selectNode(n.id)}
+                    className={cn(
+                      "inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] transition-colors cursor-pointer",
+                      selectedNodeId === n.id
+                        ? "border-[var(--action-primary)] bg-[var(--action-primary)]/10 text-[var(--action-primary)] font-semibold"
+                        : "border-[var(--border-subtle)] bg-[var(--bg-paper)]/80 text-[var(--text-primary)] hover:border-[var(--action-primary)]/50"
+                    )}
+                  >
+                    {renderNodeAvatarMini(n, "w-4 h-4")}
+                    <span className="max-w-[130px] truncate">{n.label}</span>
+                  </button>
+                ))}
               </div>
             )}
           </div>

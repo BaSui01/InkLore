@@ -2162,8 +2162,16 @@ export function EditorRoute({
                   characters={characters}
                   lore={lore}
                   relations={relations}
+                  mediaAssets={mediaAssets}
                   activeChapterTitle={activeChapter?.title}
                   onBackToEditor={() => setCenterSelection({ kind: "chapter" })}
+                  onCharacterUpdated={(updated) => {
+                    setCharacters((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+                  }}
+                  onLoreUpdated={(updated) => {
+                    setLore((prev) => prev.map((l) => (l.id === updated.id ? updated : l)));
+                  }}
+                  onMediaGenerated={() => void loadExtraDomains()}
                   onSelectCenter={setCenterSelection}
                 />
               ) : centerSelection.kind === "character" && selectedCharacter && effectiveNovelId ? (

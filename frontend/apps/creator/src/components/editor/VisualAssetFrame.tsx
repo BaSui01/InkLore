@@ -14,6 +14,8 @@ export interface VisualAssetFrameProps {
   buildDefaultPrompt: () => string;
   mediaAssets?: MediaAsset[];
   disabled?: boolean;
+  compact?: boolean;
+  roundedFull?: boolean;
   onBoundFileId: (nextFileId: string | null, promptUsed?: string) => Promise<void> | void;
   onMediaGenerated?: () => void;
 }
@@ -27,6 +29,8 @@ export function VisualAssetFrame({
   buildDefaultPrompt,
   mediaAssets = [],
   disabled = false,
+  compact = false,
+  roundedFull = false,
   onBoundFileId,
   onMediaGenerated,
 }: VisualAssetFrameProps) {
@@ -136,6 +140,132 @@ export function VisualAssetFrame({
     }
   };
 
+  if (compact) {
+    return (
+      <div className="space-y-2">
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/*"
+          onChange={(e) => void handleUploadFile(e)}
+          className="hidden"
+        />
+        <div className="flex items-center gap-3">
+          <div
+            className={cn(
+              "relative w-[76px] h-[76px] shrink-0 overflow-hidden border border-[var(--border-subtle)] bg-[var(--bg-paper)]/75 flex items-center justify-center",
+              roundedFull ? "rounded-full" : "rounded-xl"
+            )}
+          >
+            {fileId && !imgFailed ? (
+              <img
+                src={imageUrl}
+                alt={title}
+                className="w-full h-full object-cover"
+                onError={() => setImgFailed(true)}
+              />
+            ) : (
+              <div className="p-2 text-center text-[var(--text-muted)]">
+                <ImageIcon className="w-5 h-5 mx-auto opacity-55" />
+                <span className="mt-0.5 block text-[10px] leading-tight">{emptyLabel}</span>
+              </div>
+            )}
+            {(generating || uploading || savingBind) && (
+              <div className="absolute inset-0 bg-[var(--bg-paper)]/75 backdrop-blur-xs flex items-center justify-center">
+                <Loader2 className="w-4 h-4 animate-spin text-[var(--action-primary)]" />
+              </div>
+            )}
+          </div>
+
+          <div className="flex-1 min-w-0 space-y-1.5">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={busy}
+              loading={generating}
+              icon={<Sparkles className="w-3 h-3 text-[var(--action-primary)]" />}
+              onClick={() => void handleGenerate()}
+              className="w-full h-7 px-2 text-[11px] justify-center"
+            >
+              {generateLabel}
+            </Button>
+            <div className="flex items-center gap-1">
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                disabled={busy}
+                loading={uploading}
+                icon={<Upload className="w-3 h-3" />}
+                onClick={() => fileInputRef.current?.click()}
+                className="flex-1 h-7 px-1.5 text-[11px] border border-[var(--border-subtle)]"
+              >
+                上传
+              </Button>
+              {mediaAssets.length > 0 && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={pickerOpen ? "secondary" : "ghost"}
+                  disabled={busy}
+                  icon={<Images className="w-3 h-3" />}
+                  onClick={() => setPickerOpen((prev) => !prev)}
+                  title="从本书视觉素材库选择"
+                  className="h-7 px-2 text-[11px] border border-[var(--border-subtle)]"
+                >
+                  图库
+                </Button>
+              )}
+              {fileId && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  disabled={busy}
+                  aria-label="移除图片"
+                  title="移除图片"
+                  onClick={() => void handleRemove()}
+                  className="h-7 w-7 p-0 text-[var(--text-muted)] hover:text-[var(--status-danger)] border border-[var(--border-subtle)]"
+                >
+                  <Trash2 className="w-3 h-3" />
+                </Button>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {pickerOpen && mediaAssets.length > 0 && (
+          <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-paper)] p-1.5 grid grid-cols-4 gap-1 max-h-28 overflow-y-auto">
+            {mediaAssets.map((asset) => {
+              const active = fileId === asset.file_id;
+              return (
+                <button
+                  key={asset.id}
+                  type="button"
+                  onClick={() => void handleSelectExisting(asset.file_id)}
+                  title={asset.caption || asset.kind}
+                  className={cn(
+                    "aspect-square rounded overflow-hidden border transition-all cursor-pointer",
+                    active
+                      ? "border-[var(--action-primary)] ring-1 ring-[var(--action-primary)]"
+                      : "border-[var(--border-subtle)] hover:border-[var(--action-primary)]/60"
+                  )}
+                >
+                  <img
+                    src={`/v1/platform/files/${encodeURIComponent(asset.file_id)}/download`}
+                    alt={asset.caption || asset.kind}
+                    className="w-full h-full object-cover"
+                  />
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="shrink-0 flex flex-col gap-2 w-36 sm:w-44">
       <div className="relative aspect-[3/4] w-full rounded-xl overflow-hidden border border-[var(--border-subtle)] bg-[var(--bg-surface)]/70 flex items-center justify-center group">
@@ -229,7 +359,133 @@ export function VisualAssetFrame({
         <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1.5 grid grid-cols-3 gap-1 max-h-32 overflow-y-auto">
           {mediaAssets.map((asset) => {
             const active = fileId === asset.file_id;
-            return (
+            if (compact) {
+    return (
+      <div className="space-y-2">
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/*"
+          onChange={(e) => void handleUploadFile(e)}
+          className="hidden"
+        />
+        <div className="flex items-center gap-3">
+          <div
+            className={cn(
+              "relative w-[76px] h-[76px] shrink-0 overflow-hidden border border-[var(--border-subtle)] bg-[var(--bg-paper)]/75 flex items-center justify-center",
+              roundedFull ? "rounded-full" : "rounded-xl"
+            )}
+          >
+            {fileId && !imgFailed ? (
+              <img
+                src={imageUrl}
+                alt={title}
+                className="w-full h-full object-cover"
+                onError={() => setImgFailed(true)}
+              />
+            ) : (
+              <div className="p-2 text-center text-[var(--text-muted)]">
+                <ImageIcon className="w-5 h-5 mx-auto opacity-55" />
+                <span className="mt-0.5 block text-[10px] leading-tight">{emptyLabel}</span>
+              </div>
+            )}
+            {(generating || uploading || savingBind) && (
+              <div className="absolute inset-0 bg-[var(--bg-paper)]/75 backdrop-blur-xs flex items-center justify-center">
+                <Loader2 className="w-4 h-4 animate-spin text-[var(--action-primary)]" />
+              </div>
+            )}
+          </div>
+
+          <div className="flex-1 min-w-0 space-y-1.5">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={busy}
+              loading={generating}
+              icon={<Sparkles className="w-3 h-3 text-[var(--action-primary)]" />}
+              onClick={() => void handleGenerate()}
+              className="w-full h-7 px-2 text-[11px] justify-center"
+            >
+              {generateLabel}
+            </Button>
+            <div className="flex items-center gap-1">
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                disabled={busy}
+                loading={uploading}
+                icon={<Upload className="w-3 h-3" />}
+                onClick={() => fileInputRef.current?.click()}
+                className="flex-1 h-7 px-1.5 text-[11px] border border-[var(--border-subtle)]"
+              >
+                上传
+              </Button>
+              {mediaAssets.length > 0 && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={pickerOpen ? "secondary" : "ghost"}
+                  disabled={busy}
+                  icon={<Images className="w-3 h-3" />}
+                  onClick={() => setPickerOpen((prev) => !prev)}
+                  title="从本书视觉素材库选择"
+                  className="h-7 px-2 text-[11px] border border-[var(--border-subtle)]"
+                >
+                  图库
+                </Button>
+              )}
+              {fileId && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  disabled={busy}
+                  aria-label="移除图片"
+                  title="移除图片"
+                  onClick={() => void handleRemove()}
+                  className="h-7 w-7 p-0 text-[var(--text-muted)] hover:text-[var(--status-danger)] border border-[var(--border-subtle)]"
+                >
+                  <Trash2 className="w-3 h-3" />
+                </Button>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {pickerOpen && mediaAssets.length > 0 && (
+          <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-paper)] p-1.5 grid grid-cols-4 gap-1 max-h-28 overflow-y-auto">
+            {mediaAssets.map((asset) => {
+              const active = fileId === asset.file_id;
+              return (
+                <button
+                  key={asset.id}
+                  type="button"
+                  onClick={() => void handleSelectExisting(asset.file_id)}
+                  title={asset.caption || asset.kind}
+                  className={cn(
+                    "aspect-square rounded overflow-hidden border transition-all cursor-pointer",
+                    active
+                      ? "border-[var(--action-primary)] ring-1 ring-[var(--action-primary)]"
+                      : "border-[var(--border-subtle)] hover:border-[var(--action-primary)]/60"
+                  )}
+                >
+                  <img
+                    src={`/v1/platform/files/${encodeURIComponent(asset.file_id)}/download`}
+                    alt={asset.caption || asset.kind}
+                    className="w-full h-full object-cover"
+                  />
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  return (
               <button
                 key={asset.id}
                 type="button"
