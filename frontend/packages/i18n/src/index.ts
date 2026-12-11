@@ -4,7 +4,5 @@
  */
 
 export * from "./types";
-export * from "./locales/zh-CN";
-export * from "./locales/en-US";
 export * from "./store";
 export * from "./icons";
