@@ -55,6 +55,13 @@ export interface DownloadConfig {
   idempotencyKey?: UUID | string;
 }
 
+export interface UploadBinaryOptions {
+  method?: "PUT" | "POST";
+  contentType?: string;
+  signal?: AbortSignal;
+  idempotencyKey?: UUID | string;
+}
+
 export interface ApiClientOptions {
   baseUrl?: string;
   session: AuthSession;
@@ -336,43 +343,101 @@ export class ApiClient {
    */
   async download(config: DownloadConfig): Promise<DownloadResult> {
     const initialEpoch = this.session.getSessionEpoch();
-    const url = this.buildUrl(config.path, config.pathParams, config.query, config.method || "GET");
-    const headers: Record<string, string> = {
-      "X-Request-ID": generateUUID(),
+    const method = config.method || "GET";
+    const url = this.buildUrl(config.path, config.pathParams, config.query, method);
+    const body = config.body !== undefined ? JSON.stringify(config.body) : undefined;
+
+    const send = async () => {
+      const headers: Record<string, string> = {
+        "X-Request-ID": generateUUID(),
+      };
+      if (body !== undefined) {
+        headers["Content-Type"] = "application/json";
+      }
+      const expiresAt = this.session.getSnapshot().accessExpiresAt;
+      if (
+        this.session.getStatus() === "authenticated" &&
+        (!this.session.getAccessToken() || (expiresAt !== null && expiresAt <= Date.now() + 10000))
+      ) {
+        try {
+          await this.session.refresh();
+        } catch {
+          // Allow 401 handler below to attempt refresh or fail consistently
+        }
+      }
+      const token = this.session.getAccessToken();
+      if (token) {
+        headers["Authorization"] = `Bearer ${token}`;
+      }
+      if (method !== "GET") {
+        const csrf = this.session.getCsrfToken();
+        if (csrf) headers["X-CSRF-Token"] = csrf;
+        if (config.idempotencyKey) headers["Idempotency-Key"] = config.idempotencyKey;
+      }
+
+      return fetch(url, {
+        method,
+        headers,
+        body,
+        credentials: "same-origin",
+        signal: config.signal,
+      });
     };
 
-    const expiresAt = this.session.getSnapshot().accessExpiresAt;
-    if (this.session.getStatus() === "authenticated" && expiresAt !== null && expiresAt <= Date.now() + 10000) {
-      await this.session.refresh();
+    let res = await send();
+    if (res.status === 401) {
+      if (this.session.getSessionEpoch() !== initialEpoch) {
+        throw new ApiError({
+          httpStatus: 401,
+          code: "auth.session_epoch_changed",
+          message_key: "errors.auth.session_epoch_changed",
+          details: {},
+        });
+      }
+      try {
+        await this.session.refresh();
+      } catch {
+        if (this.session.getSessionEpoch() === initialEpoch && this.onSessionInvalid) {
+          this.onSessionInvalid();
+        }
+        const errEnvelope = await this.parseErrorResponse(res);
+        throw new ApiError({
+          httpStatus: 401,
+          code: errEnvelope.code || "auth.unauthenticated",
+          message_key: errEnvelope.message_key,
+          details: errEnvelope.details,
+          request_id: errEnvelope.request_id,
+          trace_id: errEnvelope.trace_id,
+        });
+      }
+      if (this.session.getSessionEpoch() !== initialEpoch) {
+        throw new ApiError({
+          httpStatus: 401,
+          code: "auth.session_epoch_changed",
+          message_key: "errors.auth.session_epoch_changed",
+          details: {},
+        });
+      }
+      res = await send();
     }
-    const token = this.session.getAccessToken();
-    if (token) {
-      headers["Authorization"] = `Bearer ${token}`;
-    }
-
-    const res = await fetch(url, {
-      method: config.method || "GET",
-      headers,
-      credentials: "same-origin",
-      signal: config.signal,
-    });
 
     if (!res.ok) {
       const contentType = res.headers.get("content-type") || "";
       if (contentType.includes("application/json")) {
-        const errJson = await res.json().catch(() => ({}));
+        const errEnvelope = await this.parseErrorResponse(res);
         throw new ApiError({
           httpStatus: res.status,
-          code: errJson.code || "platform.download_failed",
-          message_key: errJson.message_key,
-          details: errJson.details,
-          request_id: errJson.request_id,
-          trace_id: errJson.trace_id,
+          code: errEnvelope.code || "platform.download_failed",
+          message_key: errEnvelope.message_key,
+          details: errEnvelope.details,
+          request_id: errEnvelope.request_id,
+          trace_id: errEnvelope.trace_id,
         });
       }
       throw new ApiError({
         httpStatus: res.status,
         code: "platform.download_failed",
+        message_key: "errors.platform.download_failed",
         details: { statusText: res.statusText },
       });
     }
@@ -398,6 +463,110 @@ export class ApiClient {
       sizeBytes: blob.size,
       sha256: res.headers.get("x-content-sha256") || undefined,
     };
+  }
+
+  /**
+   * 原始二进制上传（分片 PUT/POST，支持 401 自动刷新后重试）
+   */
+  async uploadBinary<TRes>(
+    path: string,
+    body: Blob | ArrayBuffer | Uint8Array,
+    options?: UploadBinaryOptions
+  ): Promise<SuccessEnvelope<TRes>> {
+    const initialEpoch = this.session.getSessionEpoch();
+    const method = options?.method || "PUT";
+    const url = this.buildUrl(path, undefined, undefined, method);
+    const idempotencyKey = options?.idempotencyKey;
+
+    const send = async () => {
+      const headers: Record<string, string> = {
+        Accept: "application/json",
+        "Content-Type": options?.contentType || "application/octet-stream",
+        "X-Request-ID": generateUUID(),
+      };
+      const expiresAt = this.session.getSnapshot().accessExpiresAt;
+      if (
+        this.session.getStatus() === "authenticated" &&
+        (!this.session.getAccessToken() || (expiresAt !== null && expiresAt <= Date.now() + 10000))
+      ) {
+        try {
+          await this.session.refresh();
+        } catch {
+          // Let 401 handling decide session validity
+        }
+      }
+      const token = this.session.getAccessToken();
+      if (token) headers["Authorization"] = `Bearer ${token}`;
+      const csrf = this.session.getCsrfToken();
+      if (csrf) headers["X-CSRF-Token"] = csrf;
+      if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;
+
+      const payload: BodyInit =
+        body instanceof Uint8Array
+          ? body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength) as ArrayBuffer
+          : body;
+      return fetch(url, { method, headers, body: payload, credentials: "same-origin", signal: options?.signal });
+    };
+
+    let res = await send();
+    if (res.status === 401) {
+      if (this.session.getSessionEpoch() !== initialEpoch) {
+        throw new ApiError({
+          httpStatus: 401,
+          code: "auth.session_epoch_changed",
+          message_key: "errors.auth.session_epoch_changed",
+          details: {},
+        });
+      }
+      try {
+        await this.session.refresh();
+      } catch {
+        if (this.session.getSessionEpoch() === initialEpoch && this.onSessionInvalid) {
+          this.onSessionInvalid();
+        }
+        const errEnvelope = await this.parseErrorResponse(res);
+        throw new ApiError({
+          httpStatus: 401,
+          code: errEnvelope.code || "auth.unauthenticated",
+          message_key: errEnvelope.message_key,
+          details: errEnvelope.details,
+          request_id: errEnvelope.request_id,
+          trace_id: errEnvelope.trace_id,
+        });
+      }
+      if (this.session.getSessionEpoch() !== initialEpoch) {
+        throw new ApiError({
+          httpStatus: 401,
+          code: "auth.session_epoch_changed",
+          message_key: "errors.auth.session_epoch_changed",
+          details: {},
+        });
+      }
+      res = await send();
+    }
+
+    if (res.ok) {
+      if (this.session.getSessionEpoch() !== initialEpoch) {
+        throw new ApiError({
+          httpStatus: 409,
+          code: "auth.session_epoch_mismatch",
+          message_key: "errors.auth.session_epoch_mismatch",
+          details: {},
+        });
+      }
+      const rawJson = await this.readSuccessBody(res);
+      return this.normalizeSuccessEnvelope<TRes>(rawJson, res);
+    }
+
+    const errEnvelope = await this.parseErrorResponse(res);
+    throw new ApiError({
+      httpStatus: res.status,
+      code: errEnvelope.code,
+      message_key: errEnvelope.message_key,
+      details: errEnvelope.details,
+      request_id: errEnvelope.request_id,
+      trace_id: errEnvelope.trace_id,
+    });
   }
 
   /**
@@ -572,12 +741,21 @@ export class ApiClient {
    * 规范化成功封套并校验安全整数
    */
   private normalizeSuccessEnvelope<TRes>(raw: any, res: Response): SuccessEnvelope<TRes> {
-    const data = raw && typeof raw === "object" && "data" in raw ? raw.data : raw;
+    if (!raw || typeof raw !== "object" || !("data" in raw)) {
+      throw new ApiError({
+        httpStatus: res.status || 502,
+        code: "platform.invalid_response_envelope",
+        message_key: "errors.platform.invalid_response_envelope",
+        details: {},
+        request_id: res.headers.get("x-request-id") || undefined,
+        trace_id: res.headers.get("x-trace-id") || undefined,
+      });
+    }
     return {
-      code: raw?.code || "ok",
-      data: data as TRes,
-      request_id: raw?.request_id || res.headers.get("x-request-id") || generateUUID(),
-      trace_id: raw?.trace_id || res.headers.get("x-trace-id") || "",
+      code: raw.code || "ok",
+      data: raw.data as TRes,
+      request_id: raw.request_id || res.headers.get("x-request-id") || generateUUID(),
+      trace_id: raw.trace_id || res.headers.get("x-trace-id") || "",
     };
   }
 

@@ -100,6 +100,7 @@ import {
   DownloadResult,
   UserProfile,
   UpdateProfileInput,
+  generateUUID,
 } from "@inklore/contracts";
 
 function requireNovel(value: Novel, novelId: string): Novel {
@@ -184,6 +185,11 @@ export class ApiSDK {
     return this.session;
   }
 
+  /** 获取底层统一 HTTP 客户端 */
+  getClient(): ApiClient {
+    return this.client;
+  }
+
 
 
   // ==========================================
@@ -241,18 +247,18 @@ export class ApiSDK {
     /** 上传文件至平台文件服务 (POST /v1/platform/files) */
     uploadFile: async (
       file: File,
-      purpose: "import" | "inspiration" | "cover" | string,
+      purpose: "import" | "inspiration_source" | "avatar",
       novelId?: string
-    ): Promise<{ id: string; original_name: string; size_bytes: number; content_type: string }> => {
+    ): Promise<{ id: string; filename: string; size_bytes: number; media_type: string }> => {
       const form = new FormData();
       form.append("file", file);
       form.append("purpose", purpose);
       if (novelId) form.append("novel_id", novelId);
       const res = await this.client.uploadMultipart<{
         id: string;
-        original_name: string;
+        filename: string;
         size_bytes: number;
-        content_type: string;
+        media_type: string;
       }>("/v1/platform/files", form);
       return res.data;
     },
@@ -1653,7 +1659,7 @@ export class ApiSDK {
 
     setCardState: async (
       cardId: string,
-      input: { expected_revision: number; state: "approved" | "rejected" | "archived" },
+      input: { expected_revision: number; state: "suggested" | "archived" },
       idempotencyKey?: string
     ): Promise<InspirationCard> => {
       const res = await this.client.request<typeof input, InspirationCard>({
@@ -1665,6 +1671,105 @@ export class ApiSDK {
         idempotencyKey: idempotencyKey ?? crypto.randomUUID(),
       });
       return res.data;
+    },
+  };
+
+  // ==========================================
+  // 8. 平台文件服务 (Files)
+  // ==========================================
+  readonly files = {
+    downloadBlob: async (fileId: string, signal?: AbortSignal): Promise<DownloadResult> => {
+      return this.client.download({
+        operationId: "platform_downloadFile",
+        path: "/v1/platform/files/:file_id/download",
+        pathParams: { file_id: fileId },
+        signal,
+      });
+    },
+
+    uploadChunked: async (
+      file: File,
+      purpose: "import" | "inspiration_source" | "avatar",
+      options?: {
+        novelId?: string;
+        chunkSize?: number;
+        onProgress?: (percent: number) => void;
+        signal?: AbortSignal;
+      }
+    ): Promise<{ id: string; filename: string; size_bytes: number; media_type: string }> => {
+      const requestedChunkSize = options?.chunkSize ?? 1024 * 1024;
+      const clampedChunkSize = Math.min(Math.max(requestedChunkSize, 64 * 1024), 16 * 1024 * 1024);
+      options?.onProgress?.(0);
+
+      const sessionRes = await this.client.request<
+        {
+          filename: string;
+          media_type: string;
+          purpose: "import" | "inspiration_source" | "avatar";
+          novel_id?: string;
+          total_bytes: number;
+          chunk_size?: number;
+        },
+        {
+          upload_id: string;
+          chunk_size: number;
+          status: string;
+          parts?: Array<{ part_number: number }>;
+        }
+      >({
+        operationId: "platform_initiateUpload",
+        method: "POST",
+        path: "/v1/platform/files/uploads",
+        body: {
+          filename: file.name,
+          media_type: file.type || "application/octet-stream",
+          purpose,
+          novel_id: options?.novelId,
+          total_bytes: file.size,
+          chunk_size: clampedChunkSize,
+        },
+        signal: options?.signal,
+        idempotencyKey: generateUUID(),
+      });
+
+      const session = sessionRes.data;
+      const chunkSize = session.chunk_size > 0 ? session.chunk_size : clampedChunkSize;
+      const totalParts = Math.max(1, Math.ceil(file.size / chunkSize));
+      const completedSet = new Set((session.parts ?? []).map((p) => p.part_number));
+
+      for (let partNumber = 1; partNumber <= totalParts; partNumber += 1) {
+        if (!completedSet.has(partNumber)) {
+          const start = (partNumber - 1) * chunkSize;
+          const end = Math.min(start + chunkSize, file.size);
+          const chunk = file.slice(start, end);
+          await this.client.uploadBinary<unknown>(
+            `/v1/platform/files/uploads/${encodeURIComponent(session.upload_id)}/parts/${partNumber}`,
+            chunk,
+            {
+              method: "PUT",
+              contentType: "application/octet-stream",
+              signal: options?.signal,
+            }
+          );
+        }
+        options?.onProgress?.(Math.min(95, Math.round((partNumber / totalParts) * 95)));
+      }
+
+      const completeRes = await this.client.request<
+        Record<string, never>,
+        { id: string; filename: string; size_bytes: number; media_type: string }
+      >({
+        operationId: "platform_completeUpload",
+        method: "POST",
+        path: "/v1/platform/files/uploads/:upload_id/complete",
+        pathParams: { upload_id: session.upload_id },
+        body: {},
+        signal: options?.signal,
+        idempotencyKey: generateUUID(),
+      });
+
+      options?.onProgress?.(100);
+      return completeRes.data;
     },
   };
 }

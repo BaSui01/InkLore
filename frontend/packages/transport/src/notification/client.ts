@@ -11,6 +11,7 @@
  */
 
 import { PlatformNotificationMessage } from "@inklore/contracts";
+import { ApiClient } from "../http/client";
 import { AuthSession } from "../http/session";
 import { reportSafeDiagnostic } from "../http/diagnostic";
 import { stripTrailingSlashes } from "../base-url";
@@ -20,11 +21,13 @@ export type NotificationHandler = (msg: PlatformNotificationMessage) => void;
 export interface NotificationClientOptions {
   baseUrl?: string;
   session: AuthSession;
+  client?: ApiClient;
 }
 
 export class NotificationClient {
   private readonly baseUrl: string;
   private readonly session: AuthSession;
+  private readonly client: ApiClient;
   private ws: WebSocket | null = null;
   private isDisposed = false;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -38,6 +41,7 @@ export class NotificationClient {
   constructor(options: NotificationClientOptions) {
     this.baseUrl = stripTrailingSlashes(options.baseUrl || "");
     this.session = options.session;
+    this.client = options.client ?? new ApiClient({ baseUrl: this.baseUrl, session: this.session });
   }
 
   /**
@@ -76,30 +80,14 @@ export class NotificationClient {
     }
 
     try {
-      // 步骤 1：通过 POST /v1/auth/ws-ticket 获取一次性票据
-      const ticketUrl = `${this.baseUrl}/v1/auth/ws-ticket`;
-      const token = this.session.getAccessToken();
-      const headers: Record<string, string> = {
-        "Content-Type": "application/json",
-        Accept: "application/json",
-      };
-      if (token) {
-        headers["Authorization"] = `Bearer ${token}`;
-      }
-
-      const res = await fetch(ticketUrl, {
+      // 步骤 1：通过 POST /v1/auth/ws-ticket 获取一次性票据（复用 ApiClient 自动刷新 401 并携带 CSRF）
+      const ticketRes = await this.client.request<{ audience: string }, { ticket: string }>({
+        operationId: "auth_issueWsTicket",
         method: "POST",
-        headers,
-        credentials: "same-origin",
-        body: JSON.stringify({ audience: this.session.getAudience() }),
+        path: "/v1/auth/ws-ticket",
+        body: { audience: this.session.getAudience() },
       });
-
-      if (!res.ok) {
-        throw new Error(`Failed to obtain WS ticket: ${res.status}`);
-      }
-
-      const ticketBody = await res.json();
-      const ticket = ticketBody.data?.ticket;
+      const ticket = ticketRes.data?.ticket;
       if (!ticket) {
         throw new Error("No ticket returned from ws-ticket endpoint");
       }

@@ -122,14 +122,41 @@ importers:
 
   packages/i18n: {}
 
-  packages/recovery: {}
+  packages/recovery:
+    dependencies:
+      '@inklore/contracts':
+        specifier: workspace:*
+        version: link:../contracts
 
-  packages/run-ui: {}
+  packages/run-ui:
+    dependencies:
+      '@inklore/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@inklore/i18n':
+        specifier: workspace:*
+        version: link:../i18n
+      '@inklore/transport':
+        specifier: workspace:*
+        version: link:../transport
+      '@inklore/ui':
+        specifier: workspace:*
+        version: link:../ui
 
-  packages/transport: {}
+  packages/transport:
+    dependencies:
+      '@inklore/contracts':
+        specifier: workspace:*
+        version: link:../contracts
 
   packages/ui:
     dependencies:
+      '@inklore/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@inklore/i18n':
+        specifier: workspace:*
+        version: link:../i18n
       '@lobehub/icons-static-svg':
         specifier: ^1.107.0
         version: 1.107.0

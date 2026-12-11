@@ -1,4 +1,5 @@
 import { agentZhCN } from "./agent";
+import { errorsZhCN } from "./errors";
 import { mailZhCN } from "./mail";
 import { writingZhCN } from "./writing";
 import { foundationZhCN } from "./foundation-zh-CN";
@@ -16,6 +17,7 @@ import { complianceZhCN } from "./compliance";
 
 const localeDict: Record<string, string> = {
   ...agentZhCN,
+  ...errorsZhCN,
   ...foundationZhCN,
 
   "common.create": "新建",
@@ -830,7 +832,7 @@ const localeDict: Record<string, string> = {
   "admin.channels.modal_base_url_ph": "例如：https://api.openai.com/v1",
   "admin.channels.protocol_label": "接口协议",
   "admin.protocols.openai_chat": "openai",
-  "admin.protocols.openai_responses": "responses",
+  "admin.protocols.responses": "responses",
   "admin.protocols.anthropic": "anthropic",
   "admin.protocols.gemini": "gemini",
   "admin.protocols.interactions": "interactions",
@@ -857,7 +859,7 @@ const localeDict: Record<string, string> = {
   "admin.channels.modal_rpm": "RPM 限制",
   "admin.channels.modal_concurrency": "最大并发数",
   "admin.channels.modal_secret_locator": "安全凭据定位符 (Secret Locator)",
-  "admin.channels.modal_secret_locator_ph": "例如：secret://vault/deepseek-primary 或 env://DEEPSEEK_API_KEY",
+  "admin.channels.modal_secret_locator_ph": "例如：secret://vault/openai-primary",
   "admin.channels.modal_secret_help": "遵循密钥安全规范：凭据定位符必须为受信任的 Secret Store 引用，严禁明文入库。",
   "admin.channels.modal_enabled": "启用该模型渠道",
   "admin.channels.modal_cancel": "取消",

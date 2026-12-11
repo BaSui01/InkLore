@@ -1163,13 +1163,13 @@ export interface InspirationAsset {
 
 export interface CreateInspirationAssetInput {
   title: string;
-  source_kind: "upload" | "paste" | "url";
+  source_kind: "file" | "paste";
   file_id?: string;
   paste_text?: string;
   author?: string;
   source_url?: string;
-  source_note?: string;
-  rights_status: "personal_study" | "authorized" | "public_domain" | "unknown";
+  source_note: string;
+  rights_status: "owned" | "licensed" | "public_domain" | "unknown";
 }
 
 export interface InspirationAnalysis {
@@ -1177,7 +1177,7 @@ export interface InspirationAnalysis {
   revision: number;
   novel_id?: string | null;
   asset_id?: string | null;
-  kind: "style" | "outline" | "pacing" | "hooks" | "ideas" | string;
+  kind: "deconstruction" | "style" | "ideas" | string;
   brief: string;
   state: string;
   failure_code?: string | null;
@@ -1186,7 +1186,7 @@ export interface InspirationAnalysis {
 }
 
 export interface CreateInspirationAnalysisInput {
-  kind: "style" | "outline" | "pacing" | "hooks" | "ideas";
+  kind: "deconstruction" | "style" | "ideas";
   asset_id?: string;
   asset_revision?: number;
   novel_id?: string;
@@ -1229,11 +1229,11 @@ export interface InspirationCard {
   revision: number;
   novel_id?: string | null;
   title: string;
-  category: string;
+  category: "opening" | "conflict" | "twist" | "cliffhanger" | "setting" | string;
   body: string;
   rationale: string;
-  source_kind: string;
-  state: "draft" | "approved" | "rejected" | "archived" | string;
+  source_kind: "original" | "reference" | string;
+  state: "suggested" | "archived" | "deleted" | string;
   created_at: string;
   updated_at: string;
 }
@@ -1241,9 +1241,9 @@ export interface InspirationCard {
 export interface CreateInspirationCardInput {
   novel_id?: string;
   title: string;
-  category: string;
+  category: "opening" | "conflict" | "twist" | "cliffhanger" | "setting";
   body: string;
   rationale?: string;
-  source_kind: "manual" | "analysis" | "reflection" | string;
+  source_kind: "original" | "reference";
   source_report_id?: string;
 }

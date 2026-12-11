@@ -1,8 +1,10 @@
 import { agentEnUS } from "./agent";
+import { errorsEnUS } from "./errors";
 import { foundationEnUS } from "./foundation-en-US";
 
 export const coreEnUS: Record<string, string> = {
   ...agentEnUS,
+  ...errorsEnUS,
   ...foundationEnUS,
 
   "common.create": "Create",
@@ -817,7 +819,7 @@ export const coreEnUS: Record<string, string> = {
   "admin.channels.modal_base_url_ph": "e.g. https://api.openai.com/v1",
   "admin.channels.protocol_label": "Protocol",
   "admin.protocols.openai_chat": "openai",
-  "admin.protocols.openai_responses": "responses",
+  "admin.protocols.responses": "responses",
   "admin.protocols.anthropic": "anthropic",
   "admin.protocols.gemini": "gemini",
   "admin.protocols.interactions": "interactions",
@@ -844,7 +846,7 @@ export const coreEnUS: Record<string, string> = {
   "admin.channels.modal_rpm": "RPM Limit",
   "admin.channels.modal_concurrency": "Max Concurrency",
   "admin.channels.modal_secret_locator": "Secret Locator",
-  "admin.channels.modal_secret_locator_ph": "e.g. secret://vault/deepseek-primary or env://DEEPSEEK_API_KEY",
+  "admin.channels.modal_secret_locator_ph": "e.g. secret://vault/openai-primary",
   "admin.channels.modal_secret_help": "Complying with Key Security Contract: credentials must be referenced via trusted Secret Store locators; plaintext keys are strictly prohibited.",
   "admin.channels.modal_enabled": "Enable Channel",
   "admin.channels.modal_cancel": "Cancel",
