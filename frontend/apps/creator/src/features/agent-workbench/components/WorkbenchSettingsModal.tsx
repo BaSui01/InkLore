@@ -92,17 +92,13 @@ const MOTION_PACKS: Array<{
   id: AgentMotionPack;
   nameZh: string;
   nameEn: string;
-  descZh: string;
-  descEn: string;
   tagZh: string;
   tagEn: string;
 }> = [
   {
     id: "ink_flow",
-    nameZh: "墨韵流光（默认）",
-    nameEn: "Ink Flow (Default)",
-    descZh: "暖金双弧旋转、流光标题与扫频进度条",
-    descEn: "Warm-gold dual arcs, shimmer titles, and sweep bar",
+    nameZh: "墨韵流光",
+    nameEn: "Ink Flow",
     tagZh: "东方书卷气质",
     tagEn: "Editorial Signature",
   },
@@ -110,8 +106,6 @@ const MOTION_PACKS: Array<{
     id: "minimal_pulse",
     nameZh: "极简呼吸",
     nameEn: "Minimal Pulse",
-    descZh: "克制单色呼吸光点，关闭文字流光",
-    descEn: "Calm breathing dots with no text shimmer",
     tagZh: "沉浸低干扰",
     tagEn: "Low Distraction",
   },
@@ -119,8 +113,6 @@ const MOTION_PACKS: Array<{
     id: "orbital_radar",
     nameZh: "星轨雷达",
     nameEn: "Orbital Radar",
-    descZh: "双轨星环与雷达扫描扇面，强化多代理感知",
-    descEn: "Counter-rotating rings and radar sweep",
     tagZh: "多代理编排感",
     tagEn: "Multi-Agent Telemetry",
   },
@@ -128,8 +120,6 @@ const MOTION_PACKS: Array<{
     id: "reduced",
     nameZh: "静默无障碍",
     nameEn: "Reduced Motion",
-    descZh: "静态线性图标，关闭所有连续动画",
-    descEn: "Static icons with continuous motion disabled",
     tagZh: "零动态干扰",
     tagEn: "Accessibility Safe",
   },
@@ -464,52 +454,34 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
   const tabs: Array<{
     id: WorkbenchSettingsTab;
     label: string;
-    subtitle: string;
     icon: React.ReactNode;
   }> = [
     {
       id: "layout",
       label: zh ? "布局与分栏" : "Layout & Panes",
-      subtitle: zh
-        ? "切换主视图分工、调整三栏宽度并管理侧栏默认显隐"
-        : "Configure pane placement, column widths, and responsive behavior",
       icon: <LayoutPanelLeft size={14} aria-hidden="true" />,
     },
     {
       id: "editor",
       label: zh ? "写作与排版" : "Writing & Typography",
-      subtitle: zh
-        ? "调整正文字号、段落行距与首行缩进，下方可实时预览成文效果"
-        : "Fine-tune body size, line height, and paragraph indentation with live preview",
       icon: <FileText size={14} aria-hidden="true" />,
     },
     {
       id: "agent",
       label: zh ? "模型与代理" : "Models & Agent",
-      subtitle: zh
-        ? "设定默认裁判模型、自治档位、温度与各专业子代理的偏好配置"
-        : "Configure decision model, autonomy tier, temperature, and per-agent defaults",
       icon: <Bot size={14} aria-hidden="true" />,
     },
     {
       id: "billing",
       label: t("agentWorkbench.settingsBillingTab"),
-      subtitle: zh
-        ? "实时余额、周期消耗趋势折线图、模型占比分布与完整分页账单明细"
-        : "Wallet balance, trend charts, model breakdown, and full paginated receipts",
       icon: <Wallet size={14} aria-hidden="true" />,
     },
     {
       id: "appearance",
       label: zh ? "外观与动效" : "Theme & Motion",
-      subtitle: zh
-        ? "切换日间宣纸 / 深邃墨夜主题、界面语言及智能体运行动效方案"
-        : "Switch light/dark theme, interface language, and agent motion style",
       icon: <Sparkles size={14} aria-hidden="true" />,
     },
   ];
-
-  const activeTabMeta = tabs.find((item) => item.id === tab) ?? tabs[0]!;
 
   const resolveModelSpec = (modelId: string) =>
     models.find((m) => m.id === modelId) ??
@@ -658,7 +630,7 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                 <span className="truncate font-medium text-[var(--text-secondary)]">
                   {MOTION_PACKS.find((p) => p.id === prefs.animPack)?.[
                     zh ? "nameZh" : "nameEn"
-                  ]?.replace("（默认）", "") ?? prefs.animPack}
+                  ] ?? prefs.animPack}
                 </span>
               </div>
             </div>
@@ -666,45 +638,12 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
 
           {/* Right Pane Content */}
           <div className="flex min-h-0 flex-col gap-4 overflow-y-auto p-5">
-            {/* Unified Tab Subheader */}
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] pb-3">
-              <div className="min-w-0">
-                <div className="flex items-center gap-2 text-sm font-bold text-[var(--text-primary)]">
-                  <span className="text-[var(--action-primary)]">{activeTabMeta.icon}</span>
-                  <span>{activeTabMeta.label}</span>
-                </div>
-                <p className="mt-0.5 text-[11.5px] text-[var(--text-muted)]">
-                  {activeTabMeta.subtitle}
-                </p>
-              </div>
-              {tab === "billing" ? (
-                <button
-                  type="button"
-                  disabled={effectiveWalletLoading}
-                  onClick={handleRefreshBilling}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-decorative)] bg-[var(--bg-paper)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-subtle)] disabled:opacity-50 cursor-pointer"
-                >
-                  <RefreshCw
-                    size={12}
-                    className={effectiveWalletLoading ? "animate-spin" : ""}
-                    aria-hidden="true"
-                  />
-                  <span>{t("common.refresh")}</span>
-                </button>
-              ) : null}
-            </div>
-
             {/* TAB 1: LAYOUT */}
             {tab === "layout" ? (
               <div className="flex flex-col gap-4">
                 <div className="flex flex-col gap-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="text-xs font-bold text-[var(--text-primary)]">
-                      {zh ? "主工作区布局与位置切换" : "Workspace Layout & Swap"}
-                    </div>
-                    <span className="text-[11px] text-[var(--text-muted)]">
-                      {zh ? "切换即时生效，无需刷新页面" : "Applies immediately without reload"}
-                    </span>
+                  <div className="text-xs font-bold text-[var(--text-primary)]">
+                    {zh ? "主工作区布局与位置切换" : "Workspace Layout & Swap"}
                   </div>
                   <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                     <button
@@ -730,9 +669,6 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                             {zh ? "当前" : "Active"}
                           </span>
                         ) : null}
-                      </div>
-                      <div className="mt-1 text-[11px] text-[var(--text-muted)]">
-                        {zh ? "传统三栏写作布局，正文居于中心主视野" : "Distraction-free writing center"}
                       </div>
                     </button>
 
@@ -760,9 +696,6 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                           </span>
                         ) : null}
                       </div>
-                      <div className="mt-1 text-[11px] text-[var(--text-muted)]">
-                        {zh ? "主/子代理协作流占中心视野，右侧参照正文" : "Agent stream takes center stage"}
-                      </div>
                     </button>
 
                     <button
@@ -787,24 +720,14 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                           </span>
                         ) : null}
                       </div>
-                      <div className="mt-1 text-[11px] text-[var(--text-muted)]">
-                        {zh ? "铺满整页开展长篇规划、推演与多轮审校" : "Expand Agent across full page width"}
-                      </div>
                     </button>
                   </div>
                 </div>
 
                 <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] p-3.5 space-y-3.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <div className="text-xs font-bold text-[var(--text-primary)]">
-                        {zh ? "栏宽比例精调" : "Column Width Tuning"}
-                      </div>
-                      <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
-                        {zh
-                          ? "支持拖拽分隔条调整，也可在此直接拉动滑块或套用预设"
-                          : "Drag splitters in editor or adjust sliders and presets below"}
-                      </div>
+                    <div className="text-xs font-bold text-[var(--text-primary)]">
+                      {zh ? "栏宽比例精调" : "Column Width Tuning"}
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5">
                       {[
@@ -907,19 +830,16 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                       {
                         key: "navOpen" as const,
                         title: zh ? "展示左侧目录栏" : "Show Left Rail",
-                        desc: zh ? "快速切换设定、大纲与章节" : "Catalog, outline & worldview",
                         checked: prefs.navOpen,
                       },
                       {
                         key: "assistantOpen" as const,
                         title: zh ? "展示智能助手栏" : "Show Agent Workbench",
-                        desc: zh ? "常驻开启右侧编排协同流" : "Keep AI workbench open",
                         checked: prefs.assistantOpen,
                       },
                       {
                         key: "autoCompact" as const,
                         title: zh ? "窄屏自动互斥" : "Auto-Compact Narrow",
-                        desc: zh ? "屏幕不足时自动收敛边栏" : "Collapse side rails on narrow viewports",
                         checked: prefs.autoCompact,
                       },
                     ].map((item) => (
@@ -927,15 +847,10 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                         key={item.key}
                         type="button"
                         onClick={() => onUpdate({ [item.key]: !item.checked })}
-                        className="flex items-center justify-between gap-2.5 rounded-lg border border-[var(--border-subtle)]/80 bg-[var(--bg-surface)] px-3 py-2 text-left transition-colors hover:bg-[var(--bg-subtle)]/40 cursor-pointer"
+                        className="flex items-center justify-between gap-2.5 rounded-lg border border-[var(--border-subtle)]/80 bg-[var(--bg-surface)] px-3 py-2.5 text-left transition-colors hover:bg-[var(--bg-subtle)]/40 cursor-pointer"
                       >
-                        <div className="min-w-0">
-                          <div className="truncate text-[11.5px] font-semibold text-[var(--text-primary)]">
-                            {item.title}
-                          </div>
-                          <div className="mt-0.5 truncate text-[10.5px] text-[var(--text-muted)]">
-                            {item.desc}
-                          </div>
+                        <div className="min-w-0 truncate text-[11.5px] font-semibold text-[var(--text-primary)]">
+                          {item.title}
                         </div>
                         <span
                           aria-hidden="true"
@@ -1037,15 +952,8 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                   onClick={() => onUpdate({ editorIndent: !prefs.editorIndent })}
                   className="flex items-center justify-between gap-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] px-4 py-3 text-left transition-colors hover:bg-[var(--bg-subtle)]/35 cursor-pointer"
                 >
-                  <div>
-                    <div className="text-xs font-bold text-[var(--text-primary)]">
-                      {zh ? "段落首行缩进两字符（2em）" : "First-line paragraph indent (2em)"}
-                    </div>
-                    <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
-                      {zh
-                        ? "符合中文长篇小说出版排版惯例，开启后每段开头自动空两格"
-                        : "Automatically indents the first line of each paragraph by 2em"}
-                    </div>
+                  <div className="text-xs font-bold text-[var(--text-primary)]">
+                    {zh ? "段落首行缩进两字符" : "First-line paragraph indent"}
                   </div>
                   <span
                     aria-hidden="true"
@@ -1127,15 +1035,8 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                 {/* Workspace / Novel Execution Strategy Preferences */}
                 <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] p-4 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-2.5">
-                    <div>
-                      <div className="text-xs font-bold text-[var(--text-primary)]">
-                        {t("agentWorkbench.prefScopeLabel")}
-                      </div>
-                      {prefScope === "novel" && novelId ? (
-                        <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
-                          {t("agentWorkbench.prefScopeInheritHint")}
-                        </div>
-                      ) : null}
+                    <div className="text-xs font-bold text-[var(--text-primary)]">
+                      {t("agentWorkbench.prefScopeLabel")}
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
                       {novelId && onChangePrefScope ? (
@@ -1184,7 +1085,7 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                   <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
                     <div ref={decisionDropdownRef} className="relative">
                       <label className="mb-1.5 block text-[11px] font-semibold text-[var(--text-secondary)]">
-                        {zh ? "AI 审核 / 决策模型（用于 AI 代审）" : "AI Review / Decision Model"}
+                        {zh ? "AI 审核 / 决策模型" : "AI Review / Decision Model"}
                       </label>
                       <button
                         type="button"
@@ -1253,14 +1154,7 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                                 : "text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]/60"
                             }`}
                           >
-                            <div className="min-w-0">
-                              <div>{t("agentWorkbench.prefPlatformDefault")}</div>
-                              <div className="mt-0.5 text-[10px] font-normal text-[var(--text-muted)]">
-                                {zh
-                                  ? "优先用平台默认策略，未配置时降级为仅高危审"
-                                  : "Uses platform policy; falls back to high-risk-only if unset"}
-                              </div>
-                            </div>
+                            <span className="truncate">{t("agentWorkbench.prefPlatformDefault")}</span>
                             {!draftWsPrefs.decision_model_id ? (
                               <Check size={13} className="shrink-0" aria-hidden="true" />
                             ) : null}
@@ -1269,7 +1163,7 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                           {decisionModels.length > 0 ? (
                             <>
                               <div className="mt-1 border-t border-[var(--border-subtle)] px-2.5 pt-1.5 pb-1 text-[10px] font-bold text-[var(--text-muted)]">
-                                {zh ? "判别式决策模型（极速推荐）" : "Discriminative Decision Models"}
+                                {zh ? "判别式决策模型" : "Discriminative Decision Models"}
                               </div>
                               {decisionModels.map((dm) => {
                                 const selected = draftWsPrefs.decision_model_id === dm.id;
@@ -1313,7 +1207,7 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                           {models.length > 0 ? (
                             <>
                               <div className="mt-1 border-t border-[var(--border-subtle)] px-2.5 pt-1.5 pb-1 text-[10px] font-bold text-[var(--text-muted)]">
-                                {zh ? "通用推理模型（LLM 代审）" : "General LLM Reviewers"}
+                                {zh ? "通用推理模型" : "General LLM Reviewers"}
                               </div>
                               {models.map((lm) => {
                                 const selected = draftWsPrefs.decision_model_id === lm.id;
@@ -1358,19 +1252,8 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                     </div>
 
                     <div>
-                      <div className="mb-1.5 flex items-center justify-between">
-                        <span className="text-[11px] font-semibold text-[var(--text-secondary)]">
-                          {t("agentWorkbench.prefAutonomyMode")}
-                        </span>
-                        <span className="text-[10.5px] text-[var(--text-muted)]">
-                          {zh
-                            ? APPROVAL_OPTIONS.find(
-                                (o) => o.value === (draftWsPrefs.approval_mode ?? "decision_auto")
-                              )?.descZh
-                            : APPROVAL_OPTIONS.find(
-                                (o) => o.value === (draftWsPrefs.approval_mode ?? "decision_auto")
-                              )?.descEn}
-                        </span>
+                      <div className="mb-1.5 text-[11px] font-semibold text-[var(--text-secondary)]">
+                        {t("agentWorkbench.prefAutonomyMode")}
                       </div>
                       <div
                         role="group"
@@ -1503,15 +1386,8 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                   {/* Chapter Word-Count Constraints & Target */}
                   <div className="rounded-lg border border-[var(--border-subtle)]/80 bg-[var(--bg-surface)] p-3 space-y-2.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <div className="text-[11.5px] font-bold text-[var(--text-primary)]">
-                          {zh ? "单章字数限制与目标" : "Chapter Word-Count Constraints"}
-                        </div>
-                        <div className="mt-0.5 text-[10.5px] text-[var(--text-muted)]">
-                          {zh
-                            ? "约束主笔 Agent 起草与审校单章篇幅，并在编辑器实时提示达标进度"
-                            : "Enforced by drafting agents & shown live in the editor header"}
-                        </div>
+                      <div className="text-[11.5px] font-bold text-[var(--text-primary)]">
+                        {zh ? "单章字数限制与目标" : "Chapter Word-Count Constraints"}
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5">
                         {[
@@ -1535,13 +1411,14 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                                   chapter_max_words: preset.max,
                                 })
                               }
+                              title={`${preset.min}–${preset.max}`}
                               className={`rounded-md border px-2 py-1 text-[10.5px] font-semibold transition-colors cursor-pointer ${
                                 active
                                   ? "border-[var(--action-primary)] bg-[var(--action-primary)]/12 text-[var(--action-primary)]"
                                   : "border-[var(--border-subtle)] bg-[var(--bg-paper)] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]"
                               }`}
                             >
-                              {preset.label} ({preset.min}–{preset.max})
+                              {preset.label}
                             </button>
                           );
                         })}
@@ -1632,16 +1509,11 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                       onClick={() => onUpdate({ autoCompact: !prefs.autoCompact })}
                       className="flex items-center justify-between gap-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-left transition-colors hover:bg-[var(--bg-subtle)]/40 cursor-pointer"
                     >
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-[var(--text-primary)]">
-                          <ShieldCheck size={12} className="text-[var(--action-primary)]" aria-hidden="true" />
-                          <span className="truncate">
-                            {zh ? "上下文自动折叠" : "Auto-compact context"}
-                          </span>
-                        </div>
-                        <div className="mt-0.5 truncate text-[10.5px] text-[var(--text-muted)]">
-                          {zh ? "接近上限 80% 时压缩早期结果" : "Compress older outputs at 80%"}
-                        </div>
+                      <div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-[var(--text-primary)] min-w-0">
+                        <ShieldCheck size={12} className="text-[var(--action-primary)] shrink-0" aria-hidden="true" />
+                        <span className="truncate">
+                          {zh ? "上下文自动折叠" : "Auto-compact context"}
+                        </span>
                       </div>
                       <span
                         aria-hidden="true"
@@ -1667,16 +1539,11 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                       }
                       className="flex items-center justify-between gap-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-left transition-colors hover:bg-[var(--bg-subtle)]/40 cursor-pointer disabled:opacity-50"
                     >
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-[var(--text-primary)]">
-                          <Globe size={12} className="text-[var(--action-primary)]" aria-hidden="true" />
-                          <span className="truncate">
-                            {zh ? "联网考据检索" : "Web Research"}
-                          </span>
-                        </div>
-                        <div className="mt-0.5 truncate text-[10.5px] text-[var(--text-muted)]">
-                          {zh ? "允许代理查询实时资料" : "Allow live web lookup"}
-                        </div>
+                      <div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-[var(--text-primary)] min-w-0">
+                        <Globe size={12} className="text-[var(--action-primary)] shrink-0" aria-hidden="true" />
+                        <span className="truncate">
+                          {zh ? "联网考据检索" : "Web Research"}
+                        </span>
                       </div>
                       <span
                         aria-hidden="true"
@@ -1702,16 +1569,11 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                       }
                       className="flex items-center justify-between gap-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-left transition-colors hover:bg-[var(--bg-subtle)]/40 cursor-pointer disabled:opacity-50"
                     >
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-[var(--text-primary)]">
-                          <Wrench size={12} className="text-[var(--action-primary)]" aria-hidden="true" />
-                          <span className="truncate">
-                            {zh ? "挂载外部工具" : "External MCP Tools"}
-                          </span>
-                        </div>
-                        <div className="mt-0.5 truncate text-[10.5px] text-[var(--text-muted)]">
-                          {zh ? "按平台授权启用扩展工具" : "Enable configured MCP tools"}
-                        </div>
+                      <div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-[var(--text-primary)] min-w-0">
+                        <Wrench size={12} className="text-[var(--action-primary)] shrink-0" aria-hidden="true" />
+                        <span className="truncate">
+                          {zh ? "挂载外部工具" : "External MCP Tools"}
+                        </span>
                       </div>
                       <span
                         aria-hidden="true"
@@ -1736,24 +1598,19 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                 {/* Per-Agent Overrides */}
                 <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] p-4">
                   <div className="mb-3.5 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] pb-3">
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-xs font-bold text-[var(--text-primary)]">
-                          {t("agentWorkbench.agentDefaultsTitle")}
+                    <div className="min-w-0 flex items-center gap-2">
+                      <span className="text-xs font-bold text-[var(--text-primary)]">
+                        {t("agentWorkbench.agentDefaultsTitle")}
+                      </span>
+                      {customizedCount > 0 ? (
+                        <span className="rounded-full bg-[var(--action-primary)]/12 px-2 py-0.5 text-[10.5px] font-semibold text-[var(--action-primary)] tabular-nums">
+                          {t(
+                            "agentWorkbench.agentCustomizedCount",
+                            String(customizedCount),
+                            String(definitions.length)
+                          )}
                         </span>
-                        {customizedCount > 0 ? (
-                          <span className="rounded-full bg-[var(--action-primary)]/12 px-2 py-0.5 text-[10.5px] font-semibold text-[var(--action-primary)] tabular-nums">
-                            {t(
-                              "agentWorkbench.agentCustomizedCount",
-                              String(customizedCount),
-                              String(definitions.length)
-                            )}
-                          </span>
-                        ) : null}
-                      </div>
-                      <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
-                        {t("agentWorkbench.agentDefaultsDesc")}
-                      </div>
+                      ) : null}
                     </div>
 
                     <div className="flex shrink-0 items-center gap-2">
@@ -2162,11 +2019,26 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                                 {zh ? `共 ${totalReceipts} 条` : `${totalReceipts} total`}
                               </span>
                             </div>
-                            {pagedLoading ? (
-                              <span className="text-[11px] text-[var(--text-muted)]">
-                                {zh ? "加载中..." : "Loading..."}
-                              </span>
-                            ) : null}
+                            <div className="flex items-center gap-2">
+                              {pagedLoading ? (
+                                <span className="text-[11px] text-[var(--text-muted)]">
+                                  {zh ? "加载中..." : "Loading..."}
+                                </span>
+                              ) : null}
+                              <button
+                                type="button"
+                                disabled={effectiveWalletLoading}
+                                onClick={handleRefreshBilling}
+                                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-decorative)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] font-semibold text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-subtle)] disabled:opacity-50 cursor-pointer"
+                              >
+                                <RefreshCw
+                                  size={11}
+                                  className={effectiveWalletLoading ? "animate-spin" : ""}
+                                  aria-hidden="true"
+                                />
+                                <span>{t("common.refresh")}</span>
+                              </button>
+                            </div>
                           </div>
 
                           {rows.length === 0 ? (
@@ -2464,13 +2336,11 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                           code: "zh-CN" as const,
                           lang: "zh" as const,
                           title: "简体中文",
-                          desc: "面向中文长篇创作的术语与排版体例",
                         },
                         {
                           code: "en-US" as const,
                           lang: "en" as const,
                           title: "English",
-                          desc: "English workspace labels and telemetry",
                         },
                       ].map((item) => {
                         const active = item.lang === "zh" ? zh : !zh;
@@ -2488,13 +2358,8 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                                 : "border-[var(--border-decorative)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)]/40"
                             }`}
                           >
-                            <div>
-                              <div className="text-xs font-bold text-[var(--text-primary)]">
-                                {item.title}
-                              </div>
-                              <div className="mt-0.5 text-[10.5px] text-[var(--text-muted)]">
-                                {item.desc}
-                              </div>
+                            <div className="text-xs font-bold text-[var(--text-primary)]">
+                              {item.title}
                             </div>
                             {active ? (
                               <span className="rounded-full bg-[var(--action-primary)]/15 px-2 py-0.5 text-[10px] font-semibold text-[var(--action-primary)]">
@@ -2510,13 +2375,8 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
 
                 {/* Motion Pack Selector */}
                 <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] p-3.5 space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-[var(--text-primary)]">
-                      {zh ? "智能体运行动效方案（实时切换）" : "Agent Motion Style"}
-                    </span>
-                    <span className="text-[11px] text-[var(--text-muted)]">
-                      {zh ? "影响思维推演、工具执行与派发动画" : "Controls thinking & execution motion"}
-                    </span>
+                  <div className="text-xs font-bold text-[var(--text-primary)]">
+                    {zh ? "智能体运行动效方案" : "Agent Motion Style"}
                   </div>
                   <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                     {MOTION_PACKS.map((pk) => {
@@ -2551,9 +2411,6 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                               {active ? (zh ? "当前" : "Active") : zh ? pk.tagZh : pk.tagEn}
                             </span>
                           </div>
-                          <span className="text-[11px] text-[var(--text-muted)]">
-                            {zh ? pk.descZh : pk.descEn}
-                          </span>
                         </button>
                       );
                     })}
@@ -2577,17 +2434,14 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                       {
                         kind: "think" as const,
                         title: zh ? "深度推演中" : "Reasoning",
-                        sub: zh ? "上下文锚定与情节推算" : "Context synthesis",
                       },
                       {
                         kind: "run" as const,
                         title: zh ? "工具执行中" : "Tool Calling",
-                        sub: zh ? "写入设定账本与章纲" : "Updating canon & outline",
                       },
                       {
                         kind: "spawn" as const,
                         title: zh ? "派发子代理" : "Delegating",
-                        sub: zh ? "长篇主笔并行起草正文" : "Parallel drafting worker",
                       },
                     ].map((stage) => (
                       <div
@@ -2595,13 +2449,8 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                         className="flex items-center gap-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2.5"
                       >
                         <AgentMotionIcon kind={stage.kind} pack={prefs.animPack} />
-                        <div className="min-w-0">
-                          <div className="truncate text-[11.5px] font-semibold text-[var(--text-primary)]">
-                            {stage.title}
-                          </div>
-                          <div className="mt-0.5 truncate text-[10px] text-[var(--text-muted)]">
-                            {stage.sub}
-                          </div>
+                        <div className="min-w-0 truncate text-[11.5px] font-semibold text-[var(--text-primary)]">
+                          {stage.title}
                         </div>
                       </div>
                     ))}
