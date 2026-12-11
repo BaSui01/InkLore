@@ -95,6 +95,14 @@ contracts-check: ## 检查 OpenAPI、DDL Owner 和错误目录一致性
 	$(NODE) docs/system-design/tools/check-design.cjs
 	$(NODE) scripts/check-platform-contracts.mjs
 
+.PHONY: postman-generate postman-test
+postman-generate: ## 从 OpenAPI 与运行时路由重新生成 Postman 集合
+	$(NODE) scripts/generate-postman-collection.mjs
+	$(NODE) scripts/generate-postman-automation.mjs
+
+postman-test: ## 运行 Postman API 自动化套件与并发竞态校验（需先启动后端）
+	pwsh -NoProfile -File scripts/run-postman-tests.ps1 -BaseUrl "$(or $(BASE_URL),http://127.0.0.1:29080)" -WithConcurrency $(if $(REPORT_DIR),-ReportDir "$(REPORT_DIR)",)
+
 .PHONY: ci
 ci: ## dot / 本地完整构建门禁（需 NOTES_BASE，不部署、不调用付费模型）
 	$(MAKE) project-skills
