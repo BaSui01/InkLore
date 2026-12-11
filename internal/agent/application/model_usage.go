@@ -47,6 +47,10 @@ func (s *Scheduler) recordModelUsage(ctx context.Context, tenantID, runID, nodeI
 				}
 			}
 		}
+		// Skip noisy 0-token/0-cost empty usage events from interrupted stubs.
+		if output.InputTokens == 0 && output.OutputTokens == 0 && output.CostMicros == 0 {
+			return nil
+		}
 		payload, err := json.Marshal(d.UsageUpdatedPayload{
 			NodeID:       nodeID,
 			NodeKey:      nodeKey,

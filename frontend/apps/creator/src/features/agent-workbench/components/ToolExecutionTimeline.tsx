@@ -83,6 +83,27 @@ const ARG_FIELD_LABELS: Record<string, string> = {
   tags: '标签',
   limit: '条数上限',
   target_words: '目标字数',
+  story_time: '故事时间锚点',
+  change_summary: '变更说明',
+  expected_revision: '期望版本',
+  position: '排序位置',
+  pinned: '置顶状态',
+  min_words: '最低字数',
+  max_words: '字数上限',
+  current_words: '当前字数',
+  word_count: '字数统计',
+  revision: '版本号',
+  mode: '读取模式',
+};
+
+const ERROR_CODE_LABELS: Record<string, string> = {
+  'agent.tool_arguments_invalid': '参数校验未通过',
+  'agent.execution_outcome_unknown': '执行中断（结果未知）',
+  'agent.timeout': '执行超时',
+  'agent.cancelled': '任务已取消',
+  'agent.budget_exceeded': '超出预算上限',
+  'llm.wallet_insufficient': '余额不足',
+  'llm.budget_exceeded': '配额预算不足',
 };
 
 const RESULT_FIELD_LABELS: Record<string, string> = {
@@ -383,6 +404,9 @@ function formatScalarValue(key: string, val: unknown): string {
   if (typeof val === 'string') {
     if (key === 'action') {
       return ACTION_VALUE_LABELS[val] ?? val;
+    }
+    if (key === 'error_code') {
+      return ERROR_CODE_LABELS[val] ?? val;
     }
     return val;
   }
@@ -842,9 +866,13 @@ export const ToolExecutionTimeline: React.FC<ToolExecutionTimelineProps> = ({
             const action = resolveActionFromPreviews(rawArgsPreview, rawResPreview);
             const rawTargetAgentKey = rawResPreview?.agent_key ?? rawArgsPreview?.agent_key;
             const targetAgentKey = typeof rawTargetAgentKey === 'string' ? rawTargetAgentKey : undefined;
-            const resSummary =
+            const rawResSummary =
               tool.result_summary ||
-              (tool.error_code ? `失败：${tool.error_code}` : tool.success ? '已完成' : '执行失败');
+              (tool.error_code ? `失败：${ERROR_CODE_LABELS[tool.error_code] ?? tool.error_code}` : tool.success ? '已完成' : '执行失败');
+            const resSummary =
+              toolKey === 'novel_chapters' && (action === 'read' || action === 'get') && rawResSummary.startsWith('已保存')
+                ? rawResSummary.replace(/^已保存/, '已读取')
+                : rawResSummary;
             const hasArgsPreview = Boolean(rawArgsPreview && Object.keys(rawArgsPreview).length > 0);
             const inlineRelations =
               toolKey === 'novel_worldview'

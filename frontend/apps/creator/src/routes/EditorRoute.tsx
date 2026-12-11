@@ -773,11 +773,8 @@ export function EditorRoute({
   }, [api]);
 
   // 切换章节前先保住当前草稿；新章节正文未读取成功时绝不展示旧章正文。
+  // 允许在 Agent 运行期间自由切换章节或点击刷新工作区，不再强行拦截。
   const selectChapter = (chapter: Chapter) => {
-    if (chapter.id !== activeChapterRef.current?.id && agentInteractionPending) {
-      setWorkbenchOpen(true);
-      return;
-    }
     if (
       chapter.id !== activeChapterRef.current?.id &&
       (dirtyRef.current || saveInFlightRef.current || saveIntentRef.current)
@@ -791,7 +788,7 @@ export function EditorRoute({
       if (!isDesktop) setMobileTab("writing");
       return;
     }
-    if (activeChapterRef.current && activeChapterRef.current.id !== chapter.id) {
+    if (activeChapterRef.current && activeChapterRef.current.id !== chapter.id && !agentInteractionPending) {
       const url = new URL(window.location.href);
       for (const key of ["agentRun", "agentCreate", "agentChapter"]) url.searchParams.delete(key);
       window.history.replaceState(window.history.state, "", url);
@@ -1166,11 +1163,6 @@ export function EditorRoute({
 
   // 新建章节到后端
   const handleCreateChapter = async () => {
-    if (agentInteractionPending) {
-      setCreateChapterModalOpen(false);
-      setWorkbenchOpen(true);
-      return;
-    }
     if (
       !newChapterTitle.trim() ||
       !effectiveNovelId ||
@@ -1711,6 +1703,11 @@ export function EditorRoute({
       if (rt === "novel" || rt === "volume" || rt === "chapter") {
         if (effectiveNovelId) {
           void cbs.loadNovelData(effectiveNovelId);
+        }
+        cbs.setSidebarRefreshSeq((prev) => prev + 1);
+        if (rt === "chapter" && change.action !== "deleted") {
+          const verb = change.action === "created" ? "新建" : change.action === "renamed" ? "重命名" : "更新";
+          cbs.toast.info(`Agent 已${verb}章节${change.title ? `《${change.title}》` : ""}`);
         }
       }
       if (

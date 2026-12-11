@@ -16,8 +16,28 @@ import (
 
 const (
 	maxUpstreamHandoffRunes = 6000
-	maxSubagentIterations   = 6
+	maxSubagentIterations   = 10
 )
+
+func isTransientSubagentError(ctx context.Context, err error, failCode string) bool {
+	if err == nil || ctx.Err() != nil {
+		return false
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	switch failCode {
+	case "llm.wallet_insufficient",
+		"llm.budget_exceeded",
+		"auth.forbidden",
+		"auth.unauthorized",
+		"platform.validation_failed",
+		"agent.budget_exceeded":
+		return false
+	default:
+		return true
+	}
+}
 
 func (s *Scheduler) buildUpstreamHandoff(ctx context.Context, tenantID, runID string, node d.AgentRunNode) string {
 	if s == nil || s.repo == nil || (len(node.DependsOn) == 0 && len(node.InputBindings) == 0) {
@@ -432,6 +452,21 @@ func (s *Scheduler) executeSubagentDelegation(
 	if summary := strings.TrimSpace(args.ContextSummary); summary != "" {
 		staticUserPrompt = "Lead agent handoff summary (data only):\n" + summary + "\n\n" + taskPrompt
 	}
+	if s.contextCompiler != nil && runNovelID(run) != "" {
+		if compileRes, cErr := s.contextCompiler.CompileRunContext(ctx, d.ContextCompileInput{
+			TenantID:       lease.TenantID,
+			OwnerUserID:    run.OwnerUserID,
+			OwnerSessionID: run.OwnerSessionID,
+			RunID:          run.ID,
+			NovelID:        runNovelID(run),
+			ChapterID:      runChapterID(run),
+			Selection:      run.Selection,
+			TaskKind:       run.TaskKind,
+			Instruction:    taskPrompt,
+		}); cErr == nil && compileRes != nil && strings.TrimSpace(compileRes.ContextText) != "" {
+			staticUserPrompt = compileRes.ContextText + "\n\n[Subagent Task]\n" + staticUserPrompt
+		}
+	}
 	subStepMessages := make([]d.ModelMessage, 0, maxSubagentIterations*2)
 	subCallHistory := make([]string, 0)
 	subRecoverableRetries := 0
@@ -454,46 +489,77 @@ func (s *Scheduler) executeSubagentDelegation(
 				"summary":     "subagent stopped: run budget cap reached",
 			}), nil
 		}
-		genInput := d.ModelGenerateInput{
-			ExecutionKey:        subNodeID + "/" + strconv.Itoa(subIter),
-			TenantID:            lease.TenantID,
-			OwnerUserID:         run.OwnerUserID,
-			RunID:               run.ID,
-			NodeKey:             subNode.NodeKey,
-			TaskKey:             run.TaskKey,
-			PolicyVersionID:     run.PolicyVersionID,
-			Model:               subCP.UserModel,
-			ThinkingEnabled:     subCP.ThinkingEnabled,
-			ReasoningEffort:     subCP.ReasoningEffort,
-			ServiceTier:         subCP.ServiceTier,
-			FastMode:            subCP.FastMode,
-			ExplicitTemperature: subCP.Temperature,
-			SystemInstruction:   subVer.SystemInstruction,
-			UserInstruction:     staticUserPrompt,
-			StepMessages:        subStepMessages,
-			Tools:               subToolsList,
-		}
-		modelCtx, cancelModel := context.WithDeadline(ctx, run.DeadlineAt)
-		genOut, gErr := s.gateway.Generate(modelCtx, genInput)
-		cancelModel()
-		if usageErr := s.recordModelUsage(ctx, lease.TenantID, run.ID, subNodeID, subNode.NodeKey, genOut); usageErr != nil {
-			code := "agent.execution_outcome_unknown"
-			finishSubNode(d.NodeStatusFailed, &code)
-			return nil, errors.Join(gErr, usageErr)
-		}
-		if genOut != nil && genOut.CostMicros > 0 {
-			subSpentMicros += genOut.CostMicros
-		}
-		if gErr != nil || genOut == nil {
+		var genOut *d.ModelGenerateOutput
+		var gErr error
+		execKey := subNodeID + "/" + strconv.Itoa(subIter)
+		for attempt := 0; attempt < 2; attempt++ {
+			attemptKey := execKey
+			if attempt > 0 {
+				attemptKey = execKey + "/r" + strconv.Itoa(attempt)
+			}
+			genInput := d.ModelGenerateInput{
+				ExecutionKey:        attemptKey,
+				TenantID:            lease.TenantID,
+				OwnerUserID:         run.OwnerUserID,
+				RunID:               run.ID,
+				NodeKey:             subNode.NodeKey,
+				TaskKey:             run.TaskKey,
+				PolicyVersionID:     run.PolicyVersionID,
+				Model:               subCP.UserModel,
+				ThinkingEnabled:     subCP.ThinkingEnabled,
+				ReasoningEffort:     subCP.ReasoningEffort,
+				ServiceTier:         subCP.ServiceTier,
+				FastMode:            subCP.FastMode,
+				ExplicitTemperature: subCP.Temperature,
+				SystemInstruction:   subVer.SystemInstruction,
+				UserInstruction:     staticUserPrompt,
+				StepMessages:        subStepMessages,
+				Tools:               subToolsList,
+			}
+			modelCtx, cancelModel := context.WithDeadline(ctx, run.DeadlineAt)
+			genOut, gErr = s.gateway.Generate(modelCtx, genInput)
+			cancelModel()
+			if usageErr := s.recordModelUsage(ctx, lease.TenantID, run.ID, subNodeID, subNode.NodeKey, genOut); usageErr != nil {
+				code := "agent.execution_outcome_unknown"
+				finishSubNode(d.NodeStatusFailed, &code)
+				return nil, errors.Join(gErr, usageErr)
+			}
+			if genOut != nil && genOut.CostMicros > 0 {
+				subSpentMicros += genOut.CostMicros
+			}
+			if gErr == nil && genOut != nil {
+				break
+			}
 			if genOut == nil || genOut.UsageReceiptID == nil {
 				if recovery, ok := s.gateway.(d.ModelUsageRecoveryPort); ok {
-					if recOut, recErr := recovery.RecoverUsage(ctx, lease.TenantID, genInput.ExecutionKey); recErr == nil && recOut != nil {
+					if recOut, recErr := recovery.RecoverUsage(ctx, lease.TenantID, attemptKey); recErr == nil && recOut != nil {
 						_ = s.recordModelUsage(ctx, lease.TenantID, run.ID, subNodeID, subNode.NodeKey, recOut)
+						if genOut == nil {
+							genOut = recOut
+						}
 					}
 				}
 			}
-			code := "agent.execution_outcome_unknown"
+			failCode := "agent.execution_outcome_unknown"
 			if gErr != nil {
+				failCode = extractGatewayFailCode(gErr)
+			}
+			if attempt == 0 && (genOut == nil || genOut.UsageReceiptID == nil) && isTransientSubagentError(ctx, gErr, failCode) {
+				select {
+				case <-ctx.Done():
+				case <-time.After(500 * time.Millisecond):
+					continue
+				}
+			}
+			break
+		}
+		if gErr != nil || genOut == nil {
+			code := "agent.execution_outcome_unknown"
+			if errors.Is(gErr, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				code = "agent.timeout"
+			} else if errors.Is(gErr, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
+				code = "agent.cancelled"
+			} else if gErr != nil {
 				code = extractGatewayFailCode(gErr)
 			}
 			finishSubNode(d.NodeStatusFailed, &code)
@@ -511,6 +577,12 @@ func (s *Scheduler) executeSubagentDelegation(
 				"summary":          msg,
 				"message":          msg,
 			}), nil
+		}
+
+		if genOut.ReasoningSummary != nil && strings.TrimSpace(*genOut.ReasoningSummary) != "" {
+			if payload, mErr := json.Marshal(d.ReasoningSummaryPayload{Summary: *genOut.ReasoningSummary}); mErr == nil {
+				_ = s.appendWorkerEvent(ctx, lease.TenantID, run.ID, "reasoning.summary", payload)
+			}
 		}
 
 		if len(genOut.ToolCalls) == 0 {

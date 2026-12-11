@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight, ChevronUp, Clock, Gauge, Layers, Zap } from "lucide-react";
 import type { UsageUpdatedPayload } from "@inklore/contracts";
-import { cn } from "@inklore/ui";
+import { cn, ModelBrandIcon } from "@inklore/ui";
 import { formatCnyFromMicros } from "../../../api/llm";
 import { formatTokenCount } from "../utils/modelSpecs";
 
@@ -477,58 +477,65 @@ export const RunTelemetryStrip: React.FC<RunTelemetryStripProps> = ({
         ) : null}
       </div>
 
-      {usageRounds.length > 0 ? (
-        <div className="space-y-1 pt-0.5">
-          <div className="text-[10px] font-sans font-semibold text-[var(--text-muted)]">
-            分轮次用量明细 ({usageRounds.length})
-          </div>
-          <div className="space-y-1">
-            {usageRounds.map((round, idx) => {
-              const rCache =
-                round.input_tokens > 0 && round.cached_tokens != null
-                  ? Math.round((round.cached_tokens / round.input_tokens) * 100)
-                  : 0;
-              const modelLabel =
-                resolveModelLabel?.(round.model_used) ??
-                (round.model_used && !/^[0-9a-f]{8}-/i.test(round.model_used)
-                  ? round.model_used
-                  : undefined);
-              const nodeLabel = resolveNodeLabel?.(round.node_key) ?? round.node_key;
-              return (
-                <div
-                  key={`${round.node_id ?? "r"}-${idx}`}
-                  className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 rounded-md bg-[var(--bg-surface)]/55 px-2 py-1 text-[10px] text-[var(--text-secondary)]"
-                >
-                  <span className="inline-flex items-center gap-1.5 min-w-0">
-                    <span className="font-mono font-semibold text-[var(--text-muted)]">#{idx + 1}</span>
-                    {modelLabel ? (
-                      <span className="truncate max-w-[140px] font-sans font-medium text-[var(--text-primary)]">
-                        {modelLabel}
+      {(() => {
+        const visibleRounds = usageRounds.filter(
+          (r) => (r.input_tokens ?? 0) > 0 || (r.output_tokens ?? 0) > 0 || (r.cost_micros ?? 0) > 0
+        );
+        if (visibleRounds.length === 0) return null;
+        return (
+          <div className="space-y-1 pt-0.5">
+            <div className="text-[10px] font-sans font-semibold text-[var(--text-muted)]">
+              分轮次用量明细 ({visibleRounds.length})
+            </div>
+            <div className="space-y-1">
+              {visibleRounds.map((round, idx) => {
+                const rCache =
+                  round.input_tokens > 0 && round.cached_tokens != null
+                    ? Math.round((round.cached_tokens / round.input_tokens) * 100)
+                    : 0;
+                const modelLabel =
+                  resolveModelLabel?.(round.model_used) ??
+                  (round.model_used && !/^[0-9a-f]{8}-/i.test(round.model_used)
+                    ? round.model_used
+                    : undefined);
+                const nodeLabel = resolveNodeLabel?.(round.node_key) ?? round.node_key;
+                return (
+                  <div
+                    key={`${round.node_id ?? "r"}-${idx}`}
+                    className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 rounded-md bg-[var(--bg-surface)]/65 px-2 py-1 text-[10px] text-[var(--text-secondary)]"
+                  >
+                    <span className="inline-flex items-center gap-1.5 min-w-0">
+                      <span className="font-mono font-semibold text-[var(--text-muted)]">#{idx + 1}</span>
+                      {modelLabel ? (
+                        <span className="inline-flex items-center gap-1 truncate max-w-[140px] font-sans font-medium text-[var(--text-primary)]">
+                          <ModelBrandIcon name={modelLabel} size={11} />
+                          <span className="truncate">{modelLabel}</span>
+                        </span>
+                      ) : null}
+                      {nodeLabel ? (
+                        <span className="truncate max-w-[140px] rounded bg-[var(--bg-canvas)] px-1.5 py-px font-sans text-[9.5px] font-medium text-[var(--text-secondary)]">
+                          {nodeLabel}
+                        </span>
+                      ) : null}
+                    </span>
+                    <span className="inline-flex items-center gap-2 shrink-0 font-mono tabular-nums">
+                      <span>
+                        ↑{formatTokenCount(round.input_tokens)} ↓{formatTokenCount(round.output_tokens)}
                       </span>
-                    ) : null}
-                    {nodeLabel ? (
-                      <span className="truncate max-w-[96px] font-sans text-[var(--text-muted)]">
-                        · {nodeLabel}
+                      <span className={rCache > 0 ? "text-[var(--action-primary)]" : "text-[var(--text-muted)]"}>
+                        缓存 {rCache}%
                       </span>
-                    ) : null}
-                  </span>
-                  <span className="inline-flex items-center gap-2 shrink-0 font-mono tabular-nums">
-                    <span>
-                      ↑{formatTokenCount(round.input_tokens)} ↓{formatTokenCount(round.output_tokens)}
+                      <span className="font-semibold text-[var(--text-primary)]">
+                        {formatCnyFromMicros(round.cost_micros)}
+                      </span>
                     </span>
-                    <span className={rCache > 0 ? "text-[var(--action-primary)]" : "text-[var(--text-muted)]"}>
-                      缓存 {rCache}%
-                    </span>
-                    <span className="font-semibold text-[var(--text-primary)]">
-                      {formatCnyFromMicros(round.cost_micros)}
-                    </span>
-                  </span>
-                </div>
-              );
-            })}
+                  </div>
+                );
+              })}
+            </div>
           </div>
-        </div>
-      ) : null}
+        );
+      })()}
     </div>
   ) : null;
 

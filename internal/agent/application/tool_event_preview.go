@@ -592,7 +592,23 @@ func summarizeToolResultJSON(toolKey string, parsed map[string]any) string {
 		if title == "" {
 			title = previewString(parsed, "title")
 		}
+		wordCount := int(toFloat64(parsed["word_count"]))
+		if wordCount <= 0 && chMap != nil {
+			wordCount = int(toFloat64(chMap["word_count"]))
+		}
+		if action == "read" || action == "get" {
+			if title != "" && wordCount > 0 {
+				return fmt.Sprintf("已读取《%s》· %d 字", truncatePreviewRunes(title, 18), wordCount)
+			}
+			if title != "" {
+				return fmt.Sprintf("已读取《%s》", truncatePreviewRunes(title, 20))
+			}
+			return "已读取章节内容"
+		}
 		if rev, hasRev := parsed["revision"]; hasRev {
+			if title != "" && wordCount > 0 {
+				return fmt.Sprintf("已保存《%s》· %d 字 · rev.%v", truncatePreviewRunes(title, 16), wordCount, rev)
+			}
 			if title != "" {
 				return fmt.Sprintf("已保存《%s》· rev.%v", truncatePreviewRunes(title, 18), rev)
 			}

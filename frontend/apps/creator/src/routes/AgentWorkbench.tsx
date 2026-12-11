@@ -124,6 +124,17 @@ export interface AgentWorkbenchProps {
   ) => void;
 }
 
+const SUBAGENT_DEF_LABELS: Record<string, string> = {
+  chief_orchestrator: '总控编排官',
+  chapter_writer: '长篇正文主笔',
+  worldview_archivist: '世界观与考据档案员',
+  outline_architect: '大纲与结构策划',
+  style_editor: '文风润色师',
+  compliance_auditor: '质检与合规审校官',
+  novel_architect: '小说架构引导官',
+  art_director: '视觉与美术导演',
+};
+
 const NODE_KEY_LABELS: Record<string, string> = {
   architect_lead: '小说架构总控',
   outline_design: '大纲结构策划',
@@ -438,6 +449,11 @@ function describeRunFailure(code?: string): { title: string; hint: string } {
         title: '执行中断，结果未知',
         hint: '模型或工具调用过程发生异常中断，请检查后端日志或稍后重试。',
       };
+    case 'agent.timeout':
+      return {
+        title: '执行耗时超时',
+        hint: '当前指令执行总时长超出运行期限，请适当拆分任务范围后重试。',
+      };
     case 'agent.invalid_configuration':
       return {
         title: '智能体调用参数或配置无效',
@@ -712,6 +728,7 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
   const catalogGeneration = useRef(0);
   const panel = useRef<HTMLElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
+  const autoFollowRef = useRef(true);
   const sheetDragRef = useRef<SheetDragSession | null>(null);
   const ime = useImeComposition();
 
@@ -1601,6 +1618,8 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
       setVerifiedRunId(created.id);
       setScopeUnknown(false);
       setActivePrompt(promptText);
+      autoFollowRef.current = true;
+      setShowScrollBottom(false);
       setInstruction('');
       setMentionedDefinitionId(null);
       setMentionMenuOpen(false);
@@ -1997,10 +2016,40 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
   const resolveTelemetryNodeLabel = useCallback(
     (nodeKey?: string | null): string | undefined => {
       if (!nodeKey) return undefined;
-      return NODE_KEY_LABELS[nodeKey] ?? nodeKey;
+      if (NODE_KEY_LABELS[nodeKey]) return NODE_KEY_LABELS[nodeKey];
+      const matchedNode = nodes.find((n) => n.node_key === nodeKey);
+      if (matchedNode) {
+        return resolveNodeTitle(matchedNode, catalog.definitions, definition, 0);
+      }
+      const subMatch = /^sub_(.+?)_\d+_[0-9a-f]+$/i.exec(nodeKey);
+      if (subMatch) {
+        const defKey = subMatch[1];
+        const defTitle = catalog.definitions.find((d) => d.definition_key === defKey)?.title;
+        if (defTitle) return defTitle;
+        if (SUBAGENT_DEF_LABELS[defKey]) return SUBAGENT_DEF_LABELS[defKey];
+      }
+      return nodeKey;
     },
-    []
+    [nodes, catalog.definitions, definition]
   );
+
+  useEffect(() => {
+    if (!props.open || !autoFollowRef.current) return;
+    const raf = window.requestAnimationFrame(() => {
+      const el = contentRef.current;
+      if (!el || !autoFollowRef.current) return;
+      el.scrollTop = el.scrollHeight;
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [
+    props.open,
+    run?.id,
+    isRunActive,
+    snapshot?.lastSeq,
+    snapshot?.textBuffer.length,
+    snapshot?.timeline.length,
+    conversationTurns.length,
+  ]);
 
   const workbenchPanel = (
     <section
@@ -2216,8 +2265,14 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
           onPointerDown={(e) => startSheetDrag(e, false)}
           onScroll={(e) => {
             const el = e.currentTarget;
-            const awayFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight > 140;
-            setShowScrollBottom((prev) => (prev === awayFromBottom ? prev : awayFromBottom));
+            const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+            if (distanceFromBottom > 64) {
+              autoFollowRef.current = false;
+              setShowScrollBottom((prev) => (prev ? prev : true));
+            } else if (distanceFromBottom <= 32) {
+              autoFollowRef.current = true;
+              setShowScrollBottom((prev) => (prev ? false : prev));
+            }
           }}
           className='relative flex-1 overflow-y-auto px-4 py-4'
         >
@@ -2729,12 +2784,14 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
             <div className='sticky bottom-2 z-20 flex justify-center pointer-events-none'>
               <button
                 type='button'
-                onClick={() =>
+                onClick={() => {
+                  autoFollowRef.current = true;
+                  setShowScrollBottom(false);
                   contentRef.current?.scrollTo({
                     top: contentRef.current.scrollHeight,
                     behavior: 'smooth',
-                  })
-                }
+                  });
+                }}
                 className='pointer-events-auto inline-flex items-center gap-1 rounded-full border border-[var(--border-decorative)] bg-[var(--bg-surface)]/92 px-2.5 py-1 text-[11px] font-medium text-[var(--text-secondary)] shadow-md backdrop-blur-md transition-colors hover:text-[var(--text-primary)] cursor-pointer'
               >
                 <ArrowDown size={11} aria-hidden='true' />
