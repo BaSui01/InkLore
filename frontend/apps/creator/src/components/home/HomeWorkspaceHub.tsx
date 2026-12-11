@@ -27,6 +27,7 @@ import {
   resolveEffectiveAgentModel,
   THINK_LABELS,
   TIER_LABELS,
+  toDecisionModelSpecs,
   toModelCapabilitySpecs,
   useWorkbenchPrefs,
   WorkbenchOrchestratorDropdown,
@@ -100,6 +101,7 @@ export function HomeWorkspaceHub({
   const { t, locale } = useI18n();
   const { prefs, updatePrefs } = useWorkbenchPrefs();
   const modelSpecs = toModelCapabilitySpecs(models);
+  const decisionModelSpecs = toDecisionModelSpecs(models);
   const autoModelDef = resolveDefaultOrchestrator(definitions, "workspace");
   const autoModelDefId = autoModelDef?.id ?? "";
   const effectiveModelDefId =
@@ -183,6 +185,8 @@ export function HomeWorkspaceHub({
                   approvalMode={approvalMode}
                   onSelectApprovalMode={onSelectApprovalMode}
                   disabled={offline}
+                  hasPlatformDecisionModel={decisionModelSpecs.length > 0}
+                  onOpenReviewerSettings={onOpenAgentSettings}
                 />
                 <ModelCapabilityCascade
                   models={modelSpecs}
@@ -196,7 +200,6 @@ export function HomeWorkspaceHub({
                   selectionInvalid={selectionInvalid}
                   loading={!modelsLoaded && !modelsError}
                   preferredPlacement="down"
-                  onOpenAgentSettings={onOpenAgentSettings}
                   onSelect={({ modelId, thinkingEffort, serviceTier }) => {
                     if (effectiveModelDefId && prefs.agentModelPrefs?.[effectiveModelDefId]) {
                       updatePrefs({

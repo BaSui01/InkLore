@@ -3080,6 +3080,30 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                   }}
                   disabled={creating || uncertain || isRunActive}
                   preferredPlacement='up'
+                  activeReviewerModel={(() => {
+                    const reviewerId = effectiveWorkspacePrefs.decision_model_id ?? '';
+                    if (!reviewerId) return null;
+                    const dm = decisionModels.find((m) => m.id === reviewerId);
+                    if (dm) {
+                      return {
+                        label: dm.label,
+                        provider: dm.provider,
+                        upstreamName: dm.upstreamName,
+                        isDecision: true,
+                      };
+                    }
+                    const lm = modelSpecs.find((m) => m.id === reviewerId);
+                    return lm
+                      ? {
+                          label: lm.label,
+                          provider: lm.provider,
+                          upstreamName: lm.upstreamName,
+                          isDecision: false,
+                        }
+                      : null;
+                  })()}
+                  hasPlatformDecisionModel={decisionModels.length > 0}
+                  onOpenReviewerSettings={() => openSettings('agent')}
                 />
                 <ModelCapabilityCascade
                   models={modelSpecs}
@@ -3094,7 +3118,6 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                   loading={props.modelsLoaded === false}
                   disabled={creating || uncertain || isRunActive}
                   preferredPlacement='up'
-                  onOpenAgentSettings={() => openSettings('agent')}
                   onSelect={(next) => {
                     if (definitionId && prefs.agentModelPrefs?.[definitionId]) {
                       updatePrefs({

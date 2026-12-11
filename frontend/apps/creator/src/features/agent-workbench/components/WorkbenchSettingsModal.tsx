@@ -527,9 +527,13 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
     onRefreshWallet?.();
   };
 
-  const selectedDecisionModel = decisionModels.find(
+  const allReviewerModels = [...decisionModels, ...models];
+  const selectedDecisionModel = allReviewerModels.find(
     (dm) => dm.id === (draftWsPrefs.decision_model_id ?? "")
   );
+  const selectedDecisionIsTypesafe = selectedDecisionModel
+    ? decisionModels.some((d) => d.id === selectedDecisionModel.id)
+    : false;
 
   const effMinWords = draftWsPrefs.chapter_min_words ?? prefs.chapterMinWords ?? 1500;
   const effTargetWords = draftWsPrefs.chapter_target_words ?? prefs.chapterTargetWords ?? 2500;
@@ -1180,7 +1184,7 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                   <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
                     <div ref={decisionDropdownRef} className="relative">
                       <label className="mb-1.5 block text-[11px] font-semibold text-[var(--text-secondary)]">
-                        {t("agentWorkbench.prefDecisionModel")}
+                        {zh ? "AI 审核 / 决策模型（用于 AI 代审）" : "AI Review / Decision Model"}
                       </label>
                       <button
                         type="button"
@@ -1204,6 +1208,15 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                               <span className="truncate font-medium">
                                 {selectedDecisionModel.label}
                               </span>
+                              <span className="shrink-0 rounded bg-[var(--action-primary)]/10 px-1.5 py-0.5 text-[10px] font-semibold text-[var(--action-primary)]">
+                                {selectedDecisionIsTypesafe
+                                  ? zh
+                                    ? "判别"
+                                    : "Decision"
+                                  : zh
+                                    ? "LLM 代审"
+                                    : "LLM"}
+                              </span>
                             </>
                           ) : (
                             <span className="truncate text-[var(--text-secondary)]">
@@ -1223,8 +1236,8 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                       {decisionDropdownOpen ? (
                         <div
                           role="listbox"
-                          aria-label={t("agentWorkbench.prefDecisionModel")}
-                          className="absolute left-0 right-0 top-[calc(100%+4px)] z-40 max-h-56 overflow-y-auto rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-surface)] p-1 shadow-xl"
+                          aria-label={zh ? "AI 审核 / 决策模型" : "AI Review / Decision Model"}
+                          className="absolute left-0 right-0 top-[calc(100%+4px)] z-40 max-h-64 overflow-y-auto rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-surface)] p-1 shadow-xl"
                         >
                           <button
                             type="button"
@@ -1240,47 +1253,106 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                                 : "text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]/60"
                             }`}
                           >
-                            <span>{t("agentWorkbench.prefPlatformDefault")}</span>
+                            <div className="min-w-0">
+                              <div>{t("agentWorkbench.prefPlatformDefault")}</div>
+                              <div className="mt-0.5 text-[10px] font-normal text-[var(--text-muted)]">
+                                {zh
+                                  ? "优先用平台默认策略，未配置时降级为仅高危审"
+                                  : "Uses platform policy; falls back to high-risk-only if unset"}
+                              </div>
+                            </div>
                             {!draftWsPrefs.decision_model_id ? (
-                              <Check size={13} aria-hidden="true" />
+                              <Check size={13} className="shrink-0" aria-hidden="true" />
                             ) : null}
                           </button>
-                          {decisionModels.map((dm) => {
-                            const selected = draftWsPrefs.decision_model_id === dm.id;
-                            return (
-                              <button
-                                key={dm.id}
-                                type="button"
-                                role="option"
-                                aria-selected={selected}
-                                onClick={() => {
-                                  updateDraftWsPrefs({ decision_model_id: dm.id });
-                                  setDecisionDropdownOpen(false);
-                                }}
-                                className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition-colors cursor-pointer ${
-                                  selected
-                                    ? "bg-[var(--action-primary)]/10 font-semibold text-[var(--action-primary)]"
-                                    : "text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]/60"
-                                }`}
-                              >
-                                <span className="flex min-w-0 items-center gap-2">
-                                  <ModelBrandIcon
-                                    name={dm.upstreamName || dm.label}
-                                    provider={dm.provider}
-                                    size={14}
-                                    className="shrink-0"
-                                  />
-                                  <span className="truncate">{dm.label}</span>
-                                  {dm.provider ? (
-                                    <span className="rounded bg-[var(--bg-canvas)] px-1.5 py-0.5 text-[10px] text-[var(--text-muted)]">
-                                      {dm.provider}
+
+                          {decisionModels.length > 0 ? (
+                            <>
+                              <div className="mt-1 border-t border-[var(--border-subtle)] px-2.5 pt-1.5 pb-1 text-[10px] font-bold text-[var(--text-muted)]">
+                                {zh ? "判别式决策模型（极速推荐）" : "Discriminative Decision Models"}
+                              </div>
+                              {decisionModels.map((dm) => {
+                                const selected = draftWsPrefs.decision_model_id === dm.id;
+                                return (
+                                  <button
+                                    key={dm.id}
+                                    type="button"
+                                    role="option"
+                                    aria-selected={selected}
+                                    onClick={() => {
+                                      updateDraftWsPrefs({ decision_model_id: dm.id });
+                                      setDecisionDropdownOpen(false);
+                                    }}
+                                    className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition-colors cursor-pointer ${
+                                      selected
+                                        ? "bg-[var(--action-primary)]/10 font-semibold text-[var(--action-primary)]"
+                                        : "text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]/60"
+                                    }`}
+                                  >
+                                    <span className="flex min-w-0 items-center gap-2">
+                                      <ModelBrandIcon
+                                        name={dm.upstreamName || dm.label}
+                                        provider={dm.provider}
+                                        size={14}
+                                        className="shrink-0"
+                                      />
+                                      <span className="truncate">{dm.label}</span>
+                                      <span className="rounded bg-[var(--action-primary)]/10 px-1.5 py-0.5 text-[9.5px] font-semibold text-[var(--action-primary)]">
+                                        {zh ? "判别" : "Decision"}
+                                      </span>
                                     </span>
-                                  ) : null}
-                                </span>
-                                {selected ? <Check size={13} aria-hidden="true" /> : null}
-                              </button>
-                            );
-                          })}
+                                    {selected ? (
+                                      <Check size={13} className="shrink-0" aria-hidden="true" />
+                                    ) : null}
+                                  </button>
+                                );
+                              })}
+                            </>
+                          ) : null}
+
+                          {models.length > 0 ? (
+                            <>
+                              <div className="mt-1 border-t border-[var(--border-subtle)] px-2.5 pt-1.5 pb-1 text-[10px] font-bold text-[var(--text-muted)]">
+                                {zh ? "通用推理模型（LLM 代审）" : "General LLM Reviewers"}
+                              </div>
+                              {models.map((lm) => {
+                                const selected = draftWsPrefs.decision_model_id === lm.id;
+                                return (
+                                  <button
+                                    key={lm.id}
+                                    type="button"
+                                    role="option"
+                                    aria-selected={selected}
+                                    onClick={() => {
+                                      updateDraftWsPrefs({ decision_model_id: lm.id });
+                                      setDecisionDropdownOpen(false);
+                                    }}
+                                    className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition-colors cursor-pointer ${
+                                      selected
+                                        ? "bg-[var(--action-primary)]/10 font-semibold text-[var(--action-primary)]"
+                                        : "text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]/60"
+                                    }`}
+                                  >
+                                    <span className="flex min-w-0 items-center gap-2">
+                                      <ModelBrandIcon
+                                        name={lm.upstreamName || lm.label}
+                                        provider={lm.provider}
+                                        size={14}
+                                        className="shrink-0"
+                                      />
+                                      <span className="truncate">{lm.label}</span>
+                                      <span className="rounded bg-[var(--bg-canvas)] px-1.5 py-0.5 text-[9.5px] font-medium text-[var(--text-muted)]">
+                                        {zh ? "LLM 代审" : "LLM"}
+                                      </span>
+                                    </span>
+                                    {selected ? (
+                                      <Check size={13} className="shrink-0" aria-hidden="true" />
+                                    ) : null}
+                                  </button>
+                                );
+                              })}
+                            </>
+                          ) : null}
                         </div>
                       ) : null}
                     </div>
@@ -1653,6 +1725,12 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                       </span>
                     </button>
                   </div>
+
+                  {agentPrefsError != null ? (
+                    <div role="alert" className="mt-3">
+                      <ErrorPresenter error={agentPrefsError} variant="inline" />
+                    </div>
+                  ) : null}
                 </div>
 
                 {/* Per-Agent Overrides */}

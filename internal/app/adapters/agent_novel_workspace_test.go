@@ -293,3 +293,18 @@ func TestAgentNovelWorkspace_ChapterWordBoundsEnforcement(t *testing.T) {
 		t.Fatalf("expected over-limit error for 2200-word body, got: %v", err)
 	}
 }
+
+func TestParseLLMToolGuardJSON(t *testing.T) {
+	ok := adapters.ParseLLMToolGuardJSON("```json\n{\"verdict\":\"approve\",\"confidence\":0.94,\"reason\":\"普通章节扩写，安全可逆\"}\n```")
+	if ok.Verdict != "approve" || ok.Confidence != 0.94 || ok.Source != "llm_reviewer" {
+		t.Fatalf("unexpected parsed decision: %+v", ok)
+	}
+	unknown := adapters.ParseLLMToolGuardJSON(`{"verdict":"something_weird","confidence":80,"reason":"不确定"}`)
+	if unknown.Verdict != "require_human" || unknown.Confidence != 0.8 {
+		t.Fatalf("expected fallback to require_human and scaled confidence 0.8, got: %+v", unknown)
+	}
+	malformed := adapters.ParseLLMToolGuardJSON("not json at all")
+	if malformed.Verdict != "require_human" {
+		t.Fatalf("expected require_human on malformed output, got: %+v", malformed)
+	}
+}

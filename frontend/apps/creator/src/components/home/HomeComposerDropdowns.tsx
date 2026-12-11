@@ -6,13 +6,14 @@ import {
   Lock,
   ShieldAlert,
   ShieldCheck,
+  SlidersHorizontal,
   Zap,
 } from "lucide-react";
 import {
   type AgentApprovalMode,
   type CatalogDefinition,
 } from "@inklore/contracts";
-import { AgentAvatarIcon } from "@inklore/ui";
+import { AgentAvatarIcon, ModelBrandIcon } from "@inklore/ui";
 import { useI18n } from "@inklore/i18n";
 import { isWorkspaceCapableDefinition } from "../../features/agent-workbench/utils/orchestrationCatalog";
 import "./home.css";
@@ -169,6 +170,14 @@ export interface HomeApprovalModeDropdownProps {
   onSelectApprovalMode: (mode: AgentApprovalMode) => void;
   disabled?: boolean;
   preferredPlacement?: "down" | "up";
+  activeReviewerModel?: {
+    label: string;
+    provider?: string;
+    upstreamName?: string;
+    isDecision?: boolean;
+  } | null;
+  hasPlatformDecisionModel?: boolean;
+  onOpenReviewerSettings?: () => void;
 }
 
 export function HomeApprovalModeDropdown({
@@ -176,17 +185,21 @@ export function HomeApprovalModeDropdown({
   onSelectApprovalMode,
   disabled = false,
   preferredPlacement = "down",
+  activeReviewerModel = null,
+  hasPlatformDecisionModel = false,
+  onOpenReviewerSettings,
 }: HomeApprovalModeDropdownProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const zh = locale.startsWith("zh");
   const [open, setOpen] = useState(false);
   const listboxId = useId();
   const { containerRef, triggerRef, popoverRef, popoverStyle, placement } = useDropdownController(
     open,
     setOpen,
-    336,
-    290,
+    364,
+    340,
     preferredPlacement,
-    400
+    460
   );
 
   const activeMeta = getApprovalMeta(approvalMode);
@@ -249,6 +262,62 @@ export function HomeApprovalModeDropdown({
               </button>
             );
           })}
+        </div>
+
+        <div className="flex items-center justify-between gap-2 border-t border-[var(--border-subtle)] bg-[var(--bg-paper)] px-3 py-2 text-[11px]">
+          <div className="flex min-w-0 items-center gap-1.5 text-[var(--text-secondary)]">
+            {activeReviewerModel ? (
+              <>
+                <ModelBrandIcon
+                  name={activeReviewerModel.upstreamName || activeReviewerModel.label}
+                  provider={activeReviewerModel.provider}
+                  size={13}
+                  className="shrink-0"
+                />
+                <span className="truncate">
+                  {zh ? "AI 代审模型：" : "Reviewer: "}
+                  <strong className="font-semibold text-[var(--text-primary)]">
+                    {activeReviewerModel.label}
+                  </strong>
+                </span>
+              </>
+            ) : hasPlatformDecisionModel ? (
+              <>
+                <ShieldCheck size={13} className="shrink-0 text-[var(--action-primary)]" aria-hidden="true" />
+                <span className="truncate">
+                  {zh ? "AI 代审：平台默认决策模型" : "Reviewer: Platform Default"}
+                </span>
+              </>
+            ) : (
+              <>
+                <ShieldAlert size={13} className="shrink-0 text-[var(--status-warning)]" aria-hidden="true" />
+                <span className="truncate text-[var(--text-muted)]">
+                  {zh ? "未配置代审模型（将按仅高危审）" : "No reviewer model set"}
+                </span>
+              </>
+            )}
+          </div>
+          {onOpenReviewerSettings ? (
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                onOpenReviewerSettings();
+              }}
+              className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-0.5 text-[10.5px] font-semibold text-[var(--action-primary)] transition-colors hover:border-[var(--action-primary)]/40 hover:bg-[var(--bg-subtle)] cursor-pointer"
+            >
+              <SlidersHorizontal size={10} aria-hidden="true" />
+              <span>
+                {activeReviewerModel || hasPlatformDecisionModel
+                  ? zh
+                    ? "更换"
+                    : "Change"
+                  : zh
+                    ? "去配置"
+                    : "Configure"}
+              </span>
+            </button>
+          ) : null}
         </div>
       </div>
     ) : null;

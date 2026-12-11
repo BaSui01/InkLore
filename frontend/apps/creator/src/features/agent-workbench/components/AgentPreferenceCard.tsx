@@ -1,5 +1,5 @@
 import React from "react";
-import { Brain, RotateCcw, Zap } from "lucide-react";
+import { Brain, Flame, Gauge, RotateCcw, Zap } from "lucide-react";
 import { useTranslation } from "@inklore/i18n";
 import type { CatalogDefinition } from "@inklore/contracts";
 import type { ModelCapabilitySpec, ServiceTier, ThinkingEffort } from "../types";
@@ -309,13 +309,20 @@ export const AgentPreferenceCard: React.FC<AgentPreferenceCardProps> = ({
                   disabled={disabled}
                   aria-pressed={active}
                   onClick={() => onChange({ serviceTier: tier })}
-                  className={`rounded-md border px-2 py-0.5 text-[10.5px] font-semibold transition-colors disabled:opacity-50 ${
+                  className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10.5px] font-semibold transition-colors disabled:opacity-50 ${
                     active
                       ? "border-[var(--action-primary)] bg-[var(--action-primary)] text-[var(--action-on-primary)]"
                       : "border-[var(--border-subtle)] bg-[var(--bg-paper)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                   }`}
                 >
-                  {getServiceTierLabel(tier, lang)}
+                  {tier === "fast" ? (
+                    <Zap size={10} aria-hidden="true" />
+                  ) : tier === "ultrafast" ? (
+                    <Flame size={10} aria-hidden="true" />
+                  ) : (
+                    <Gauge size={10} aria-hidden="true" />
+                  )}
+                  <span>{getServiceTierLabel(tier, lang)}</span>
                 </button>
               );
             })}

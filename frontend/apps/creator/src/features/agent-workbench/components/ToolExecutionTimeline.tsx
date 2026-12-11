@@ -954,24 +954,30 @@ export const ToolExecutionTimeline: React.FC<ToolExecutionTimelineProps> = ({
                   : 'warning';
             const guardLabel = formatGuardDecision
               ? formatGuardDecision(decision.verdict, confidencePct)
-              : `${decision.verdict} (${confidencePct}%)`;
+              : decision.verdict === 'approve'
+                ? `AI 代审放行 (${confidencePct}%)`
+                : decision.verdict === 'reject'
+                  ? `AI 拦截 (${confidencePct}%)`
+                  : `转作者确认 (${confidencePct}%)`;
 
             return (
               <div
                 key={`${decision.node_id}-${decision.tool_key}-${idx}`}
-                className='flex flex-wrap items-center gap-1.5 px-2 py-0.5 text-[11px] text-[var(--text-muted)]'
+                className='flex flex-col gap-1 rounded-lg border-l-2 border-[var(--border-decorative)] pl-2.5 py-1 text-[11px] text-[var(--text-secondary)]'
               >
-                <Badge size='sm' variant={verdictVariant} className='gap-1 font-semibold'>
-                  <ShieldCheck size={10} aria-hidden='true' />
-                  <span>{guardLabel}</span>
-                </Badge>
-                <span className='font-medium text-[var(--text-secondary)]'>
-                  {resolveToolLabel(decision.tool_key)}
-                </span>
-                {decision.reason ? (
-                  <span className='truncate max-w-full text-[var(--text-muted)]'>
-                    · {decision.reason}
+                <div className='flex flex-wrap items-center gap-1.5'>
+                  <Badge size='sm' variant={verdictVariant} className='gap-1 font-semibold'>
+                    <ShieldCheck size={10} aria-hidden='true' />
+                    <span>{guardLabel}</span>
+                  </Badge>
+                  <span className='font-medium text-[var(--text-primary)]'>
+                    {resolveToolLabel(decision.tool_key)}
                   </span>
+                </div>
+                {decision.reason ? (
+                  <p className='text-[10.5px] leading-relaxed text-[var(--text-muted)]'>
+                    {decision.reason}
+                  </p>
                 ) : null}
               </div>
             );

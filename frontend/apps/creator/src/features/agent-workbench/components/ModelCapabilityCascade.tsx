@@ -1,6 +1,16 @@
 import React, { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { AlertTriangle, Check, ChevronDown, ChevronRight, Eye, EyeOff, SlidersHorizontal } from "lucide-react";
+import {
+  AlertTriangle,
+  Brain,
+  Check,
+  ChevronDown,
+  Eye,
+  EyeOff,
+  Flame,
+  Gauge,
+  Zap,
+} from "lucide-react";
 import { useTranslation } from "@inklore/i18n";
 import { ModelBrandIcon } from "@inklore/ui";
 import type { ModelCapabilitySpec, ServiceTier, ThinkingEffort } from "../types";
@@ -20,11 +30,16 @@ export interface ModelCapabilityCascadeProps {
   disabled?: boolean;
   preferredPlacement?: "down" | "up";
   onSelect: (next: { modelId: string; thinkingEffort: ThinkingEffort; serviceTier: ServiceTier }) => void;
-  onOpenAgentSettings?: () => void;
 }
 
 const ALL_THINK: ThinkingEffort[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 const ALL_TIERS: ServiceTier[] = ["standard", "fast", "ultrafast"];
+
+function renderTierIcon(tier: ServiceTier) {
+  if (tier === "fast") return <Zap size={11} aria-hidden="true" />;
+  if (tier === "ultrafast") return <Flame size={11} aria-hidden="true" />;
+  return <Gauge size={11} aria-hidden="true" />;
+}
 
 export const ModelCapabilityCascade: React.FC<ModelCapabilityCascadeProps> = ({
   models,
@@ -40,7 +55,6 @@ export const ModelCapabilityCascade: React.FC<ModelCapabilityCascadeProps> = ({
   disabled = false,
   preferredPlacement = "down",
   onSelect,
-  onOpenAgentSettings,
 }) => {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
@@ -59,7 +73,7 @@ export const ModelCapabilityCascade: React.FC<ModelCapabilityCascadeProps> = ({
       const el = triggerRef.current;
       if (!el) return;
       const rect = el.getBoundingClientRect();
-      const width = Math.min(500, window.innerWidth - 24);
+      const width = Math.min(540, window.innerWidth - 24);
       const left = Math.max(12, Math.min(rect.left, window.innerWidth - width - 12));
       const spaceAbove = rect.top - 12;
       const spaceBelow = window.innerHeight - rect.bottom - 12;
@@ -127,7 +141,7 @@ export const ModelCapabilityCascade: React.FC<ModelCapabilityCascadeProps> = ({
 
   const currentModel = models.find((m) => m.id === selectedModelId) ?? null;
   const previewModel =
-    models.find((m) => m.id === hoverModelId) ?? currentModel ?? models[0];
+    models.find((m) => m.id === hoverModelId) ?? currentModel ?? models[0]!;
   const isCurrentPreview = Boolean(currentModel && previewModel.id === currentModel.id);
 
   const commit = (model: ModelCapabilitySpec, think: ThinkingEffort, tier: ServiceTier) => {
@@ -147,7 +161,7 @@ export const ModelCapabilityCascade: React.FC<ModelCapabilityCascadeProps> = ({
     if (currentModel.supportedThinkingEfforts.length > 1 || selectedThinking !== "off") {
       triggerParts.push(thinkLabels[selectedThinking] ?? selectedThinking);
     }
-    if (currentModel.supportedServiceTiers.length > 1 || selectedTier !== "standard") {
+    if (currentModel.supportedServiceTiers.length > 1 && selectedTier !== "standard") {
       triggerParts.push(tierLabels[selectedTier] ?? selectedTier);
     }
   }
@@ -185,7 +199,7 @@ export const ModelCapabilityCascade: React.FC<ModelCapabilityCascadeProps> = ({
               ? t("agentWorkbench.modelSelectionInvalid")
               : t("agentWorkbench.selectModelPrompt")
         }
-        className={`inline-flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-[11.5px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+        className={`inline-flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-[11.5px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer ${
           currentModel
             ? open
               ? "border-[var(--action-primary)] bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs"
@@ -195,7 +209,7 @@ export const ModelCapabilityCascade: React.FC<ModelCapabilityCascadeProps> = ({
               : "border-[var(--status-warning)]/50 bg-[var(--status-warning-bg)] text-[var(--status-warning)]"
         }`}
         onClick={() => {
-          setHoverModelId(currentModel?.id ?? models[0].id);
+          setHoverModelId(currentModel?.id ?? models[0]!.id);
           setOpen((v) => !v);
         }}
       >
@@ -227,202 +241,202 @@ export const ModelCapabilityCascade: React.FC<ModelCapabilityCascadeProps> = ({
             role="listbox"
             aria-label={t("agentWorkbench.model")}
           >
-          <div className="flex max-h-[296px] flex-col gap-1 overflow-y-auto border-r border-[var(--border-subtle)] p-1.5">
-            {models.map((m) => {
-              const selected = m.id === selectedModelId;
-              const previewed = m.id === hoverModelId;
-              return (
-                <button
-                  key={m.id}
-                  type="button"
-                  role="option"
-                  aria-selected={selected}
-                  className={`flex w-full items-start gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors ${
-                    selected
-                      ? "bg-[var(--action-primary)]/10 ring-1 ring-inset ring-[var(--action-primary)]/25"
-                      : previewed
-                        ? "bg-[var(--bg-subtle)]"
-                        : "hover:bg-[var(--bg-subtle)]"
-                  }`}
-                  onMouseEnter={() => setHoverModelId(m.id)}
-                  onClick={() => commit(m, selectedThinking, selectedTier)}
-                >
-                  <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)]">
-                    <ModelBrandIcon
-                      name={m.upstreamName || m.label}
-                      provider={m.provider}
-                      size={16}
-                    />
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="flex items-center justify-between gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
-                      <span className="truncate">{m.label}</span>
-                      <span className="inline-flex shrink-0 items-center gap-1">
-                        {m.supportsVision ? (
-                          <span
-                            className="inline-flex items-center gap-0.5 rounded-md bg-[var(--action-primary)]/10 px-1.5 py-0.5 text-[9.5px] font-medium text-[var(--action-primary)]"
-                            title={t("agentWorkbench.visionSupported")}
-                          >
-                            <Eye size={9} aria-hidden="true" />
-                            {t("agentWorkbench.visionSupported")}
-                          </span>
-                        ) : null}
-                        {selected ? (
-                          <Check size={13} className="text-[var(--action-primary)]" aria-hidden="true" />
-                        ) : null}
+            {/* Left Column: Model List */}
+            <div className="flex max-h-[320px] flex-col gap-1 overflow-y-auto border-r border-[var(--border-subtle)] p-2">
+              {models.map((m) => {
+                const selected = m.id === selectedModelId;
+                const previewed = m.id === hoverModelId;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    role="option"
+                    aria-selected={selected}
+                    className={`flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors cursor-pointer ${
+                      selected
+                        ? "bg-[var(--action-primary)]/10 ring-1 ring-inset ring-[var(--action-primary)]/30"
+                        : previewed
+                          ? "bg-[var(--bg-subtle)]/75"
+                          : "hover:bg-[var(--bg-subtle)]/65"
+                    }`}
+                    onMouseEnter={() => setHoverModelId(m.id)}
+                    onClick={() => commit(m, selectedThinking, selectedTier)}
+                  >
+                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)]">
+                      <ModelBrandIcon
+                        name={m.upstreamName || m.label}
+                        provider={m.provider}
+                        size={16}
+                      />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-center justify-between gap-1.5">
+                        <span className="truncate text-[12px] font-semibold text-[var(--text-primary)]">
+                          {m.label}
+                        </span>
+                        <span className="inline-flex shrink-0 items-center gap-1">
+                          {m.supportsVision ? (
+                            <span
+                              className="inline-flex h-4 w-4 items-center justify-center rounded bg-[var(--action-primary)]/10 text-[var(--action-primary)]"
+                              title={t("agentWorkbench.visionSupported")}
+                              aria-label={t("agentWorkbench.visionSupported")}
+                            >
+                              <Eye size={10} aria-hidden="true" />
+                            </span>
+                          ) : null}
+                          {selected ? (
+                            <Check size={13} className="text-[var(--action-primary)]" aria-hidden="true" />
+                          ) : null}
+                        </span>
+                      </span>
+                      <span className="mt-0.5 block truncate font-mono text-[10.5px] tabular-nums text-[var(--text-muted)]">
+                        {m.description}
                       </span>
                     </span>
-                    <span className="mt-0.5 block truncate text-[10.5px] tabular-nums text-[var(--text-muted)]">
-                      {m.description}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Right Column: Capability Inspector & Switching */}
+            <div className="flex flex-col justify-between gap-3 bg-[var(--bg-paper)] p-3">
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-2">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <ModelBrandIcon
+                      name={previewModel.upstreamName || previewModel.label}
+                      provider={previewModel.provider}
+                      size={15}
+                      className="shrink-0"
+                    />
+                    <span className="truncate text-xs font-bold text-[var(--text-primary)]">
+                      {previewModel.label}
                     </span>
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="flex flex-col gap-3 bg-[var(--bg-paper)] p-3">
-            <div className="flex items-center gap-2 border-b border-[var(--border-subtle)] pb-2">
-              <ModelBrandIcon
-                name={previewModel.upstreamName || previewModel.label}
-                provider={previewModel.provider}
-                size={15}
-              />
-              <span className="truncate text-xs font-bold text-[var(--text-primary)]">
-                {previewModel.label}
-              </span>
-            </div>
-
-            <div>
-              <div className="mb-1.5 text-[10.5px] font-bold text-[var(--text-muted)]">
-                {thinkTitle}
-              </div>
-              {supportedEfforts.length > 1 ? (
-                <div className="flex flex-wrap gap-1.5">
-                  {supportedEfforts.map((lvl) => {
-                    const active = isCurrentPreview && selectedThinking === lvl;
-                    return (
-                      <button
-                        key={lvl}
-                        type="button"
-                        className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
-                          active
-                            ? "border-[var(--accent-gold)] bg-[var(--accent-gold-subtle)] text-[var(--accent-gold-text)]"
-                            : "border-[var(--border-decorative)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-control)] hover:text-[var(--text-primary)]"
-                        }`}
-                        onClick={() => commit(previewModel, lvl, selectedTier)}
-                      >
-                        {thinkLabels[lvl]}
-                      </button>
-                    );
-                  })}
-                </div>
-              ) : (
-                <div className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-secondary)]">
-                  <span>{thinkLabels[supportedEfforts[0] ?? "off"]}</span>
-                  <span className="text-[10px] text-[var(--text-muted)]">
-                    · {t("home.model.effortFixed")}
+                  </div>
+                  <span
+                    className={`inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-0.5 text-[9.5px] font-semibold ${
+                      previewModel.supportsVision
+                        ? "bg-[var(--action-primary)]/10 text-[var(--action-primary)]"
+                        : "bg-[var(--bg-canvas)] text-[var(--text-muted)]"
+                    }`}
+                  >
+                    {previewModel.supportsVision ? (
+                      <>
+                        <Eye size={10} aria-hidden="true" />
+                        <span>{t("agentWorkbench.visionSupported")}</span>
+                      </>
+                    ) : (
+                      <>
+                        <EyeOff size={10} aria-hidden="true" />
+                        <span>{t("agentWorkbench.visionUnsupported")}</span>
+                      </>
+                    )}
                   </span>
                 </div>
-              )}
-            </div>
 
-            <div>
-              <div className="mb-1.5 text-[10.5px] font-bold text-[var(--text-muted)]">
-                {tierTitle}
-              </div>
-              {supportedTiers.length > 1 ? (
-                <div className="flex flex-wrap gap-1.5">
-                  {supportedTiers.map((tier) => {
-                    const active = isCurrentPreview && selectedTier === tier;
-                    return (
-                      <button
-                        key={tier}
-                        type="button"
-                        className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
-                          active
-                            ? "border-[var(--action-primary)] bg-[var(--action-primary)] text-[var(--action-on-primary)]"
-                            : "border-[var(--border-decorative)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-control)] hover:text-[var(--text-primary)]"
-                        }`}
-                        onClick={() => commit(previewModel, selectedThinking, tier)}
-                      >
-                        {tierLabels[tier]}
-                      </button>
-                    );
-                  })}
-                </div>
-              ) : (
-                <div className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-secondary)]">
-                  <span>{tierLabels[supportedTiers[0] ?? "standard"]}</span>
-                  <span className="text-[10px] text-[var(--text-muted)]">
-                    · {t("home.model.tierFixed")}
-                  </span>
-                </div>
-              )}
-            </div>
-
-            <div className="mt-auto space-y-1 border-t border-[var(--border-subtle)] pt-2 text-[10.5px] tabular-nums">
-              <div className="flex items-center justify-between text-[var(--text-secondary)]">
-                <span>{t("agentWorkbench.visionCapability")}</span>
-                <span className="inline-flex items-center gap-1 font-semibold text-[var(--text-primary)]">
-                  {previewModel.supportsVision ? (
-                    <>
-                      <Eye size={11} className="text-[var(--action-primary)]" aria-hidden="true" />
-                      {t("agentWorkbench.visionSupported")}
-                    </>
+                {/* Thinking Effort */}
+                <div>
+                  <div className="mb-1.5 flex items-center gap-1 text-[10.5px] font-bold text-[var(--text-muted)]">
+                    <Brain size={11} className="text-[var(--accent-gold-text)]" aria-hidden="true" />
+                    <span>{thinkTitle}</span>
+                  </div>
+                  {supportedEfforts.length > 1 ? (
+                    <div className="grid grid-cols-4 gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-0.5">
+                      {supportedEfforts.map((lvl) => {
+                        const active = isCurrentPreview && selectedThinking === lvl;
+                        return (
+                          <button
+                            key={lvl}
+                            type="button"
+                            className={`rounded-md px-2 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                              active
+                                ? "bg-[var(--accent-gold-subtle)] text-[var(--accent-gold-text)] shadow-2xs ring-1 ring-[var(--accent-gold)]/40"
+                                : "text-[var(--text-secondary)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)]"
+                            }`}
+                            onClick={() => commit(previewModel, lvl, selectedTier)}
+                          >
+                            {thinkLabels[lvl]}
+                          </button>
+                        );
+                      })}
+                    </div>
                   ) : (
-                    <>
-                      <EyeOff size={11} className="text-[var(--text-muted)]" aria-hidden="true" />
-                      {t("agentWorkbench.visionUnsupported")}
-                    </>
+                    <div className="text-[11px] text-[var(--text-muted)]">
+                      {thinkLabels[supportedEfforts[0] ?? "off"]} · {t("home.model.effortFixed")}
+                    </div>
                   )}
-                </span>
-              </div>
-              <div className="flex items-center justify-between text-[var(--text-muted)]">
-                <span>{t("agentWorkbench.maxInputTokens")}</span>
-                <span className="font-mono text-[var(--text-primary)]">
-                  {previewModel.maxInputTokens.toLocaleString()}
-                </span>
-              </div>
-              <div className="flex items-center justify-between text-[var(--text-muted)]">
-                <span>{t("agentWorkbench.maxOutputTokens")}</span>
-                <span className="font-mono text-[var(--text-primary)]">
-                  {previewModel.maxOutputTokens.toLocaleString()}
-                </span>
-              </div>
-              <div className="flex items-center justify-between text-[var(--text-muted)]">
-                <span>{t("agentWorkbench.contextWindow")}</span>
-                <span className="font-mono text-[var(--text-primary)]">
-                  {previewModel.contextWindow.toLocaleString()}
-                </span>
-              </div>
-              {!previewTernaryValid ? (
-                <div className="text-[10px] font-medium text-[var(--status-warning)]">
-                  {t("agentWorkbench.tokenSpecsInvalid")}
                 </div>
-              ) : null}
+
+                {/* Service Tier (hidden when model supports only a single tier) */}
+                {supportedTiers.length > 1 ? (
+                  <div>
+                    <div className="mb-1.5 flex items-center gap-1 text-[10.5px] font-bold text-[var(--text-muted)]">
+                      <Zap size={11} className="text-[var(--action-primary)]" aria-hidden="true" />
+                      <span>{tierTitle}</span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {supportedTiers.map((tier) => {
+                        const active = isCurrentPreview && selectedTier === tier;
+                        return (
+                          <button
+                            key={tier}
+                            type="button"
+                            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                              active
+                                ? "border-[var(--action-primary)] bg-[var(--action-primary)] text-[var(--action-on-primary)]"
+                                : "border-[var(--border-decorative)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-control)] hover:text-[var(--text-primary)]"
+                            }`}
+                            onClick={() => commit(previewModel, selectedThinking, tier)}
+                          >
+                            {renderTierIcon(tier)}
+                            <span>{tierLabels[tier]}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+
+              {/* Compact 3-Column Token Specs */}
+              <div className="space-y-1.5 border-t border-[var(--border-subtle)] pt-2.5">
+                <div className="grid grid-cols-3 gap-1.5 text-center">
+                  <div
+                    className="rounded-lg border border-[var(--border-subtle)]/80 bg-[var(--bg-surface)] px-1.5 py-1.5"
+                    title={`${t("agentWorkbench.maxInputTokens")}: ${previewModel.maxInputTokens.toLocaleString()}`}
+                  >
+                    <div className="text-[9.5px] text-[var(--text-muted)]">最大输入</div>
+                    <div className="mt-0.5 font-mono text-[11px] font-bold tabular-nums text-[var(--text-primary)]">
+                      {formatTokenCount(previewModel.maxInputTokens)}
+                    </div>
+                  </div>
+                  <div
+                    className="rounded-lg border border-[var(--border-subtle)]/80 bg-[var(--bg-surface)] px-1.5 py-1.5"
+                    title={`${t("agentWorkbench.maxOutputTokens")}: ${previewModel.maxOutputTokens.toLocaleString()}`}
+                  >
+                    <div className="text-[9.5px] text-[var(--text-muted)]">最大输出</div>
+                    <div className="mt-0.5 font-mono text-[11px] font-bold tabular-nums text-[var(--text-primary)]">
+                      {formatTokenCount(previewModel.maxOutputTokens)}
+                    </div>
+                  </div>
+                  <div
+                    className="rounded-lg border border-[var(--border-subtle)]/80 bg-[var(--bg-surface)] px-1.5 py-1.5"
+                    title={`${t("agentWorkbench.contextWindow")}: ${previewModel.contextWindow.toLocaleString()}`}
+                  >
+                    <div className="text-[9.5px] text-[var(--text-muted)]">上下文</div>
+                    <div className="mt-0.5 font-mono text-[11px] font-bold tabular-nums text-[var(--text-primary)]">
+                      {formatTokenCount(previewModel.contextWindow)}
+                    </div>
+                  </div>
+                </div>
+                {!previewTernaryValid ? (
+                  <div className="text-[10px] font-medium text-[var(--status-warning)]">
+                    {t("agentWorkbench.tokenSpecsInvalid")}
+                  </div>
+                ) : null}
+              </div>
             </div>
           </div>
-
-          {onOpenAgentSettings ? (
-            <div className="col-span-full border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1.5">
-              <button
-                type="button"
-                className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[11.5px] font-semibold text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
-                onClick={() => {
-                  setOpen(false);
-                  onOpenAgentSettings();
-                }}
-              >
-                <span className="inline-flex items-center gap-1.5">
-                  <SlidersHorizontal size={12} className="text-[var(--action-primary)]" aria-hidden="true" />
-                  <span>{t("agentWorkbench.openAgentSettings")}</span>
-                </span>
-                <ChevronRight size={13} className="text-[var(--text-muted)]" aria-hidden="true" />
-              </button>
-            </div>
-          ) : null}
-        </div>
         );
         return typeof document !== "undefined" ? createPortal(node, document.body) : node;
       })() : null}

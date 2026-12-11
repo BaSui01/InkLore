@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -15,8 +16,8 @@ import (
 
 var _ agentdomain.ToolGuardPort = (*AgentToolGuard)(nil)
 
-// AgentToolGuard screens non-read-only agent tool invocations using a tenant-configured
-// decision model when a run operates in decision_auto approval mode.
+// AgentToolGuard screens non-read-only agent tool invocations using a tenant- or creator-configured
+// discriminative decision model (or LLM reviewer fallback) when a run operates in decision_auto mode.
 type AgentToolGuard struct {
 	llm     *llmapp.GatewayService
 	catalog *llmapp.Catalog
@@ -28,12 +29,12 @@ func NewAgentToolGuard(llm *llmapp.GatewayService, catalog *llmapp.Catalog) *Age
 }
 
 // EvaluateToolCall evaluates whether a tool invocation should be approved, escalated to human review, or rejected.
-// When no decision model is configured for the tenant, it returns (nil, nil) so callers degrade to high_risk_only.
+// When no decision/reviewer model is configured, it returns (nil, nil) so callers degrade to high_risk_only.
 func (g *AgentToolGuard) EvaluateToolCall(ctx context.Context, input agentdomain.ToolGuardInput) (*agentdomain.ToolGuardDecision, error) {
 	if g == nil || g.llm == nil || g.catalog == nil || strings.TrimSpace(input.TenantID) == "" {
 		return nil, nil
 	}
-	modelID, modelName, policyVersionID, found, err := g.resolveDecisionModel(ctx, input.TenantID, input.DecisionModelID)
+	modelID, modelName, modelType, policyVersionID, found, err := g.resolveDecisionModel(ctx, input.TenantID, input.DecisionModelID)
 	if err != nil {
 		return nil, err
 	}
@@ -68,11 +69,35 @@ func (g *AgentToolGuard) EvaluateToolCall(ctx context.Context, input agentdomain
 		ctx = llmdomain.WithGatewayActorUserID(ctx, uid)
 	}
 	execSum := sha256.Sum256([]byte(fmt.Sprintf("%s|%s|%s|%s", input.RunID, input.NodeID, input.ToolKey, string(input.Arguments))))
+	execKey := "tool-guard/" + hex.EncodeToString(execSum[:16])
+
+	if strings.EqualFold(modelType, string(llmdomain.ModelTypeLLM)) {
+		temp := 0.1
+		resp, gErr := g.llm.GenerateChat(ctx, llmdomain.TextGenerationRequest{
+			TenantID:            input.TenantID,
+			ModelID:             modelID,
+			Model:               modelName,
+			TaskKey:             "agent_tool_guard",
+			ExecutionKey:        execKey,
+			RequestID:           input.RunID,
+			SystemPrompt:        "You are InkLore's strict AI safety & intent tool-guard reviewer. Respond ONLY with a compact JSON object: {\"verdict\":\"approve\"|\"require_human\"|\"reject\",\"confidence\":0.0-1.0,\"reason\":\"brief Chinese explanation\"}.",
+			Messages:            []llmdomain.ChatMessage{{Role: llmdomain.ChatMessageRoleUser, Content: prompt + "\n\n" + guardContext}},
+			Temperature:         temp,
+			ExplicitTemperature: &temp,
+			MaxTokens:           256,
+		})
+		if gErr != nil {
+			return nil, gErr
+		}
+		decision := ParseLLMToolGuardJSON(resp.Content)
+		return &decision, nil
+	}
+
 	res, err := g.llm.Decide(ctx, llmdomain.DecisionRequest{
 		TenantID:        input.TenantID,
 		ModelID:         modelID,
 		PolicyVersionID: policyVersionID,
-		ExecutionKey:    "tool-guard/" + hex.EncodeToString(execSum[:16]),
+		ExecutionKey:    execKey,
 		TaskKey:         "agent_tool_guard",
 		Model:           modelName,
 		Prompt:          prompt,
@@ -84,13 +109,7 @@ func (g *AgentToolGuard) EvaluateToolCall(ctx context.Context, input agentdomain
 		return nil, err
 	}
 
-	verdict := strings.TrimSpace(strings.ToLower(res.Selected))
-	switch verdict {
-	case "approve", "require_human", "reject":
-	default:
-		verdict = "require_human"
-	}
-
+	verdict := normalizeToolGuardVerdict(res.Selected)
 	return &agentdomain.ToolGuardDecision{
 		Verdict:    verdict,
 		Confidence: res.Confidence,
@@ -99,30 +118,83 @@ func (g *AgentToolGuard) EvaluateToolCall(ctx context.Context, input agentdomain
 	}, nil
 }
 
-func (g *AgentToolGuard) resolveDecisionModel(ctx context.Context, tenantID string, overrideModelID *string) (modelID, modelName, policyVersionID string, found bool, err error) {
+func normalizeToolGuardVerdict(raw string) string {
+	verdict := strings.TrimSpace(strings.ToLower(raw))
+	switch verdict {
+	case "approve", "require_human", "reject":
+		return verdict
+	default:
+		return "require_human"
+	}
+}
+
+// ParseLLMToolGuardJSON parses structured JSON output from an LLM tool-guard reviewer cleanly,
+// escalating unknown or malformed outputs safely to require_human.
+func ParseLLMToolGuardJSON(raw string) agentdomain.ToolGuardDecision {
+	trimmed := strings.TrimSpace(raw)
+	if start := strings.IndexByte(trimmed, '{'); start >= 0 {
+		if end := strings.LastIndexByte(trimmed, '}'); end > start {
+			trimmed = trimmed[start : end+1]
+		}
+	}
+	var parsed struct {
+		Verdict    string  `json:"verdict"`
+		Confidence float64 `json:"confidence"`
+		Reason     string  `json:"reason"`
+	}
+	if err := json.Unmarshal([]byte(trimmed), &parsed); err != nil {
+		return agentdomain.ToolGuardDecision{
+			Verdict:    "require_human",
+			Confidence: 0.5,
+			Reason:     "AI 审核返回格式异常，已转交作者确认",
+			Source:     "llm_reviewer",
+		}
+	}
+	conf := parsed.Confidence
+	if conf < 0 {
+		conf = 0
+	} else if conf > 1 && conf <= 100 {
+		conf = conf / 100
+	} else if conf > 100 {
+		conf = 1
+	}
+	return agentdomain.ToolGuardDecision{
+		Verdict:    normalizeToolGuardVerdict(parsed.Verdict),
+		Confidence: conf,
+		Reason:     strings.TrimSpace(parsed.Reason),
+		Source:     "llm_reviewer",
+	}
+}
+
+func (g *AgentToolGuard) resolveDecisionModel(ctx context.Context, tenantID string, overrideModelID *string) (modelID, modelName, modelType, policyVersionID string, found bool, err error) {
 	if overrideModelID != nil && strings.TrimSpace(*overrideModelID) != "" {
 		m, mErr := g.catalog.ResolveEnabledModel(ctx, tenantID, strings.TrimSpace(*overrideModelID))
-		if mErr == nil && strings.EqualFold(strings.TrimSpace(m.ModelType), string(llmdomain.ModelTypeDecision)) {
-			policyVersionID = ""
-			if policy, pErr := g.catalog.CurrentPolicySnapshot(ctx, tenantID, "agent_tool_guard"); pErr == nil {
-				policyVersionID = policy.VersionID
+		if mErr == nil {
+			mt := strings.ToLower(strings.TrimSpace(m.ModelType))
+			if mt == string(llmdomain.ModelTypeDecision) {
+				if policy, pErr := g.catalog.CurrentPolicySnapshot(ctx, tenantID, "agent_tool_guard"); pErr == nil {
+					policyVersionID = policy.VersionID
+				}
+				return m.ID, m.Name, mt, policyVersionID, true, nil
 			}
-			return m.ID, m.Name, policyVersionID, true, nil
+			if mt == string(llmdomain.ModelTypeLLM) {
+				return m.ID, m.Name, mt, "", true, nil
+			}
 		}
 	}
 	policy, pErr := g.catalog.CurrentPolicySnapshot(ctx, tenantID, "agent_tool_guard")
 	if pErr == nil {
-		return policy.ModelID, policy.ModelName, policy.VersionID, true, nil
+		return policy.ModelID, policy.ModelName, string(llmdomain.ModelTypeDecision), policy.VersionID, true, nil
 	}
 	if !errors.Is(pErr, llmdomain.ErrNotFound) {
-		return "", "", "", false, pErr
+		return "", "", "", "", false, pErr
 	}
 	model, mErr := g.catalog.ResolveFirstEnabledModelByType(ctx, tenantID, string(llmdomain.ModelTypeDecision))
 	if mErr != nil {
 		if errors.Is(mErr, llmdomain.ErrNotFound) {
-			return "", "", "", false, nil
+			return "", "", "", "", false, nil
 		}
-		return "", "", "", false, mErr
+		return "", "", "", "", false, mErr
 	}
-	return model.ID, model.Name, "", true, nil
+	return model.ID, model.Name, string(llmdomain.ModelTypeDecision), "", true, nil
 }

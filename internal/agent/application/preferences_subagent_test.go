@@ -582,21 +582,28 @@ func TestCreatorPreferencesBundleInheritanceAndValidator(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewRunService: %v", err)
 	}
+	imageModel := uuid.NewString()
 	svc.SetModelPreferenceValidator(&stubModelValidator{
 		modelTypes: map[string]string{
 			globalLLM:     "llm",
 			novelLLM:      "llm",
 			decisionModel: "decision",
+			imageModel:    "image",
 		},
 	})
 	p := identity.Principal{TenantID: tenantID, UserID: userID, Audience: "creator", Roles: []string{"creator"}}
 
-	// 1) Reject non-decision model in DecisionModelID.
+	// 1) Reject image model in DecisionModelID, while accepting both decision and llm models.
 	_, err = svc.SaveCreatorPreferencesBundle(context.Background(), p, "", nil, &d.CreatorWorkspacePreferences{
-		DecisionModelID: &globalLLM,
+		DecisionModelID: &imageModel,
 	})
 	if err == nil {
-		t.Fatalf("expected validation error when assigning llm model as decision_model_id")
+		t.Fatalf("expected validation error when assigning image model as decision_model_id")
+	}
+	if _, llmReviewerErr := svc.SaveCreatorPreferencesBundle(context.Background(), p, "", nil, &d.CreatorWorkspacePreferences{
+		DecisionModelID: &globalLLM,
+	}); llmReviewerErr != nil {
+		t.Fatalf("expected llm model fallback to be accepted as decision_model_id, got: %v", llmReviewerErr)
 	}
 
 	// 2) Save global preferences.

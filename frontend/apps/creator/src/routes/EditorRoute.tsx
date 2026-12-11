@@ -746,7 +746,10 @@ export function EditorRoute({
       .then((models) => {
         if (!alive) return;
         const active = (models || []).filter(
-          (m) => m.model_type === "llm" && m.enabled !== false && m.status !== "offline"
+          (m) =>
+            (m.model_type === "llm" || m.model_type === "decision") &&
+            m.enabled !== false &&
+            m.status !== "offline"
         );
         setAvailableModels(active);
         setModelsLoaded(true);

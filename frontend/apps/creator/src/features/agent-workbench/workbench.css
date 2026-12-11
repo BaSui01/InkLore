@@ -88,12 +88,12 @@ html[data-anim="reduced"] .ink-sweep-bar {
 .ink-hitl-custom.selected { border-style: solid; border-color: var(--action-primary); background: var(--bg-surface); }
 .ink-model-cascade {
   position: absolute; bottom: calc(100% + 7px); right: 0; z-index: 60;
-  width: min(500px, calc(100vw - 24px)); background: var(--bg-surface); border: 1px solid var(--border-decorative);
+  width: min(540px, calc(100vw - 24px)); background: var(--bg-surface); border: 1px solid var(--border-decorative);
   border-radius: 14px; box-shadow: 0 20px 48px -12px rgba(20, 25, 21, 0.24), 0 0 0 1px color-mix(in srgb, var(--border-subtle) 45%, transparent);
-  display: grid; grid-template-columns: 1.05fr 1fr; overflow: hidden;
+  display: grid; grid-template-columns: 1.18fr 1fr; overflow: hidden;
   overflow-y: auto;
 }
-@media (max-width: 520px) {
+@media (max-width: 540px) {
   .ink-model-cascade {
     grid-template-columns: 1fr;
     max-height: min(76vh, 520px);

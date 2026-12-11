@@ -316,7 +316,10 @@ func (s *RunService) normalizeAndValidateWorkspacePrefs(ctx context.Context, ten
 		}
 		if s.modelValidator != nil {
 			if err := s.modelValidator.ValidateModelPreference(ctx, tenantID, mid, "decision", "", ""); err != nil {
-				return d.CreatorWorkspacePreferences{}, err
+				// Allow general LLM models as fallback AI reviewers when no dedicated decision model is selected.
+				if llmErr := s.modelValidator.ValidateModelPreference(ctx, tenantID, mid, "llm", "", ""); llmErr != nil {
+					return d.CreatorWorkspacePreferences{}, err
+				}
 			}
 		}
 		decPtr = &mid

@@ -2,6 +2,7 @@ package infrastructure
 
 import (
 	"context"
+	"encoding/json"
 
 	d "InkLore/internal/llm/domain"
 )
@@ -47,9 +48,41 @@ func (s *Store) ReadFrozenPolicy(ctx context.Context, tenantID, versionID string
 }
 
 type enabledModelRow struct {
-	ID              string
-	Name            string
-	MaxOutputTokens int64
+	ID               string
+	Name             string
+	ModelType        string
+	Protocol         string
+	CapabilitiesJSON string
+	MetadataJSON     string
+	ContextWindow    int64
+	MaxInputTokens   int64
+	MaxOutputTokens  int64
+	SupportsVision   bool
+}
+
+func mapEnabledModelRow(row enabledModelRow) (d.EnabledModel, error) {
+	capabilities, err := parseStringArrayJSON(row.CapabilitiesJSON)
+	if err != nil {
+		return d.EnabledModel{}, err
+	}
+	var metadata map[string]any
+	if row.MetadataJSON != "" && row.MetadataJSON != "{}" {
+		if err := json.Unmarshal([]byte(row.MetadataJSON), &metadata); err != nil {
+			return d.EnabledModel{}, err
+		}
+	}
+	return d.EnabledModel{
+		ID:              row.ID,
+		Name:            row.Name,
+		ModelType:       row.ModelType,
+		Protocol:        row.Protocol,
+		Capabilities:    capabilities,
+		Metadata:        metadata,
+		ContextWindow:   row.ContextWindow,
+		MaxOutputTokens: row.MaxOutputTokens,
+		MaxInputTokens:  row.MaxInputTokens,
+		SupportsVision:  row.SupportsVision,
+	}, nil
 }
 
 // ResolveEnabledModel checks explicit Creator model selections within the same tenant.
@@ -59,7 +92,14 @@ func (s *Store) ResolveEnabledModel(ctx context.Context, tenantID, model string)
 		return d.EnabledModel{}, err
 	}
 	var rows []enabledModelRow
-	err = db.Raw(`SELECT m.id::text AS id, m.upstream_name AS name, m.max_output_tokens AS max_output_tokens
+	err = db.Raw(`SELECT m.id::text AS id, m.upstream_name AS name, m.model_type AS model_type,
+		       pr.protocol AS protocol,
+		       COALESCE(array_to_json(m.capabilities), '[]'::json)::text AS capabilities_json,
+		       COALESCE(m.metadata, '{}'::jsonb)::text AS metadata_json,
+		       m.context_window AS context_window,
+		       m.max_input_tokens AS max_input_tokens,
+		       m.max_output_tokens AS max_output_tokens,
+		       ('vision' = ANY(m.capabilities)) AS supports_vision
 		FROM llm_models m
 		JOIN llm_providers pr ON pr.tenant_id=m.tenant_id AND pr.id=m.provider_id
 		WHERE m.tenant_id=? AND (m.id::text=? OR m.upstream_name=?)
@@ -72,11 +112,7 @@ func (s *Store) ResolveEnabledModel(ctx context.Context, tenantID, model string)
 	if len(rows) != 1 {
 		return d.EnabledModel{}, d.ErrNotFound
 	}
-	return d.EnabledModel{
-		ID:              rows[0].ID,
-		Name:            rows[0].Name,
-		MaxOutputTokens: rows[0].MaxOutputTokens,
-	}, nil
+	return mapEnabledModelRow(rows[0])
 }
 
 // ResolveFirstEnabledModelByType returns the highest-priority enabled model of the requested type within the tenant.
@@ -86,7 +122,14 @@ func (s *Store) ResolveFirstEnabledModelByType(ctx context.Context, tenantID, mo
 		return d.EnabledModel{}, err
 	}
 	var rows []enabledModelRow
-	err = db.Raw(`SELECT m.id::text AS id, m.upstream_name AS name, m.max_output_tokens AS max_output_tokens
+	err = db.Raw(`SELECT m.id::text AS id, m.upstream_name AS name, m.model_type AS model_type,
+		       pr.protocol AS protocol,
+		       COALESCE(array_to_json(m.capabilities), '[]'::json)::text AS capabilities_json,
+		       COALESCE(m.metadata, '{}'::jsonb)::text AS metadata_json,
+		       m.context_window AS context_window,
+		       m.max_input_tokens AS max_input_tokens,
+		       m.max_output_tokens AS max_output_tokens,
+		       ('vision' = ANY(m.capabilities)) AS supports_vision
 		FROM llm_models m
 		JOIN llm_providers pr ON pr.tenant_id=m.tenant_id AND pr.id=m.provider_id
 		WHERE m.tenant_id=? AND m.model_type=?
@@ -99,11 +142,7 @@ func (s *Store) ResolveFirstEnabledModelByType(ctx context.Context, tenantID, mo
 	if len(rows) == 0 {
 		return d.EnabledModel{}, d.ErrNotFound
 	}
-	return d.EnabledModel{
-		ID:              rows[0].ID,
-		Name:            rows[0].Name,
-		MaxOutputTokens: rows[0].MaxOutputTokens,
-	}, nil
+	return mapEnabledModelRow(rows[0])
 }
 
 // RecordPolicyVersionReference pins a frozen policy version on behalf of an
