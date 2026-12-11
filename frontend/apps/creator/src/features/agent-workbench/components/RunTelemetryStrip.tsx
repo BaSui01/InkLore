@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, ChevronUp, Clock, Gauge, Layers, Zap } from "lucide-react";
 import type { UsageUpdatedPayload } from "@inklore/contracts";
 import { cn } from "@inklore/ui";
 import { formatCnyFromMicros } from "../../../api/llm";
@@ -28,6 +28,8 @@ export interface RunTelemetryStripProps {
   runCreatedAt?: string | null;
   maxBudgetMicros?: number | null;
   fallbackNodes?: TelemetryNodeFallback[];
+  resolveModelLabel?: (modelUsed?: string | null) => string | undefined;
+  resolveNodeLabel?: (nodeKey?: string | null) => string | undefined;
   placement?: "inline" | "composer-footer";
   className?: string;
 }
@@ -139,6 +141,8 @@ export const RunTelemetryStrip: React.FC<RunTelemetryStripProps> = ({
   runCreatedAt,
   maxBudgetMicros,
   fallbackNodes = [],
+  resolveModelLabel,
+  resolveNodeLabel,
   placement = "inline",
   className,
 }) => {
@@ -261,121 +265,141 @@ export const RunTelemetryStrip: React.FC<RunTelemetryStripProps> = ({
 
   const isFooter = placement === "composer-footer";
 
+  const contextPctBarWidth = contextPct !== null ? Math.max(contextPct > 0 ? 1.5 : 0, Math.min(100, contextPct)) : 0;
+  const contextFillColor =
+    contextPct !== null && contextPct >= 90
+      ? "bg-[var(--status-danger)]"
+      : contextPct !== null && contextPct >= 70
+        ? "bg-[var(--status-warning)]"
+        : "bg-[var(--action-primary)]";
+
   const breakdownNode = expanded ? (
     <div
       className={cn(
-        "space-y-2 border-l border-[var(--border-subtle)]/80 pl-2.5 py-0.5 text-[10.5px]",
+        "space-y-2.5 text-[10.5px]",
         isFooter
-          ? "mb-1.5 max-h-48 overflow-y-auto"
-          : "ml-1 mt-1.5"
+          ? "mb-2 max-h-56 overflow-y-auto border-b border-[var(--border-subtle)]/70 pb-2.5"
+          : "ml-1 mt-2 border-l border-[var(--border-subtle)]/80 pl-2.5 py-0.5"
       )}
     >
-      <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-3 gap-y-1 text-[var(--text-secondary)]">
-        <div>
-          <span className="text-[var(--text-muted)]">输入 Token：</span>
-          <span className="text-[var(--text-primary)]">{inputTokens.toLocaleString()}</span>
+      {contextWindow && contextPct !== null ? (
+        <div className="space-y-1">
+          <div className="flex items-center justify-between gap-2 text-[10px]">
+            <span className="font-sans font-semibold text-[var(--text-muted)]">上下文窗口占用</span>
+            <span className="font-mono tabular-nums text-[var(--text-primary)]">
+              {contextTokens.toLocaleString()} / {contextWindow.toLocaleString()} (
+              {contextPct < 1 ? contextPct.toFixed(1) : Math.round(contextPct)}%)
+            </span>
+          </div>
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--border-subtle)]/65">
+            <div
+              className={cn("h-full rounded-full transition-all duration-300", contextFillColor)}
+              style={{ width: `${contextPctBarWidth}%` }}
+            />
+          </div>
         </div>
-        <div>
-          <span className="text-[var(--text-muted)]">输出 Token：</span>
-          <span className="text-[var(--text-primary)]">{outputTokens.toLocaleString()}</span>
+      ) : null}
+
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+        <div className="rounded-lg border border-[var(--border-subtle)]/70 bg-[var(--bg-surface)]/75 px-2 py-1">
+          <div className="text-[9.5px] font-sans text-[var(--text-muted)]">输入 / 输出 Token</div>
+          <div className="mt-0.5 font-mono text-[11px] font-semibold text-[var(--text-primary)] whitespace-nowrap">
+            ↑{inputTokens.toLocaleString()} · ↓{outputTokens.toLocaleString()}
+          </div>
         </div>
-        <div>
-          <span className="text-[var(--text-muted)]">缓存命中：</span>
-          <span className={cachePct && cachePct > 0 ? "text-[var(--action-primary)]" : "text-[var(--text-primary)]"}>
+        <div className="rounded-lg border border-[var(--border-subtle)]/70 bg-[var(--bg-surface)]/75 px-2 py-1">
+          <div className="text-[9.5px] font-sans text-[var(--text-muted)]">缓存命中率</div>
+          <div
+            className={cn(
+              "mt-0.5 font-mono text-[11px] font-semibold whitespace-nowrap",
+              cachePct && cachePct > 0 ? "text-[var(--action-primary)]" : "text-[var(--text-primary)]"
+            )}
+          >
             {cachedTokens.toLocaleString()}
             {cachePct !== null ? ` (${cachePct}%)` : ""}
-          </span>
+          </div>
+        </div>
+        <div className="rounded-lg border border-[var(--border-subtle)]/70 bg-[var(--bg-surface)]/75 px-2 py-1">
+          <div className="text-[9.5px] font-sans text-[var(--text-muted)]">吞吐速率 · 首字延迟</div>
+          <div className="mt-0.5 font-mono text-[11px] font-semibold text-[var(--text-primary)] whitespace-nowrap">
+            {genSpeed !== null ? `${genSpeed.toFixed(1)} tok/s` : "—"}
+            {ttftMs !== null
+              ? ` · ${ttftMs < 1000 ? `${Math.round(ttftMs)}ms` : `${(ttftMs / 1000).toFixed(2)}s`}`
+              : ""}
+          </div>
+        </div>
+        <div className="rounded-lg border border-[var(--border-subtle)]/70 bg-[var(--bg-surface)]/75 px-2 py-1">
+          <div className="text-[9.5px] font-sans text-[var(--text-muted)]">调用轮次 · 工具步数</div>
+          <div className="mt-0.5 font-mono text-[11px] font-semibold text-[var(--text-primary)] whitespace-nowrap">
+            {rounds} 轮 · {totalSteps} 步{elapsedSec > 0 ? ` · ${formatDurationLabel(elapsedSec)}` : ""}
+          </div>
         </div>
         {reasoningTokens > 0 ? (
-          <div>
-            <span className="text-[var(--text-muted)]">思考 Token：</span>
-            <span className="text-[var(--text-primary)]">{reasoningTokens.toLocaleString()}</span>
+          <div className="rounded-lg border border-[var(--border-subtle)]/70 bg-[var(--bg-surface)]/75 px-2 py-1">
+            <div className="text-[9.5px] font-sans text-[var(--text-muted)]">深度思考 Token</div>
+            <div className="mt-0.5 font-mono text-[11px] font-semibold text-[var(--text-primary)] whitespace-nowrap">
+              {reasoningTokens.toLocaleString()}
+            </div>
           </div>
         ) : null}
-        {contextWindow ? (
-          <div>
-            <span className="text-[var(--text-muted)]">上下文占用：</span>
-            <span className="text-[var(--text-primary)]">
-              {contextTokens.toLocaleString()} / {formatTokenCount(contextWindow)}
-            </span>
-          </div>
-        ) : null}
-        {ttftMs !== null ? (
-          <div>
-            <span className="text-[var(--text-muted)]">首字延迟：</span>
-            <span className="text-[var(--text-primary)]">
-              {ttftMs < 1000 ? `${Math.round(ttftMs)}ms` : `${(ttftMs / 1000).toFixed(2)}s`}
-            </span>
-          </div>
-        ) : null}
-        {genSpeed !== null ? (
-          <div>
-            <span className="text-[var(--text-muted)]">输出速度：</span>
-            <span className="text-[var(--text-primary)]">{genSpeed.toFixed(1)} tok/s</span>
-          </div>
-        ) : null}
-        {elapsedSec > 0 ? (
-          <div>
-            <span className="text-[var(--text-muted)]">执行耗时：</span>
-            <span className="text-[var(--text-primary)]">{formatDurationLabel(elapsedSec)}</span>
-          </div>
-        ) : null}
-        <div>
-          <span className="text-[var(--text-muted)]">轮次 / 步数：</span>
-          <span className="text-[var(--text-primary)]">
-            {rounds} 轮 · {totalSteps} 步
-          </span>
-        </div>
         {costMicros > 0 ? (
-          <div>
-            <span className="text-[var(--text-muted)]">本次花费：</span>
-            <span className="text-[var(--text-primary)]">
+          <div className="rounded-lg border border-[var(--border-subtle)]/70 bg-[var(--bg-surface)]/75 px-2 py-1">
+            <div className="text-[9.5px] font-sans text-[var(--text-muted)]">本次实际花费</div>
+            <div className="mt-0.5 font-mono text-[11px] font-semibold text-[var(--text-primary)] whitespace-nowrap">
               {formatCnyFromMicros(costMicros)}
               {maxBudgetMicros && maxBudgetMicros > 0
-                ? ` / 上限 ${formatCnyFromMicros(maxBudgetMicros)}`
+                ? ` / ${formatCnyFromMicros(maxBudgetMicros)}`
                 : ""}
-            </span>
+            </div>
           </div>
         ) : null}
       </div>
 
       {usageRounds.length > 0 ? (
-        <div className="space-y-1">
+        <div className="space-y-1 pt-0.5">
           <div className="text-[10px] font-sans font-semibold text-[var(--text-muted)]">
             分轮次用量明细 ({usageRounds.length})
           </div>
-          <div className="space-y-0.5">
+          <div className="space-y-1">
             {usageRounds.map((round, idx) => {
               const rCache =
                 round.input_tokens > 0 && round.cached_tokens != null
                   ? Math.round((round.cached_tokens / round.input_tokens) * 100)
                   : 0;
+              const modelLabel =
+                resolveModelLabel?.(round.model_used) ??
+                (round.model_used && !/^[0-9a-f]{8}-/i.test(round.model_used)
+                  ? round.model_used
+                  : undefined);
+              const nodeLabel = resolveNodeLabel?.(round.node_key) ?? round.node_key;
               return (
                 <div
                   key={`${round.node_id ?? "r"}-${idx}`}
-                  className="flex flex-wrap items-center justify-between gap-x-2 text-[10px] text-[var(--text-secondary)]"
+                  className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 rounded-md bg-[var(--bg-surface)]/55 px-2 py-1 text-[10px] text-[var(--text-secondary)]"
                 >
                   <span className="inline-flex items-center gap-1.5 min-w-0">
-                    <span className="text-[var(--text-muted)]">#{idx + 1}</span>
-                    {round.model_used ? (
-                      <span className="truncate max-w-[140px] text-[var(--text-primary)]">
-                        {round.model_used}
+                    <span className="font-mono font-semibold text-[var(--text-muted)]">#{idx + 1}</span>
+                    {modelLabel ? (
+                      <span className="truncate max-w-[140px] font-sans font-medium text-[var(--text-primary)]">
+                        {modelLabel}
                       </span>
                     ) : null}
-                    {round.node_key ? (
-                      <span className="truncate max-w-[110px] text-[var(--text-muted)]">
-                        · {round.node_key}
+                    {nodeLabel ? (
+                      <span className="truncate max-w-[96px] font-sans text-[var(--text-muted)]">
+                        · {nodeLabel}
                       </span>
                     ) : null}
                   </span>
-                  <span className="inline-flex items-center gap-2 shrink-0">
+                  <span className="inline-flex items-center gap-2 shrink-0 font-mono tabular-nums">
                     <span>
                       ↑{formatTokenCount(round.input_tokens)} ↓{formatTokenCount(round.output_tokens)}
                     </span>
                     <span className={rCache > 0 ? "text-[var(--action-primary)]" : "text-[var(--text-muted)]"}>
                       缓存 {rCache}%
                     </span>
-                    <span>{formatCnyFromMicros(round.cost_micros)}</span>
+                    <span className="font-semibold text-[var(--text-primary)]">
+                      {formatCnyFromMicros(round.cost_micros)}
+                    </span>
                   </span>
                 </div>
               );
@@ -390,7 +414,7 @@ export const RunTelemetryStrip: React.FC<RunTelemetryStripProps> = ({
     <div
       className={cn(
         isFooter
-          ? "border-t border-[var(--border-subtle)]/65 bg-[var(--bg-canvas)]/45 px-2.5 py-1 text-[10.5px] font-mono tabular-nums text-[var(--text-muted)]"
+          ? "rounded-b-2xl border-t border-[var(--border-subtle)]/70 bg-[var(--bg-canvas)]/55 px-3 py-1.5 text-[10.5px] font-mono tabular-nums text-[var(--text-muted)]"
           : "mt-2 border-t border-[var(--border-subtle)]/55 pt-1.5 text-[10.5px] font-mono tabular-nums text-[var(--text-muted)]",
         className
       )}
@@ -400,76 +424,133 @@ export const RunTelemetryStrip: React.FC<RunTelemetryStripProps> = ({
         type="button"
         onClick={() => setExpanded((v) => !v)}
         aria-expanded={expanded}
-        className="group/tel flex w-full flex-wrap items-center justify-between gap-x-2.5 gap-y-1 rounded py-0.5 text-left transition-colors hover:text-[var(--text-secondary)] cursor-pointer"
+        className="group/tel flex w-full flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded-md text-left transition-colors hover:text-[var(--text-secondary)] cursor-pointer"
         title="点击查看或收起轮次用量明细"
       >
         <span className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
           {contextPct !== null ? (
-            <span className="inline-flex items-center gap-1" title={`当前上下文 ${contextTokens.toLocaleString()} / ${contextWindow!.toLocaleString()}`}>
+            <span
+              className="inline-flex items-center gap-1"
+              title={`当前上下文 ${contextTokens.toLocaleString()} / ${contextWindow!.toLocaleString()}`}
+            >
               <ContextRing pct={contextPct} />
-              <span>
-                上下文 {formatTokenCount(contextTokens)}/{formatTokenCount(contextWindow!)} (
-                {contextPct < 1 ? contextPct.toFixed(1) : Math.round(contextPct)}%)
+              <span className="text-[var(--text-secondary)]">
+                {formatTokenCount(contextTokens)}/{formatTokenCount(contextWindow!)}
+              </span>
+              <span
+                className={cn(
+                  "rounded px-1 py-px text-[9.5px] font-semibold",
+                  contextPct >= 90
+                    ? "bg-[var(--status-danger-bg)] text-[var(--status-danger)]"
+                    : contextPct >= 70
+                      ? "bg-[var(--status-warning-bg)] text-[var(--status-warning)]"
+                      : "bg-[var(--action-primary)]/10 text-[var(--action-primary)]"
+                )}
+              >
+                {contextPct < 1 ? contextPct.toFixed(1) : Math.round(contextPct)}%
               </span>
             </span>
           ) : contextTokens > 0 ? (
-            <span>上下文 {formatTokenCount(contextTokens)}</span>
+            <span className="text-[var(--text-secondary)]">上下文 {formatTokenCount(contextTokens)}</span>
           ) : null}
 
           {cachePct !== null ? (
             <span
               className={cn(
-                "inline-flex items-center gap-1",
-                cachePct > 0 ? "text-[var(--action-primary)]" : "text-[var(--text-muted)]"
+                "inline-flex items-center gap-0.5 rounded px-1 py-px text-[9.5px]",
+                cachePct > 0
+                  ? "bg-[var(--action-primary)]/10 font-semibold text-[var(--action-primary)]"
+                  : "text-[var(--text-muted)]"
               )}
               title={`缓存命中 ${cachedTokens.toLocaleString()} / 输入 ${inputTokens.toLocaleString()} tokens`}
             >
-              <span>· 缓存 {cachePct}%</span>
+              <Zap size={9.5} aria-hidden="true" />
+              <span>缓存 {cachePct}%</span>
             </span>
           ) : null}
 
           {inputTokens > 0 || outputTokens > 0 ? (
-            <span title={`输入 ${inputTokens.toLocaleString()} · 输出 ${outputTokens.toLocaleString()}`}>
-              · ↑{formatTokenCount(Math.round(animatedInput))} ↓
-              {formatTokenCount(Math.round(animatedOutput))}
+            <span
+              className="hidden sm:inline-block h-2.5 w-px bg-[var(--border-subtle)]/90"
+              aria-hidden="true"
+            />
+          ) : null}
+
+          {inputTokens > 0 || outputTokens > 0 ? (
+            <span
+              className="inline-flex items-center gap-1 text-[var(--text-secondary)]"
+              title={`输入 ${inputTokens.toLocaleString()} · 输出 ${outputTokens.toLocaleString()}`}
+            >
+              <span>↑{formatTokenCount(Math.round(animatedInput))}</span>
+              <span>↓{formatTokenCount(Math.round(animatedOutput))}</span>
             </span>
           ) : null}
 
           {genSpeed !== null ? (
-            <span title="平均输出吞吐速率">· {genSpeed.toFixed(1)} tok/s</span>
-          ) : isRunning && streamChars > 0 ? (
-            <span className="text-[var(--accent-gold-text)]">· 生成中</span>
-          ) : null}
-
-          {elapsedSec > 0 ? (
-            <span title="运行总耗时">· {formatDurationLabel(elapsedSec)}</span>
-          ) : null}
-
-          {rounds > 0 || totalSteps > 0 ? (
-            <span title="LLM 调用轮次与工具步数">
-              · {rounds > 0 ? `${rounds} 轮` : ""}
-              {rounds > 0 && totalSteps > 0 ? " · " : ""}
-              {totalSteps > 0 ? `${totalSteps} 步` : ""}
+            <span
+              className="inline-flex items-center gap-0.5 text-[var(--text-secondary)]"
+              title="平均输出吞吐速率"
+            >
+              <Gauge size={10} className="text-[var(--text-muted)]" aria-hidden="true" />
+              <span>{genSpeed.toFixed(1)} tok/s</span>
+            </span>
+          ) : isRunning ? (
+            <span className="inline-flex items-center gap-1 text-[var(--accent-gold-text)]">
+              <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent-gold)] animate-pulse" />
+              <span>{streamChars > 0 ? "生成中" : "执行中"}</span>
             </span>
           ) : null}
 
-          {costMicros > 0 ? (
-            <span className="text-[var(--text-secondary)]" title="实时折算费用">
-              · {formatCnyFromMicros(Math.round(animatedCost))}
-              {usage?.estimated ? " (预估)" : ""}
-              {budgetPct !== null ? ` (${budgetPct.toFixed(0)}%)` : ""}
+          {elapsedSec > 0 ? (
+            <span className="inline-flex items-center gap-0.5" title="运行总耗时">
+              <Clock size={9.5} aria-hidden="true" />
+              <span>{formatDurationLabel(elapsedSec)}</span>
+            </span>
+          ) : null}
+
+          {rounds > 0 || totalSteps > 0 ? (
+            <span className="inline-flex items-center gap-0.5" title="LLM 调用轮次与工具步数">
+              <Layers size={9.5} aria-hidden="true" />
+              <span>
+                {rounds > 0 ? `${rounds}轮` : ""}
+                {rounds > 0 && totalSteps > 0 ? "·" : ""}
+                {totalSteps > 0 ? `${totalSteps}步` : ""}
+              </span>
             </span>
           ) : null}
         </span>
 
-        <ChevronRight
-          size={11}
-          aria-hidden="true"
-          className={cn(
-            "shrink-0 text-[var(--text-muted)]/75 transition-transform duration-150 group-hover/tel:text-[var(--text-secondary)]",
-            isFooter ? (expanded ? "-rotate-90" : "rotate-0") : expanded && "rotate-90"
+        <span className="ml-auto inline-flex shrink-0 items-center gap-1.5">
+          {costMicros > 0 ? (
+            <span
+              className="rounded-md border border-[var(--border-subtle)]/85 bg-[var(--bg-surface)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--text-primary)]"
+              title="实时折算费用"
+            >
+              {formatCnyFromMicros(Math.round(animatedCost))}
+              {usage?.estimated ? "~" : ""}
+              {budgetPct !== null ? ` (${budgetPct.toFixed(0)}%)` : ""}
+            </span>
+          ) : null}
+          {isFooter ? (
+            <ChevronUp
+              size={12}
+              aria-hidden="true"
+              className={cn(
+                "shrink-0 text-[var(--text-muted)] transition-transform duration-150 group-hover/tel:text-[var(--text-secondary)]",
+                expanded && "rotate-180"
+              )}
+            />
+          ) : (
+            <ChevronRight
+              size={11}
+              aria-hidden="true"
+              className={cn(
+                "shrink-0 text-[var(--text-muted)] transition-transform duration-150 group-hover/tel:text-[var(--text-secondary)]",
+                expanded && "rotate-90"
+              )}
+            />
           )}
-        />
+        </span>
       </button>
 
       {!isFooter ? breakdownNode : null}

@@ -1,13 +1,15 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
+  ArrowDown,
   ArrowUp,
   AtSign,
   Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Copy,
   GitCompare,
   History,
   ImagePlus,
@@ -16,6 +18,7 @@ import {
   RotateCcw,
   Settings,
   Square,
+  SquarePen,
   X,
 } from 'lucide-react';
 import {
@@ -458,6 +461,10 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
   const [history, setHistory] = useState<AgentRunSummary[]>([]);
   const [historyChecked, setHistoryChecked] = useState(false);
   const [historyMenuOpen, setHistoryMenuOpen] = useState(false);
+  const [copiedReply, setCopiedReply] = useState(false);
+  const [showScrollBottom, setShowScrollBottom] = useState(false);
+  const historyPopoverRef = useRef<HTMLDivElement | null>(null);
+  const historyToggleRef = useRef<HTMLButtonElement | null>(null);
   const [recoveringCreate, setRecoveringCreate] = useState(() =>
     new URL(window.location.href).searchParams.has('agentCreate')
   );
@@ -1655,7 +1662,41 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
     return () => { alive = false; };
   }, [run?.id, props.novelId, props.novelRevision, props.chapterId, props.chapterRevision, api, sourceHash, sourceVerified, sourceRefresh, verifiedRunId, state.handleError]);
 
+  useLayoutEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    const next = Math.max(44, Math.min(168, el.scrollHeight));
+    el.style.height = `${next}px`;
+    el.style.overflowY = el.scrollHeight > 168 ? 'auto' : 'hidden';
+  }, [instruction, mentionedDefinition]);
+
+  useEffect(() => {
+    if (!historyMenuOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (
+        historyPopoverRef.current?.contains(target) ||
+        historyToggleRef.current?.contains(target)
+      ) {
+        return;
+      }
+      setHistoryMenuOpen(false);
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setHistoryMenuOpen(false);
+    };
+    window.addEventListener('mousedown', handleOutside);
+    window.addEventListener('keydown', handleKey);
+    return () => {
+      window.removeEventListener('mousedown', handleOutside);
+      window.removeEventListener('keydown', handleKey);
+    };
+  }, [historyMenuOpen]);
+
   const layoutPlacement = props.layoutPlacement ?? 'right';
+  const isWideContainer =
+    isDesktop && (layoutPlacement === 'full' || layoutPlacement === 'center' || drawerWidth >= 720);
   const panelStyle: React.CSSProperties | undefined = isDesktop
     ? props.open && layoutPlacement === 'right'
       ? { width: `${drawerWidth}px`, maxWidth: 'calc(100vw - 260px)' }
@@ -1674,6 +1715,31 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
       : run?.resource?.resource_type === 'novel'
         ? (props.novelRevision ?? run.resource.source_revision)
         : props.chapterRevision;
+
+  const startNewSession = useCallback(() => {
+    if (isRunActive) return;
+    setHistoryMenuOpen(false);
+    state.clear();
+    setConversationTurns([]);
+    setActivePrompt('');
+    setInstruction('');
+    setMentionedDefinitionId(null);
+    setMentionMenuOpen(false);
+    setDraftTouched(false);
+    setCopiedReply(false);
+    window.requestAnimationFrame(() => textareaRef.current?.focus());
+  }, [isRunActive, state]);
+
+  const handleCopyReply = useCallback(async (text: string) => {
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedReply(true);
+      window.setTimeout(() => setCopiedReply(false), 1600);
+    } catch {
+      // Ignore clipboard permission denial
+    }
+  }, []);
 
   useEffect(() => {
     seenToolsRef.current.clear();
@@ -1800,6 +1866,26 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
     return matched?.contextWindow ?? selectedModel?.contextWindow;
   }, [modelSpecs, leadNode?.model_id, usage?.model_used, selectedModel?.contextWindow]);
 
+  const resolveTelemetryModelLabel = useCallback(
+    (modelUsed?: string | null): string | undefined => {
+      if (!modelUsed) return undefined;
+      const found = modelSpecs.find(
+        (m) => m.id === modelUsed || m.upstreamName === modelUsed || m.label === modelUsed
+      );
+      if (found) return found.label;
+      return /^[0-9a-f]{8}-/i.test(modelUsed) ? selectedModel?.label : modelUsed;
+    },
+    [modelSpecs, selectedModel?.label]
+  );
+
+  const resolveTelemetryNodeLabel = useCallback(
+    (nodeKey?: string | null): string | undefined => {
+      if (!nodeKey) return undefined;
+      return NODE_KEY_LABELS[nodeKey] ?? nodeKey;
+    },
+    []
+  );
+
   const workbenchPanel = (
     <section
       ref={panel}
@@ -1849,13 +1935,36 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
         </div>
       ) : null}
 
-      <header className={cn('relative flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4', isDesktop ? 'h-10' : 'h-11')}>
+      <header className={cn('relative flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 sm:px-4', isDesktop ? 'h-10' : 'h-11')}>
           <div className='flex min-w-0 items-center gap-2'>
+            <AgentAvatarIcon
+              definitionKey={definition?.definition_key ?? 'chief_orchestrator'}
+              taskKinds={definition?.task_kinds}
+              size={18}
+              animated={isRunActive}
+            />
             <h2 id='agent-workbench-title' className='truncate text-xs font-bold text-[var(--text-primary)]'>
               {t('agentWorkbench.title')}
             </h2>
+            {isRunActive ? (
+              <span className='inline-flex items-center gap-1 rounded-full bg-[var(--action-primary)]/10 px-1.5 py-0.5 text-[10px] font-semibold text-[var(--action-primary)]'>
+                <span className='h-1.5 w-1.5 rounded-full bg-[var(--action-primary)] animate-pulse' />
+                <span>运行中</span>
+              </span>
+            ) : null}
           </div>
-          <div className='flex items-center gap-1'>
+          <div className='flex items-center gap-0.5'>
+            <Button
+              type='button'
+              variant='ghost'
+              size='icon'
+              disabled={isRunActive || (!run && conversationTurns.length === 0 && !instruction.trim())}
+              onClick={startNewSession}
+              aria-label='新建会话'
+              title='新建空白会话'
+            >
+              <SquarePen size={14} />
+            </Button>
             {isDesktop && props.onToggleFullWidth ? (
               <Button
                 type='button'
@@ -1865,12 +1974,13 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                 aria-label={props.isFullWidth ? '退出全页展开' : '全页展开工作台'}
                 title={props.isFullWidth ? '退出全页展开' : '全页展开工作台'}
               >
-                {props.isFullWidth ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
+                {props.isFullWidth ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
               </Button>
             ) : null}
             <Button
+              ref={historyToggleRef}
               type='button'
-              variant='ghost'
+              variant={historyMenuOpen ? 'secondary' : 'ghost'}
               size='icon'
               onClick={() => {
                 const next = !historyMenuOpen;
@@ -1878,61 +1988,94 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                 if (next) void restoreHistory();
               }}
               aria-label='历史会话切换'
-              title='切换历史会话或新建会话'
+              title='切换历史会话'
             >
-              <History size={15} />
+              <History size={14} />
             </Button>
-            <Button type='button' variant='ghost' size='icon' onClick={() => openSettings('layout')} aria-label='工作台设置' title='工作台设置与动效方案'>
-              <Settings size={15} />
+            <Button type='button' variant='ghost' size='icon' onClick={() => openSettings('layout')} aria-label='工作台设置' title='工作台设置与模型偏好'>
+              <Settings size={14} />
             </Button>
             <Button type='button' variant='ghost' size='icon' onClick={attemptClose} aria-label={t('common.close')}>
-              <X size={15} />
+              <X size={14} />
             </Button>
           </div>
           {historyMenuOpen ? (
-            <div className='absolute right-3 top-11 z-40 w-72 rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-surface)] p-2 shadow-xl space-y-1.5'>
+            <div
+              ref={historyPopoverRef}
+              className='absolute right-3 top-11 z-40 w-76 rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-surface)]/95 p-2 shadow-xl backdrop-blur-md space-y-1.5'
+            >
               <div className='flex items-center justify-between px-2 py-1 text-[11px] font-semibold text-[var(--text-muted)]'>
-                <span>会话历史记录</span>
+                <span>最近会话记录</span>
                 <button
                   type='button'
-                  onClick={() => {
-                    setHistoryMenuOpen(false);
-                    state.clear();
-                    setConversationTurns([]);
-                    setActivePrompt('');
-                  }}
-                  className='text-[var(--action-primary)] hover:underline cursor-pointer'
+                  disabled={isRunActive}
+                  onClick={startNewSession}
+                  className='inline-flex items-center gap-1 text-[var(--action-primary)] hover:underline disabled:opacity-45 cursor-pointer'
                 >
-                  + 新建会话
+                  <SquarePen size={11} aria-hidden='true' />
+                  <span>新建会话</span>
                 </button>
               </div>
-              <div className='max-h-56 overflow-y-auto space-y-1'>
+              <div className='max-h-60 overflow-y-auto space-y-0.5'>
                 {history.length === 0 ? (
-                  <p className='px-2 py-3 text-center text-[11px] text-[var(--text-muted)]'>
+                  <p className='px-2 py-4 text-center text-[11px] text-[var(--text-muted)]'>
                     {historyChecked ? '暂无历史运行会话' : '正在加载历史会话...'}
                   </p>
                 ) : (
-                  history.slice(0, 12).map((item) => (
-                    <button
-                      key={item.id}
-                      type='button'
-                      onClick={() => {
-                        setHistoryMenuOpen(false);
-                        void state.refresh(item.id).catch(() => {});
-                      }}
-                      className={cn(
-                        'flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[11.5px] transition-colors cursor-pointer',
-                        run?.id === item.id
-                          ? 'bg-[var(--action-primary)]/12 text-[var(--action-primary)] font-semibold'
-                          : 'hover:bg-[var(--bg-subtle)] text-[var(--text-primary)]'
-                      )}
-                    >
-                      <span className='truncate font-mono'>{item.task_kind} · {item.id.slice(0, 8)}</span>
-                      <span className='shrink-0 text-[10px] text-[var(--text-muted)]'>
-                        {t(`agentState.${item.status}`)}
-                      </span>
-                    </button>
-                  ))
+                  history.slice(0, 12).map((item) => {
+                    const isSuccess = item.status === 'succeeded' || item.status === 'completed';
+                    const isFailed = item.status === 'failed' || item.status === 'cancelled';
+                    const timeStr = (() => {
+                      const ts = Date.parse(item.created_at);
+                      if (!Number.isFinite(ts)) return '';
+                      return new Date(ts).toLocaleString('zh-CN', {
+                        month: '2-digit',
+                        day: '2-digit',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      });
+                    })();
+                    return (
+                      <button
+                        key={item.id}
+                        type='button'
+                        onClick={() => {
+                          setHistoryMenuOpen(false);
+                          void state.refresh(item.id).catch(() => {});
+                        }}
+                        className={cn(
+                          'flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-[11.5px] transition-colors cursor-pointer',
+                          run?.id === item.id
+                            ? 'bg-[var(--action-primary)]/12 text-[var(--action-primary)] font-semibold'
+                            : 'hover:bg-[var(--bg-subtle)]/75 text-[var(--text-primary)]'
+                        )}
+                      >
+                        <span className='flex min-w-0 items-center gap-2'>
+                          <span
+                            className={cn(
+                              'h-1.5 w-1.5 shrink-0 rounded-full',
+                              isSuccess
+                                ? 'bg-[var(--status-success)]'
+                                : isFailed
+                                  ? 'bg-[var(--status-danger)]'
+                                  : 'bg-[var(--status-warning)] animate-pulse'
+                            )}
+                          />
+                          <span className='min-w-0'>
+                            <span className='block truncate font-medium'>{taskKindLabel(item.task_kind)}</span>
+                            {timeStr ? (
+                              <span className='block font-mono text-[10px] text-[var(--text-muted)]'>
+                                {timeStr}
+                              </span>
+                            ) : null}
+                          </span>
+                        </span>
+                        <span className='shrink-0 text-[10px] font-medium text-[var(--text-muted)]'>
+                          {t(`agentState.${item.status}`)}
+                        </span>
+                      </button>
+                    );
+                  })
                 )}
               </div>
             </div>
@@ -1952,7 +2095,17 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
           </div>
         ) : null}
 
-        <div ref={contentRef} onPointerDown={(e) => startSheetDrag(e, false)} className='flex-1 overflow-y-auto px-4 py-4 space-y-4'>
+        <div
+          ref={contentRef}
+          onPointerDown={(e) => startSheetDrag(e, false)}
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            const awayFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight > 140;
+            setShowScrollBottom((prev) => (prev === awayFromBottom ? prev : awayFromBottom));
+          }}
+          className='relative flex-1 overflow-y-auto px-4 py-4'
+        >
+          <div className={cn('w-full space-y-4', isWideContainer && 'mx-auto max-w-[820px]')}>
           {offline ? <p className='rounded-lg bg-[var(--status-warning-bg)] px-3 py-2 text-xs text-[var(--status-warning)]' role='status'>{t('agentWorkbench.offline')}</p> : null}
           {state.denied ? <p className='rounded-lg bg-[var(--status-danger-bg)] px-3 py-2 text-xs text-[var(--status-danger)]' role='alert'>{t('agentQuestion.denied')}</p> : null}
           {state.restoring ? <p className='text-xs text-[var(--text-secondary)]' role='status'>{t('agentQuestion.restoring')}</p> : null}
@@ -2054,6 +2207,8 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                     firstTextOccurredAt={turn.firstTextOccurredAt}
                     lastEventOccurredAt={turn.lastEventOccurredAt}
                     terminalDurationMs={turn.terminalDurationMs}
+                    resolveModelLabel={resolveTelemetryModelLabel}
+                    resolveNodeLabel={resolveTelemetryNodeLabel}
                     fallbackNodes={turn.nodes}
                   />
                   {turnFail ? (
@@ -2067,12 +2222,53 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
           })}
 
           {!run && !state.denied && !state.restoring && !recoveringCreate && conversationTurns.length === 0 ? (
-            <div className='flex flex-col gap-3 py-6 text-xs text-[var(--text-secondary)]'>
-              <div className='text-sm font-semibold text-[var(--text-primary)]'>{t('agentWorkbench.description')}</div>
-              {catalogLoading ? <p>{t('agentWorkbench.loadingCatalog')}</p> : null}
-              {catalogReady && !catalogLoading && (catalog.definitions.length === 0 || catalog.policies.length === 0) ? <p className='text-[var(--text-muted)]'>{t('agentQuestion.emptyPolicies')}</p> : null}
-              {catalogReady && !catalogLoading && catalog.definitions.length > 0 && catalog.policies.length > 0 && legalKinds.length === 0 ? <p className='text-[var(--text-muted)]'>{!hasChapterResource ? t('agentWorkbench.needChapterForTask') : t('agentWorkbench.unsupportedTask')}</p> : null}
-              {policy ? <p className='font-mono text-[11px] tabular-nums text-[var(--text-muted)]'>{t('agentQuestion.policyBudget', policy.version, policy.budget.max_output_tokens, policy.budget.timeout_seconds)}</p> : null}
+            <div className='flex flex-col items-center justify-center gap-4 py-10 text-center'>
+              <AgentAvatarIcon definitionKey='chief_orchestrator' size={42} animated />
+              <div className='space-y-1 max-w-sm'>
+                <div className='text-sm font-bold text-[var(--text-primary)]'>墨境编辑部已就绪</div>
+                <p className='text-xs leading-relaxed text-[var(--text-muted)]'>
+                  总控编排官将按需调度专职子代理，输入 <span className='font-mono text-[var(--action-primary)]'>@</span> 可单轮点名特定助手
+                </p>
+              </div>
+              {catalogLoading ? (
+                <p className='text-xs text-[var(--text-muted)]'>{t('agentWorkbench.loadingCatalog')}</p>
+              ) : catalogReady && (catalog.definitions.length === 0 || catalog.policies.length === 0) ? (
+                <p className='text-xs text-[var(--text-muted)]'>{t('agentQuestion.emptyPolicies')}</p>
+              ) : catalogReady && legalKinds.length === 0 ? (
+                <p className='text-xs text-[var(--text-muted)]'>
+                  {!hasChapterResource ? t('agentWorkbench.needChapterForTask') : t('agentWorkbench.unsupportedTask')}
+                </p>
+              ) : (
+                <div className='grid w-full max-w-md grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1 text-left'>
+                  {(hasChapterResource
+                    ? [
+                        '梳理当前章节涉及的人物与关系脉络',
+                        '核查本章设定与前文事实是否一致',
+                        '紧接当前剧情起草下一段冲突场景',
+                        '分析本章节奏张力并提出润色建议',
+                      ]
+                    : [
+                        '梳理全书核心人物关系网与缺漏连线',
+                        '构思下一卷的主线冲突与分章大纲',
+                        '设定主角或核心反派的完整档案卡',
+                        '检查现有世界观词条并补全因果链条',
+                      ]
+                  ).map((promptSample) => (
+                    <button
+                      key={promptSample}
+                      type='button'
+                      onClick={() => {
+                        setInstruction(promptSample);
+                        setDraftTouched(true);
+                        window.requestAnimationFrame(() => textareaRef.current?.focus());
+                      }}
+                      className='rounded-xl border border-[var(--border-subtle)]/85 bg-[var(--bg-paper)]/75 px-3 py-2 text-[11.5px] leading-snug text-[var(--text-secondary)] transition-colors hover:border-[var(--action-primary)]/40 hover:bg-[var(--bg-paper)] hover:text-[var(--text-primary)] cursor-pointer'
+                    >
+                      {promptSample}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           ) : null}
 
@@ -2101,16 +2297,14 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                 {/* Lead Agent Header - blended into conversation flow */}
                 <div className='flex items-center justify-between gap-2'>
                   <div className='flex min-w-0 items-center gap-2'>
-                    <span className='flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--bg-subtle)]/75 p-1'>
-                      <AgentAvatarIcon
-                        definitionKey={leadNode?.definition_key ?? definition?.definition_key}
-                        taskKinds={definition?.task_kinds}
-                        role={leadNode?.role ?? 'supervisor'}
-                        nodeKey={leadNode?.node_key}
-                        size={20}
-                        animated={isRunActive}
-                      />
-                    </span>
+                    <AgentAvatarIcon
+                      definitionKey={leadNode?.definition_key ?? definition?.definition_key}
+                      taskKinds={definition?.task_kinds}
+                      role={leadNode?.role ?? 'supervisor'}
+                      nodeKey={leadNode?.node_key}
+                      size={24}
+                      animated={isRunActive}
+                    />
                     <div className='min-w-0'>
                       <div className='flex items-center gap-1.5 text-xs font-bold text-[var(--text-primary)]'>
                         <span className='truncate'>
@@ -2357,14 +2551,41 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
 
                   {/* Streamed Prose Response (Markdown rendered) */}
                   {snapshot?.textBuffer ? (
-                    <div className='pt-1'>
+                    <div className='pt-1 space-y-1.5'>
                       <MarkdownPreview
                         content={snapshot.textBuffer}
                         className='text-[13px] leading-relaxed text-[var(--text-primary)] [&_p]:mb-2 [&_p:last-child]:mb-0 [&_ul]:my-1.5 [&_ol]:my-1.5'
                       />
                       {isRunActive ? (
                         <span className='mt-1 inline-block h-4 w-0.5 animate-pulse bg-[var(--accent-gold)] align-middle' />
-                      ) : null}
+                      ) : (
+                        <div className='flex items-center gap-1 pt-0.5 text-[11px] text-[var(--text-muted)]'>
+                          <button
+                            type='button'
+                            onClick={() => void handleCopyReply(snapshot.textBuffer)}
+                            className='inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 transition-colors hover:bg-[var(--bg-subtle)]/70 hover:text-[var(--text-primary)] cursor-pointer'
+                          >
+                            {copiedReply ? (
+                              <Check size={11} className='text-[var(--status-success)]' aria-hidden='true' />
+                            ) : (
+                              <Copy size={11} aria-hidden='true' />
+                            )}
+                            <span>{copiedReply ? '已复制' : '复制回复'}</span>
+                          </button>
+                          {(activePrompt || run.instruction || run.prompt) && !offline && !creating ? (
+                            <button
+                              type='button'
+                              onClick={() =>
+                                void executeSubmit(activePrompt || run.instruction || run.prompt || '')
+                              }
+                              className='inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 transition-colors hover:bg-[var(--bg-subtle)]/70 hover:text-[var(--text-primary)] cursor-pointer'
+                            >
+                              <RotateCcw size={11} aria-hidden='true' />
+                              <span>重新生成</span>
+                            </button>
+                          ) : null}
+                        </div>
+                      )}
                     </div>
                   ) : null}
 
@@ -2520,6 +2741,24 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
               })()}
             </div>
           ) : null}
+          </div>
+          {showScrollBottom ? (
+            <div className='sticky bottom-2 z-20 flex justify-center pointer-events-none'>
+              <button
+                type='button'
+                onClick={() =>
+                  contentRef.current?.scrollTo({
+                    top: contentRef.current.scrollHeight,
+                    behavior: 'smooth',
+                  })
+                }
+                className='pointer-events-auto inline-flex items-center gap-1 rounded-full border border-[var(--border-decorative)] bg-[var(--bg-surface)]/92 px-2.5 py-1 text-[11px] font-medium text-[var(--text-secondary)] shadow-md backdrop-blur-md transition-colors hover:text-[var(--text-primary)] cursor-pointer'
+              >
+                <ArrowDown size={11} aria-hidden='true' />
+                <span>回到底部</span>
+              </button>
+            </div>
+          ) : null}
         </div>
 
         <div className={cn(
@@ -2528,7 +2767,10 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
         )}>
           <form
             onSubmit={submit}
-            className='relative flex flex-col rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-paper)] transition-colors focus-within:border-[var(--action-primary)] focus-within:ring-2 focus-within:ring-[var(--focus-ring)]/20'
+            className={cn(
+              'relative flex w-full flex-col rounded-2xl border border-[var(--border-decorative)] bg-[var(--bg-paper)] shadow-[0_4px_18px_-8px_rgba(20,25,21,0.10)] transition-colors focus-within:border-[var(--action-primary)] focus-within:ring-2 focus-within:ring-[var(--focus-ring)]/20',
+              isWideContainer && 'mx-auto max-w-[820px]'
+            )}
             onKeyDown={(event) => {
               if (event.key === 'Enter' && ime.shouldBlockKeyAction(event)) { event.preventDefault(); event.stopPropagation(); }
             }}
@@ -2700,7 +2942,7 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
               <textarea
                 ref={textareaRef}
                 id='agent-wb-instruction'
-                rows={2}
+                rows={1}
                 maxLength={16000}
                 disabled={creating || uncertain || isRunActive}
                 placeholder='输入创作指令，敲 @ 点名子代理，Enter 发送…'
@@ -2968,6 +3210,8 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                 terminalDurationMs={snapshot?.terminalDurationMs}
                 runCreatedAt={run.created_at}
                 maxBudgetMicros={effectiveWorkspacePrefs.max_budget_micros}
+                resolveModelLabel={resolveTelemetryModelLabel}
+                resolveNodeLabel={resolveTelemetryNodeLabel}
                 fallbackNodes={nodes}
               />
             ) : null}
