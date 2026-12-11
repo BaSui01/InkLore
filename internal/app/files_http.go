@@ -178,7 +178,12 @@ func (a *App) registerFileRoutes(engine *gin.Engine) {
 		var body struct {
 			SHA256 string `json:"sha256,omitempty"`
 		}
-		_ = httpguard.DecodeJSON(c, &body)
+		if c.Request.ContentLength != 0 {
+			if err := httpguard.DecodeJSON(c, &body); err != nil {
+				response.Fail(c, err)
+				return
+			}
+		}
 		desc, err := a.platform.Files.CompleteUpload(c.Request.Context(), p, c.Param("upload_id"), body.SHA256)
 		if err != nil {
 			response.Fail(c, err)

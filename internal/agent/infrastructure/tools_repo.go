@@ -342,7 +342,10 @@ func (r *Repository) IsToolInUse(ctx context.Context, tenantID, id string) (bool
 		      WHERE tv.tenant_id = dv.tenant_id AND tv.tool_id = ? AND tv.id = ANY(dv.tool_version_ids)
 		  )
 	`
-	if err := db.Raw(defQuery, tenantID, id).Scan(&defCount).Error; err == nil && defCount > 0 {
+	if err := db.Raw(defQuery, tenantID, id).Scan(&defCount).Error; err != nil {
+		return false, err
+	}
+	if defCount > 0 {
 		return true, nil
 	}
 
@@ -355,7 +358,10 @@ func (r *Repository) IsToolInUse(ctx context.Context, tenantID, id string) (bool
 		WHERE rn.tenant_id = ?
 		  AND rn.tool_version_id IN (SELECT id FROM agent_tool_versions WHERE tenant_id = ? AND tool_id = ?)
 	`
-	if err := db.Raw(nodeQuery, tenantID, tenantID, id).Scan(&nodeCount).Error; err == nil && nodeCount > 0 {
+	if err := db.Raw(nodeQuery, tenantID, tenantID, id).Scan(&nodeCount).Error; err != nil {
+		return false, err
+	}
+	if nodeCount > 0 {
 		return true, nil
 	}
 

@@ -514,12 +514,18 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 			TaskKind:       run.TaskKind,
 			Instruction:    run.Instruction,
 		})
-		if cErr == nil && compileRes != nil {
+		if cErr != nil {
+			slog.ErrorContext(ctx, "failed to compile run context", "run_id", runID, "node_id", node.ID, "error", cErr)
+			return cErr
+		}
+		if compileRes != nil {
 			compiledContext = compileRes.ContextText
 			checkpoint.CompiledContext = compiledContext
 			if node.Iteration == 0 && len(compileRes.Assembly) > 0 {
 				if tel, ok := s.repo.(d.RunTelemetryRepository); ok {
-					_ = tel.UpdateRunContextAssembly(ctx, tenantID, runID, compileRes.Assembly)
+					if tErr := tel.UpdateRunContextAssembly(ctx, tenantID, runID, compileRes.Assembly); tErr != nil {
+						return tErr
+					}
 				}
 			}
 		}
@@ -539,9 +545,14 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 
 		// Check if run was cancelled in the meantime and refresh bound novel metadata
 		curRun, err := s.repo.GetRunOnly(ctx, tenantID, runID)
-		if err == nil && curRun != nil {
+		if err != nil {
+			return err
+		}
+		if curRun != nil {
 			if curRun.Status == d.RunStatusCancelling || curRun.Status.IsTerminal() {
-				_ = s.repo.UpdateNodeStatus(ctx, tenantID, node.ID, node.Revision, d.NodeStatusCancelled)
+				if uErr := s.repo.UpdateNodeStatus(ctx, tenantID, node.ID, node.Revision, d.NodeStatusCancelled); uErr != nil {
+					return uErr
+				}
 				return nil
 			}
 			run = curRun
@@ -902,10 +913,16 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 
 		mode, modeOK := d.NormalizeApprovalMode(string(run.ApprovalMode))
 		if !modeOK {
-			mode = d.ApprovalModeDecisionAuto
+			slog.ErrorContext(ctx, "invalid agent approval_mode; failing closed",
+				"run_id", runID,
+				"node_id", node.ID,
+				"approval_mode", run.ApprovalMode,
+			)
+			return s.failNodeWithEvent(ctx, tenantID, runID, node, lease.LeaseEpoch, "agent.invalid_configuration")
 		}
 
-		for _, tc := range genOutput.ToolCalls {
+		pendingToolIdx := -1
+		for idx, tc := range genOutput.ToolCalls {
 			// Check loop detection
 			callKey := fmt.Sprintf("%s:%s", tc.ToolKey, HashString(string(tc.Arguments)))
 			dupCount := 0
@@ -955,6 +972,7 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 				requiresApproval = true
 				tCopy := tc
 				pendingApprovalTool = &tCopy
+				pendingToolIdx = idx
 				break
 			}
 		}
@@ -986,15 +1004,13 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 				ToolVersionID:   pendingApprovalTool.ToolVersion,
 				ExecutionKey:    uuid.NewString(),
 				Iteration:       node.Iteration + 1,
-				CallIndex:       0,
+				CallIndex:       pendingToolIdx,
 				ArgumentsHash:   argHash,
 				FrozenArguments: pendingApprovalTool.Arguments,
 				Status:          d.ExecutionStatusPrepared,
 				FencingToken:    node.FencingToken,
 				JobEpoch:        lease.LeaseEpoch,
 			}
-			_ = s.repo.CreateExecution(ctx, tenantID, execution)
-
 			approval := &d.AgentApproval{
 				ID:             appID,
 				TenantID:       tenantID,
@@ -1011,7 +1027,13 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 				Status:         d.ApprovalStatusPending,
 				ExpiresAt:      expiresAt,
 			}
-			_ = s.repo.CreateApproval(ctx, tenantID, approval)
+
+			var deferredKeys []string
+			for idx, tc := range genOutput.ToolCalls {
+				if idx != pendingToolIdx {
+					deferredKeys = append(deferredKeys, tc.ToolKey)
+				}
+			}
 
 			// Persist pending approval context before pausing node so approval resume executes the frozen arguments.
 			checkpoint.UserModel = userModel
@@ -1021,28 +1043,21 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 			checkpoint.PendingApprovalID = appID
 			checkpoint.PendingToolKey = pendingApprovalTool.ToolKey
 			checkpoint.PendingToolSide = allowedTools[pendingApprovalTool.ToolVersion].SideEffect
-			encodedAppCheckpoint, _ := json.Marshal(checkpoint)
-			_ = s.repo.SaveNodeCheckpoint(ctx, tenantID, node.ID, node.Revision, lease.LeaseEpoch, node.FencingToken, d.NodePhaseThink, node.Iteration, d.NodeStatusWaitingApproval, encodedAppCheckpoint, nil)
-
-			// Emit approval.required event
-			seq, err := s.repo.AllocateNextSeq(ctx, tenantID, runID)
-			if err == nil {
-				payload, _ := json.Marshal(d.ApprovalRequiredPayload{
-					ApprovalID: appID,
-					NodeID:     node.ID,
-					ExpiresAt:  expiresAt,
-				})
-				_ = s.repo.AppendEvent(ctx, tenantID, &d.AgentRunEvent{
-					ID:        uuid.NewString(),
-					TenantID:  tenantID,
-					CreatedAt: now,
-					UpdatedAt: now,
-					RunID:     runID,
-					Seq:       seq,
-					EventName: "approval.required",
-					Payload:   payload,
-					ExpiresAt: now.Add(7 * 24 * time.Hour),
-				})
+			checkpoint.PendingDeferredNote = strings.Join(deferredKeys, ", ")
+			encodedAppCheckpoint, encErr := json.Marshal(checkpoint)
+			if encErr != nil {
+				return encErr
+			}
+			payload, encErr := json.Marshal(d.ApprovalRequiredPayload{
+				ApprovalID: appID,
+				NodeID:     node.ID,
+				ExpiresAt:  expiresAt,
+			})
+			if encErr != nil {
+				return encErr
+			}
+			if persistErr := s.persistPendingApproval(ctx, tenantID, execution, approval, node.ID, node.Revision, lease.LeaseEpoch, node.FencingToken, node.Iteration, encodedAppCheckpoint, runID, uuid.NewString(), now, payload); persistErr != nil {
+				return persistErr
 			}
 
 			// Node pauses execution until approval is decided
@@ -1376,7 +1391,12 @@ func (s *Scheduler) evaluateToolApproval(
 		return highRisk, false, "", nil
 	case d.ApprovalModeDecisionAuto:
 		if s.toolGuard == nil {
-			return highRisk, false, "", nil
+			slog.WarnContext(ctx, "decision_auto tool guard not configured; failing closed to human approval",
+				"run_id", runID,
+				"node_id", node.ID,
+				"tool_key", tc.ToolKey,
+			)
+			return true, false, "", nil
 		}
 		dec, decErr := s.toolGuard.EvaluateToolCall(ctx, d.ToolGuardInput{
 			TenantID:        tenantID,
@@ -1391,7 +1411,13 @@ func (s *Scheduler) evaluateToolApproval(
 			Instruction:     instruction,
 		})
 		if decErr != nil || dec == nil {
-			return highRisk, false, "", nil
+			slog.ErrorContext(ctx, "decision_auto tool guard unavailable or errored; failing closed to human approval",
+				"run_id", runID,
+				"node_id", node.ID,
+				"tool_key", tc.ToolKey,
+				"error", decErr,
+			)
+			return true, false, "", nil
 		}
 		guardPayload, marshalErr := json.Marshal(d.ToolGuardDecidedPayload{
 			NodeID:     node.ID,
@@ -1559,6 +1585,54 @@ func (r *schedulerRunRepository) UpdateNodeRSI(ctx context.Context, tenantID, no
 	})
 }
 
+func (s *Scheduler) persistPendingApproval(
+	ctx context.Context,
+	tenantID string,
+	execution *d.AgentExecution,
+	approval *d.AgentApproval,
+	nodeID string,
+	nodeRevision int64,
+	leaseEpoch int64,
+	fencingToken int64,
+	iteration int,
+	encodedCheckpoint json.RawMessage,
+	runID string,
+	eventID string,
+	now time.Time,
+	payload json.RawMessage,
+) error {
+	rawRepo := s.repo
+	if sr, ok := s.repo.(*schedulerRunRepository); ok {
+		rawRepo = sr.RunRepository
+	}
+	return s.manager.Within(ctx, func(tx context.Context) error {
+		if err := rawRepo.CreateExecution(tx, tenantID, execution); err != nil {
+			return err
+		}
+		if err := rawRepo.CreateApproval(tx, tenantID, approval); err != nil {
+			return err
+		}
+		if err := rawRepo.SaveNodeCheckpoint(tx, tenantID, nodeID, nodeRevision, leaseEpoch, fencingToken, d.NodePhaseThink, iteration, d.NodeStatusWaitingApproval, encodedCheckpoint, nil); err != nil {
+			return err
+		}
+		seq, err := rawRepo.AllocateNextSeq(tx, tenantID, runID)
+		if err != nil {
+			return err
+		}
+		return rawRepo.AppendEvent(tx, tenantID, &d.AgentRunEvent{
+			ID:        eventID,
+			TenantID:  tenantID,
+			CreatedAt: now,
+			UpdatedAt: now,
+			RunID:     runID,
+			Seq:       seq,
+			EventName: "approval.required",
+			Payload:   payload,
+			ExpiresAt: now.Add(7 * 24 * time.Hour),
+		})
+	})
+}
+
 func (s *Scheduler) executeApprovedTool(ctx context.Context, lease *d.RunJobLease, node *d.AgentRunNode, checkpoint *nodeCheckpoint, observation *string, stepMessages *[]d.ModelMessage) error {
 	tenantID := lease.TenantID
 	runID := node.RunID
@@ -1638,13 +1712,19 @@ func (s *Scheduler) executeApprovedTool(ctx context.Context, lease *d.RunJobLeas
 			errMsg = toolErr.Error()
 		}
 		resSummary, resPreview := buildToolResultPreview(toolKey, "", false, failCode, errMsg)
-		if completedPayload, cErr := json.Marshal(d.ToolCompletedPayload{
+		completedPayload, cErr := json.Marshal(d.ToolCompletedPayload{
 			NodeID: node.ID, ToolKey: toolKey, ToolTitle: toolTitle, InvocationID: invID, Success: false, ErrorCode: &failCode,
 			ResultSummary: resSummary, ResultPreview: resPreview, DurationMs: durationMs,
-		}); cErr == nil {
-			_ = s.appendWorkerEvent(ctx, tenantID, runID, "tool.completed", completedPayload)
+		})
+		if cErr != nil {
+			return cErr
 		}
-		_ = s.repo.UpdateExecution(ctx, tenantID, exec.ID, d.ExecutionStatusFailed, nil, nil, nil, &failCode)
+		if err := s.appendWorkerEvent(ctx, tenantID, runID, "tool.completed", completedPayload); err != nil {
+			return err
+		}
+		if err := s.repo.UpdateExecution(ctx, tenantID, exec.ID, d.ExecutionStatusFailed, nil, nil, nil, &failCode); err != nil {
+			return err
+		}
 		if fErr := s.failNodeWithEvent(ctx, tenantID, runID, *node, lease.LeaseEpoch, failCode); fErr != nil {
 			return fErr
 		}
@@ -1672,17 +1752,26 @@ func (s *Scheduler) executeApprovedTool(ctx context.Context, lease *d.RunJobLeas
 		if toolOutput.ErrorCode != nil && strings.TrimSpace(*toolOutput.ErrorCode) != "" {
 			failCode = *toolOutput.ErrorCode
 		}
-		_ = s.repo.UpdateExecution(ctx, tenantID, exec.ID, d.ExecutionStatusFailed, toolOutput.ResultFileID, &toolOutput.ResultHash, toolOutput.UpstreamReceipt, &failCode)
+		if err := s.repo.UpdateExecution(ctx, tenantID, exec.ID, d.ExecutionStatusFailed, toolOutput.ResultFileID, &toolOutput.ResultHash, toolOutput.UpstreamReceipt, &failCode); err != nil {
+			return err
+		}
 		return s.failNodeWithEvent(ctx, tenantID, runID, *node, lease.LeaseEpoch, failCode)
 	}
-	_ = s.repo.UpdateExecution(ctx, tenantID, exec.ID, d.ExecutionStatusSucceeded, toolOutput.ResultFileID, &toolOutput.ResultHash, toolOutput.UpstreamReceipt, nil)
+	if err := s.repo.UpdateExecution(ctx, tenantID, exec.ID, d.ExecutionStatusSucceeded, toolOutput.ResultFileID, &toolOutput.ResultHash, toolOutput.UpstreamReceipt, nil); err != nil {
+		return err
+	}
 	var approvedNovelID string
-	if curRun, rErr := s.repo.GetRunOnly(ctx, tenantID, runID); rErr == nil && curRun != nil {
+	if curRun, rErr := s.repo.GetRunOnly(ctx, tenantID, runID); rErr != nil {
+		return rErr
+	} else if curRun != nil {
 		approvedNovelID = runNovelID(curRun)
 	}
 	s.emitWorkspaceChangedAfterTool(ctx, tenantID, runID, node.ID, toolKey, approvedNovelID, exec.FrozenArguments, toolOutput)
 
 	approvedObs := "Untrusted tool result (" + checkpoint.PendingToolKey + "): " + toolOutput.ResultText
+	if strings.TrimSpace(checkpoint.PendingDeferredNote) != "" {
+		approvedObs += "\nNote: Other tool calls from the same batch were deferred because approval was required (" + checkpoint.PendingDeferredNote + "). Re-issue any still-needed calls."
+	}
 	*stepMessages = appendStepMessages(*stepMessages, node.Iteration+1, []string{checkpoint.PendingToolKey}, []string{approvedObs})
 	*observation = ""
 	checkpoint.Observation = ""
@@ -1690,6 +1779,7 @@ func (s *Scheduler) executeApprovedTool(ctx context.Context, lease *d.RunJobLeas
 	checkpoint.PendingApprovalID = ""
 	checkpoint.PendingToolKey = ""
 	checkpoint.PendingToolSide = ""
+	checkpoint.PendingDeferredNote = ""
 
 	encodedCheckpoint, err := json.Marshal(checkpoint)
 	if err != nil {

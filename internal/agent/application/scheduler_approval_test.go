@@ -512,20 +512,13 @@ func TestScheduler_ApprovalModes_And_DecisionGuard(t *testing.T) {
 		}
 	})
 
-	t.Run("decision_auto nil or error degrades cleanly to high_risk_only", func(t *testing.T) {
-		var chapVer, delVer string
+	t.Run("decision_auto nil or error fails closed to waiting_approval", func(t *testing.T) {
+		var chapVer string
 		model := &stubModelGateway{
-			reply: func(call int, _ d.ModelGenerateInput) (*d.ModelGenerateOutput, error) {
-				if call == 1 {
-					return &d.ModelGenerateOutput{
-						ToolCalls: []d.ToolCall{
-							{ToolKey: "novel_chapters", ToolVersion: chapVer, Arguments: json.RawMessage(`{"action":"list"}`)},
-						},
-					}, nil
-				}
+			reply: func(_ int, _ d.ModelGenerateInput) (*d.ModelGenerateOutput, error) {
 				return &d.ModelGenerateOutput{
 					ToolCalls: []d.ToolCall{
-						{ToolKey: "novel_chapter_delete", ToolVersion: delVer, Arguments: json.RawMessage(`{"chapter_id":"c1","reason":"dup"}`)},
+						{ToolKey: "novel_chapters", ToolVersion: chapVer, Arguments: json.RawMessage(`{"action":"create"}`)},
 					},
 				}, nil
 			},
@@ -535,18 +528,39 @@ func TestScheduler_ApprovalModes_And_DecisionGuard(t *testing.T) {
 				return nil, errors.New("decision model unavailable")
 			},
 		}
-		sched, repo, exec, lease, cVer, pair := setupApprovalTestScheduler(t, d.ApprovalModeDecisionAuto, model, guard)
+		sched, repo, exec, lease, cVer, _ := setupApprovalTestScheduler(t, d.ApprovalModeDecisionAuto, model, guard)
 		chapVer = cVer
-		delVer = strings.Split(pair, ",")[0]
 
 		if err := sched.executeNodeTAO(context.Background(), lease, repo.run, repo.node); err != nil {
 			t.Fatalf("executeNodeTAO failed: %v", err)
 		}
-		if len(exec.executed) != 1 || exec.executed[0].ToolKey != "novel_chapters" {
-			t.Fatalf("expected low-risk transactional tool allowed on fallback, got %+v", exec.executed)
+		if len(exec.executed) != 0 {
+			t.Fatalf("expected tool not executed when guard fails, got %+v", exec.executed)
 		}
 		if len(repo.approvals) != 1 || repo.node.Status != d.NodeStatusWaitingApproval {
-			t.Fatalf("expected high-risk delete to require approval on fallback")
+			t.Fatalf("expected fail-closed waiting_approval, approvals=%d status=%s", len(repo.approvals), repo.node.Status)
+		}
+	})
+
+	t.Run("invalid approval_mode fails closed with invalid_configuration", func(t *testing.T) {
+		var chapVer string
+		model := &stubModelGateway{
+			reply: func(_ int, _ d.ModelGenerateInput) (*d.ModelGenerateOutput, error) {
+				return &d.ModelGenerateOutput{
+					ToolCalls: []d.ToolCall{
+						{ToolKey: "novel_chapters", ToolVersion: chapVer, Arguments: json.RawMessage(`{"action":"create"}`)},
+					},
+				}, nil
+			},
+		}
+		sched, repo, exec, lease, cVer, _ := setupApprovalTestScheduler(t, d.ApprovalMode("corrupt_mode"), model, nil)
+		chapVer = cVer
+
+		if err := sched.executeNodeTAO(context.Background(), lease, repo.run, repo.node); err != nil {
+			t.Fatalf("executeNodeTAO failed: %v", err)
+		}
+		if len(exec.executed) != 0 || repo.node.Status != d.NodeStatusFailed || repo.node.ErrorCode == nil || *repo.node.ErrorCode != "agent.invalid_configuration" {
+			t.Fatalf("expected invalid approval_mode to fail closed, exec=%d status=%s errCode=%v", len(exec.executed), repo.node.Status, repo.node.ErrorCode)
 		}
 	})
 
@@ -848,6 +862,188 @@ func TestScheduler_ToolStartedMetadata_And_ArgumentErrorRecovery(t *testing.T) {
 		}
 		if !seenStarted["iter0_gemini_call_0"] || !seenStarted["iter1_gemini_call_0"] {
 			t.Fatalf("expected per-iteration invocation_ids iter0_gemini_call_0 and iter1_gemini_call_0, got %+v", seenStarted)
+		}
+	})
+}
+
+type approvalTestRepo struct {
+	*memRunRepo
+	cancelCalled    bool
+	consumeCalled   bool
+	terminateCalled bool
+	createAppErr    error
+}
+
+func (r *approvalTestRepo) GetApproval(_ context.Context, _, id string) (*d.AgentApproval, *d.AgentExecution, error) {
+	for _, a := range r.approvals {
+		if a.ID == id {
+			var exec *d.AgentExecution
+			for _, e := range r.executions {
+				if e.ID == a.ExecutionID {
+					exec = e
+					break
+				}
+			}
+			cp := *a
+			return &cp, exec, nil
+		}
+	}
+	return nil, nil, d.ErrNotFound()
+}
+
+func (r *approvalTestRepo) CancelApproval(context.Context, string, string, int64, string) error {
+	r.cancelCalled = true
+	return nil
+}
+
+func (r *approvalTestRepo) ConsumeApproval(context.Context, string, string, int64, string) error {
+	r.consumeCalled = true
+	return nil
+}
+
+func (r *approvalTestRepo) GetNodeByID(_ context.Context, _, _, _ string) (*d.AgentRunNode, error) {
+	cp := r.node
+	return &cp, nil
+}
+
+func (r *approvalTestRepo) UpdateRunStatus(_ context.Context, _, _ string, _ int64, st d.RunStatus) (*d.AgentRun, error) {
+	r.run.Status = st
+	cp := *r.run
+	return &cp, nil
+}
+
+func (r *approvalTestRepo) CreateApproval(ctx context.Context, tenantID string, app *d.AgentApproval) error {
+	if r.createAppErr != nil {
+		return r.createAppErr
+	}
+	return r.memRunRepo.CreateApproval(ctx, tenantID, app)
+}
+
+type flakyVerifyResources struct {
+	stubResources
+	verifyErr error
+}
+
+func (f *flakyVerifyResources) VerifySourceUnchanged(context.Context, identity.Principal, string, *d.ResourceRef, int64, string) (bool, error) {
+	if f.verifyErr != nil {
+		return false, f.verifyErr
+	}
+	return true, nil
+}
+
+type flakyWakeJobs struct {
+	stubJobs
+	wakeErr error
+}
+
+func (f flakyWakeJobs) WakeRunJob(context.Context, string, string) error {
+	return f.wakeErr
+}
+
+func TestApprovalService_And_PersistPendingApproval_NoSilentSwallow(t *testing.T) {
+	mgr := newTestUoWManager(t)
+	tenantID := uuid.NewString()
+	userID := uuid.NewString()
+	runID := uuid.NewString()
+	nodeID := uuid.NewString()
+	resID := uuid.NewString()
+	resType := "chapter"
+	appID := uuid.NewString()
+	execID := uuid.NewString()
+
+	baseRepo := &approvalTestRepo{
+		memRunRepo: &memRunRepo{
+			run: &d.AgentRun{
+				ID:            runID,
+				TenantID:      tenantID,
+				OwnerUserID:   userID,
+				TaskKind:      string(d.TaskKindChapterDraft),
+				ResourceID:    &resID,
+				ResourceType:  &resType,
+				PlatformJobID: uuid.NewString(),
+				Status:        d.RunStatusWaitingApproval,
+				Revision:      1,
+			},
+			node: d.AgentRunNode{
+				ID:       nodeID,
+				TenantID: tenantID,
+				RunID:    runID,
+				Status:   d.NodeStatusWaitingApproval,
+				Revision: 1,
+			},
+			approvals: []*d.AgentApproval{{
+				ID:             appID,
+				TenantID:       tenantID,
+				OwnerUserID:    userID,
+				RunID:          runID,
+				NodeID:         nodeID,
+				ExecutionID:    execID,
+				SourceRevision: 1,
+				Status:         d.ApprovalStatusPending,
+				Revision:       1,
+				ExpiresAt:      time.Now().Add(time.Hour),
+			}},
+			executions: []*d.AgentExecution{{
+				ID:              execID,
+				FrozenArguments: json.RawMessage(`{}`),
+			}},
+			nextSeq: 1,
+		},
+	}
+
+	p := identity.Principal{TenantID: tenantID, UserID: userID, Audience: "creator", Roles: []string{"creator"}}
+
+	t.Run("transient VerifySourceUnchanged error returns error without cancelling approval", func(t *testing.T) {
+		res := &flakyVerifyResources{verifyErr: errors.New("db timeout")}
+		runs, err := NewRunService(baseRepo, &memGovRepo{}, stubJobs{}, &stubModelGateway{}, res, mgr)
+		if err != nil {
+			t.Fatalf("NewRunService: %v", err)
+		}
+		svc, err := NewApprovalService(baseRepo, runs, flakyWakeJobs{}, res, mgr)
+		if err != nil {
+			t.Fatalf("NewApprovalService: %v", err)
+		}
+		if _, err := svc.Approve(context.Background(), p, appID, d.ApprovalDecisionInput{ExpectedRevision: 1}, "k1"); err == nil || !strings.Contains(err.Error(), "db timeout") {
+			t.Fatalf("expected transient db timeout error, got %v", err)
+		}
+		if baseRepo.cancelCalled {
+			t.Fatal("transient VerifySourceUnchanged error must not cancel approval")
+		}
+	})
+
+	t.Run("WakeRunJob error inside Approve transaction is propagated", func(t *testing.T) {
+		res := &flakyVerifyResources{}
+		runs, err := NewRunService(baseRepo, &memGovRepo{}, stubJobs{}, &stubModelGateway{}, res, mgr)
+		if err != nil {
+			t.Fatalf("NewRunService: %v", err)
+		}
+		svc, err := NewApprovalService(baseRepo, runs, flakyWakeJobs{wakeErr: errors.New("wake failed")}, res, mgr)
+		if err != nil {
+			t.Fatalf("NewApprovalService: %v", err)
+		}
+		if _, err := svc.Approve(context.Background(), p, appID, d.ApprovalDecisionInput{ExpectedRevision: 1}, "k2"); err == nil || !strings.Contains(err.Error(), "wake failed") {
+			t.Fatalf("expected WakeRunJob error propagated, got %v", err)
+		}
+	})
+
+	t.Run("persistPendingApproval propagates CreateApproval error", func(t *testing.T) {
+		var chapVer string
+		model := &stubModelGateway{
+			reply: func(_ int, _ d.ModelGenerateInput) (*d.ModelGenerateOutput, error) {
+				return &d.ModelGenerateOutput{
+					ToolCalls: []d.ToolCall{
+						{ToolKey: "novel_chapters", ToolVersion: chapVer, Arguments: json.RawMessage(`{"action":"create"}`)},
+					},
+				}, nil
+			},
+		}
+		sched, repo, _, lease, cVer, _ := setupApprovalTestScheduler(t, d.ApprovalModeReviewAll, model, nil)
+		chapVer = cVer
+		failingRepo := &approvalTestRepo{memRunRepo: repo, createAppErr: errors.New("create approval failed")}
+		sched.repo = &schedulerRunRepository{RunRepository: failingRepo, manager: sched.manager}
+		err := sched.executeNodeTAO(context.Background(), lease, repo.run, repo.node)
+		if err == nil || !strings.Contains(err.Error(), "create approval failed") {
+			t.Fatalf("expected CreateApproval error propagated, got %v", err)
 		}
 	})
 }

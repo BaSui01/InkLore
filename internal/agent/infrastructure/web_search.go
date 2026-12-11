@@ -10,7 +10,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -190,64 +189,58 @@ func (r *webSearchRunner) runChain(ctx context.Context, tenantID, specificProvid
 	}
 
 	// 2. Tenant-configured encrypted DB providers (priority ASC, multi-key rotation)
+	// Multi-tenant requests strictly use tenant-configured DB providers with no implicit fallback
+	// to global process env vars or external free scrapers.
 	if r.repo != nil && scope.ValidID(tenantID) {
 		providers, err := r.repo.ListEnabledSearchProviders(ctx, tenantID)
 		if err != nil {
 			errs = append(errs, "db_providers: "+err.Error())
-		} else {
-			for _, srv := range providers {
-				if items, okProvider := r.tryDBProvider(ctx, tenantID, srv, query, maxResults, recordAttempt); len(items) > 0 {
-					return okProvider, items, attempts, errs
-				}
+			return "", nil, attempts, errs
+		}
+		if len(providers) == 0 {
+			errs = append(errs, "no enabled search providers configured for tenant")
+			return "", nil, attempts, errs
+		}
+		for _, srv := range providers {
+			if items, okProvider := r.tryDBProvider(ctx, tenantID, srv, query, maxResults, recordAttempt); len(items) > 0 {
+				return okProvider, items, attempts, errs
 			}
 		}
+		return "", nil, attempts, errs
 	}
 
-	// 3. Environment variable providers
-	type envSpec struct {
+	// 3. Explicit runner config providers (for standalone/non-tenant test or explicit deployment config)
+	type cfgSpec struct {
 		providerType string
 		keys         []string
 		baseURL      string
 	}
-	firecrawlBase := firstNonEmpty(r.cfg.FirecrawlBaseURL, os.Getenv("FIRECRAWL_BASE_URL"), "https://api.firecrawl.dev/v1")
-	envSpecs := []envSpec{
-		{d.SearchProviderBocha, splitCSV(firstNonEmpty(r.cfg.BochaAPIKeys, os.Getenv("BOCHA_API_KEYS"), os.Getenv("BOCHA_API_KEY"))), ""},
-		{d.SearchProviderTavily, splitCSV(firstNonEmpty(r.cfg.TavilyAPIKeys, os.Getenv("TAVILY_API_KEYS"), os.Getenv("TAVILY_API_KEY"))), ""},
-		{d.SearchProviderExa, splitCSV(firstNonEmpty(r.cfg.ExaAPIKeys, os.Getenv("EXA_API_KEYS"), os.Getenv("EXA_API_KEY"))), ""},
-		{d.SearchProviderAnySearch, splitCSV(firstNonEmpty(r.cfg.AnySearchAPIKeys, os.Getenv("ANYSEARCH_API_KEYS"), os.Getenv("ANYSEARCH_API_KEY"))), ""},
-		{d.SearchProviderJina, splitCSV(firstNonEmpty(r.cfg.JinaAPIKeys, os.Getenv("JINA_API_KEYS"), os.Getenv("JINA_API_KEY"))), ""},
-		{d.SearchProviderSerper, splitCSV(firstNonEmpty(r.cfg.SerperAPIKeys, os.Getenv("SERPER_API_KEYS"), os.Getenv("SERPER_API_KEY"))), ""},
-		{d.SearchProviderBrave, splitCSV(firstNonEmpty(r.cfg.BraveAPIKeys, os.Getenv("BRAVE_API_KEYS"), os.Getenv("BRAVE_API_KEY"))), ""},
-		{d.SearchProviderFirecrawl, splitCSV(firstNonEmpty(r.cfg.FirecrawlAPIKeys, os.Getenv("FIRECRAWL_API_KEYS"), os.Getenv("FIRECRAWL_API_KEY"))), firecrawlBase},
+	firecrawlBase := firstNonEmpty(r.cfg.FirecrawlBaseURL, "https://api.firecrawl.dev/v1")
+	cfgSpecs := []cfgSpec{
+		{d.SearchProviderBocha, splitCSV(r.cfg.BochaAPIKeys), ""},
+		{d.SearchProviderTavily, splitCSV(r.cfg.TavilyAPIKeys), ""},
+		{d.SearchProviderExa, splitCSV(r.cfg.ExaAPIKeys), ""},
+		{d.SearchProviderAnySearch, splitCSV(r.cfg.AnySearchAPIKeys), ""},
+		{d.SearchProviderJina, splitCSV(r.cfg.JinaAPIKeys), ""},
+		{d.SearchProviderSerper, splitCSV(r.cfg.SerperAPIKeys), ""},
+		{d.SearchProviderBrave, splitCSV(r.cfg.BraveAPIKeys), ""},
+		{d.SearchProviderFirecrawl, splitCSV(r.cfg.FirecrawlAPIKeys), firecrawlBase},
 	}
-	for _, spec := range envSpecs {
+	for _, spec := range cfgSpecs {
 		for idx, key := range spec.keys {
 			items, err := r.dispatchProvider(ctx, spec.providerType, spec.baseURL, key, query, maxResults)
-			recordAttempt(spec.providerType, fmt.Sprintf("env:%s#%d", spec.providerType, idx+1), len(items), err)
+			recordAttempt(spec.providerType, fmt.Sprintf("cfg:%s#%d", spec.providerType, idx+1), len(items), err)
 			if err == nil && len(items) > 0 {
 				return spec.providerType, items, attempts, errs
 			}
 		}
 	}
-	for idx, endpoint := range splitCSV(firstNonEmpty(r.cfg.SearxngURLs, os.Getenv("SEARXNG_URLS"), os.Getenv("SEARXNG_URL"))) {
+	for idx, endpoint := range splitCSV(r.cfg.SearxngURLs) {
 		items, err := r.searchSearXNG(ctx, endpoint, query, maxResults)
-		recordAttempt(d.SearchProviderSearXNG, fmt.Sprintf("env:searxng#%d", idx+1), len(items), err)
+		recordAttempt(d.SearchProviderSearXNG, fmt.Sprintf("cfg:searxng#%d", idx+1), len(items), err)
 		if err == nil && len(items) > 0 {
 			return d.SearchProviderSearXNG, items, attempts, errs
 		}
-	}
-
-	// 4. Zero-key free encyclopedic & web fallbacks (Chinese/English Wikipedia -> DuckDuckGo)
-	items, err := r.searchWikipedia(ctx, query, maxResults)
-	recordAttempt("wikipedia", "builtin:wikipedia", len(items), err)
-	if err == nil && len(items) > 0 {
-		return "wikipedia", items, attempts, errs
-	}
-
-	items, err = r.searchDuckDuckGo(ctx, query, maxResults)
-	recordAttempt("duckduckgo", "builtin:duckduckgo", len(items), err)
-	if err == nil && len(items) > 0 {
-		return "duckduckgo", items, attempts, errs
 	}
 
 	return "", nil, attempts, errs

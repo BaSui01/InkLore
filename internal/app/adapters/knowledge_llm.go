@@ -53,9 +53,6 @@ func (k *KnowledgeLLM) EmbedTexts(ctx context.Context, tenantID, actorUserID str
 		Inputs:       texts,
 	})
 	if err != nil {
-		if errors.Is(err, llmdomain.ErrNotFound) || errors.Is(err, llmdomain.ErrCapability) || errors.Is(err, llmdomain.ErrCapacityUnavailable) {
-			return nil, nil
-		}
 		return nil, err
 	}
 	return res.Vectors, nil
@@ -87,9 +84,6 @@ func (k *KnowledgeLLM) Rerank(ctx context.Context, tenantID, actorUserID, query 
 		TopN:         topN,
 	})
 	if err != nil {
-		if errors.Is(err, llmdomain.ErrNotFound) || errors.Is(err, llmdomain.ErrCapability) || errors.Is(err, llmdomain.ErrCapacityUnavailable) {
-			return nil, nil
-		}
 		return nil, err
 	}
 	indices := make([]int, 0, len(res.Results))

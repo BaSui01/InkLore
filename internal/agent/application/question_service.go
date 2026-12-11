@@ -39,6 +39,7 @@ type nodeCheckpoint struct {
 	PendingApprovalID           string            `json:"pending_approval_id,omitempty"`
 	PendingToolKey              string            `json:"pending_tool_key,omitempty"`
 	PendingToolSide             string            `json:"pending_tool_side,omitempty"`
+	PendingDeferredNote         string            `json:"pending_deferred_note,omitempty"`
 	RecoverableRetryCount       int               `json:"recoverable_retry_count,omitempty"`
 }
 

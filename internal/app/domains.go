@@ -28,6 +28,7 @@ import (
 	outlineinfra "InkLore/internal/outline/infrastructure"
 	outlinehttp "InkLore/internal/outline/transport/http"
 	"InkLore/internal/platform/audit"
+	"InkLore/internal/platform/database"
 	"InkLore/internal/platform/identity"
 	"InkLore/internal/platform/metrics"
 	"InkLore/internal/platform/outbox"
@@ -127,6 +128,7 @@ func (a *App) registerDomainRoutes(engine *gin.Engine) error {
 	}
 	metricsRegistry := metrics.NewRegistry()
 	adapters.RegisterRuntimeGauges(metricsRegistry, version.Version, "", true, p.Redis != nil)
+	database.BindMetrics(metricsRegistry, a.db)
 	llmMetrics := adapters.NewLLMMetrics(metricsRegistry)
 	llmMetrics.SetBreakerSource(breakerSource)
 	providerRouter.SetMetricsRecorder(llmMetrics)
@@ -219,6 +221,9 @@ func (a *App) registerDomainRoutes(engine *gin.Engine) error {
 		Cursor:      p.Cursor,
 		Files:       adapters.InspirationFiles{Service: p.Files, Content: content},
 		Generation:  adapters.NewInspirationGeneration(llmGateway, llmCatalog),
+		OnMutation: func(ctx context.Context, m inspapp.Mutation) error {
+			return a.recordDomainMutation(ctx, "inspiration", m.Action, m.Principal, m.ResourceKind, m.ResourceID, "", m.Revision)
+		},
 	})
 	if err != nil {
 		return err
@@ -457,5 +462,5 @@ var outlineActions = map[string]string{
 	"createBeat": "outline.beat_created", "updateBeat": "outline.beat_updated", "deleteBeat": "outline.beat_deleted", "restoreBeat": "outline.beat_restored",
 	"createScene": "outline.scene_created", "updateScene": "outline.scene_updated", "deleteScene": "outline.scene_deleted", "restoreScene": "outline.scene_restored",
 	"createClue": "outline.clue_created", "updateClue": "outline.clue_updated", "deleteClue": "outline.clue_deleted", "restoreClue": "outline.clue_restored", "transitionClue": "outline.clue_transitioned",
-	"reorder": "outline.reordered", "cloneSnapshot": "outline.snapshot_cloned",
+	"reorder": "outline.reordered", "cloneSnapshot": "outline.snapshot_cloned", "purgeNovel": "outline.novel_purged",
 }

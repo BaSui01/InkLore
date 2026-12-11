@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sort"
 	"strconv"
 	"strings"
@@ -501,10 +502,12 @@ func (s *Scheduler) executeSubagentDelegation(
 		}
 	}
 	if subRepo, ok := s.repo.(d.SubagentNodeRepository); ok {
-		if insertErr := subRepo.InsertRunNode(ctx, lease.TenantID, &subNode); insertErr == nil {
-			subPersisted = true
-			emitSubNodeState(d.NodeStatusRunning, d.NodePhaseThink, taskPrompt, "", "", "")
+		if insertErr := subRepo.InsertRunNode(ctx, lease.TenantID, &subNode); insertErr != nil {
+			slog.ErrorContext(ctx, "failed to persist subagent node", "run_id", run.ID, "sub_node_id", subNode.ID, "error", insertErr)
+			return nil, insertErr
 		}
+		subPersisted = true
+		emitSubNodeState(d.NodeStatusRunning, d.NodePhaseThink, taskPrompt, "", "", "")
 	}
 
 	finishSubNode := func(status d.NodeStatus, errCode *string, outputSummary, errMessage string) {
@@ -516,12 +519,21 @@ func (s *Scheduler) executeSubagentDelegation(
 			codeStr = *errCode
 		}
 		emitSubNodeState(status, "", "", outputSummary, codeStr, errMessage)
-		_ = s.repo.FinishNode(ctx, lease.TenantID, subNode.ID, subNode.Revision, lease.LeaseEpoch, subNode.FencingToken, status, errCode)
+		if fErr := s.repo.FinishNode(ctx, lease.TenantID, subNode.ID, subNode.Revision, lease.LeaseEpoch, subNode.FencingToken, status, errCode); fErr != nil {
+			slog.ErrorContext(ctx, "failed to finish subagent node", "run_id", run.ID, "sub_node_id", subNode.ID, "status", status, "error", fErr)
+		}
 	}
 
 	mode, modeOK := d.NormalizeApprovalMode(string(run.ApprovalMode))
 	if !modeOK {
-		mode = d.ApprovalModeDecisionAuto
+		code := "agent.invalid_configuration"
+		slog.ErrorContext(ctx, "invalid agent approval_mode in subagent; failing closed",
+			"run_id", run.ID,
+			"sub_node_id", subNode.ID,
+			"approval_mode", run.ApprovalMode,
+		)
+		finishSubNode(d.NodeStatusFailed, &code, "", "invalid approval_mode")
+		return nil, fmt.Errorf("invalid approval_mode %q", run.ApprovalMode)
 	}
 
 	staticUserPrompt := taskPrompt
@@ -534,7 +546,7 @@ func (s *Scheduler) executeSubagentDelegation(
 		if utf8.RuneCountInString(summary) >= 120 {
 			subMaxChars = 6000
 		}
-		if compileRes, cErr := s.contextCompiler.CompileRunContext(ctx, d.ContextCompileInput{
+		compileRes, cErr := s.contextCompiler.CompileRunContext(ctx, d.ContextCompileInput{
 			TenantID:       lease.TenantID,
 			OwnerUserID:    run.OwnerUserID,
 			OwnerSessionID: run.OwnerSessionID,
@@ -545,7 +557,14 @@ func (s *Scheduler) executeSubagentDelegation(
 			TaskKind:       run.TaskKind,
 			Instruction:    taskPrompt,
 			MaxChars:       subMaxChars,
-		}); cErr == nil && compileRes != nil && strings.TrimSpace(compileRes.ContextText) != "" {
+		})
+		if cErr != nil {
+			code := "agent.execution_outcome_unknown"
+			slog.ErrorContext(ctx, "failed to compile subagent context", "run_id", run.ID, "sub_node_id", subNode.ID, "error", cErr)
+			finishSubNode(d.NodeStatusFailed, &code, "", cErr.Error())
+			return nil, cErr
+		}
+		if compileRes != nil && strings.TrimSpace(compileRes.ContextText) != "" {
 			staticUserPrompt = compileRes.ContextText + "\n\n[Subagent Task]\n" + staticUserPrompt
 		}
 	}
@@ -619,7 +638,11 @@ func (s *Scheduler) executeSubagentDelegation(
 			if genOut == nil || genOut.UsageReceiptID == nil {
 				if recovery, ok := s.gateway.(d.ModelUsageRecoveryPort); ok {
 					if recOut, recErr := recovery.RecoverUsage(ctx, lease.TenantID, attemptKey); recErr == nil && recOut != nil {
-						_ = s.recordModelUsage(ctx, lease.TenantID, run.ID, subNodeID, subNode.NodeKey, recOut)
+						if recUsageErr := s.recordModelUsage(ctx, lease.TenantID, run.ID, subNodeID, subNode.NodeKey, recOut); recUsageErr != nil {
+							code := "agent.execution_outcome_unknown"
+							finishSubNode(d.NodeStatusFailed, &code, "", recUsageErr.Error())
+							return nil, errors.Join(gErr, recUsageErr)
+						}
 						if genOut == nil {
 							genOut = recOut
 						}

@@ -517,6 +517,9 @@ func (s *Server) toolAdminCRUD(ctx context.Context, args map[string]any) (string
 	}
 	action := strArg(args, "action", "list")
 	id := strArg(args, "id", "")
+	if resource == "mcp_keys" && action != "list" && action != "get" {
+		return "mcp_keys is read-only via opsmcp (mutations require browser session + CSRF)", nil, true
+	}
 
 	switch action {
 	case "list":

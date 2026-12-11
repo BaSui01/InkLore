@@ -335,10 +335,12 @@ func (r *Repository) DeleteWorkflow(ctx context.Context, tenantID, id string, ex
 	if res.RowsAffected == 0 {
 		return d.ErrVersionConflict(map[string]any{"expected": expectedRev})
 	}
-	_ = db.Exec(`UPDATE agent_definitions
+	if upd := db.Exec(`UPDATE agent_definitions
 		SET default_workflow_id = NULL
 		WHERE tenant_id = ? AND default_workflow_id = ?`,
-		tenantID, id)
+		tenantID, id); upd.Error != nil {
+		return upd.Error
+	}
 	return nil
 }
 

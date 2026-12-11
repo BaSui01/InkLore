@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"regexp"
 	"strconv"
 	"strings"
@@ -183,17 +184,21 @@ func (s *Scheduler) runCreativeQualityRSI(
 		})
 		cancelCritique()
 		if critOut != nil {
-			_ = s.recordModelUsage(ctx, lease.TenantID, run.ID, node.ID, node.NodeKey, critOut)
+			if uErr := s.recordModelUsage(ctx, lease.TenantID, run.ID, node.ID, node.NodeKey, critOut); uErr != nil {
+				slog.ErrorContext(ctx, "rsi critique usage recording failed", "run_id", run.ID, "node_id", node.ID, "round", round, "error", uErr)
+			}
 			if critOut.CostMicros > 0 {
 				cp.SpentCostMicros += critOut.CostMicros
 			}
 		}
 		if cErr != nil || critOut == nil || critOut.FinalText == nil {
+			slog.WarnContext(ctx, "rsi critique model call did not produce output", "run_id", run.ID, "node_id", node.ID, "round", round, "error", cErr)
 			break
 		}
 
 		parsed, ok := parseRSICritiqueJSON(*critOut.FinalText)
 		if !ok {
+			slog.WarnContext(ctx, "rsi critique response was not valid json", "run_id", run.ID, "node_id", node.ID, "round", round)
 			break
 		}
 		passed := parsed.Passed || parsed.Score >= creativeRSIPassThreshold
@@ -242,12 +247,16 @@ func (s *Scheduler) runCreativeQualityRSI(
 		})
 		cancelRefine()
 		if refOut != nil {
-			_ = s.recordModelUsage(ctx, lease.TenantID, run.ID, node.ID, node.NodeKey, refOut)
+			if uErr := s.recordModelUsage(ctx, lease.TenantID, run.ID, node.ID, node.NodeKey, refOut); uErr != nil {
+				slog.ErrorContext(ctx, "rsi refine usage recording failed", "run_id", run.ID, "node_id", node.ID, "round", round, "error", uErr)
+			}
 			if refOut.CostMicros > 0 {
 				cp.SpentCostMicros += refOut.CostMicros
 			}
 		}
-		if rErr == nil && refOut != nil && refOut.FinalText != nil && strings.TrimSpace(*refOut.FinalText) != "" {
+		if rErr != nil {
+			slog.WarnContext(ctx, "rsi refine model call failed", "run_id", run.ID, "node_id", node.ID, "round", round, "error", rErr)
+		} else if refOut != nil && refOut.FinalText != nil && strings.TrimSpace(*refOut.FinalText) != "" {
 			current = *refOut.FinalText
 			entry.Refined = true
 		}
@@ -259,9 +268,12 @@ func (s *Scheduler) runCreativeQualityRSI(
 	}
 
 	if len(scores) > 0 {
-		if raw, mErr := json.Marshal(scores); mErr == nil {
-			if tel, ok := s.repo.(d.RunTelemetryRepository); ok {
-				_ = tel.UpdateNodeRSI(ctx, lease.TenantID, node.ID, len(scores), raw)
+		raw, mErr := json.Marshal(scores)
+		if mErr != nil {
+			slog.ErrorContext(ctx, "rsi scores marshal failed", "run_id", run.ID, "node_id", node.ID, "error", mErr)
+		} else if tel, ok := s.repo.(d.RunTelemetryRepository); ok {
+			if uErr := tel.UpdateNodeRSI(ctx, lease.TenantID, node.ID, len(scores), raw); uErr != nil {
+				slog.ErrorContext(ctx, "rsi node telemetry update failed", "run_id", run.ID, "node_id", node.ID, "error", uErr)
 			}
 		}
 	}

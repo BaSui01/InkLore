@@ -401,3 +401,24 @@ func TestToolExecutor_PassesRunIDInNovelToolScope(t *testing.T) {
 		t.Fatalf("unexpected novel_chapter_delete forwarding: delID=%q reason=%q scope=%+v", ws.delID, ws.delReason, ws.lastScope)
 	}
 }
+
+type stubEmptySearchRepo struct {
+	d.SearchProviderRepository
+}
+
+func (stubEmptySearchRepo) ListEnabledSearchProviders(context.Context, string) ([]d.WebSearchProvider, error) {
+	return nil, nil
+}
+
+func TestWebSearchRunner_TenantDoesNotFallbackToEnvOrFreeScrapers(t *testing.T) {
+	t.Setenv("BOCHA_API_KEYS", "leaked-process-key")
+	runner := newWebSearchRunner(WebSearchConfig{
+		BochaAPIKeys: "global-cfg-key",
+		HTTPClient:   http.DefaultClient,
+	})
+	runner.repo = stubEmptySearchRepo{}
+	provider, items, _, errs := runner.runChain(context.Background(), "11111111-1111-4111-8111-111111111111", "", "test query", 3)
+	if provider != "" || len(items) != 0 || len(errs) == 0 {
+		t.Fatalf("expected tenant with no DB providers to fail without falling back to env/wikipedia/duckduckgo, got provider=%q items=%d errs=%v", provider, len(items), errs)
+	}
+}

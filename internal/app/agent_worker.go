@@ -11,7 +11,7 @@ import (
 // startAgentWorker starts only after routes, dependencies, and runtime validation succeeded.
 // The process owns one worker; its context is independent of HTTP request lifetimes.
 func (a *App) startAgentWorker() {
-	if a.agentScheduler == nil && a.domains.Budget == nil {
+	if a.agentScheduler == nil && a.domains.Budget == nil && a.domains.Outbox == nil && a.domains.Inspiration == nil {
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -28,6 +28,23 @@ func (a *App) startAgentWorker() {
 			recoveredUsage := make(chan struct{})
 			go func() { defer close(recoveredUsage); a.recoverAgentUsageReceipts(ctx) }()
 			defer func() { cancel(); <-recoveredUsage }()
+		}
+		if a.domains.Outbox != nil {
+			outboxDone := make(chan struct{})
+			go func() {
+				defer close(outboxDone)
+				_ = a.domains.Outbox.Run(ctx, func(code string) {
+					if ctx.Err() == nil {
+						log.Printf("outbox dispatch failed: %s", code)
+					}
+				})
+			}()
+			defer func() { cancel(); <-outboxDone }()
+		}
+		if a.domains.Inspiration != nil {
+			inspDone := make(chan struct{})
+			go func() { defer close(inspDone); a.processInspirationAnalyses(ctx) }()
+			defer func() { cancel(); <-inspDone }()
 		}
 		workerID := uuid.NewString()
 		backoff := time.Second
@@ -104,6 +121,27 @@ func (a *App) recoverAgentUsageReceipts(ctx context.Context) {
 			}
 		} else {
 			cursor = next
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+func (a *App) processInspirationAnalyses(ctx context.Context) {
+	ticker := time.NewTicker(2 * time.Second)
+	defer ticker.Stop()
+	for ctx.Err() == nil {
+		cycle, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		processed, err := a.domains.Inspiration.ProcessPendingAnalyses(cycle, 5)
+		cancel()
+		if err != nil && ctx.Err() == nil {
+			log.Printf("inspiration analysis worker cycle failed: %T", err)
+		}
+		if processed > 0 && ctx.Err() == nil {
+			continue
 		}
 		select {
 		case <-ctx.Done():

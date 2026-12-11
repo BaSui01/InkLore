@@ -4,7 +4,9 @@ import (
 	agentdomain "InkLore/internal/agent/domain"
 	compapp "InkLore/internal/compliance/application"
 	contentapp "InkLore/internal/content/application"
+	contentdomain "InkLore/internal/content/domain"
 	inspapp "InkLore/internal/inspiration/application"
+	pe "InkLore/internal/platform/errors"
 	"InkLore/internal/platform/files"
 	"InkLore/internal/platform/identity"
 	"InkLore/internal/platform/scope"
@@ -12,6 +14,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"strings"
 	"unicode/utf8"
@@ -128,7 +131,13 @@ func (a AgentTaskResources) loadResource(ctx context.Context, p identity.Princip
 			return resourceSnapshot{}, agentdomain.ErrNotFound()
 		}
 		body, err := a.Content.GetBody(ctx, p, res.ResourceID)
-		if err != nil || res.NovelID == nil || *res.NovelID != body.Chapter.NovelID {
+		if err != nil {
+			if isResourceNotFoundError(err) {
+				return resourceSnapshot{}, agentdomain.ErrNotFound()
+			}
+			return resourceSnapshot{}, err
+		}
+		if res.NovelID == nil || *res.NovelID != body.Chapter.NovelID {
 			return resourceSnapshot{}, agentdomain.ErrNotFound()
 		}
 		payload = struct {
@@ -147,7 +156,10 @@ func (a AgentTaskResources) loadResource(ctx context.Context, p identity.Princip
 		}
 		novel, err := a.Content.GetNovel(ctx, p, res.ResourceID)
 		if err != nil {
-			return resourceSnapshot{}, agentdomain.ErrNotFound()
+			if isResourceNotFoundError(err) {
+				return resourceSnapshot{}, agentdomain.ErrNotFound()
+			}
+			return resourceSnapshot{}, err
 		}
 		if res.NovelID != nil && *res.NovelID != novel.ID {
 			return resourceSnapshot{}, agentdomain.ErrNotFound()
@@ -159,7 +171,13 @@ func (a AgentTaskResources) loadResource(ctx context.Context, p identity.Princip
 			return resourceSnapshot{}, agentdomain.ErrNotFound()
 		}
 		analysis, err := a.Inspiration.GetAnalysis(ctx, principal, res.ResourceID)
-		if err != nil || (res.NovelID != nil && (analysis.NovelID == nil || *res.NovelID != *analysis.NovelID)) {
+		if err != nil {
+			if isResourceNotFoundError(err) {
+				return resourceSnapshot{}, agentdomain.ErrNotFound()
+			}
+			return resourceSnapshot{}, err
+		}
+		if res.NovelID != nil && (analysis.NovelID == nil || *res.NovelID != *analysis.NovelID) {
 			return resourceSnapshot{}, agentdomain.ErrNotFound()
 		}
 		payload = analysis
@@ -169,7 +187,13 @@ func (a AgentTaskResources) loadResource(ctx context.Context, p identity.Princip
 			return resourceSnapshot{}, agentdomain.ErrNotFound()
 		}
 		report, err := a.Compliance.GetReport(ctx, principal, res.ResourceID)
-		if err != nil || res.NovelID == nil || *res.NovelID != report.NovelID {
+		if err != nil {
+			if isResourceNotFoundError(err) {
+				return resourceSnapshot{}, agentdomain.ErrNotFound()
+			}
+			return resourceSnapshot{}, err
+		}
+		if res.NovelID == nil || *res.NovelID != report.NovelID {
 			return resourceSnapshot{}, agentdomain.ErrNotFound()
 		}
 		payload = report
@@ -180,10 +204,19 @@ func (a AgentTaskResources) loadResource(ctx context.Context, p identity.Princip
 		}
 		rewrite, err := a.Compliance.GetRewrite(ctx, principal, res.ResourceID)
 		if err != nil {
-			return resourceSnapshot{}, agentdomain.ErrNotFound()
+			if isResourceNotFoundError(err) {
+				return resourceSnapshot{}, agentdomain.ErrNotFound()
+			}
+			return resourceSnapshot{}, err
 		}
 		report, err := a.Compliance.GetReport(ctx, principal, rewrite.ReportID)
-		if err != nil || res.NovelID == nil || *res.NovelID != report.NovelID {
+		if err != nil {
+			if isResourceNotFoundError(err) {
+				return resourceSnapshot{}, agentdomain.ErrNotFound()
+			}
+			return resourceSnapshot{}, err
+		}
+		if res.NovelID == nil || *res.NovelID != report.NovelID {
 			return resourceSnapshot{}, agentdomain.ErrNotFound()
 		}
 		payload = rewrite
@@ -191,6 +224,18 @@ func (a AgentTaskResources) loadResource(ctx context.Context, p identity.Princip
 	default:
 		return resourceSnapshot{}, agentdomain.ErrNotFound()
 	}
+}
+
+func isResourceNotFoundError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var appErr *pe.AppError
+	if errors.As(err, &appErr) {
+		return appErr.HTTPStatus == 404
+	}
+	var contentRule *contentdomain.RuleError
+	return errors.As(err, &contentRule) && contentRule.Code == "content.not_found"
 }
 
 func snapshot(revision int64, payload any) (resourceSnapshot, error) {

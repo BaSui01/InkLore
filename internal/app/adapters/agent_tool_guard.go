@@ -29,7 +29,7 @@ func NewAgentToolGuard(llm *llmapp.GatewayService, catalog *llmapp.Catalog) *Age
 }
 
 // EvaluateToolCall evaluates whether a tool invocation should be approved, escalated to human review, or rejected.
-// When no decision/reviewer model is configured, it returns (nil, nil) so callers degrade to high_risk_only.
+// When no decision/reviewer model is configured, it returns (nil, nil) so callers escalate fail-closed to human approval.
 func (g *AgentToolGuard) EvaluateToolCall(ctx context.Context, input agentdomain.ToolGuardInput) (*agentdomain.ToolGuardDecision, error) {
 	if g == nil || g.llm == nil || g.catalog == nil || strings.TrimSpace(input.TenantID) == "" {
 		return nil, nil
@@ -169,22 +169,34 @@ func ParseLLMToolGuardJSON(raw string) agentdomain.ToolGuardDecision {
 func (g *AgentToolGuard) resolveDecisionModel(ctx context.Context, tenantID string, overrideModelID *string) (modelID, modelName, modelType, policyVersionID string, found bool, err error) {
 	if overrideModelID != nil && strings.TrimSpace(*overrideModelID) != "" {
 		m, mErr := g.catalog.ResolveEnabledModel(ctx, tenantID, strings.TrimSpace(*overrideModelID))
-		if mErr == nil {
-			mt := strings.ToLower(strings.TrimSpace(m.ModelType))
-			if mt == string(llmdomain.ModelTypeDecision) {
-				if policy, pErr := g.catalog.CurrentPolicySnapshot(ctx, tenantID, "agent_tool_guard"); pErr == nil {
-					policyVersionID = policy.VersionID
-				}
-				return m.ID, m.Name, mt, policyVersionID, true, nil
-			}
-			if mt == string(llmdomain.ModelTypeLLM) {
-				return m.ID, m.Name, mt, "", true, nil
-			}
+		if mErr != nil {
+			return "", "", "", "", false, mErr
 		}
+		mt := strings.ToLower(strings.TrimSpace(m.ModelType))
+		if mt == string(llmdomain.ModelTypeDecision) {
+			if policy, pErr := g.catalog.CurrentPolicySnapshot(ctx, tenantID, "agent_tool_guard"); pErr == nil {
+				policyVersionID = policy.VersionID
+			} else if !errors.Is(pErr, llmdomain.ErrNotFound) {
+				return "", "", "", "", false, pErr
+			}
+			return m.ID, m.Name, mt, policyVersionID, true, nil
+		}
+		if mt == string(llmdomain.ModelTypeLLM) {
+			return m.ID, m.Name, mt, "", true, nil
+		}
+		return "", "", "", "", false, fmt.Errorf("agent tool guard override model %q has unsupported type %q: %w", m.ID, m.ModelType, llmdomain.ErrCapability)
 	}
 	policy, pErr := g.catalog.CurrentPolicySnapshot(ctx, tenantID, "agent_tool_guard")
 	if pErr == nil {
-		return policy.ModelID, policy.ModelName, string(llmdomain.ModelTypeDecision), policy.VersionID, true, nil
+		m, mErr := g.catalog.ResolveEnabledModel(ctx, tenantID, policy.ModelID)
+		if mErr != nil {
+			return "", "", "", "", false, mErr
+		}
+		mt := strings.ToLower(strings.TrimSpace(m.ModelType))
+		if mt != string(llmdomain.ModelTypeDecision) && mt != string(llmdomain.ModelTypeLLM) {
+			return "", "", "", "", false, fmt.Errorf("agent tool guard policy model %q has unsupported type %q: %w", m.ID, m.ModelType, llmdomain.ErrCapability)
+		}
+		return m.ID, m.Name, mt, policy.VersionID, true, nil
 	}
 	if !errors.Is(pErr, llmdomain.ErrNotFound) {
 		return "", "", "", "", false, pErr

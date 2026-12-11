@@ -3,6 +3,7 @@ package adapters
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -10,8 +11,10 @@ import (
 
 	agentdomain "InkLore/internal/agent/domain"
 	contentapp "InkLore/internal/content/application"
+	contentdomain "InkLore/internal/content/domain"
 	inspapp "InkLore/internal/inspiration/application"
 	outlineapp "InkLore/internal/outline/application"
+	pe "InkLore/internal/platform/errors"
 	"InkLore/internal/platform/identity"
 	"InkLore/internal/platform/scope"
 	worldviewapp "InkLore/internal/worldview/application"
@@ -118,7 +121,12 @@ func (c *AgentContextCompiler) CompileRunContext(ctx context.Context, input agen
 	// 1. Novel metadata & current chapter / author selection
 	currentChapterWords := int64(-1)
 	if c.content != nil {
-		if novel, err := c.content.GetNovel(ctx, p, input.NovelID); err == nil {
+		novel, err := c.content.GetNovel(ctx, p, input.NovelID)
+		if err != nil {
+			if !isCompilerNotFound(err) {
+				return nil, err
+			}
+		} else {
 			var nb strings.Builder
 			nb.WriteString(fmt.Sprintf("NovelID: %s | Title: %s | Status: %s", novel.ID, novel.Title, novel.Status))
 			if novel.Category != "" {
@@ -156,7 +164,12 @@ func (c *AgentContextCompiler) CompileRunContext(ctx context.Context, input agen
 		}
 
 		if strings.TrimSpace(input.ChapterID) != "" {
-			if body, err := c.content.GetBody(ctx, p, input.ChapterID); err == nil {
+			body, err := c.content.GetBody(ctx, p, input.ChapterID)
+			if err != nil {
+				if !isCompilerNotFound(err) {
+					return nil, err
+				}
+			} else {
 				currentChapterWords = body.Chapter.WordCount
 				var cb strings.Builder
 				cb.WriteString(fmt.Sprintf("Chapter: %s (id=%s, rev=%d, status=%s, words=%d)\n", body.Chapter.Title, body.Chapter.ID, body.Chapter.Revision, body.Chapter.Status, body.Chapter.WordCount))
@@ -200,7 +213,12 @@ func (c *AgentContextCompiler) CompileRunContext(ctx context.Context, input agen
 		appendLayer("chapter_word_constraints", "chapter_word_constraints", wcBuilder.String(), 1)
 
 		// 2. Recent chapters sliding window
-		if org, err := c.content.GetOrganization(ctx, p, input.NovelID); err == nil && len(org.Chapters) > 0 {
+		org, err := c.content.GetOrganization(ctx, p, input.NovelID)
+		if err != nil {
+			if !isCompilerNotFound(err) {
+				return nil, err
+			}
+		} else if len(org.Chapters) > 0 {
 			var rsb strings.Builder
 			count := 0
 			startIdx := len(org.Chapters) - 5
@@ -228,13 +246,23 @@ func (c *AgentContextCompiler) CompileRunContext(ctx context.Context, input agen
 	if c.outline != nil {
 		var osb strings.Builder
 		items := 0
-		if nodes, err := c.outline.ListNodes(ctx, sp, input.NovelID, outlineapp.ListQuery{Limit: 24}); err == nil {
+		nodes, err := c.outline.ListNodes(ctx, sp, input.NovelID, outlineapp.ListQuery{Limit: 24})
+		if err != nil {
+			if !isCompilerNotFound(err) {
+				return nil, err
+			}
+		} else {
 			for _, n := range nodes.Items {
 				osb.WriteString(fmt.Sprintf("- [%s] %s (id=%s, rev=%d): %s\n", n.Level, n.Title, n.ID, n.Revision, truncateRunes(n.Summary, 160)))
 				items++
 			}
 		}
-		if clues, err := c.outline.ListClues(ctx, sp, input.NovelID, outlineapp.ListQuery{Limit: 20}); err == nil {
+		clues, err := c.outline.ListClues(ctx, sp, input.NovelID, outlineapp.ListQuery{Limit: 20})
+		if err != nil {
+			if !isCompilerNotFound(err) {
+				return nil, err
+			}
+		} else {
 			for _, cl := range clues.Items {
 				if cl.Status == "resolved" || cl.Status == "abandoned" {
 					continue
@@ -251,16 +279,16 @@ func (c *AgentContextCompiler) CompileRunContext(ctx context.Context, input agen
 		var entities []worldviewdomain.Entity
 		var heads []worldviewdomain.FactHead
 		var relations []worldviewdomain.Relation
-		if ctxRecs, err := c.world.ReadContext(ctx, sp, input.NovelID, worldviewapp.ContextRequest{
+		ctxRecs, err := c.world.ReadContext(ctx, sp, input.NovelID, worldviewapp.ContextRequest{
 			RecordBudget: 120,
 			TokenBudget:  24000,
-		}); err == nil {
+		})
+		if err == nil {
 			entities = ctxRecs.Entities
 			heads = ctxRecs.Heads
 			relations = ctxRecs.Relations
-		} else if recs, pErr := c.world.Page(ctx, sp, input.NovelID, worldviewdomain.Query{Limit: 30}); pErr == nil {
-			entities = recs.Entities
-			heads = recs.Heads
+		} else if !isCompilerNotFound(err) {
+			return nil, err
 		}
 
 		if len(entities) > 0 || len(relations) > 0 || len(heads) > 0 {
@@ -351,14 +379,24 @@ func (c *AgentContextCompiler) CompileRunContext(ctx context.Context, input agen
 		novelID := input.NovelID
 		var ksb strings.Builder
 		items := 0
-		if page, err := c.knowledge.ListKnowledgeDocs(ctx, p, &novelID, true, "", &pinned, "", 12); err == nil {
+		page, err := c.knowledge.ListKnowledgeDocs(ctx, p, &novelID, true, "", &pinned, "", 12)
+		if err != nil {
+			if !isCompilerNotFound(err) {
+				return nil, err
+			}
+		} else {
 			for _, doc := range page.Items {
 				ksb.WriteString(fmt.Sprintf("- [pinned:%s] %s (id=%s, rev=%d): %s\n", doc.Category, doc.Title, doc.ID, doc.Revision, truncateRunes(doc.Content, 1500)))
 				items++
 			}
 		}
 		if items == 0 {
-			if page, err := c.knowledge.ListKnowledgeDocs(ctx, p, &novelID, true, "", nil, "", 8); err == nil {
+			page, err := c.knowledge.ListKnowledgeDocs(ctx, p, &novelID, true, "", nil, "", 8)
+			if err != nil {
+				if !isCompilerNotFound(err) {
+					return nil, err
+				}
+			} else {
 				for _, doc := range page.Items {
 					ksb.WriteString(fmt.Sprintf("- [%s] %s (id=%s, rev=%d): %s\n", doc.Category, doc.Title, doc.ID, doc.Revision, truncateRunes(doc.Content, 500)))
 					items++
@@ -373,7 +411,12 @@ func (c *AgentContextCompiler) CompileRunContext(ctx context.Context, input agen
 		var isb strings.Builder
 		items := 0
 		novelID := input.NovelID
-		if cards, err := c.insp.ListCards(ctx, sp, &novelID, nil, nil, 10, "", false); err == nil {
+		cards, err := c.insp.ListCards(ctx, sp, &novelID, nil, nil, 10, "", false)
+		if err != nil {
+			if !isCompilerNotFound(err) {
+				return nil, err
+			}
+		} else {
 			for _, card := range cards.Items {
 				if card.State != "accepted" && card.State != "active" && card.State != "applied" {
 					continue
@@ -382,7 +425,12 @@ func (c *AgentContextCompiler) CompileRunContext(ctx context.Context, input agen
 				items++
 			}
 		}
-		if styles, err := c.insp.ListStyles(ctx, sp, 5, "", false); err == nil {
+		styles, err := c.insp.ListStyles(ctx, sp, 5, "", false)
+		if err != nil {
+			if !isCompilerNotFound(err) {
+				return nil, err
+			}
+		} else {
 			for _, st := range styles.Items {
 				if st.State == "archived" {
 					continue
@@ -464,6 +512,21 @@ func tailRunes(s string, max int) string {
 		return s
 	}
 	return "..." + string(runes[len(runes)-max:])
+}
+
+func isCompilerNotFound(err error) bool {
+	if err == nil {
+		return false
+	}
+	var appErr *pe.AppError
+	if errors.As(err, &appErr) {
+		return appErr.HTTPStatus == 404
+	}
+	var contentRule *contentdomain.RuleError
+	if errors.As(err, &contentRule) && contentRule.Code == "content.not_found" {
+		return true
+	}
+	return false
 }
 
 var _ agentdomain.ContextCompilerPort = (*AgentContextCompiler)(nil)

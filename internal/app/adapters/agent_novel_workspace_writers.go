@@ -862,10 +862,12 @@ func (w AgentNovelWorkspace) worldviewUpsertCharacter(ctx context.Context, sc ag
 	targetID := strings.TrimSpace(args.EntityID)
 	name := strings.TrimSpace(firstNonEmpty(args.Name, args.Title))
 	if targetID == "" && name != "" {
-		if ctxRes, rErr := w.Worldview.ReadContext(ctx, sp, sc.NovelID, worldapp.ContextRequest{RecordBudget: 200, TokenBudget: 40000}); rErr == nil {
-			if matched, ok := findEntityByNameOrID(ctxRes.Entities, "", name, "character"); ok {
-				targetID = matched.ID
-			}
+		ctxRes, rErr := w.Worldview.ReadContext(ctx, sp, sc.NovelID, worldapp.ContextRequest{RecordBudget: 200, TokenBudget: 40000})
+		if rErr != nil {
+			return nil, rErr
+		}
+		if matched, ok := findEntityByNameOrID(ctxRes.Entities, "", name, "character"); ok {
+			targetID = matched.ID
 		}
 	}
 	if targetID != "" {
@@ -938,10 +940,12 @@ func (w AgentNovelWorkspace) worldviewUpsertLore(ctx context.Context, sc agentdo
 	targetID := strings.TrimSpace(args.EntityID)
 	title := strings.TrimSpace(firstNonEmpty(args.Title, args.Name))
 	if targetID == "" && title != "" {
-		if ctxRes, rErr := w.Worldview.ReadContext(ctx, sp, sc.NovelID, worldapp.ContextRequest{RecordBudget: 200, TokenBudget: 40000}); rErr == nil {
-			if matched, ok := findEntityByNameOrID(ctxRes.Entities, "", title, "lore"); ok {
-				targetID = matched.ID
-			}
+		ctxRes, rErr := w.Worldview.ReadContext(ctx, sp, sc.NovelID, worldapp.ContextRequest{RecordBudget: 200, TokenBudget: 40000})
+		if rErr != nil {
+			return nil, rErr
+		}
+		if matched, ok := findEntityByNameOrID(ctxRes.Entities, "", title, "lore"); ok {
+			targetID = matched.ID
 		}
 	}
 	if targetID != "" {
@@ -1262,9 +1266,11 @@ func (w AgentNovelWorkspace) worldviewCheckFacts(ctx context.Context, sc agentdo
 		}
 		if !scope.ValidID(proposals[i].SubjectID) && strings.TrimSpace(proposals[i].SubjectID) != "" {
 			if cachedEntities == nil {
-				if ctxRes, rErr := w.Worldview.ReadContext(ctx, sp, sc.NovelID, worldapp.ContextRequest{RecordBudget: 200, TokenBudget: 40000}); rErr == nil {
-					cachedEntities = ctxRes.Entities
+				ctxRes, rErr := w.Worldview.ReadContext(ctx, sp, sc.NovelID, worldapp.ContextRequest{RecordBudget: 200, TokenBudget: 40000})
+				if rErr != nil {
+					return nil, rErr
 				}
+				cachedEntities = ctxRes.Entities
 			}
 			if matched, ok := findEntityByNameOrID(cachedEntities, "", proposals[i].SubjectID, ""); ok {
 				proposals[i].SubjectID = matched.ID
@@ -1681,12 +1687,14 @@ func (w AgentNovelWorkspace) NovelGenerateImage(ctx context.Context, sc agentdom
 		}
 		entityPtr = &eid
 	} else if ename := strings.TrimSpace(args.EntityName); ename != "" && w.Worldview != nil {
-		if ctxRes, rErr := w.Worldview.ReadContext(ctx, sp, sc.NovelID, worldapp.ContextRequest{RecordBudget: 200, TokenBudget: 40000}); rErr == nil {
-			if matched, ok := findEntityByNameOrID(ctxRes.Entities, "", ename, ""); ok {
-				id := matched.ID
-				entityPtr = &id
-				entityKind = matched.Kind
-			}
+		ctxRes, rErr := w.Worldview.ReadContext(ctx, sp, sc.NovelID, worldapp.ContextRequest{RecordBudget: 200, TokenBudget: 40000})
+		if rErr != nil {
+			return nil, rErr
+		}
+		if matched, ok := findEntityByNameOrID(ctxRes.Entities, "", ename, ""); ok {
+			id := matched.ID
+			entityPtr = &id
+			entityKind = matched.Kind
 		}
 	}
 
