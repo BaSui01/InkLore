@@ -1415,7 +1415,7 @@ export function EditorRoute({
 
   if (accessDenied) {
     return (
-      <div className="min-h-screen bg-[var(--bg-canvas)] p-6 space-y-4" role="alert">
+      <div className="min-h-dvh bg-[var(--bg-canvas)] p-6 space-y-4" role="alert">
         <ErrorPresenter error={loadError ?? bodyLoadError ?? saveError} />
         <div className="flex flex-wrap items-center gap-2">
           {dirtyRef.current && <Button onClick={downloadDraft}>{t("editor.downloadDraft")}</Button>}
@@ -2467,6 +2467,7 @@ export function EditorRoute({
                           value={inlineTitleValue}
                           onChange={(e) => setInlineTitleValue(e.target.value)}
                           onKeyDown={(e) => {
+                            if (e.nativeEvent.isComposing || isImeComposing(e)) return;
                             if (e.key === "Enter") {
                               e.preventDefault();
                               void handleCommitInlineTitle();

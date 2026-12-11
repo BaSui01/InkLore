@@ -4,6 +4,9 @@
 @layer base {
   :root {
     color-scheme: light;
+    --scrollbar-thumb: #94a3b8;
+    --scrollbar-thumb-hover: #64748b;
+    --scrollbar-track: transparent;
     --bg-canvas: #f5f7fb;
     --bg-surface: #ffffff;
     --bg-paper: #f8fafc;
@@ -55,6 +58,9 @@
 
   .dark {
     color-scheme: dark;
+    --scrollbar-thumb: rgba(255, 255, 255, 0.24);
+    --scrollbar-thumb-hover: rgba(255, 255, 255, 0.38);
+    --scrollbar-track: transparent;
     --bg-canvas: #090c14;
     --bg-surface: #0e1320;
     --bg-paper: #111625;
@@ -269,6 +275,7 @@
     color-mix(in srgb, var(--focus-ring) 35%, transparent) 230deg,
     transparent 360deg
   );
+  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
   -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
   -webkit-mask-composite: xor;
   mask-composite: exclude;
@@ -451,25 +458,32 @@
   }
 }
 
-/* 极简暗色玻璃滚动条 */
-::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-::-webkit-scrollbar-track {
-  background: transparent;
-}
-::-webkit-scrollbar-thumb {
-  background: var(--border-decorative);
-  border-radius: 9999px;
-}
-::-webkit-scrollbar-thumb:hover {
-  background: var(--border-control);
+/* 极简暗色玻璃滚动条（标准属性 + 旧版 WebKit 降级） */
+:root {
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
 }
 
-.dark ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.12);
+* {
+  scrollbar-width: thin;
 }
-.dark ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.24);
+
+@supports not (scrollbar-color: auto) {
+  * {
+    scrollbar-width: auto;
+  }
+
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  ::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
+  ::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 9999px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: var(--scrollbar-thumb-hover);
+  }
 }

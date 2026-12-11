@@ -235,7 +235,7 @@ function computeConstellationPositions(
 
   // Sort Ring 1 greedily to place mutually connected nodes adjacent
   const ring1Ordered: GraphNodeItem[] = [];
-  const remaining = [...ring1Raw].sort((a, b) => b.degree - a.degree || a.label.localeCompare(b.label));
+  const remaining = ring1Raw.toSorted((a, b) => b.degree - a.degree || a.label.localeCompare(b.label));
   if (remaining.length > 0) {
     ring1Ordered.push(remaining.shift()!);
     while (remaining.length > 0) {
@@ -270,7 +270,7 @@ function computeConstellationPositions(
   });
 
   if (ring2Raw.length > 0) {
-    const sortedRing2 = [...ring2Raw].sort((a, b) => {
+    const sortedRing2 = ring2Raw.toSorted((a, b) => {
       const pa = parent.get(a.id);
       const pb = parent.get(b.id);
       const aa = pa && angleById.has(pa) ? angleById.get(pa)! : 0;
@@ -316,7 +316,7 @@ function computeForcePositions(nodes: GraphNodeItem[], edges: GraphEdgeItem[]): 
     return positions;
   }
 
-  const sorted = [...nodes].sort(
+  const sorted = nodes.toSorted(
     (a, b) => b.degree - a.degree || (a.roleType === "protagonist" ? -1 : 1) || a.label.localeCompare(b.label)
   );
 
@@ -411,7 +411,7 @@ function computeCirclePositions(nodes: GraphNodeItem[]): Record<string, Point> {
     }
     return 4;
   };
-  const sorted = [...nodes].sort((a, b) => rank(a) - rank(b) || b.degree - a.degree || a.label.localeCompare(b.label));
+  const sorted = nodes.toSorted((a, b) => rank(a) - rank(b) || b.degree - a.degree || a.label.localeCompare(b.label));
   const r = Math.max(210, sorted.length * 40);
   sorted.forEach((n, idx) => {
     const angle = -Math.PI / 2 + (idx * 2 * Math.PI) / sorted.length;
@@ -655,7 +655,7 @@ export function WorldviewGraphPanel({
 
     const list = Array.from(nodesMap.values());
     const connected = list.filter((n) => n.degree > 0);
-    const sortedHubs = [...connected].sort((a, b) => {
+    const sortedHubs = connected.toSorted((a, b) => {
       const ap = a.roleType === "protagonist" ? 1 : 0;
       const bp = b.roleType === "protagonist" ? 1 : 0;
       if (ap !== bp) return bp - ap;
@@ -725,7 +725,7 @@ export function WorldviewGraphPanel({
     const hub =
       (focusedCoreId && stageSet.has(focusedCoreId) ? focusedCoreId : "") ||
       (stageSet.has(coreHubId) ? coreHubId : "") ||
-      [...stageNodes].sort((a, b) => b.degree - a.degree)[0]?.id ||
+      stageNodes.toSorted((a, b) => b.degree - a.degree)[0]?.id ||
       stageNodes[0].id;
 
     if (layout === "core") {
@@ -1210,6 +1210,8 @@ export function WorldviewGraphPanel({
           <img
             src={`/v1/platform/files/${encodeURIComponent(node.portraitFileId!)}/download`}
             alt={node.label}
+            loading="lazy"
+            decoding="async"
             className="w-full h-full object-cover"
             onError={() => setFailedPortraits((prev) => ({ ...prev, [node.id]: true }))}
           />
@@ -1790,6 +1792,8 @@ export function WorldviewGraphPanel({
                       <img
                         src={`/v1/platform/files/${encodeURIComponent(node.portraitFileId!)}/download`}
                         alt={node.label}
+                        loading="lazy"
+                        decoding="async"
                         draggable={false}
                         className="w-full h-full object-cover"
                         onError={() => setFailedPortraits((prev) => ({ ...prev, [node.id]: true }))}

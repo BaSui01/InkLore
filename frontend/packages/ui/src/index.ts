@@ -7,6 +7,7 @@ export * from "./utils/cn";
 export * from "./utils/ime";
 export * from "./hooks/useUnsavedGuard";
 export * from "./hooks/usePopoverPresence";
+export * from "./hooks/useModalOverlay";
 export * from "./theme/tokens";
 export * from "./theme/ThemeProvider";
 export * from "./components/Button";

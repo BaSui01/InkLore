@@ -405,7 +405,7 @@ export function OutlineRoute({
         nodePosByChapterId.set(node.target_id, nodeSortKey(node));
       }
     }
-    const nextChapters = [...chapters].sort((a, b) => {
+    const nextChapters = chapters.toSorted((a, b) => {
       const posA = nodePosByChapterId.get(a.id);
       const posB = nodePosByChapterId.get(b.id);
       if (posA !== undefined && posB !== undefined && a.volume_id === b.volume_id) {
@@ -598,7 +598,7 @@ export function OutlineRoute({
       }
     }
     if (nodePosByTarget.size === 0) return chapters;
-    return [...chapters].sort((a, b) => {
+    return chapters.toSorted((a, b) => {
       if (a.volume_id && b.volume_id && a.volume_id !== b.volume_id) {
         const volIdxA = volumes.findIndex((v) => v.id === a.volume_id);
         const volIdxB = volumes.findIndex((v) => v.id === b.volume_id);
@@ -633,8 +633,8 @@ export function OutlineRoute({
 
   const filteredNodes = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return [...nodes]
-      .sort((a, b) => nodeSortKey(a) - nodeSortKey(b))
+    return nodes
+      .toSorted((a, b) => nodeSortKey(a) - nodeSortKey(b))
       .filter((node) => {
         if (!q) return true;
         return (

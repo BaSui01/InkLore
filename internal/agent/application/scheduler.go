@@ -155,9 +155,51 @@ func (s *Scheduler) ClaimAndExecute(ctx context.Context, workerID string) (proce
 			}
 		}
 		if len(interrupted) > 0 {
+			var fallbackRootID string
+			for _, candidate := range nodes {
+				if candidate.NodeKey == "root" || candidate.Role == d.RoleSupervisor {
+					fallbackRootID = candidate.ID
+					break
+				}
+			}
 			for _, n := range interrupted {
 				if err := s.repo.UpdateNodeStatus(ctx, tenantID, n.ID, n.Revision, d.NodeStatusFailed); err != nil {
 					return true, err
+				}
+				var cp nodeCheckpoint
+				_ = json.Unmarshal(n.Checkpoint, &cp)
+				parentID := strings.TrimSpace(cp.ParentNodeID)
+				if parentID == "" && strings.HasPrefix(n.NodeKey, "sub_") && fallbackRootID != "" && fallbackRootID != n.ID {
+					parentID = fallbackRootID
+				}
+				agentKey := strings.TrimSpace(cp.DefinitionKey)
+				if agentKey == "" && strings.HasPrefix(n.NodeKey, "sub_") {
+					trimmed := strings.TrimPrefix(n.NodeKey, "sub_")
+					if idx := strings.Index(trimmed, "_"); idx > 0 {
+						agentKey = trimmed[:idx]
+					}
+				}
+				var agentTitle string
+				if n.DefinitionVersionID != nil && s.govRepo != nil {
+					if defVer, defErr := s.govRepo.GetDefinitionVersion(ctx, tenantID, *n.DefinitionVersionID); defErr == nil && defVer != nil {
+						if def, _, dErr := s.govRepo.GetDefinition(ctx, tenantID, defVer.DefinitionID); dErr == nil && def != nil {
+							if agentKey == "" {
+								agentKey = def.DefinitionKey
+							}
+							agentTitle = def.Title
+						}
+					}
+				}
+				if payload, mErr := json.Marshal(d.NodeUpdatedPayload{
+					NodeID:       n.ID,
+					ParentNodeID: parentID,
+					AgentKey:     agentKey,
+					AgentTitle:   agentTitle,
+					Status:       d.NodeStatusFailed,
+					ErrorCode:    "agent.execution_outcome_unknown",
+					ErrorMessage: "服务或执行器在节点运行中重启，为避免重复写入已中止该步骤",
+				}); mErr == nil {
+					_ = s.appendWorkerEvent(ctx, tenantID, runID, "node.updated", payload)
 				}
 			}
 			current, err := s.repo.GetRunOnly(ctx, tenantID, runID)
@@ -1280,7 +1322,11 @@ func (s *Scheduler) completeRun(ctx context.Context, lease *d.RunJobLease, revis
 		payload, err := json.Marshal(d.RunSucceededPayload{ArtifactIDs: []string{}, Revision: run.Revision})
 		if status == d.RunStatusFailed {
 			name = "run.failed"
-			payload, err = json.Marshal(d.RunFailedPayload{Code: code, Retryable: false, Revision: run.Revision})
+			msg := ""
+			if code == "agent.execution_outcome_unknown" {
+				msg = "服务热重载或执行节点中断，为避免重复副作用已安全终止本次运行"
+			}
+			payload, err = json.Marshal(d.RunFailedPayload{Code: code, Message: msg, Retryable: false, Revision: run.Revision})
 		}
 		if err != nil {
 			return err

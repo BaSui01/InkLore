@@ -1,8 +1,9 @@
-import React, { useEffect, useId, useRef } from "react";
+import React, { useId, useRef } from "react";
 import { createPortal } from "react-dom";
 import { AlertTriangle, AlertCircle, HelpCircle, X } from "lucide-react";
 import { useTranslation } from "@inklore/i18n";
 import { cn } from "../utils/cn";
+import { useModalOverlay } from "../hooks/useModalOverlay";
 import { Button } from "./Button";
 
 export interface ConfirmDialogProps {
@@ -36,45 +37,22 @@ export function ConfirmDialog({
 }: ConfirmDialogProps) {
   const { t } = useTranslation();
   const titleId = useId();
+  const descriptionId = useId();
+  const dialogRef = useRef<HTMLDivElement>(null);
   const cancelButtonRef = useRef<HTMLButtonElement>(null);
   const confirmButtonRef = useRef<HTMLButtonElement>(null);
-  const previousFocusRef = useRef<HTMLElement | null>(null);
 
-  // Focus safety: danger variant always lands initial focus on Cancel button
-  useEffect(() => {
-    if (open) {
-      previousFocusRef.current =
-        document.activeElement instanceof HTMLElement ? document.activeElement : null;
-
-      const raf = window.requestAnimationFrame(() => {
-        if (variant === "danger" || confirmDisabled) {
-          cancelButtonRef.current?.focus();
-        } else {
-          confirmButtonRef.current?.focus();
-        }
-      });
-
-      return () => window.cancelAnimationFrame(raf);
-    }
-
-    if (previousFocusRef.current && previousFocusRef.current.isConnected) {
-      previousFocusRef.current.focus();
-      previousFocusRef.current = null;
-    }
-  }, [open, variant, confirmDisabled]);
-
-  // Support Escape key to close
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && open && !loading) {
+  useModalOverlay({
+    open,
+    containerRef: dialogRef,
+    initialFocusRef: variant === "danger" || confirmDisabled ? cancelButtonRef : confirmButtonRef,
+    onEscape: (e) => {
+      if (!loading) {
+        e.preventDefault();
         onClose();
       }
-    };
-    if (open) {
-      window.addEventListener("keydown", handleKeyDown);
-    }
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [open, onClose, loading]);
+    },
+  });
 
   if (!open) return null;
 
@@ -106,14 +84,15 @@ export function ConfirmDialog({
 
   const dialogContent = (
     <div
-      className="fixed inset-0 z-[60] flex items-center justify-center p-3 sm:p-4 select-none"
+      className="fixed inset-0 z-[60] flex items-center justify-center p-3 sm:p-4 select-none overscroll-contain"
       role="dialog"
       aria-modal="true"
       aria-labelledby={titleId}
+      aria-describedby={description ? descriptionId : undefined}
     >
       {/* Backdrop */}
       <div
-        className="fixed inset-0 bg-[var(--overlay-backdrop)] backdrop-blur-xs inklore-backdrop-enter"
+        className="fixed inset-0 overflow-hidden overscroll-contain bg-[var(--overlay-backdrop)] backdrop-blur-xs inklore-backdrop-enter"
         onClick={() => {
           if (!loading) onClose();
         }}
@@ -121,8 +100,10 @@ export function ConfirmDialog({
 
       {/* Centered Dialog Modal */}
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         className={cn(
-          "inklore-glass-modal inklore-modal-surface relative z-10 w-full max-w-md max-h-[90dvh] overflow-y-auto bg-[var(--bg-surface)] rounded-2xl border border-[var(--border-decorative)] shadow-[0_24px_64px_-12px_rgba(20,25,21,0.28)] p-5 sm:p-6 text-[var(--text-primary)]",
+          "inklore-glass-modal inklore-modal-surface relative z-10 w-full max-w-md max-h-[90dvh] overflow-y-auto overscroll-contain bg-[var(--bg-surface)] rounded-2xl border border-[var(--border-decorative)] shadow-[0_24px_64px_-12px_rgba(20,25,21,0.28)] p-5 sm:p-6 text-[var(--text-primary)] outline-none",
           className
         )}
       >
@@ -156,7 +137,7 @@ export function ConfirmDialog({
               {title}
             </h3>
             {description && (
-              <div className="text-sm text-[var(--text-secondary)] leading-relaxed max-w-sm">
+              <div id={descriptionId} className="text-sm text-[var(--text-secondary)] leading-relaxed max-w-sm">
                 {description}
               </div>
             )}

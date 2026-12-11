@@ -78,6 +78,7 @@ export const foundationEnUS: Record<string, string> = {
   "ui.navMoveDown": "Move down",
   "ui.navMenuOpen": "Open navigation menu",
   "ui.navMenuClose": "Close navigation menu",
+  "ui.skipToContent": "Skip to main content",
   "ui.diffSplit": "Split",
   "ui.diffUnified": "Unified",
   "ui.diffPrevChange": "Prev change",

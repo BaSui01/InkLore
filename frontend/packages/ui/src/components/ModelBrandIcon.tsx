@@ -289,6 +289,8 @@ function BrandGraphic({
         aria-hidden="true"
         width={size}
         height={size}
+        loading="lazy"
+        decoding="async"
         draggable={false}
         style={{ width: size, height: size }}
         className={cn(

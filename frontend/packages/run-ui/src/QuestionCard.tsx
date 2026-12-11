@@ -88,6 +88,7 @@ interface SingleChoiceEditorProps {
   draft: QuestionDraft;
   disabled: boolean;
   onChange: (updater: (prev: QuestionDraft) => QuestionDraft) => void;
+  onSingleCommit?: () => void;
   t: (key: string, ...args: Array<string | number>) => string;
   ime: ReturnType<typeof useImeComposition>;
 }
@@ -99,6 +100,7 @@ function SingleChoiceEditor({
   draft,
   disabled,
   onChange,
+  onSingleCommit,
   t,
   ime,
 }: SingleChoiceEditorProps) {
@@ -133,18 +135,6 @@ function SingleChoiceEditor({
 
   return (
     <div className="space-y-1.5" role={multiple ? "group" : "radiogroup"}>
-      <div className="text-[11px] font-medium text-[var(--text-muted)]">
-        {t(
-          allowCustom
-            ? multiple
-              ? "agentQuestion.multipleHint"
-              : "agentQuestion.singleHint"
-            : multiple
-              ? "agentQuestion.multiple"
-              : "agentQuestion.single"
-        )}
-      </div>
-
       <div className="space-y-1">
         {choices.map((value) => {
           const rawLabel = label(
@@ -176,6 +166,9 @@ function SingleChoiceEditor({
                   }
                   return { ...prev, selected: [value], useCustom: false };
                 });
+                if (!multiple) {
+                  onSingleCommit?.();
+                }
               }}
               className={cn(
                 "group flex w-full items-start gap-2.5 rounded-lg border px-3 py-2 text-left transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-50",
@@ -301,6 +294,18 @@ function SingleChoiceEditor({
                     customText: val,
                   }));
                 }}
+                onKeyDown={(e) => {
+                  if (
+                    e.key === "Enter" &&
+                    !ime.shouldBlockKeyAction(e) &&
+                    !multiple &&
+                    e.currentTarget.value.trim().length > 0 &&
+                    onSingleCommit
+                  ) {
+                    e.preventDefault();
+                    onSingleCommit();
+                  }
+                }}
                 onCompositionStart={ime.handleCompositionStart}
                 onCompositionEnd={ime.handleCompositionEnd}
                 className="w-full rounded-md border border-[var(--border-decorative)]/80 bg-[var(--bg-canvas)]/75 px-2.5 py-1.5 text-[12.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none transition-colors focus:border-[var(--action-primary)]"
@@ -319,6 +324,7 @@ export function QuestionCard({
   disabled,
   sourceChanged,
   onRefresh,
+  onAnswered,
   onDenied,
   renderMarkdown,
 }: {
@@ -326,6 +332,7 @@ export function QuestionCard({
   disabled: boolean;
   sourceChanged: boolean;
   onRefresh: () => Promise<unknown>;
+  onAnswered?: (answered: AgentQuestion) => void;
   onDenied: (error: unknown) => void;
   renderMarkdown?: (content: string) => React.ReactNode;
 }) {
@@ -490,6 +497,7 @@ export function QuestionCard({
       setDrafts({});
       intent.current = null;
       setUncertain(false);
+      onAnswered?.(answered);
       await onRefresh();
     } catch (cause) {
       setError(cause);
@@ -649,6 +657,30 @@ export function QuestionCard({
                   draft={getDraft(activeSub.id)}
                   disabled={blocked || uncertain}
                   onChange={(updater) => updateDraft(activeSub.id, updater)}
+                  onSingleCommit={() => {
+                    if (subQuestions.length <= 1) return;
+                    const nextPending = subQuestions.findIndex(
+                      (sub, idx) =>
+                        idx > safeTab &&
+                        !buildEffectiveScalarAnswer(sub.response_schema, getDraft(sub.id)).valid
+                    );
+                    if (nextPending !== -1) {
+                      setActiveTab(nextPending);
+                      return;
+                    }
+                    if (safeTab < subQuestions.length - 1) {
+                      setActiveTab(safeTab + 1);
+                      return;
+                    }
+                    const wrapPending = subQuestions.findIndex(
+                      (sub, idx) =>
+                        idx < safeTab &&
+                        !buildEffectiveScalarAnswer(sub.response_schema, getDraft(sub.id)).valid
+                    );
+                    if (wrapPending !== -1) {
+                      setActiveTab(wrapPending);
+                    }
+                  }}
                   t={t}
                   ime={ime}
                 />

@@ -30,6 +30,7 @@ import {
   ConfirmDialog,
   CopyButton,
   Input,
+  isImeComposing,
   Modal,
   SegmentedControl,
   SkeletonTableRows,
@@ -1002,6 +1003,7 @@ export function WalletsAndGroupsPanel({
                 setPage(1);
               }}
               onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing || isImeComposing(e)) return;
                 if (e.key === "Enter") {
                   if (debounceTimerRef.current) {
                     clearTimeout(debounceTimerRef.current);

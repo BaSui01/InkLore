@@ -106,7 +106,7 @@ export const ChannelKeysSection = forwardRef<
 
   const orderedProtocolOptions = useMemo(() => {
     const activeSet = new Set(channelActiveProtocols);
-    return [...channelProtocols].sort((a, b) => {
+    return channelProtocols.toSorted((a, b) => {
       const aActive = activeSet.has(a.id) ? 0 : 1;
       const bActive = activeSet.has(b.id) ? 0 : 1;
       return aActive - bActive;
@@ -165,9 +165,9 @@ export const ChannelKeysSection = forwardRef<
   }) =>
     JSON.stringify({
       title: opts.title,
-      protocols: [...opts.protocols].sort(),
+      protocols: opts.protocols.toSorted(),
       scopeMode: opts.scopeMode,
-      modelIds: opts.scopeMode === "custom" ? [...opts.modelIds].sort() : [],
+      modelIds: opts.scopeMode === "custom" ? opts.modelIds.toSorted() : [],
       weight: opts.weight,
       rpm: opts.rpm,
       concurrency: opts.concurrency,

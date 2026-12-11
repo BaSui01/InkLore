@@ -125,7 +125,7 @@ export function SidebarDocsTab({
   const normalizedQuery = searchQuery.trim().toLowerCase();
 
   const filteredDocs = useMemo(() => {
-    const ordered = [...docs].sort((a, b) => Number(b.pinned) - Number(a.pinned));
+    const ordered = docs.toSorted((a, b) => Number(b.pinned) - Number(a.pinned));
     if (!normalizedQuery) return ordered;
     return ordered.filter(
       (d) =>
@@ -457,6 +457,8 @@ export function SidebarDocsTab({
                         <img
                           src={imgUrl}
                           alt={asset.caption || asset.kind}
+                          loading="lazy"
+                          decoding="async"
                           className="w-full h-full object-cover"
                           onError={() => setFailedMediaIds((prev) => ({ ...prev, [asset.id]: true }))}
                         />
@@ -592,6 +594,8 @@ export function SidebarDocsTab({
               <img
                 src={`/v1/platform/files/${encodeURIComponent(previewMedia.file_id)}/download`}
                 alt={previewMedia.caption || previewMedia.kind}
+                loading="lazy"
+                decoding="async"
                 className="w-full max-h-[60vh] object-contain"
               />
             </div>

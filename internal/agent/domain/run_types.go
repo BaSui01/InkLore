@@ -410,6 +410,8 @@ type NodeUpdatedPayload struct {
 	Phase         string     `json:"phase,omitempty"`
 	TaskSummary   string     `json:"task_summary,omitempty"`
 	OutputSummary string     `json:"output_summary,omitempty"`
+	ErrorCode     string     `json:"error_code,omitempty"`
+	ErrorMessage  string     `json:"error_message,omitempty"`
 }
 
 type UsageUpdatedPayload struct {
@@ -460,6 +462,7 @@ type RunSucceededPayload struct {
 
 type RunFailedPayload struct {
 	Code      string `json:"code"`
+	Message   string `json:"message,omitempty"`
 	Retryable bool   `json:"retryable"`
 	Revision  int64  `json:"revision"`
 }

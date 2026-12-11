@@ -4,7 +4,7 @@
  * 全面接入纯净国际化体系、统一 AppShell 与 HTML5 History API 路径路由 (无 # 号)
  */
 
-import React, { useState, useEffect, useCallback, useMemo } from "react";
+import React, { Suspense, lazy, useState, useEffect, useCallback, useMemo } from "react";
 import {
   Activity,
   Bot,
@@ -32,16 +32,17 @@ import { AdminSessionProvider, useAdminSession } from "./context/AdminSessionCon
 import { AdminShellProvider, useAdminShell } from "./components/AdminShellContext";
 import { AdminUserMenu } from "./components/AdminUserMenu";
 import { ThemeAppearancePopover } from "./components/ThemeAppearancePopover";
-import { AdminLoginRoute } from "./routes/AdminLoginRoute";
-import { LlmDashboardRoute } from "./routes/LlmDashboardRoute";
-import { ChannelsRoute } from "./routes/ChannelsRoute";
-import { ModelConfigRoute } from "./routes/ModelConfigRoute";
-import { AgentGovernanceRoute } from "./routes/AgentGovernanceRoute";
-import { McpServersRoute } from "./routes/McpServersRoute";
-import { LogsCenterRoute } from "./routes/LogsCenterRoute";
-import { MailSettingsRoute } from "./routes/MailSettingsRoute";
-import { UserManagementRoute } from "./routes/UserManagementRoute";
-import { UserQuotasRoute } from "./routes/UserQuotasRoute";
+
+const AdminLoginRoute = lazy(() => import("./routes/AdminLoginRoute").then((m) => ({ default: m.AdminLoginRoute })));
+const LlmDashboardRoute = lazy(() => import("./routes/LlmDashboardRoute").then((m) => ({ default: m.LlmDashboardRoute })));
+const ChannelsRoute = lazy(() => import("./routes/ChannelsRoute").then((m) => ({ default: m.ChannelsRoute })));
+const ModelConfigRoute = lazy(() => import("./routes/ModelConfigRoute").then((m) => ({ default: m.ModelConfigRoute })));
+const AgentGovernanceRoute = lazy(() => import("./routes/AgentGovernanceRoute").then((m) => ({ default: m.AgentGovernanceRoute })));
+const McpServersRoute = lazy(() => import("./routes/McpServersRoute").then((m) => ({ default: m.McpServersRoute })));
+const LogsCenterRoute = lazy(() => import("./routes/LogsCenterRoute").then((m) => ({ default: m.LogsCenterRoute })));
+const MailSettingsRoute = lazy(() => import("./routes/MailSettingsRoute").then((m) => ({ default: m.MailSettingsRoute })));
+const UserManagementRoute = lazy(() => import("./routes/UserManagementRoute").then((m) => ({ default: m.UserManagementRoute })));
+const UserQuotasRoute = lazy(() => import("./routes/UserQuotasRoute").then((m) => ({ default: m.UserQuotasRoute })));
 import {
   AdminView,
   AdminAuthView,
@@ -203,15 +204,24 @@ function AdminAuthenticatedShell({
         key={`${snapshot.principal?.tenant_id || "anonymous"}:${currentView}`}
         className="inklore-route-enter inklore-glass-canvas flex-1 flex flex-col min-w-0 min-h-0 bg-[var(--bg-canvas)]"
       >
-        {currentView === "dashboard" && <LlmDashboardRoute />}
-        {currentView === "channels" && <ChannelsRoute />}
-        {currentView === "models" && <ModelConfigRoute />}
-        {currentView === "users" && <UserManagementRoute />}
-        {currentView === "quotas" && <UserQuotasRoute />}
-        {currentView === "agents" && <AgentGovernanceRoute />}
-        {currentView === "mcp-servers" && <McpServersRoute />}
-        {currentView === "logs" && <LogsCenterRoute />}
-        {currentView === "mail-settings" && <MailSettingsRoute />}
+        <Suspense
+          fallback={
+            <div className="flex-1 min-h-[280px] flex flex-col items-center justify-center text-[var(--text-secondary)]">
+              <LoadingSpinner size={28} />
+              <p className="mt-3 text-xs font-mono tracking-wider">{t("common.loading")}</p>
+            </div>
+          }
+        >
+          {currentView === "dashboard" && <LlmDashboardRoute />}
+          {currentView === "channels" && <ChannelsRoute />}
+          {currentView === "models" && <ModelConfigRoute />}
+          {currentView === "users" && <UserManagementRoute />}
+          {currentView === "quotas" && <UserQuotasRoute />}
+          {currentView === "agents" && <AgentGovernanceRoute />}
+          {currentView === "mcp-servers" && <McpServersRoute />}
+          {currentView === "logs" && <LogsCenterRoute />}
+          {currentView === "mail-settings" && <MailSettingsRoute />}
+        </Suspense>
       </div>
     </AppShell>
   );
@@ -259,7 +269,7 @@ function AdminRouter() {
 
   if (snapshot.status === "bootstrapping") {
     return (
-      <div className="h-screen w-screen flex flex-col items-center justify-center bg-[var(--bg-canvas)] text-[var(--text-secondary)]">
+      <div className="h-dvh w-full flex flex-col items-center justify-center bg-[var(--bg-canvas)] text-[var(--text-secondary)]">
         <LoadingSpinner size={36} />
         <p className="mt-4 text-xs font-mono tracking-wider">{t("common.loading")}</p>
       </div>
@@ -271,14 +281,23 @@ function AdminRouter() {
       AUTH_ADMIN_VIEWS.includes(currentView as AdminAuthView) ? currentView : "login"
     ) as AdminAuthView;
     return (
-      <AdminLoginRoute
-        mode={authMode}
-        onNavigateMode={(mode) => navigateTo(mode === "forgot-password" ? mode : "login", returnToView)}
-        onSuccess={() => {
-          const nextView = returnToView || "dashboard";
-          navigateTo(nextView, undefined, true);
-        }}
-      />
+      <Suspense
+        fallback={
+          <div className="h-dvh w-full flex flex-col items-center justify-center bg-[var(--bg-canvas)] text-[var(--text-secondary)]">
+            <LoadingSpinner size={36} />
+            <p className="mt-4 text-xs font-mono tracking-wider">{t("common.loading")}</p>
+          </div>
+        }
+      >
+        <AdminLoginRoute
+          mode={authMode}
+          onNavigateMode={(mode) => navigateTo(mode === "forgot-password" ? mode : "login", returnToView)}
+          onSuccess={() => {
+            const nextView = returnToView || "dashboard";
+            navigateTo(nextView, undefined, true);
+          }}
+        />
+      </Suspense>
     );
   }
 

@@ -151,14 +151,17 @@ export function CreateMemberModal({ open, onClose, onSuccess }: CreateMemberModa
         </div>
 
         <div className="space-y-1.5">
-          <label className="block font-semibold text-[var(--text-primary)]">
+          <label htmlFor={`${formId}-password`} className="block font-semibold text-[var(--text-primary)]">
             {t("admin.users.form_password")} *
           </label>
           <Input
+            id={`${formId}-password`}
+            name="new-password"
             type="password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             placeholder={t("admin.users.form_password_hint")}
+            autoComplete="new-password"
             required
             className="w-full text-xs"
           />
@@ -236,8 +239,8 @@ export function EditMemberModal({
 
   const isDirty = useMemo(() => {
     if (!member) return false;
-    const orig = [...member.roles].sort().join(",");
-    const curr = [...roles].sort().join(",");
+    const orig = member.roles.toSorted().join(",");
+    const curr = roles.toSorted().join(",");
     return orig !== curr || status !== member.status;
   }, [member, roles, status]);
 
@@ -515,14 +518,17 @@ export function ResetPasswordModal({ open, member, onClose, onSuccess }: ResetPa
         </div>
 
         <div className="space-y-1.5">
-          <label className="block font-semibold text-[var(--text-primary)]">
+          <label htmlFor={`${formId}-new-password`} className="block font-semibold text-[var(--text-primary)]">
             {t("admin.users.form_new_password")}
           </label>
           <Input
+            id={`${formId}-new-password`}
+            name="new-password"
             type="password"
             value={newPassword}
             onChange={(e) => setNewPassword(e.target.value)}
             placeholder={t("admin.users.form_password_hint")}
+            autoComplete="new-password"
             required
             className="w-full text-xs"
           />

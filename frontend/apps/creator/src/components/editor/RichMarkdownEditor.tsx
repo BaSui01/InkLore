@@ -338,6 +338,205 @@ function htmlToMarkdown(root: HTMLElement): string {
   return blocks.join("\n\n").trim();
 }
 
+function getEditorSelectionRange(el: HTMLElement): { sel: Selection; range: Range } | null {
+  const sel = window.getSelection();
+  if (!sel) return null;
+  if (sel.rangeCount > 0) {
+    const existing = sel.getRangeAt(0);
+    if (el.contains(existing.commonAncestorContainer)) {
+      return { sel, range: existing };
+    }
+  }
+  const range = document.createRange();
+  range.selectNodeContents(el);
+  range.collapse(false);
+  sel.removeAllRanges();
+  sel.addRange(range);
+  return { sel, range };
+}
+
+function moveCaretAfter(sel: Selection, node: Node): void {
+  const range = document.createRange();
+  range.setStartAfter(node);
+  range.collapse(true);
+  sel.removeAllRanges();
+  sel.addRange(range);
+}
+
+function selectNodeContentsCollapsedEnd(sel: Selection, node: Node): void {
+  const range = document.createRange();
+  range.selectNodeContents(node);
+  range.collapse(false);
+  sel.removeAllRanges();
+  sel.addRange(range);
+}
+
+function insertPlainTextAtSelection(el: HTMLElement, text: string): void {
+  const ctx = getEditorSelectionRange(el);
+  if (!ctx) return;
+  const { sel, range } = ctx;
+  range.deleteContents();
+  const textNode = document.createTextNode(text);
+  range.insertNode(textNode);
+  moveCaretAfter(sel, textNode);
+}
+
+function findDirectChildOfEditor(el: HTMLElement, node: Node | null): Node | null {
+  let cur: Node | null = node;
+  while (cur && cur.parentNode !== el) {
+    cur = cur.parentNode;
+  }
+  return cur;
+}
+
+function ensureBlockElement(el: HTMLElement, node: Node | null): HTMLElement {
+  const direct = findDirectChildOfEditor(el, node);
+  if (direct && direct.nodeType === Node.ELEMENT_NODE) {
+    const tag = (direct as HTMLElement).tagName;
+    if (tag !== "BR") return direct as HTMLElement;
+  }
+  const p = document.createElement("p");
+  if (direct && direct.parentNode === el) {
+    el.insertBefore(p, direct);
+    p.appendChild(direct);
+  } else {
+    p.appendChild(document.createElement("br"));
+    el.appendChild(p);
+  }
+  return p;
+}
+
+function toggleInlineTag(
+  el: HTMLElement,
+  tagName: "STRONG" | "EM" | "CODE",
+  altTags: string[],
+  placeholder: string
+): void {
+  const ctx = getEditorSelectionRange(el);
+  if (!ctx) return;
+  const { sel, range } = ctx;
+
+  // 若选区处于同类行内标签内部，则解包还原为纯文本节点
+  let cur: Node | null = range.commonAncestorContainer;
+  const matchSet = new Set([tagName, ...altTags]);
+  while (cur && cur !== el) {
+    if (cur.nodeType === Node.ELEMENT_NODE && matchSet.has((cur as HTMLElement).tagName)) {
+      const targetEl = cur as HTMLElement;
+      const parent = targetEl.parentNode;
+      if (parent) {
+        const children = Array.from(targetEl.childNodes);
+        const lastChild = children[children.length - 1] ?? null;
+        for (const child of children) {
+          parent.insertBefore(child, targetEl);
+        }
+        parent.removeChild(targetEl);
+        if (lastChild) moveCaretAfter(sel, lastChild);
+      }
+      return;
+    }
+    cur = cur.parentNode;
+  }
+
+  const wrapper = document.createElement(tagName.toLowerCase());
+  if (range.collapsed) {
+    wrapper.textContent = placeholder;
+    range.insertNode(wrapper);
+    const nextRange = document.createRange();
+    nextRange.selectNodeContents(wrapper);
+    sel.removeAllRanges();
+    sel.addRange(nextRange);
+  } else {
+    const fragment = range.extractContents();
+    wrapper.appendChild(fragment);
+    range.insertNode(wrapper);
+    moveCaretAfter(sel, wrapper);
+  }
+}
+
+function toggleBlockTag(
+  el: HTMLElement,
+  targetTag: "H1" | "H2" | "H3" | "BLOCKQUOTE"
+): void {
+  const ctx = getEditorSelectionRange(el);
+  if (!ctx) return;
+  const { sel, range } = ctx;
+  const currentBlock = ensureBlockElement(el, range.startContainer);
+  const nextTag = currentBlock.tagName === targetTag ? "p" : targetTag.toLowerCase();
+  const replacement = document.createElement(nextTag);
+  while (currentBlock.firstChild) {
+    replacement.appendChild(currentBlock.firstChild);
+  }
+  currentBlock.replaceWith(replacement);
+  selectNodeContentsCollapsedEnd(sel, replacement);
+}
+
+function toggleListBlock(el: HTMLElement, listTag: "UL" | "OL"): void {
+  const ctx = getEditorSelectionRange(el);
+  if (!ctx) return;
+  const { sel, range } = ctx;
+  const direct = findDirectChildOfEditor(el, range.startContainer);
+
+  if (
+    direct &&
+    direct.nodeType === Node.ELEMENT_NODE &&
+    ((direct as HTMLElement).tagName === "UL" || (direct as HTMLElement).tagName === "OL")
+  ) {
+    const listEl = direct as HTMLElement;
+    if (listEl.tagName === listTag) {
+      const frag = document.createDocumentFragment();
+      let lastParagraph: HTMLParagraphElement | null = null;
+      for (const li of Array.from(listEl.children)) {
+        const p = document.createElement("p");
+        while (li.firstChild) {
+          p.appendChild(li.firstChild);
+        }
+        frag.appendChild(p);
+        lastParagraph = p;
+      }
+      listEl.replaceWith(frag);
+      if (lastParagraph) selectNodeContentsCollapsedEnd(sel, lastParagraph);
+    } else {
+      const switched = document.createElement(listTag.toLowerCase());
+      while (listEl.firstChild) {
+        switched.appendChild(listEl.firstChild);
+      }
+      listEl.replaceWith(switched);
+      const lastLi = switched.lastElementChild ?? switched;
+      selectNodeContentsCollapsedEnd(sel, lastLi);
+    }
+    return;
+  }
+
+  const block = ensureBlockElement(el, range.startContainer);
+  const list = document.createElement(listTag.toLowerCase());
+  const li = document.createElement("li");
+  while (block.firstChild) {
+    li.appendChild(block.firstChild);
+  }
+  list.appendChild(li);
+  block.replaceWith(list);
+  selectNodeContentsCollapsedEnd(sel, li);
+}
+
+function insertHorizontalRuleAtSelection(el: HTMLElement): void {
+  const ctx = getEditorSelectionRange(el);
+  if (!ctx) return;
+  const { sel, range } = ctx;
+  const hr = document.createElement("hr");
+  const nextP = document.createElement("p");
+  nextP.appendChild(document.createElement("br"));
+
+  const direct = findDirectChildOfEditor(el, range.startContainer);
+  if (direct && direct.parentNode === el) {
+    direct.parentNode.insertBefore(hr, direct.nextSibling);
+    hr.parentNode?.insertBefore(nextP, hr.nextSibling);
+  } else {
+    el.appendChild(hr);
+    el.appendChild(nextP);
+  }
+  selectNodeContentsCollapsedEnd(sel, nextP);
+}
+
 export function RichMarkdownEditor({
   label,
   icon,
@@ -365,6 +564,7 @@ export function RichMarkdownEditor({
   const pendingFlushRef = useRef(false);
   const debounceTimerRef = useRef<number | null>(null);
   const savedBadgeTimerRef = useRef<number | null>(null);
+  const lastSyncedHtmlRef = useRef("");
   const onSaveRef = useRef(onSave);
   onSaveRef.current = onSave;
 
@@ -379,9 +579,10 @@ export function RichMarkdownEditor({
     const el = editorRef.current;
     if (!el) return;
     const html = markdownToHtml(md);
-    if (el.innerHTML !== html) {
-      el.innerHTML = html;
-    }
+    if (lastSyncedHtmlRef.current === html && el.childNodes.length > 0) return;
+    lastSyncedHtmlRef.current = html;
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    el.replaceChildren(...Array.from(doc.body.childNodes));
   }, []);
 
   useLayoutEffect(() => {
@@ -479,13 +680,15 @@ export function RichMarkdownEditor({
     // Treat empty visual placeholders (<br> only) cleanly as ""
     const rawText = (editorRef.current.textContent ?? "").trim();
     if (!rawText && !editorRef.current.querySelector("hr,table,pre")) {
-      editorRef.current.innerHTML = "";
+      lastSyncedHtmlRef.current = "";
+      editorRef.current.replaceChildren();
       return "";
     }
     return htmlToMarkdown(editorRef.current);
   }, []);
 
   const handleVisualInput = () => {
+    lastSyncedHtmlRef.current = "";
     if (composingRef.current) {
       setSaveStatus("dirty");
       return;
@@ -561,37 +764,35 @@ export function RichMarkdownEditor({
     }
     switch (action) {
       case "h1":
-      case "h2":
-      case "h3":
-      case "quote": {
-        const target = action === "quote" ? "blockquote" : action;
-        const current = document.queryCommandValue("formatBlock").toLowerCase();
-        document.execCommand("formatBlock", false, current === target ? "p" : target);
+        toggleBlockTag(el, "H1");
         break;
-      }
+      case "h2":
+        toggleBlockTag(el, "H2");
+        break;
+      case "h3":
+        toggleBlockTag(el, "H3");
+        break;
+      case "quote":
+        toggleBlockTag(el, "BLOCKQUOTE");
+        break;
       case "bold":
-        document.execCommand("bold");
+        toggleInlineTag(el, "STRONG", ["B"], "加粗文本");
         break;
       case "italic":
-        document.execCommand("italic");
+        toggleInlineTag(el, "EM", ["I"], "斜体文本");
         break;
       case "ul":
-        document.execCommand("insertUnorderedList");
+        toggleListBlock(el, "UL");
         break;
       case "ol":
-        document.execCommand("insertOrderedList");
+        toggleListBlock(el, "OL");
         break;
       case "hr":
-        document.execCommand("insertHorizontalRule");
+        insertHorizontalRuleAtSelection(el);
         break;
-      case "code": {
-        const sel = window.getSelection();
-        if (sel && sel.rangeCount > 0) {
-          const text = sel.toString() || "代码";
-          document.execCommand("insertHTML", false, `<code>${escapeHtml(text)}</code>`);
-        }
+      case "code":
+        toggleInlineTag(el, "CODE", [], "代码");
         break;
-      }
     }
     handleVisualInput();
   };
@@ -834,9 +1035,9 @@ export function RichMarkdownEditor({
           onPaste={(e) => {
             // Paste plain text cleanly to avoid messy external HTML styles
             const text = e.clipboardData?.getData("text/plain");
-            if (text != null) {
+            if (text != null && editorRef.current) {
               e.preventDefault();
-              document.execCommand("insertText", false, text);
+              insertPlainTextAtSelection(editorRef.current, text);
               handleVisualInput();
             }
           }}

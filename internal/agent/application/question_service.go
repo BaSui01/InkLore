@@ -17,6 +17,7 @@ import (
 // nodeCheckpoint is resumed without repeating the Think call which asked the
 // question. Answers remain untrusted context; no authoritative source is changed.
 type nodeCheckpoint struct {
+	ParentNodeID          string            `json:"parent_node_id,omitempty"`
 	DefinitionID          string            `json:"definition_id,omitempty"`
 	DefinitionKey         string            `json:"definition_key,omitempty"`
 	UserModel             string            `json:"user_model,omitempty"`

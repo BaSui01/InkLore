@@ -169,6 +169,8 @@ export function VisualAssetFrame({
               <img
                 src={imageUrl}
                 alt={title}
+                loading="lazy"
+                decoding="async"
                 className="w-full h-full object-cover"
                 onError={() => setImgFailed(true)}
               />
@@ -263,6 +265,8 @@ export function VisualAssetFrame({
                   <img
                     src={`/v1/platform/files/${encodeURIComponent(asset.file_id)}/download`}
                     alt={asset.caption || asset.kind}
+                    loading="lazy"
+                    decoding="async"
                     className="w-full h-full object-cover"
                   />
                 </button>
@@ -285,6 +289,8 @@ export function VisualAssetFrame({
           <img
             src={imageUrl}
             alt={title}
+            loading="lazy"
+            decoding="async"
             className="w-full h-full object-cover"
             onError={() => setImgFailed(true)}
           />
@@ -394,6 +400,8 @@ export function VisualAssetFrame({
               <img
                 src={imageUrl}
                 alt={title}
+                loading="lazy"
+                decoding="async"
                 className="w-full h-full object-cover"
                 onError={() => setImgFailed(true)}
               />
@@ -488,6 +496,8 @@ export function VisualAssetFrame({
                   <img
                     src={`/v1/platform/files/${encodeURIComponent(asset.file_id)}/download`}
                     alt={asset.caption || asset.kind}
+                    loading="lazy"
+                    decoding="async"
                     className="w-full h-full object-cover"
                   />
                 </button>

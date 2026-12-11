@@ -51,7 +51,7 @@ export function AuthPageLayout({
   const activeSwatch = THEME_ACCENT_PRESETS[accent][themeMode].swatch;
 
   return (
-    <div className={`auth-shell min-h-screen w-full flex flex-col text-[var(--text-primary)] overflow-x-hidden ${className || ""}`}>
+    <div className={`auth-shell min-h-dvh w-full flex flex-col text-[var(--text-primary)] overflow-x-hidden ${className || ""}`}>
       {/* Full-bleed dynamic liquid glass ambient backdrop */}
       <div className="auth-liquid-backdrop" aria-hidden="true">
         <div className="auth-liquid-orb auth-liquid-orb-1" />

@@ -380,13 +380,106 @@ func (w AgentNovelWorkspace) outlineUpsertScene(ctx context.Context, sc agentdom
 	}, nil
 }
 
+func normalizeClueStatusAlias(raw, currentStatus string) string {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	switch s {
+	case "":
+		return ""
+	case "planned", "planted", "developing", "revealed", "closed", "abandoned":
+		return s
+	case "hinted", "foreshadow", "foreshadowed", "buried", "seed", "seeded":
+		if currentStatus == "" || currentStatus == "planned" || currentStatus == "planted" {
+			return "planted"
+		}
+		return "developing"
+	case "active", "progress", "progressing", "ongoing":
+		return "developing"
+	case "resolved", "paid_off", "payoff", "fulfilled":
+		return "revealed"
+	case "done", "completed", "finished":
+		return "closed"
+	case "dropped", "cancelled", "canceled":
+		return "abandoned"
+	default:
+		return s
+	}
+}
+
 func (w AgentNovelWorkspace) outlineUpsertClue(ctx context.Context, sc agentdomain.NovelToolScope, args novelOutlineArgs) (map[string]any, error) {
 	_, sp, err := validateNovelToolScope(sc)
 	if err != nil {
 		return nil, err
 	}
+	nodesRes, err := w.Outline.ListNodes(ctx, sp, sc.NovelID, outlineapp.ListQuery{Limit: 100})
+	if err != nil {
+		return nil, err
+	}
+	nodeByID := make(map[string]outlinedomain.Node, len(nodesRes.Items))
+	chapterByID := make(map[string]outlinedomain.Node)
+	chapterByTargetID := make(map[string]outlinedomain.Node)
+	chapterNodes := make([]outlinedomain.Node, 0)
+	for _, n := range nodesRes.Items {
+		nodeByID[n.ID] = n
+		if n.Level == "chapter" {
+			chapterByID[n.ID] = n
+			chapterNodes = append(chapterNodes, n)
+			if strings.TrimSpace(n.TargetID) != "" {
+				chapterByTargetID[strings.TrimSpace(n.TargetID)] = n
+			}
+		}
+	}
+	resolveChapterNodeID := func(rawID string) (string, bool, string) {
+		id := strings.TrimSpace(rawID)
+		if id == "" {
+			return "", false, ""
+		}
+		if _, ok := chapterByID[id]; ok {
+			return id, true, ""
+		}
+		if mapped, ok := chapterByTargetID[id]; ok {
+			return mapped.ID, true, ""
+		}
+		if n, ok := nodeByID[id]; ok {
+			if n.Level == "scene" && n.ParentID != nil {
+				parentID := strings.TrimSpace(*n.ParentID)
+				if _, ok := chapterByID[parentID]; ok {
+					return parentID, true, ""
+				}
+			}
+			return "", false, fmt.Sprintf("outline node %q has level %q (only level=\"chapter\" outline nodes are accepted for clues)", id, n.Level)
+		}
+		return "", false, fmt.Sprintf("node %q is not a chapter outline node", id)
+	}
+	formatChapterHints := func() string {
+		if len(chapterNodes) == 0 {
+			return "none (create a chapter outline node first via novel_outline action=upsert_node level=chapter)"
+		}
+		limit := min(6, len(chapterNodes))
+		parts := make([]string, 0, limit)
+		for i := 0; i < limit; i++ {
+			parts = append(parts, fmt.Sprintf("%s (%s)", chapterNodes[i].ID, chapterNodes[i].Title))
+		}
+		return strings.Join(parts, "; ")
+	}
+
+	var warnings []string
+	var resolvedRevealPtr *string
+	revealUpdated := false
+	if args.PlannedRevealNode != nil {
+		rawReveal := strings.TrimSpace(*args.PlannedRevealNode)
+		if rawReveal == "" {
+			revealUpdated = true
+			resolvedRevealPtr = nil
+		} else if chID, ok, reason := resolveChapterNodeID(rawReveal); ok {
+			revealUpdated = true
+			resolvedRevealPtr = &chID
+		} else {
+			warnings = append(warnings, fmt.Sprintf("ignored planned_reveal_node_id: %s; available chapter outline nodes: %s", reason, formatChapterHints()))
+		}
+	}
+
 	cid := strings.TrimSpace(args.ClueID)
-	nextStatus := firstNonEmpty(args.ClueStatus, args.ToStatus)
+	rawNextStatus := firstNonEmpty(args.ClueStatus, args.ToStatus)
 	var clue outlinedomain.Clue
 	if cid != "" {
 		cur, err := w.Outline.GetClue(ctx, sp, cid)
@@ -394,7 +487,7 @@ func (w AgentNovelWorkspace) outlineUpsertClue(ctx context.Context, sc agentdoma
 			return nil, errToolArg("outline clue not found in current novel")
 		}
 		clue = cur
-		hasMetaPatch := strings.TrimSpace(args.Title) != "" || args.Description != nil || args.Summary != nil || args.PlannedRevealNode != nil
+		hasMetaPatch := strings.TrimSpace(args.Title) != "" || args.Description != nil || args.Summary != nil || revealUpdated
 		if hasMetaPatch {
 			desc := cur.Description
 			if args.Description != nil {
@@ -403,8 +496,8 @@ func (w AgentNovelWorkspace) outlineUpsertClue(ctx context.Context, sc agentdoma
 				desc = *args.Summary
 			}
 			reveal := cur.PlannedRevealNodeID
-			if args.PlannedRevealNode != nil {
-				reveal = normalizeOptionalIDPtr(args.PlannedRevealNode)
+			if revealUpdated {
+				reveal = resolvedRevealPtr
 			}
 			clue, err = w.Outline.UpdateClue(ctx, sp, cid, outlinedomain.UpdateClue{
 				ExpectedRevision:    cur.Revision,
@@ -420,23 +513,33 @@ func (w AgentNovelWorkspace) outlineUpsertClue(ctx context.Context, sc agentdoma
 		clue, err = w.Outline.CreateClue(ctx, sp, sc.NovelID, outlinedomain.CreateClue{
 			Title:               strings.TrimSpace(args.Title),
 			Description:         derefOptionalString(args.Description, derefOptionalString(args.Summary, "")),
-			PlannedRevealNodeID: normalizeOptionalIDPtr(args.PlannedRevealNode),
+			PlannedRevealNodeID: resolvedRevealPtr,
 		})
 		if err != nil {
 			return nil, err
 		}
 	}
+
+	nextStatus := normalizeClueStatusAlias(rawNextStatus, clue.Status)
 	if nextStatus != "" && nextStatus != clue.Status {
-		nodeID := firstNonEmpty(args.NodeID, args.PlantedNodeID)
-		if nodeID == "" && clue.PlantedNodeID != nil {
-			nodeID = strings.TrimSpace(*clue.PlantedNodeID)
-		}
-		if nextStatus != "abandoned" && nodeID == "" {
-			return nil, errToolArg("clue_status transition to %q requires node_id (an outline node UUID where this clue is planted or advanced)", nextStatus)
-		}
 		var nodePtr *string
-		if nodeID != "" {
-			nodePtr = &nodeID
+		if nextStatus != "abandoned" {
+			candidate := firstNonEmpty(args.NodeID, args.PlantedNodeID)
+			if candidate != "" {
+				chID, ok, reason := resolveChapterNodeID(candidate)
+				if !ok {
+					return nil, errToolArg("invalid node_id for clue transition: %s. Available chapter outline nodes: %s", reason, formatChapterHints())
+				}
+				nodePtr = &chID
+			} else if clue.LastNodeID != nil && strings.TrimSpace(*clue.LastNodeID) != "" {
+				lastID := strings.TrimSpace(*clue.LastNodeID)
+				nodePtr = &lastID
+			} else if clue.PlantedNodeID != nil && strings.TrimSpace(*clue.PlantedNodeID) != "" {
+				plantedID := strings.TrimSpace(*clue.PlantedNodeID)
+				nodePtr = &plantedID
+			} else {
+				return nil, errToolArg("clue_status transition to %q requires node_id (a level=\"chapter\" outline node UUID). Available chapter outline nodes: %s", nextStatus, formatChapterHints())
+			}
 		}
 		reasonPtr := args.Reason
 		if nextStatus == "abandoned" && (reasonPtr == nil || strings.TrimSpace(*reasonPtr) == "") {
@@ -453,12 +556,16 @@ func (w AgentNovelWorkspace) outlineUpsertClue(ctx context.Context, sc agentdoma
 			return nil, err
 		}
 	}
-	return map[string]any{
+	out := map[string]any{
 		"ok":       true,
 		"novel_id": sc.NovelID,
 		"action":   "upsert_clue",
 		"clue":     outlineClueMap(clue),
-	}, nil
+	}
+	if len(warnings) > 0 {
+		out["message"] = strings.Join(warnings, "; ")
+	}
+	return out, nil
 }
 
 type novelWorldviewRelationArg struct {

@@ -451,6 +451,7 @@ func (s *Scheduler) executeSubagentDelegation(
 		AgentOverrides:  run.AgentOverrides,
 	}
 	subCP := resolveNodeCheckpointConfig(subDef.ID, subDef.DefinitionKey, "", subOverrideInput, savedPrefs)
+	subCP.ParentNodeID = parentNode.ID
 	subCPBytes, _ := json.Marshal(subCP)
 
 	subNodeID := uuid.NewString()
@@ -480,7 +481,7 @@ func (s *Scheduler) executeSubagentDelegation(
 		StartedAt:           &now,
 	}
 	subPersisted := false
-	emitSubNodeState := func(status d.NodeStatus, phase d.NodePhase, taskSummary, outputSummary string) {
+	emitSubNodeState := func(status d.NodeStatus, phase d.NodePhase, taskSummary, outputSummary, errCode, errMessage string) {
 		if !subPersisted {
 			return
 		}
@@ -493,6 +494,8 @@ func (s *Scheduler) executeSubagentDelegation(
 			Phase:         string(phase),
 			TaskSummary:   truncateSubagentSummary(taskSummary, 240),
 			OutputSummary: truncateSubagentSummary(outputSummary, 320),
+			ErrorCode:     strings.TrimSpace(errCode),
+			ErrorMessage:  truncateSubagentSummary(errMessage, 320),
 		}); mErr == nil {
 			_ = s.appendWorkerEvent(ctx, lease.TenantID, run.ID, "node.updated", payload)
 		}
@@ -500,15 +503,19 @@ func (s *Scheduler) executeSubagentDelegation(
 	if subRepo, ok := s.repo.(d.SubagentNodeRepository); ok {
 		if insertErr := subRepo.InsertRunNode(ctx, lease.TenantID, &subNode); insertErr == nil {
 			subPersisted = true
-			emitSubNodeState(d.NodeStatusRunning, d.NodePhaseThink, taskPrompt, "")
+			emitSubNodeState(d.NodeStatusRunning, d.NodePhaseThink, taskPrompt, "", "", "")
 		}
 	}
 
-	finishSubNode := func(status d.NodeStatus, errCode *string, outputSummary string) {
+	finishSubNode := func(status d.NodeStatus, errCode *string, outputSummary, errMessage string) {
 		if !subPersisted {
 			return
 		}
-		emitSubNodeState(status, "", "", outputSummary)
+		codeStr := ""
+		if errCode != nil {
+			codeStr = *errCode
+		}
+		emitSubNodeState(status, "", "", outputSummary, codeStr, errMessage)
 		_ = s.repo.FinishNode(ctx, lease.TenantID, subNode.ID, subNode.Revision, lease.LeaseEpoch, subNode.FencingToken, status, errCode)
 	}
 
@@ -544,16 +551,16 @@ func (s *Scheduler) executeSubagentDelegation(
 	subSpentMicros := parentCP.SpentCostMicros
 	for subIter := 0; subIter < maxSubagentIterations; subIter++ {
 		if subIter > 0 {
-			emitSubNodeState(d.NodeStatusRunning, d.NodePhaseThink, "", "")
+			emitSubNodeState(d.NodeStatusRunning, d.NodePhaseThink, "", "", "", "")
 		}
 		if ctx.Err() != nil {
 			code := "agent.cancelled"
-			finishSubNode(d.NodeStatusFailed, &code, "")
+			finishSubNode(d.NodeStatusFailed, &code, "", "子代理执行上下文被取消或超期中断")
 			return nil, ctx.Err()
 		}
 		if run.MaxBudgetMicros != nil && *run.MaxBudgetMicros > 0 && subSpentMicros >= *run.MaxBudgetMicros {
 			code := "agent.budget_exceeded"
-			finishSubNode(d.NodeStatusFailed, &code, "")
+			finishSubNode(d.NodeStatusFailed, &code, "", "已达到单次运行预算上限")
 			return subagentResultJSON(map[string]any{
 				"ok":          false,
 				"agent_key":   subDef.DefinitionKey,
@@ -594,7 +601,7 @@ func (s *Scheduler) executeSubagentDelegation(
 			cancelModel()
 			if usageErr := s.recordModelUsage(ctx, lease.TenantID, run.ID, subNodeID, subNode.NodeKey, genOut); usageErr != nil {
 				code := "agent.execution_outcome_unknown"
-				finishSubNode(d.NodeStatusFailed, &code, "")
+				finishSubNode(d.NodeStatusFailed, &code, "", usageErr.Error())
 				return nil, errors.Join(gErr, usageErr)
 			}
 			if genOut != nil && genOut.CostMicros > 0 {
@@ -635,11 +642,11 @@ func (s *Scheduler) executeSubagentDelegation(
 			} else if gErr != nil {
 				code = extractGatewayFailCode(gErr)
 			}
-			finishSubNode(d.NodeStatusFailed, &code, "")
 			msg := "subagent model invocation failed"
 			if gErr != nil {
 				msg = gErr.Error()
 			}
+			finishSubNode(d.NodeStatusFailed, &code, "", msg)
 			return subagentResultJSON(map[string]any{
 				"ok":               false,
 				"agent_key":        subDef.DefinitionKey,
@@ -695,7 +702,7 @@ func (s *Scheduler) executeSubagentDelegation(
 					}
 				}
 			}
-			finishSubNode(d.NodeStatusSucceeded, nil, summary)
+			finishSubNode(d.NodeStatusSucceeded, nil, summary, "")
 			return subagentResultJSON(map[string]any{
 				"ok":               true,
 				"agent_key":        subDef.DefinitionKey,
@@ -707,7 +714,7 @@ func (s *Scheduler) executeSubagentDelegation(
 			}), nil
 		}
 
-		emitSubNodeState(d.NodeStatusRunning, d.NodePhaseAct, "", "")
+		emitSubNodeState(d.NodeStatusRunning, d.NodePhaseAct, "", "", "", "")
 
 		subStepObs := make([]string, 0, len(genOut.ToolCalls))
 		subStepKeys := make([]string, 0, len(genOut.ToolCalls))
@@ -722,7 +729,7 @@ func (s *Scheduler) executeSubagentDelegation(
 			}
 			if dupCount >= MaxConsecutiveDuplicateCalls {
 				code := "agent.loop_detected"
-				finishSubNode(d.NodeStatusFailed, &code, "")
+				finishSubNode(d.NodeStatusFailed, &code, "", "子代理连续重复调用相同工具与参数，已触发防循环保护")
 				return subagentResultJSON(map[string]any{
 					"ok":          false,
 					"agent_key":   subDef.DefinitionKey,
@@ -857,7 +864,7 @@ func (s *Scheduler) executeSubagentDelegation(
 	}
 
 	code := "agent.loop_detected"
-	finishSubNode(d.NodeStatusFailed, &code, "")
+	finishSubNode(d.NodeStatusFailed, &code, "", "子代理达到最大执行步数上限仍未输出最终报告")
 	return subagentResultJSON(map[string]any{
 		"ok":               false,
 		"agent_key":        subDef.DefinitionKey,

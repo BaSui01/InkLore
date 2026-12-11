@@ -205,6 +205,7 @@ export function HomeHeader({ activePage, onSelectPage, onOpenAgentSettings }: Ho
                       <img
                         src={avatarUrl}
                         alt={displayName}
+                        decoding="async"
                         className="home-avatar-img"
                         onError={() => setAvatarFailed(true)}
                       />
@@ -224,6 +225,8 @@ export function HomeHeader({ activePage, onSelectPage, onOpenAgentSettings }: Ho
                           <img
                             src={avatarUrl}
                             alt={displayName}
+                            loading="lazy"
+                            decoding="async"
                             className="home-avatar-img"
                             onError={() => setAvatarFailed(true)}
                           />

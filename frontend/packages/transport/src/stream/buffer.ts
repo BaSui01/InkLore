@@ -81,6 +81,8 @@ export interface RunTimelineSubagentItem {
   phase?: string;
   taskSummary?: string;
   outputSummary?: string;
+  errorCode?: string;
+  errorMessage?: string;
   textBuffer: string;
   thinkingItems: RunTimelineThinkingItem[];
   startedAtMs: number;
@@ -136,6 +138,8 @@ export interface AggregatedRunState {
   firstTextOccurredAt: number | null;
   lastEventOccurredAt: number | null;
   terminalDurationMs: number | null;
+  failureCode: string | null;
+  failureMessage: string | null;
   isCompleted: boolean;
   terminalEvent: RunEventType | null;
   isTruncated: boolean;
@@ -182,6 +186,8 @@ export class RunEventBuffer {
   private firstTextOccurredAt: number | null = null;
   private lastEventOccurredAt: number | null = null;
   private terminalDurationMs: number | null = null;
+  private failureCode: string | null = null;
+  private failureMessage: string | null = null;
   private isCompleted = false;
   private terminalEvent: RunEventType | null = null;
 
@@ -494,6 +500,8 @@ export class RunEventBuffer {
                 phase: p.phase,
                 taskSummary: p.task_summary,
                 outputSummary: p.output_summary,
+                errorCode: p.error_code,
+                errorMessage: p.error_message,
                 textBuffer: "",
                 thinkingItems: [],
                 startedAtMs: ts,
@@ -513,6 +521,8 @@ export class RunEventBuffer {
               if (p.phase) sub.phase = p.phase;
               if (p.task_summary && !sub.taskSummary) sub.taskSummary = p.task_summary;
               if (p.output_summary) sub.outputSummary = p.output_summary;
+              if (p.error_code) sub.errorCode = p.error_code;
+              if (p.error_message) sub.errorMessage = p.error_message;
               if (isTerminalNodeStatus(p.status)) {
                 if (sub.endedAtMs === null) sub.endedAtMs = ts;
                 sub.activeTools = [];
@@ -567,9 +577,23 @@ export class RunEventBuffer {
       case "run.succeeded":
       case "run.failed":
       case "run.cancelled": {
-        const duration = (payload as { duration_ms?: number } | undefined)?.duration_ms;
+        const failPayload = payload as {
+          code?: string;
+          error_code?: string;
+          message?: string;
+          error_message?: string;
+          duration_ms?: number;
+        } | undefined;
+        const duration = failPayload?.duration_ms;
         if (typeof duration === "number" && Number.isFinite(duration) && duration >= 0) {
           this.terminalDurationMs = duration;
+        }
+        if (event === "run.failed") {
+          this.failureCode = failPayload?.code || failPayload?.error_code || null;
+          this.failureMessage = failPayload?.message || failPayload?.error_message || null;
+        } else {
+          this.failureCode = null;
+          this.failureMessage = null;
         }
         this.closeOpenThinking(ts);
         this.isCompleted = true;
@@ -758,6 +782,8 @@ export class RunEventBuffer {
       firstTextOccurredAt: this.firstTextOccurredAt,
       lastEventOccurredAt: this.lastEventOccurredAt,
       terminalDurationMs: this.terminalDurationMs,
+      failureCode: this.failureCode,
+      failureMessage: this.failureMessage,
       isCompleted: this.isCompleted,
       terminalEvent: this.terminalEvent,
       isTruncated: this.isTruncated,
@@ -790,6 +816,8 @@ export class RunEventBuffer {
     this.firstTextOccurredAt = null;
     this.lastEventOccurredAt = null;
     this.terminalDurationMs = null;
+    this.failureCode = null;
+    this.failureMessage = null;
     this.isCompleted = false;
     this.terminalEvent = null;
     this.isTruncated = false;

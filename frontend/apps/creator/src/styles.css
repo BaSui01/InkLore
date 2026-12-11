@@ -4,6 +4,10 @@
 
 @layer base {
   :root {
+    color-scheme: light;
+    --scrollbar-thumb: #9da39a;
+    --scrollbar-thumb-hover: #7a8277;
+    --scrollbar-track: transparent;
     --bg-canvas: #faf9f6;
     --bg-surface: #ffffff;
     --bg-paper: #fffdf7; /* 温暖宣纸底色 */
@@ -35,6 +39,10 @@
   }
 
   .dark {
+    color-scheme: dark;
+    --scrollbar-thumb: #68736a;
+    --scrollbar-thumb-hover: #8b988e;
+    --scrollbar-track: transparent;
     --bg-canvas: #171a18;
     --bg-surface: #202521;
     --bg-paper: #252b26;
@@ -95,6 +103,7 @@
   font-family: "Noto Serif SC", "Source Han Serif SC", "Songti SC", "SimSun", SimHei, serif;
   line-height: 2.1;
   letter-spacing: 0.02em;
+  text-wrap: pretty;
 }
 
 .tiptap {
@@ -116,17 +125,31 @@
   text-indent: 0;
 }
 
-::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+:root {
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
 }
-::-webkit-scrollbar-track {
-  background: transparent;
+
+* {
+  scrollbar-width: thin;
 }
-::-webkit-scrollbar-thumb {
-  background: var(--border-decorative);
-  border-radius: 9999px;
-}
-::-webkit-scrollbar-thumb:hover {
-  background: var(--border-control);
+
+@supports not (scrollbar-color: auto) {
+  * {
+    scrollbar-width: auto;
+  }
+
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  ::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
+  ::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 9999px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: var(--scrollbar-thumb-hover);
+  }
 }

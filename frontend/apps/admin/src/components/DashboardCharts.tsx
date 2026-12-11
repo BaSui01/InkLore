@@ -164,7 +164,7 @@ export function GatewayThroughputChart({
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
   const points = useMemo(() => {
-    const ordered = [...usages].reverse().slice(-16);
+    const ordered = usages.toReversed().slice(-16);
     return ordered.map((u, idx) => ({
       idx,
       id: u.invocation_id || u.id,

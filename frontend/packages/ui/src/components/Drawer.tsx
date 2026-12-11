@@ -4,6 +4,7 @@ import { AlertTriangle, X } from "lucide-react";
 import { useTranslation } from "@inklore/i18n";
 import { cn } from "../utils/cn";
 import { useUnsavedGuard } from "../hooks/useUnsavedGuard";
+import { useModalOverlay } from "../hooks/useModalOverlay";
 
 export type DrawerSize = "sm" | "md" | "lg" | "xl";
 
@@ -88,15 +89,14 @@ export function Drawer({
 
   const [rendered, setRendered] = useState(open);
   const [exiting, setExiting] = useState(false);
-  const [dragOffset, setDragOffset] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
 
   const panelRef = useRef<HTMLDivElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
-  const previousFocusRef = useRef<HTMLElement | null>(null);
-  const wasOpenRef = useRef(false);
   const exitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const snapBackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const dragRef = useRef<DragSession | null>(null);
+  const dragOffsetRef = useRef(0);
 
   const {
     shake,
@@ -113,17 +113,34 @@ export function Drawer({
     }
   }, []);
 
+  const clearSnapBackTimer = useCallback(() => {
+    if (snapBackTimerRef.current !== null) {
+      clearTimeout(snapBackTimerRef.current);
+      snapBackTimerRef.current = null;
+    }
+  }, []);
+
+  const clearPanelDragStyles = useCallback(() => {
+    clearSnapBackTimer();
+    dragOffsetRef.current = 0;
+    const panel = panelRef.current;
+    if (panel) {
+      panel.style.transform = "";
+      panel.style.transition = "";
+    }
+  }, [clearSnapBackTimer]);
+
   // Presence lifecycle: stay mounted ~190ms for exit animation
   useEffect(() => {
     if (open) {
       clearExitTimer();
+      clearPanelDragStyles();
       setRendered(true);
       setExiting(false);
-      setDragOffset(0);
       setIsDragging(false);
     } else if (rendered) {
+      clearPanelDragStyles();
       setExiting(true);
-      setDragOffset(0);
       setIsDragging(false);
       clearExitTimer();
       exitTimerRef.current = setTimeout(() => {
@@ -132,68 +149,63 @@ export function Drawer({
         exitTimerRef.current = null;
       }, EXIT_DURATION_MS);
     }
-  }, [open, rendered, clearExitTimer]);
+  }, [open, rendered, clearExitTimer, clearPanelDragStyles]);
 
   useEffect(() => {
-    return () => clearExitTimer();
-  }, [clearExitTimer]);
-
-  // Focus save/move/restore
-  useEffect(() => {
-    if (open && !wasOpenRef.current) {
-      wasOpenRef.current = true;
-      previousFocusRef.current =
-        typeof document !== "undefined"
-          ? (document.activeElement as HTMLElement | null)
-          : null;
-
-      requestAnimationFrame(() => {
-        const panel = panelRef.current;
-        if (panel && !panel.contains(document.activeElement)) {
-          panel.focus({ preventScroll: true });
-        }
-      });
-    } else if (!open && wasOpenRef.current) {
-      wasOpenRef.current = false;
-      const prev = previousFocusRef.current;
-      previousFocusRef.current = null;
-      if (prev && typeof prev.focus === "function") {
-        prev.focus({ preventScroll: true });
-      }
-    }
-  }, [open]);
-
-  // Escape key handling
-  useEffect(() => {
-    if (!open) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        attemptClose();
-      }
+    return () => {
+      clearExitTimer();
+      clearSnapBackTimer();
     };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [open, attemptClose]);
+  }, [clearExitTimer, clearSnapBackTimer]);
 
-  // Mobile 1:1 Pointer Events drag-to-dismiss
+  useModalOverlay({
+    open,
+    containerRef: panelRef,
+    initialFocusRef: panelRef,
+    onEscape: (e) => {
+      e.stopPropagation();
+      e.preventDefault();
+      attemptClose();
+    },
+  });
+
+  // Mobile 1:1 Pointer Events drag-to-dismiss (direct DOM transform, zero React re-render per frame)
   const endDragSession = useCallback(
     (shouldDismiss: boolean) => {
       dragRef.current = null;
       setIsDragging(false);
-      setDragOffset(0);
       if (shouldDismiss) {
+        clearPanelDragStyles();
         attemptClose();
+        return;
+      }
+
+      const hadOffset = dragOffsetRef.current > 0;
+      dragOffsetRef.current = 0;
+      const panel = panelRef.current;
+      if (panel && hadOffset) {
+        panel.style.transition = "transform 220ms var(--ease-fluid)";
+        panel.style.transform = "translateY(0px)";
+        clearSnapBackTimer();
+        snapBackTimerRef.current = setTimeout(() => {
+          if (panelRef.current) {
+            panelRef.current.style.transform = "";
+            panelRef.current.style.transition = "";
+          }
+          snapBackTimerRef.current = null;
+        }, 230);
+      } else {
+        clearPanelDragStyles();
       }
     },
-    [attemptClose]
+    [attemptClose, clearPanelDragStyles, clearSnapBackTimer]
   );
 
   useEffect(() => {
     if (!rendered || isDesktop) {
       dragRef.current = null;
       setIsDragging(false);
-      setDragOffset(0);
+      clearPanelDragStyles();
       return;
     }
 
@@ -237,7 +249,12 @@ export function Drawer({
       session.lastTime = now;
 
       const clampedDy = Math.max(0, e.clientY - session.startY);
-      setDragOffset(clampedDy);
+      dragOffsetRef.current = clampedDy;
+      const panel = panelRef.current;
+      if (panel) {
+        panel.style.transition = "none";
+        panel.style.transform = `translateY(${clampedDy}px)`;
+      }
     };
 
     const handlePointerUpOrCancel = (e: PointerEvent) => {
@@ -266,7 +283,7 @@ export function Drawer({
       window.removeEventListener("pointerup", handlePointerUpOrCancel);
       window.removeEventListener("pointercancel", handlePointerUpOrCancel);
     };
-  }, [rendered, isDesktop, endDragSession]);
+  }, [rendered, isDesktop, endDragSession, clearPanelDragStyles]);
 
   const startDrag = useCallback(
     (e: React.PointerEvent, fromHandle: boolean) => {
@@ -276,6 +293,7 @@ export function Drawer({
         const scrollEl = contentRef.current;
         if (scrollEl && scrollEl.scrollTop > 0) return;
       }
+      clearSnapBackTimer();
       dragRef.current = {
         pointerId: e.pointerId,
         startY: e.clientY,
@@ -289,7 +307,7 @@ export function Drawer({
         setIsDragging(true);
       }
     },
-    [isDesktop, open, exiting]
+    [isDesktop, open, exiting, clearSnapBackTimer]
   );
 
   if (!rendered) return null;
@@ -302,23 +320,15 @@ export function Drawer({
       : "inklore-sheet-exit"
     : shake
       ? "inklore-shake"
-      : isDragging || dragOffset > 0
+      : isDragging
         ? ""
         : isDesktop
           ? "inklore-drawer-enter"
           : "inklore-sheet-enter";
 
-  const sheetTransformStyle: React.CSSProperties | undefined =
-    !isDesktop && !exiting && (isDragging || dragOffset > 0)
-      ? {
-          transform: `translateY(${dragOffset}px)`,
-          transition: isDragging ? "none" : "transform 220ms var(--ease-fluid)",
-        }
-      : undefined;
-
   const drawerContent = (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-stretch sm:justify-end"
+      className="fixed inset-0 z-50 flex items-end sm:items-stretch sm:justify-end overscroll-contain"
       role="dialog"
       aria-modal="true"
       aria-labelledby={title ? titleId : undefined}
@@ -328,7 +338,7 @@ export function Drawer({
       {/* Backdrop */}
       <div
         className={cn(
-          "fixed inset-0 bg-[var(--overlay-backdrop)] backdrop-blur-xs",
+          "fixed inset-0 overflow-hidden overscroll-contain bg-[var(--overlay-backdrop)] backdrop-blur-xs",
           backdropAnimClass
         )}
         onClick={attemptClose}
@@ -339,9 +349,8 @@ export function Drawer({
       <div
         ref={panelRef}
         tabIndex={-1}
-        style={sheetTransformStyle}
         className={cn(
-          "inklore-glass-modal relative z-10 w-full flex flex-col bg-[var(--bg-surface)] text-[var(--text-primary)] border-[var(--border-decorative)] shadow-[0_24px_64px_-12px_rgba(20,25,21,0.28)] overflow-hidden focus:outline-none",
+          "inklore-glass-modal relative z-10 w-full flex flex-col bg-[var(--bg-surface)] text-[var(--text-primary)] border-[var(--border-decorative)] shadow-[0_24px_64px_-12px_rgba(20,25,21,0.28)] overflow-hidden overscroll-contain focus:outline-none",
           // Mobile Bottom Sheet
           "max-h-[88dvh] rounded-t-2xl border-t border-x",
           // Desktop Right Slide-Over
@@ -440,7 +449,7 @@ export function Drawer({
         <div
           ref={contentRef}
           onPointerDown={(e) => startDrag(e, false)}
-          className="flex-1 overflow-y-auto px-5 sm:px-6 py-4 text-[var(--text-primary)]"
+          className="flex-1 overflow-y-auto overscroll-contain px-5 sm:px-6 py-4 text-[var(--text-primary)]"
         >
           {children}
         </div>

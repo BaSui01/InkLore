@@ -1912,6 +1912,7 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
   useLayoutEffect(() => {
     const el = textareaRef.current;
     if (!el) return;
+    if (typeof CSS !== 'undefined' && CSS.supports('field-sizing', 'content')) return;
     el.style.height = 'auto';
     const next = Math.max(44, Math.min(168, el.scrollHeight));
     el.style.height = `${next}px`;
@@ -2085,7 +2086,7 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
             api.content.listChapterVersions(ctx.targetChapterId, 50),
           ]);
           const latestChapter = latestChapterRes.chapter;
-          const sortedDesc = [...versions].sort(
+          const sortedDesc = versions.toSorted(
             (a, b) => b.chapter_revision - a.chapter_revision
           );
           let targetVersion =
@@ -2385,12 +2386,88 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
             <h2 id='agent-workbench-title' className='truncate text-xs font-bold text-[var(--text-primary)]'>
               {t('agentWorkbench.title')}
             </h2>
-            {isRunActive ? (
-              <span className='inline-flex items-center gap-1 rounded-full bg-[var(--action-primary)]/10 px-1.5 py-0.5 text-[10px] font-semibold text-[var(--action-primary)]'>
-                <span className='h-1.5 w-1.5 rounded-full bg-[var(--action-primary)] animate-pulse' />
-                <span>运行中</span>
-              </span>
-            ) : null}
+            {(() => {
+              if (!activeRunStatus) return null;
+              const hasActiveSub = Boolean(
+                snapshot?.timeline.some(
+                  (item) =>
+                    item.kind === 'subagent' &&
+                    (item.status === 'running' ||
+                      item.status === 'pending' ||
+                      item.status === 'ready' ||
+                      item.status === 'retry_wait')
+                )
+              );
+              let badgeLabel = t(`agentState.${activeRunStatus}`);
+              let badgeTone: 'primary' | 'warning' | 'danger' | 'neutral' = 'primary';
+              let animateDot = isRunActive;
+
+              if (isRunActive && state.connection === 'reconnecting') {
+                badgeLabel = '重连事件流';
+                badgeTone = 'warning';
+              } else if (activeRunStatus === 'waiting_clarification') {
+                badgeLabel = t('agentState.waiting_clarification');
+                badgeTone = 'warning';
+                animateDot = false;
+              } else if (activeRunStatus === 'waiting_approval') {
+                badgeLabel = t('agentState.waiting_approval');
+                badgeTone = 'warning';
+                animateDot = false;
+              } else if (activeRunStatus === 'queued') {
+                badgeLabel = t('agentState.queued');
+                badgeTone = 'neutral';
+              } else if (activeRunStatus === 'cancelling') {
+                badgeLabel = t('agentState.cancelling');
+                badgeTone = 'warning';
+              } else if (isRunActive) {
+                if (hasActiveSub) badgeLabel = '子代理执行中';
+                else if (activeTools.length > 0) badgeLabel = '调用工具中';
+                else if (snapshot?.textBuffer) badgeLabel = '生成正文中';
+                else if (leadNode?.phase === 'observe') badgeLabel = '整理结果中';
+                else badgeLabel = '思考中';
+                badgeTone = 'primary';
+              } else if (activeRunStatus === 'failed') {
+                badgeLabel = t('agentState.failed');
+                badgeTone = 'danger';
+                animateDot = false;
+              } else if (activeRunStatus === 'cancelled') {
+                badgeLabel = t('agentState.cancelled');
+                badgeTone = 'neutral';
+                animateDot = false;
+              } else {
+                return null;
+              }
+
+              const toneClasses =
+                badgeTone === 'danger'
+                  ? 'bg-[var(--status-danger-bg)] text-[var(--status-danger)]'
+                  : badgeTone === 'warning'
+                    ? 'bg-[var(--status-warning-bg)] text-[var(--status-warning)]'
+                    : badgeTone === 'neutral'
+                      ? 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
+                      : 'bg-[var(--action-primary)]/10 text-[var(--action-primary)]';
+              const dotClasses =
+                badgeTone === 'danger'
+                  ? 'bg-[var(--status-danger)]'
+                  : badgeTone === 'warning'
+                    ? 'bg-[var(--status-warning)]'
+                    : badgeTone === 'neutral'
+                      ? 'bg-[var(--text-muted)]'
+                      : 'bg-[var(--action-primary)]';
+
+              return (
+                <span
+                  data-testid='workbench-run-status-pill'
+                  className={cn(
+                    'inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold',
+                    toneClasses
+                  )}
+                >
+                  <span className={cn('h-1.5 w-1.5 rounded-full', dotClasses, animateDot && 'animate-pulse')} />
+                  <span>{badgeLabel}</span>
+                </span>
+              );
+            })()}
           </div>
           <div className='flex items-center gap-0.5'>
             <Button
@@ -2534,6 +2611,60 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
           </div>
         ) : null}
 
+        {offline ||
+        state.denied ||
+        state.error != null ||
+        (isRunActive && (state.connection === 'reconnecting' || state.stale)) ? (
+          <div className='shrink-0 space-y-1.5 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)]/80 px-4 py-2'>
+            {offline ? (
+              <p className='rounded-lg bg-[var(--status-warning-bg)] px-3 py-1.5 text-xs text-[var(--status-warning)]' role='status'>
+                {t('agentWorkbench.offline')}
+              </p>
+            ) : null}
+            {state.denied ? (
+              <p className='rounded-lg bg-[var(--status-danger-bg)] px-3 py-1.5 text-xs text-[var(--status-danger)]' role='alert'>
+                {t('agentQuestion.denied')}
+              </p>
+            ) : null}
+            {state.error != null ? (
+              <ErrorPresenter
+                error={state.error}
+                variant='inline'
+                onRetry={
+                  run || state.restoreId
+                    ? () => {
+                        state.reconnectStream();
+                        void state.refresh().catch(() => {});
+                      }
+                    : undefined
+                }
+              />
+            ) : null}
+            {isRunActive && !offline && state.error == null && (state.connection === 'reconnecting' || state.stale) ? (
+              <div
+                role='status'
+                className='flex items-center justify-between gap-2 rounded-lg border border-[var(--status-warning)]/35 bg-[var(--status-warning-bg)] px-3 py-1.5 text-[11.5px] text-[var(--status-warning)]'
+              >
+                <span>
+                  {state.connection === 'reconnecting'
+                    ? '实时事件流连接中断，正在尝试重新连接…'
+                    : '运行状态可能已更新，建议刷新同步最新进度。'}
+                </span>
+                <button
+                  type='button'
+                  onClick={() => {
+                    state.reconnectStream();
+                    void state.refresh().catch(() => {});
+                  }}
+                  className='shrink-0 rounded px-2 py-0.5 text-[11px] font-semibold underline-offset-2 hover:underline cursor-pointer'
+                >
+                  立即重连
+                </button>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+
         <div
           ref={contentRef}
           onPointerDown={(e) => startSheetDrag(e, false)}
@@ -2551,10 +2682,7 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
           className='relative flex-1 overflow-y-auto px-4 py-4'
         >
           <div className={cn('w-full space-y-4', isWideContainer && 'mx-auto max-w-[820px]')}>
-          {offline ? <p className='rounded-lg bg-[var(--status-warning-bg)] px-3 py-2 text-xs text-[var(--status-warning)]' role='status'>{t('agentWorkbench.offline')}</p> : null}
-          {state.denied ? <p className='rounded-lg bg-[var(--status-danger-bg)] px-3 py-2 text-xs text-[var(--status-danger)]' role='alert'>{t('agentQuestion.denied')}</p> : null}
           {state.restoring ? <p className='text-xs text-[var(--text-secondary)]' role='status'>{t('agentQuestion.restoring')}</p> : null}
-          {state.error != null ? <ErrorPresenter error={state.error} variant='inline' onRetry={run || state.restoreId ? () => void state.refresh().catch(() => {}) : undefined} /> : null}
           {props.modelsError != null ? <ErrorPresenter error={props.modelsError} variant='inline' /> : null}
           {noModelsAvailable ? (
             <div role='alert' className='flex items-start gap-2 rounded-lg border border-[var(--status-warning)]/40 bg-[var(--status-warning-bg)] px-3 py-2 text-xs text-[var(--status-warning)]'>
@@ -2966,7 +3094,19 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
 
                   {/* Run Failure Diagnostic Card */}
                   {activeRunStatus === 'failed' ? (() => {
-                    const failInfo = describeRunFailure(run.error_code, t);
+                    const effectiveErrorCode = run.error_code || snapshot?.failureCode || undefined;
+                    const failInfo = describeRunFailure(effectiveErrorCode, t);
+                    const failedSubNotes = (snapshot?.timeline ?? [])
+                      .filter(
+                        (item): item is Extract<NonNullable<typeof snapshot>['timeline'][number], { kind: 'subagent' }> =>
+                          item.kind === 'subagent' &&
+                          (item.status === 'failed' || Boolean(item.errorCode || item.errorMessage))
+                      )
+                      .map((sub) => ({
+                        title: sub.agentTitle || sub.agentKey || '子代理',
+                        code: sub.errorCode,
+                        message: sub.errorMessage,
+                      }));
                     const retryText = activePrompt || run.instruction || run.prompt || '';
                     return (
                       <div role='alert' className='space-y-2 rounded-xl border border-[var(--status-danger)]/35 bg-[var(--status-danger-bg)] p-3 text-xs'>
@@ -2975,15 +3115,26 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                             <AlertTriangle size={15} className='mt-0.5 shrink-0' aria-hidden='true' />
                             <div>
                               <div className='font-bold'>{failInfo.title}</div>
-                              <p className='mt-0.5 text-[11.5px] leading-relaxed opacity-90'>{failInfo.hint}</p>
+                              <p className='mt-0.5 text-[11.5px] leading-relaxed opacity-90'>
+                                {snapshot?.failureMessage || failInfo.hint}
+                              </p>
+                              {failedSubNotes.length > 0 ? (
+                                <ul className='mt-1.5 space-y-0.5 text-[11px] text-[var(--text-secondary)]'>
+                                  {failedSubNotes.map((item, idx) => (
+                                    <li key={idx}>
+                                      · {item.title}：{item.message || item.code || '执行中断'}
+                                    </li>
+                                  ))}
+                                </ul>
+                              ) : null}
                             </div>
                           </div>
-                          {failInfo.badge ? (
+                          {failInfo.badge || effectiveErrorCode ? (
                             <span
-                              title={run.error_code || undefined}
+                              title={effectiveErrorCode || undefined}
                               className='shrink-0 rounded-full border border-[var(--status-danger)]/25 bg-[var(--bg-surface)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--status-danger)]'
                             >
-                              {failInfo.badge}
+                              {failInfo.badge || effectiveErrorCode}
                             </span>
                           ) : null}
                         </div>
@@ -3021,9 +3172,16 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                   <QuestionCard
                     key={currentQuestion.id}
                     question={currentQuestion}
-                    disabled={offline || run.status !== 'waiting_clarification'}
+                    disabled={offline || (activeRunStatus ?? run.status) !== 'waiting_clarification'}
                     sourceChanged={currentQuestion.source_revision !== activeResourceRevision}
                     onRefresh={() => state.refresh()}
+                    onAnswered={() => {
+                      autoFollowRef.current = true;
+                      setShowScrollBottom(false);
+                      if (state.connection !== 'open' || state.stale) {
+                        state.reconnectStream();
+                      }
+                    }}
                     onDenied={state.handleError}
                     renderMarkdown={(content) => (
                       <MarkdownPreview content={content} className='text-[13px] leading-relaxed' />
@@ -3173,7 +3331,7 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                           : 'border-[var(--border-subtle)] bg-[var(--bg-paper)] text-[var(--text-primary)]'
                       )}
                     >
-                      <img src={img.dataUrl} alt={img.name} className='h-6 w-6 rounded object-cover' />
+                      <img src={img.dataUrl} alt={img.name} loading='lazy' decoding='async' className='h-6 w-6 rounded object-cover' />
                       <span className='max-w-[110px] truncate'>{img.name}</span>
                       <button
                         type='button'
@@ -3326,7 +3484,7 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                 }}
                 onCompositionStart={ime.handleCompositionStart}
                 onCompositionEnd={ime.handleCompositionEnd}
-                className='w-full resize-none border-none bg-transparent text-xs leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none'
+                className='inklore-field-sizing min-h-[44px] max-h-[168px] overflow-y-auto w-full resize-none border-none bg-transparent text-xs leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none'
               />
             </div>
 

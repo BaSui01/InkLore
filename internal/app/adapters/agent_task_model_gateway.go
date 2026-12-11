@@ -370,7 +370,8 @@ func buildClarificationToolDescription(title string) string {
    - 自由文本：{"type":"string","minLength":1,"maxLength":2000}，同时 options 为 []；
    - 单选：{"type":"string","enum":["选项A","选项B"]}（2~20项），与 options[].value 一致；
    - 多选：{"type":"array","uniqueItems":true,"items":{"type":"string","enum":["选项A","选项B"]},"minItems":1,"maxItems":2}，与 options[].value 一致。
-5. 单选与多选题会自动在前端提供「其他，自行填写」自定义输入框，因此无需在 options 中额外编造“其他（请自填）”占位选项。`
+5. 单选与多选题会自动在前端提供「其他，自行填写」自定义输入框，因此无需在 options 中额外编造“其他（请自填）”占位选项。
+6. 面向作者自然表达（严禁泄漏术语）：context_summary、prompt 与 options 文案中严禁出现内部标签或代码标识（如 <novel_meta>、《novel_meta》、worldview_facts、knowledge_docs、novel_outline、ask_user、node_id、entity_id 等），请统一改用自然中文（如“作品简介/作品信息”“全书大纲”“世界观设定”“置顶资料”）。`
 }
 
 func tokenInput(usage *llmdomain.TokenUsage) int {

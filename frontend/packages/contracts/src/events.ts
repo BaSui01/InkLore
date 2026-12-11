@@ -105,6 +105,8 @@ export interface NodeUpdatedPayload {
   phase?: string;
   task_summary?: string;
   output_summary?: string;
+  error_code?: string;
+  error_message?: string;
 }
 
 export interface UsageUpdatedPayload {
@@ -149,9 +151,13 @@ export interface RunSucceededPayload {
 
 /** 智能体运行失败终态载荷 */
 export interface RunFailedPayload {
-  error_code: string;
+  code?: string;
+  error_code?: string;
+  message?: string;
   error_message?: string;
-  duration_ms: number;
+  retryable?: boolean;
+  revision?: number;
+  duration_ms?: number;
 }
 
 /** 智能体运行取消终态载荷 */

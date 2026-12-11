@@ -23,6 +23,7 @@ import {
   Textarea,
   Modal,
   ErrorPresenter,
+  isImeComposing,
   SegmentedControl,
   SkeletonCard,
   THEME_TOKENS,
@@ -245,6 +246,8 @@ function CharacterAvatar({
         <img
           src={`/v1/platform/files/${encodeURIComponent(fileId)}/download`}
           alt={name}
+          loading="lazy"
+          decoding="async"
           onError={() => setImgFailed(true)}
           className="w-full h-full object-cover"
         />
@@ -833,7 +836,7 @@ export function WorldviewRoute({ novelId: initialNovelId, onOpenAgentAssist }: W
 
   const sortedPortraitAssets = useMemo(() => {
     if (!editingChar) return portraitMedia;
-    return [...portraitMedia].sort((a, b) => {
+    return portraitMedia.toSorted((a, b) => {
       const aMatch = a.entity_id === editingChar.id ? 0 : 1;
       const bMatch = b.entity_id === editingChar.id ? 0 : 1;
       if (aMatch !== bMatch) return aMatch - bMatch;
@@ -1572,6 +1575,8 @@ export function WorldviewRoute({ novelId: initialNovelId, onOpenAgentAssist }: W
                               <img
                                 src={`/v1/platform/files/${encodeURIComponent(asset.file_id)}/download`}
                                 alt={asset.caption || editingChar.name}
+                                loading="lazy"
+                                decoding="async"
                                 className="w-full h-full object-cover"
                               />
                             </button>
@@ -1825,6 +1830,7 @@ export function WorldviewRoute({ novelId: initialNovelId, onOpenAgentAssist }: W
                                 }))
                               }
                               onKeyDown={(e) => {
+                                if (e.nativeEvent.isComposing || isImeComposing(e)) return;
                                 if (e.key === "Enter" && weightChanged) {
                                   void handleSaveRelationWeight(rel);
                                 }

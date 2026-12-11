@@ -134,7 +134,7 @@ function compute3DConstellationPositions(
 
   // Greedy clustering of Ring 1 neighbors so mutually connected entities sit near each other
   const ring1Ordered: GraphNodeItem[] = [];
-  const remaining = [...ring1Raw].sort(
+  const remaining = ring1Raw.toSorted(
     (a, b) =>
       (directWeight.get(b.id) ?? 0) - (directWeight.get(a.id) ?? 0) ||
       b.degree - a.degree ||
@@ -177,7 +177,7 @@ function compute3DConstellationPositions(
   });
 
   if (ring2Raw.length > 0) {
-    const sortedRing2 = [...ring2Raw].sort((a, b) => {
+    const sortedRing2 = ring2Raw.toSorted((a, b) => {
       const pa = parent.get(a.id);
       const pb = parent.get(b.id);
       const aa = pa && angleById.has(pa) ? angleById.get(pa)! : 0;
@@ -663,6 +663,7 @@ const WorldviewGraph3DStage = forwardRef<WorldviewGraph3DHandle, WorldviewGraph3
       const curvePt = new THREE.Vector3();
 
       const animate = (now: number) => {
+        if (!running) return;
         rafId = window.requestAnimationFrame(animate);
         const dt = Math.min(0.05, Math.max(0.001, (now - prevTime) / 1000));
         prevTime = now;
@@ -844,10 +845,76 @@ const WorldviewGraph3DStage = forwardRef<WorldviewGraph3DHandle, WorldviewGraph3
         renderer.render(scene, camera);
       };
 
-      rafId = window.requestAnimationFrame(animate);
+      let isDocumentVisible = typeof document === "undefined" ? true : document.visibilityState !== "hidden";
+      let isStageVisible = true;
+      let running = false;
+
+      const startLoop = () => {
+        if (running || !isDocumentVisible || !isStageVisible) return;
+        running = true;
+        prevTime = performance.now();
+        rafId = window.requestAnimationFrame(animate);
+      };
+
+      const stopLoop = () => {
+        if (!running) return;
+        running = false;
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      };
+
+      const handleVisibilityChange = () => {
+        isDocumentVisible = document.visibilityState !== "hidden";
+        if (isDocumentVisible) {
+          startLoop();
+        } else {
+          stopLoop();
+        }
+      };
+      document.addEventListener("visibilitychange", handleVisibilityChange);
+
+      const handleContentVisibilityChange = (event: Event) => {
+        const cvEvent = event as Event & { skipped?: boolean };
+        isStageVisible = !cvEvent.skipped;
+        if (isStageVisible) {
+          startLoop();
+        } else {
+          stopLoop();
+        }
+      };
+      const supportsContentVisibility =
+        typeof document !== "undefined" && "contentVisibility" in document.documentElement.style;
+      if (supportsContentVisibility) {
+        container.addEventListener("contentvisibilityautostatechange", handleContentVisibilityChange);
+      }
+
+      let io: IntersectionObserver | null = null;
+      if (typeof IntersectionObserver === "function") {
+        io = new IntersectionObserver(
+          (entries) => {
+            const entry = entries[0];
+            if (!entry) return;
+            isStageVisible = entry.isIntersecting;
+            if (isStageVisible) {
+              startLoop();
+            } else {
+              stopLoop();
+            }
+          },
+          { rootMargin: "120px" }
+        );
+        io.observe(container);
+      }
+
+      startLoop();
 
       return () => {
-        window.cancelAnimationFrame(rafId);
+        stopLoop();
+        document.removeEventListener("visibilitychange", handleVisibilityChange);
+        if (supportsContentVisibility) {
+          container.removeEventListener("contentvisibilityautostatechange", handleContentVisibilityChange);
+        }
+        io?.disconnect();
         ro.disconnect();
         renderer.domElement.removeEventListener("webglcontextlost", handleContextLost);
         for (const entry of nodeMeshes.values()) {
@@ -934,7 +1001,7 @@ const WorldviewGraph3DStage = forwardRef<WorldviewGraph3DHandle, WorldviewGraph3
             860
           );
         }}
-        className="relative h-full w-full overflow-hidden select-none cursor-grab active:cursor-grabbing"
+        className="inklore-cv-auto relative h-full w-full overflow-hidden select-none cursor-grab active:cursor-grabbing"
       >
         {/* Projected Floating Predicate Pills */}
         {edges.map((edge) => {
@@ -1052,6 +1119,8 @@ const WorldviewGraph3DStage = forwardRef<WorldviewGraph3DHandle, WorldviewGraph3
                   <img
                     src={`/v1/platform/files/${encodeURIComponent(node.portraitFileId!)}/download`}
                     alt={node.label}
+                    loading="lazy"
+                    decoding="async"
                     draggable={false}
                     className="w-full h-full object-cover"
                     onError={() => onPortraitError(node.id)}

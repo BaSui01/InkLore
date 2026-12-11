@@ -860,6 +860,8 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                             <img
                               src={accountAvatar}
                               alt={displayLabel}
+                              loading="lazy"
+                              decoding="async"
                               className="h-full w-full object-cover"
                               onError={() => setAccountAvatarBroken(true)}
                             />

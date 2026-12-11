@@ -3,7 +3,7 @@
  * 注入语义 CSS 变量与 Tailwind 暗黑模式类名
  */
 
-import React, { createContext, useContext, useState, useEffect, useMemo } from "react";
+import React, { createContext, useContext, useState, useEffect, useLayoutEffect, useMemo } from "react";
 import { Audience } from "@inklore/contracts";
 import {
   THEME_TOKENS,
@@ -41,6 +41,8 @@ function isValidAccent(val: string | null): val is ThemeAccent {
   return val != null && (VALID_ACCENTS as readonly string[]).includes(val);
 }
 
+const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
+
 const ThemeContext = createContext<ThemeContextValue | null>(null);
 
 export interface ThemeProviderProps {
@@ -54,23 +56,55 @@ export interface ThemeProviderProps {
 export function ThemeProvider({
   children,
   audience,
-  defaultMode = "light",
+  defaultMode,
   defaultAccent = "sage",
   defaultSurface,
 }: ThemeProviderProps) {
   const resolvedDefaultSurface: ThemeSurface =
     defaultSurface ?? (audience === "admin" ? "glass" : "solid");
   const keySuffix = audience === "admin" ? "_v2" : "";
+  const themeStorageKey = `inklore_${audience}_theme${keySuffix}`;
 
   const [mode, setModeState] = useState<ThemeMode>(() => {
     if (typeof localStorage !== "undefined") {
-      const saved = localStorage.getItem(`inklore_${audience}_theme${keySuffix}`);
+      const saved = localStorage.getItem(themeStorageKey);
       if (saved === "light" || saved === "dark") {
         return saved;
       }
     }
-    return defaultMode;
+    if (defaultMode) {
+      return defaultMode;
+    }
+    if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
+      return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+    }
+    return "light";
   });
+
+  useEffect(() => {
+    if (defaultMode) return;
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    if (typeof localStorage !== "undefined") {
+      const saved = localStorage.getItem(themeStorageKey);
+      if (saved === "light" || saved === "dark") return;
+    }
+
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const handleChange = (event: MediaQueryListEvent) => {
+      if (typeof localStorage !== "undefined") {
+        const saved = localStorage.getItem(themeStorageKey);
+        if (saved === "light" || saved === "dark") return;
+      }
+      setModeState(event.matches ? "dark" : "light");
+    };
+
+    if (typeof mq.addEventListener === "function") {
+      mq.addEventListener("change", handleChange);
+      return () => mq.removeEventListener("change", handleChange);
+    }
+    mq.addListener(handleChange);
+    return () => mq.removeListener(handleChange);
+  }, [defaultMode, themeStorageKey]);
 
   const [accent, setAccentState] = useState<ThemeAccent>(() => {
     if (typeof localStorage !== "undefined") {
@@ -134,8 +168,8 @@ export function ThemeProvider({
     };
   }, [audience, mode, accentPalette]);
 
-  // 注入 CSS 变量到 document.documentElement
-  useEffect(() => {
+  // 同步提交 CSS 变量与 color-scheme，避免首屏闪烁
+  useIsomorphicLayoutEffect(() => {
     const root = document.documentElement;
     root.style.setProperty("--bg-canvas", tokens.bgCanvas);
     root.style.setProperty("--bg-surface", tokens.bgSurface);

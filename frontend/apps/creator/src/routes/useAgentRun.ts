@@ -181,12 +181,24 @@ export function useAgentRun(
         setSnapshot(stream.getBuffer().getAggregatedState()); cursor.current = stream.getCursor();
         if (isHistoricalReplay) return;
         if (event.event === "run.started") setStatus("running");
+        if (event.event === "question.answered") setStatus("running");
         if (event.event === "approval.required") setStatus("waiting_approval");
         if (event.event === "question.required") setStatus("waiting_clarification");
         if (event.event === "workspace.changed" && event.payload) {
           onWorkspaceChangedRef.current?.(event.payload as WorkspaceChangedPayload);
         }
-        const nodePayload = event.payload as { parent_node_id?: string; agent_key?: string } | undefined;
+        const nodePayload = event.payload as { parent_node_id?: string; agent_key?: string; status?: string } | undefined;
+        if (
+          event.event === "node.updated" &&
+          !nodePayload?.parent_node_id &&
+          nodePayload?.status === "running"
+        ) {
+          setStatus((prev) =>
+            prev === "waiting_clarification" || prev === "waiting_approval" || prev === "queued"
+              ? "running"
+              : prev
+          );
+        }
         if (
           ["question.required", "question.answered", "approval.required"].includes(event.event) ||
           (event.event === "node.updated" && Boolean(nodePayload?.parent_node_id || nodePayload?.agent_key)) ||
@@ -245,6 +257,10 @@ export function useAgentRun(
     window.addEventListener("online", reconcile); document.addEventListener("visibilitychange", reconcile);
     return () => { clearInterval(timer); window.removeEventListener("online", reconcile); document.removeEventListener("visibilitychange", reconcile); };
   }, [open, run?.id, run?.status, refresh]);
+  const reconnectStream = useCallback(() => {
+    setStale(false);
+    setRestart((value) => value + 1);
+  }, []);
   return {
     run,
     status,
@@ -263,6 +279,7 @@ export function useAgentRun(
     refreshWallet,
     adopt,
     refresh,
+    reconnectStream,
     handleError,
     clear,
   };

@@ -368,6 +368,8 @@ export function DocsDetailPanel({
             <img
               src={mediaUrl}
               alt={media.caption || media.kind}
+              loading="lazy"
+              decoding="async"
               className="max-h-[68vh] w-auto max-w-full rounded-lg object-contain"
             />
           </div>

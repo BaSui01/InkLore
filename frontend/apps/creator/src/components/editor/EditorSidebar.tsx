@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { BookPlus, RefreshCw, Search, X } from "lucide-react";
-import { Button, ErrorPresenter, Input, Modal, Textarea, cn, useToast } from "@inklore/ui";
+import { Button, ErrorPresenter, Input, isImeComposing, Modal, Textarea, cn, useToast } from "@inklore/ui";
 import { getApiSDK, reportSafeDiagnostic, safeErrorText } from "@inklore/transport";
 import { useTranslation } from "@inklore/i18n";
 import {
@@ -196,6 +196,7 @@ export function EditorSidebar({
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
               onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing || isImeComposing(e)) return;
                 if (e.key === "Enter") setDebouncedSearch(searchInput);
               }}
               placeholder="搜索目录、设定、章纲、文档..."

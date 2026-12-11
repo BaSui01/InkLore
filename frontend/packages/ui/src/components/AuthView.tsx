@@ -10,7 +10,7 @@
  * - 完整流转：登录、注册、找回密码、第三方登录（GitHub、Google、微信）无缝切换
  */
 
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useId } from "react";
 import { useTranslation } from "@inklore/i18n";
 import { Input } from "./Input";
 import { Button } from "./Button";
@@ -123,6 +123,7 @@ export function AuthView({
   className,
 }: AuthViewProps) {
   const { t } = useTranslation();
+  const fieldIdPrefix = useId();
   const toast = useToast();
   const notifyApiError = useApiErrorNotifier();
 
@@ -597,11 +598,16 @@ export function AuthView({
 
           {/* 邮箱输入 */}
           <div>
-            <label className="block text-[12px] font-medium tracking-wide text-[var(--text-secondary)] mb-1.5">
+            <label
+              htmlFor={`${fieldIdPrefix}-login-email`}
+              className="block text-[12px] font-medium tracking-wide text-[var(--text-secondary)] mb-1.5"
+            >
               {allowUsername && loginMethod === "password" ? t("auth.login_identifier") : t("auth.email")}
             </label>
             <div className="relative">
               <Input
+                id={`${fieldIdPrefix}-login-email`}
+                name={allowUsername && loginMethod === "password" ? "username" : "email"}
                 type={allowUsername && loginMethod === "password" ? "text" : "email"}
                 value={email}
                 onChange={(e) => {
@@ -612,6 +618,10 @@ export function AuthView({
                 className={`pl-10 text-sm h-[46px] rounded-[15px] ${fieldErrorStyle("email")}`}
                 aria-invalid={errorField === "email" || undefined}
                 autoComplete={allowUsername && loginMethod === "password" ? "username" : "email"}
+                spellCheck={false}
+                autoCapitalize="none"
+                autoCorrect="off"
+                enterKeyHint="next"
                 autoFocus
                 required
               />
@@ -623,7 +633,10 @@ export function AuthView({
           {loginMethod === "password" && (
             <div>
               <div className="flex items-center justify-between mb-1.5">
-                <label className="text-[12px] font-medium tracking-wide text-[var(--text-secondary)]">
+                <label
+                  htmlFor={`${fieldIdPrefix}-login-password`}
+                  className="text-[12px] font-medium tracking-wide text-[var(--text-secondary)]"
+                >
                   {t("auth.password")}
                 </label>
                 {allowForgotPassword && (
@@ -638,6 +651,8 @@ export function AuthView({
               </div>
               <div className="relative">
                 <Input
+                  id={`${fieldIdPrefix}-login-password`}
+                  name="password"
                   type={showPassword ? "text" : "password"}
                   value={password}
                   onChange={(e) => {
@@ -647,6 +662,8 @@ export function AuthView({
                   placeholder={t("auth.password_ph")}
                   className={`pl-10 pr-10 text-sm h-[46px] rounded-[15px] ${fieldErrorStyle("password")}`}
                   aria-invalid={errorField === "password" || undefined}
+                  autoComplete="current-password"
+                  enterKeyHint="next"
                   required
                 />
                 <Lock className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -654,6 +671,8 @@ export function AuthView({
                   type="button"
                   onClick={() => setShowPassword(!showPassword)}
                   className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] transition-colors p-1.5 rounded-lg cursor-pointer"
+                  aria-label={showPassword ? t("auth.hide_password") : t("auth.show_password")}
+                  aria-pressed={showPassword}
                   title={showPassword ? t("auth.hide_password") : t("auth.show_password")}
                 >
                   {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -666,7 +685,10 @@ export function AuthView({
           {loginMethod === "code" && (
             <div>
               <div className="flex items-center justify-between mb-1.5">
-                <label className="text-[12px] font-medium tracking-wide text-[var(--text-secondary)]">
+                <label
+                  htmlFor={`${fieldIdPrefix}-login-code`}
+                  className="text-[12px] font-medium tracking-wide text-[var(--text-secondary)]"
+                >
                   {t("auth.verify_code")}
                 </label>
                 {allowForgotPassword && (
@@ -682,6 +704,8 @@ export function AuthView({
               <div className="flex gap-2.5">
                 <div className="relative flex-1">
                   <Input
+                    id={`${fieldIdPrefix}-login-code`}
+                    name="otp"
                     type="text"
                     value={verifyCode}
                     onChange={(e) => {
@@ -691,6 +715,9 @@ export function AuthView({
                     placeholder={t("auth.verify_code_ph")}
                     className={`pl-10 text-sm h-[46px] rounded-[15px] font-mono tracking-widest ${fieldErrorStyle("verifyCode")}`}
                     aria-invalid={errorField === "verifyCode" || undefined}
+                    autoComplete="one-time-code"
+                    inputMode="numeric"
+                    enterKeyHint="next"
                     maxLength={6}
                     required
                   />
@@ -716,12 +743,17 @@ export function AuthView({
 
           {/* 图形防刷验证码 */}
           <div>
-            <label className="block text-[12px] font-medium tracking-wide text-[var(--text-secondary)] mb-1.5">
+            <label
+              htmlFor={`${fieldIdPrefix}-login-captcha`}
+              className="block text-[12px] font-medium tracking-wide text-[var(--text-secondary)] mb-1.5"
+            >
               {t("auth.captcha")}
             </label>
             <div className="flex items-center gap-2.5">
               <div className="relative flex-1">
                 <Input
+                  id={`${fieldIdPrefix}-login-captcha`}
+                  name="captcha"
                   type="text"
                   value={captchaInput}
                   onChange={(e) => {
@@ -733,6 +765,9 @@ export function AuthView({
                   aria-invalid={errorField === "captcha" || undefined}
                   autoComplete="off"
                   spellCheck={false}
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  enterKeyHint="done"
                   maxLength={4}
                   required
                 />
@@ -797,11 +832,16 @@ export function AuthView({
         <form onSubmit={handleRegister} noValidate className="space-y-3.5">
           {/* 邮箱 */}
           <div>
-            <label className="block text-[12px] font-medium tracking-wide text-[var(--text-secondary)] mb-1.5">
+            <label
+              htmlFor={`${fieldIdPrefix}-register-email`}
+              className="block text-[12px] font-medium tracking-wide text-[var(--text-secondary)] mb-1.5"
+            >
               {t("auth.email")}
             </label>
             <div className="relative">
               <Input
+                id={`${fieldIdPrefix}-register-email`}
+                name="email"
                 type="email"
                 value={email}
                 onChange={(e) => {
@@ -811,6 +851,11 @@ export function AuthView({
                 placeholder={t("auth.email_ph")}
                 className={`pl-10 text-sm h-[46px] rounded-[15px] ${fieldErrorStyle("email")}`}
                 aria-invalid={errorField === "email" || undefined}
+                autoComplete="email"
+                spellCheck={false}
+                autoCapitalize="none"
+                autoCorrect="off"
+                enterKeyHint="next"
                 autoFocus
                 required
               />
@@ -820,11 +865,16 @@ export function AuthView({
 
           {/* 昵称/笔名 */}
           <div>
-            <label className="block text-[12px] font-medium tracking-wide text-[var(--text-secondary)] mb-1.5">
+            <label
+              htmlFor={`${fieldIdPrefix}-register-pen-name`}
+              className="block text-[12px] font-medium tracking-wide text-[var(--text-secondary)] mb-1.5"
+            >
               {t("auth.pen_name")}
             </label>
             <div className="relative">
               <Input
+                id={`${fieldIdPrefix}-register-pen-name`}
+                name="nickname"
                 type="text"
                 value={penName}
                 onChange={(e) => {
@@ -834,6 +884,8 @@ export function AuthView({
                 placeholder={t("auth.pen_name_ph")}
                 className={`pl-10 text-sm h-[46px] rounded-[15px] ${fieldErrorStyle("penName")}`}
                 aria-invalid={errorField === "penName" || undefined}
+                autoComplete="nickname"
+                enterKeyHint="next"
                 required
               />
               <User className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -843,12 +895,17 @@ export function AuthView({
           {/* 仅在真实邮件验证码后端接通时展示 */}
           {canUseEmailCodes && (
             <div>
-            <label className="block text-[12px] font-medium tracking-wide text-[var(--text-secondary)] mb-1.5">
+            <label
+              htmlFor={`${fieldIdPrefix}-register-code`}
+              className="block text-[12px] font-medium tracking-wide text-[var(--text-secondary)] mb-1.5"
+            >
               {t("auth.verify_code_optional")}
             </label>
             <div className="flex gap-2.5">
               <div className="relative flex-1">
                 <Input
+                  id={`${fieldIdPrefix}-register-code`}
+                  name="otp"
                   type="text"
                   value={verifyCode}
                   onChange={(e) => {
@@ -858,6 +915,9 @@ export function AuthView({
                   placeholder={t("auth.verify_code_ph")}
                   className={`pl-10 text-sm h-[46px] rounded-[15px] font-mono tracking-widest ${fieldErrorStyle("verifyCode")}`}
                   aria-invalid={errorField === "verifyCode" || undefined}
+                  autoComplete="one-time-code"
+                  inputMode="numeric"
+                  enterKeyHint="next"
                   maxLength={6}
                 />
                 <KeyRound className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -881,11 +941,16 @@ export function AuthView({
 
           {/* 密码 */}
           <div>
-            <label className="block text-[12px] font-medium tracking-wide text-[var(--text-secondary)] mb-1.5">
+            <label
+              htmlFor={`${fieldIdPrefix}-register-password`}
+              className="block text-[12px] font-medium tracking-wide text-[var(--text-secondary)] mb-1.5"
+            >
               {t("auth.password")}
             </label>
             <div className="relative">
               <Input
+                id={`${fieldIdPrefix}-register-password`}
+                name="new-password"
                 type={showPassword ? "text" : "password"}
                 value={password}
                 onChange={(e) => {
@@ -895,6 +960,8 @@ export function AuthView({
                 placeholder={t("auth.password_ph")}
                 className={`pl-10 pr-10 text-sm h-[46px] rounded-[15px] ${fieldErrorStyle("password")}`}
                 aria-invalid={errorField === "password" || undefined}
+                autoComplete="new-password"
+                enterKeyHint="next"
                 required
               />
               <Lock className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -902,6 +969,8 @@ export function AuthView({
                 type="button"
                 onClick={() => setShowPassword(!showPassword)}
                 className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] transition-colors p-1.5 rounded-lg cursor-pointer"
+                aria-label={showPassword ? t("auth.hide_password") : t("auth.show_password")}
+                aria-pressed={showPassword}
                 title={showPassword ? t("auth.hide_password") : t("auth.show_password")}
               >
                 {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -911,11 +980,16 @@ export function AuthView({
 
           {/* 确认密码 */}
           <div>
-            <label className="block text-[12px] font-medium tracking-wide text-[var(--text-secondary)] mb-1.5">
+            <label
+              htmlFor={`${fieldIdPrefix}-register-confirm-password`}
+              className="block text-[12px] font-medium tracking-wide text-[var(--text-secondary)] mb-1.5"
+            >
               {t("auth.password_confirm")}
             </label>
             <div className="relative">
               <Input
+                id={`${fieldIdPrefix}-register-confirm-password`}
+                name="confirm-password"
                 type={showConfirmPassword ? "text" : "password"}
                 value={confirmPassword}
                 onChange={(e) => {
@@ -925,6 +999,8 @@ export function AuthView({
                 placeholder={t("auth.password_confirm_ph")}
                 className={`pl-10 pr-10 text-sm h-[46px] rounded-[15px] ${fieldErrorStyle("confirmPassword")}`}
                 aria-invalid={errorField === "confirmPassword" || undefined}
+                autoComplete="new-password"
+                enterKeyHint="next"
                 required
               />
               <Lock className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -932,6 +1008,8 @@ export function AuthView({
                 type="button"
                 onClick={() => setShowConfirmPassword(!showConfirmPassword)}
                 className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] transition-colors p-1.5 rounded-lg cursor-pointer"
+                aria-label={showConfirmPassword ? t("auth.hide_password") : t("auth.show_password")}
+                aria-pressed={showConfirmPassword}
                 title={showConfirmPassword ? t("auth.hide_password") : t("auth.show_password")}
               >
                 {showConfirmPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -941,12 +1019,17 @@ export function AuthView({
 
           {/* 图形防刷验证码 */}
           <div>
-            <label className="block text-[12px] font-medium tracking-wide text-[var(--text-secondary)] mb-1.5">
+            <label
+              htmlFor={`${fieldIdPrefix}-register-captcha`}
+              className="block text-[12px] font-medium tracking-wide text-[var(--text-secondary)] mb-1.5"
+            >
               {t("auth.captcha")}
             </label>
             <div className="flex items-center gap-2.5">
               <div className="relative flex-1">
                 <Input
+                  id={`${fieldIdPrefix}-register-captcha`}
+                  name="captcha"
                   type="text"
                   value={captchaInput}
                   onChange={(e) => {
@@ -958,6 +1041,9 @@ export function AuthView({
                   aria-invalid={errorField === "captcha" || undefined}
                   autoComplete="off"
                   spellCheck={false}
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  enterKeyHint="done"
                   maxLength={4}
                   required
                 />
@@ -1057,11 +1143,16 @@ export function AuthView({
         <form onSubmit={handleForgotPassword} noValidate className="space-y-4">
           {/* 邮箱 */}
           <div>
-            <label className="block text-[12px] font-medium tracking-wide text-[var(--text-secondary)] mb-1.5">
+            <label
+              htmlFor={`${fieldIdPrefix}-reset-email`}
+              className="block text-[12px] font-medium tracking-wide text-[var(--text-secondary)] mb-1.5"
+            >
               {t("auth.email")}
             </label>
             <div className="relative">
               <Input
+                id={`${fieldIdPrefix}-reset-email`}
+                name="email"
                 type="email"
                 value={email}
                 onChange={(e) => {
@@ -1071,6 +1162,11 @@ export function AuthView({
                 placeholder={t("auth.email_ph")}
                 className={`pl-10 text-sm h-[46px] rounded-[15px] ${fieldErrorStyle("email")}`}
                 aria-invalid={errorField === "email" || undefined}
+                autoComplete="email"
+                spellCheck={false}
+                autoCapitalize="none"
+                autoCorrect="off"
+                enterKeyHint="next"
                 autoFocus
                 required
               />
@@ -1080,12 +1176,17 @@ export function AuthView({
 
           {/* 邮箱安全验证码 */}
           <div>
-            <label className="block text-[12px] font-medium tracking-wide text-[var(--text-secondary)] mb-1.5">
+            <label
+              htmlFor={`${fieldIdPrefix}-reset-code`}
+              className="block text-[12px] font-medium tracking-wide text-[var(--text-secondary)] mb-1.5"
+            >
               {t("auth.verify_code")}
             </label>
             <div className="flex gap-2.5">
               <div className="relative flex-1">
                 <Input
+                  id={`${fieldIdPrefix}-reset-code`}
+                  name="otp"
                   type="text"
                   value={verifyCode}
                   onChange={(e) => {
@@ -1095,6 +1196,9 @@ export function AuthView({
                   placeholder={t("auth.verify_code_ph")}
                   className={`pl-10 text-sm h-[46px] rounded-[15px] font-mono tracking-widest ${fieldErrorStyle("verifyCode")}`}
                   aria-invalid={errorField === "verifyCode" || undefined}
+                  autoComplete="one-time-code"
+                  inputMode="numeric"
+                  enterKeyHint="next"
                   maxLength={6}
                   required
                 />
@@ -1119,11 +1223,16 @@ export function AuthView({
 
           {/* 设置新密码 */}
           <div>
-            <label className="block text-[12px] font-medium tracking-wide text-[var(--text-secondary)] mb-1.5">
+            <label
+              htmlFor={`${fieldIdPrefix}-reset-password`}
+              className="block text-[12px] font-medium tracking-wide text-[var(--text-secondary)] mb-1.5"
+            >
               {t("auth.new_password")}
             </label>
             <div className="relative">
               <Input
+                id={`${fieldIdPrefix}-reset-password`}
+                name="new-password"
                 type={showNewPassword ? "text" : "password"}
                 value={newPassword}
                 onChange={(e) => {
@@ -1133,6 +1242,8 @@ export function AuthView({
                 placeholder={t("auth.new_password_ph")}
                 className={`pl-10 pr-10 text-sm h-[46px] rounded-[15px] ${fieldErrorStyle("newPassword")}`}
                 aria-invalid={errorField === "newPassword" || undefined}
+                autoComplete="new-password"
+                enterKeyHint="next"
                 required
               />
               <Lock className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -1140,6 +1251,8 @@ export function AuthView({
                 type="button"
                 onClick={() => setShowNewPassword(!showNewPassword)}
                 className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] transition-colors p-1.5 rounded-lg cursor-pointer"
+                aria-label={showNewPassword ? t("auth.hide_password") : t("auth.show_password")}
+                aria-pressed={showNewPassword}
                 title={showNewPassword ? t("auth.hide_password") : t("auth.show_password")}
               >
                 {showNewPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -1149,11 +1262,16 @@ export function AuthView({
 
           {/* 确认新密码 */}
           <div>
-            <label className="block text-[12px] font-medium tracking-wide text-[var(--text-secondary)] mb-1.5">
+            <label
+              htmlFor={`${fieldIdPrefix}-reset-confirm-password`}
+              className="block text-[12px] font-medium tracking-wide text-[var(--text-secondary)] mb-1.5"
+            >
               {t("auth.new_password_confirm")}
             </label>
             <div className="relative">
               <Input
+                id={`${fieldIdPrefix}-reset-confirm-password`}
+                name="confirm-new-password"
                 type={showConfirmNewPassword ? "text" : "password"}
                 value={confirmNewPassword}
                 onChange={(e) => {
@@ -1163,6 +1281,8 @@ export function AuthView({
                 placeholder={t("auth.new_password_confirm_ph")}
                 className={`pl-10 pr-10 text-sm h-[46px] rounded-[15px] ${fieldErrorStyle("confirmNewPassword")}`}
                 aria-invalid={errorField === "confirmNewPassword" || undefined}
+                autoComplete="new-password"
+                enterKeyHint="next"
                 required
               />
               <Lock className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -1170,6 +1290,8 @@ export function AuthView({
                 type="button"
                 onClick={() => setShowConfirmNewPassword(!showConfirmNewPassword)}
                 className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] transition-colors p-1.5 rounded-lg cursor-pointer"
+                aria-label={showConfirmNewPassword ? t("auth.hide_password") : t("auth.show_password")}
+                aria-pressed={showConfirmNewPassword}
                 title={showConfirmNewPassword ? t("auth.hide_password") : t("auth.show_password")}
               >
                 {showConfirmNewPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -1179,12 +1301,17 @@ export function AuthView({
 
           {/* 图形防刷验证码 */}
           <div>
-            <label className="block text-[12px] font-medium tracking-wide text-[var(--text-secondary)] mb-1.5">
+            <label
+              htmlFor={`${fieldIdPrefix}-reset-captcha`}
+              className="block text-[12px] font-medium tracking-wide text-[var(--text-secondary)] mb-1.5"
+            >
               {t("auth.captcha")}
             </label>
             <div className="flex items-center gap-2.5">
               <div className="relative flex-1">
                 <Input
+                  id={`${fieldIdPrefix}-reset-captcha`}
+                  name="captcha"
                   type="text"
                   value={captchaInput}
                   onChange={(e) => {
@@ -1196,6 +1323,9 @@ export function AuthView({
                   aria-invalid={errorField === "captcha" || undefined}
                   autoComplete="off"
                   spellCheck={false}
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  enterKeyHint="done"
                   maxLength={4}
                   required
                 />

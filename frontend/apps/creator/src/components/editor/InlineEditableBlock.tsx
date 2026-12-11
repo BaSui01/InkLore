@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AlertCircle, Check, Loader2 } from "lucide-react";
-import { cn } from "@inklore/ui";
+import { cn, isImeComposing } from "@inklore/ui";
 
 export interface InlineEditableBlockProps {
   label?: string;
@@ -75,6 +75,7 @@ export function InlineEditableBlock({
   const resizeTextarea = useCallback(() => {
     const el = textareaRef.current;
     if (!el || fullBleed) return;
+    if (typeof CSS !== "undefined" && CSS.supports("field-sizing", "content")) return;
     el.style.height = "auto";
     el.style.height = `${Math.max(el.scrollHeight, minRows * 22)}px`;
   }, [fullBleed, minRows]);
@@ -186,6 +187,7 @@ export function InlineEditableBlock({
       flushNow();
       return;
     }
+    if (e.nativeEvent.isComposing || isImeComposing(e)) return;
     if (singleLine && e.key === "Enter") {
       e.preventDefault();
       flushNow();
@@ -299,9 +301,10 @@ export function InlineEditableBlock({
             onChange={(e) => handleChange(e.target.value)}
             onKeyDown={handleKeyDown}
             placeholder={effectivePlaceholder}
+            style={!fullBleed ? { minHeight: `${minRows * 22}px` } : undefined}
             className={cn(
               "w-full resize-none border-0 bg-transparent p-0 text-sm leading-relaxed text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)]/75 placeholder:italic",
-              fullBleed ? "flex-1 min-h-[320px] font-mono" : "overflow-hidden"
+              fullBleed ? "flex-1 min-h-[320px] font-mono" : "inklore-field-sizing overflow-hidden"
             )}
           />
         )}

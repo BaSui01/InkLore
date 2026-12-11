@@ -76,7 +76,7 @@ export function BookCard({
 
   return (
     <article
-      className={`home-book-card${view === "list" ? " is-list" : ""}${selected ? " is-selected" : ""}${
+      className={`home-book-card inklore-cv-auto${view === "list" ? " is-list" : ""}${selected ? " is-selected" : ""}${
         selectionMode ? " is-selecting" : ""
       }`}
     >
@@ -103,6 +103,8 @@ export function BookCard({
               <img
                 src={coverUrl}
                 alt={novel.title}
+                loading="lazy"
+                decoding="async"
                 className="home-book-cover-img"
                 onError={() => setCoverFailed(true)}
               />

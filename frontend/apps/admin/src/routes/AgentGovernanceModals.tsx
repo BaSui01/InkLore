@@ -271,10 +271,10 @@ export function AgentEditModal(props: EditModalProps) {
         return true;
       }
       if (activeTab === "definitions") {
-        const origTools = [...(editingItem.tool_version_ids || [])].sort().join(",");
-        const currTools = [...formToolVersionIds].sort().join(",");
-        const origKinds = [...(editingItem.task_kinds || [])].sort().join(",");
-        const currKinds = [...formTaskKinds].sort().join(",");
+        const origTools = (editingItem.tool_version_ids || []).toSorted().join(",");
+        const currTools = formToolVersionIds.toSorted().join(",");
+        const origKinds = (editingItem.task_kinds || []).toSorted().join(",");
+        const currKinds = formTaskKinds.toSorted().join(",");
         return (
           formInstruction !== (editingItem.system_instruction || "") ||
           formNodeRole !== (editingItem.node_role || "writer") ||

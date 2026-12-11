@@ -24,6 +24,7 @@ import {
   ConfirmDialog,
   ErrorPresenter,
   Input,
+  isImeComposing,
   Modal,
   useToast,
 } from "@inklore/ui";
@@ -202,7 +203,7 @@ export function AgentSearchProvidersPanel({ searchQuery }: AgentSearchProvidersP
 
     const slots: Array<{ meta: SearchEngineMeta; provider: AgentSearchProviderView | null }> = [];
     for (const meta of SEARCH_ENGINE_CATALOG) {
-      const configuredList = [...(byType.get(meta.type) ?? [])].sort(
+      const configuredList = (byType.get(meta.type) ?? []).toSorted(
         (a, b) => a.priority - b.priority || a.title.localeCompare(b.title),
       );
       if (configuredList.length === 0) {
@@ -420,6 +421,7 @@ export function AgentSearchProvidersPanel({ searchQuery }: AgentSearchProvidersP
               onChange={(e) => setTestQuery(e.target.value)}
               placeholder={t("admin.search.tester_query_ph")}
               onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing || isImeComposing(e)) return;
                 if (e.key === "Enter") {
                   e.preventDefault();
                   void runLiveTest();

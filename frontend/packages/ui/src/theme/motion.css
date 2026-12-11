@@ -289,6 +289,30 @@
   scrollbar-gutter: stable;
 }
 
+.inklore-field-sizing {
+  field-sizing: content;
+}
+
+h1,
+h2,
+h3 {
+  text-wrap: balance;
+}
+
+.inklore-prose-pretty {
+  text-wrap: pretty;
+}
+
+.inklore-cv-auto {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 240px;
+}
+
+.inklore-cv-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 56px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .inklore-card:hover .inklore-card-surface,
   .inklore-card:active .inklore-card-surface {

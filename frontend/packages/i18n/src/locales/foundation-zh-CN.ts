@@ -78,6 +78,7 @@ export const foundationZhCN: Record<string, string> = {
   "ui.navMoveDown": "下移一项",
   "ui.navMenuOpen": "打开导航菜单",
   "ui.navMenuClose": "关闭导航菜单",
+  "ui.skipToContent": "跳到主内容",
   "ui.diffSplit": "双栏对照",
   "ui.diffUnified": "单栏行内",
   "ui.diffPrevChange": "上一处变更",

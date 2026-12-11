@@ -127,7 +127,7 @@ export function sortCatalogDefinitions(
   definitions: CatalogDefinition[],
   scene: OrchestrationScene
 ): CatalogDefinition[] {
-  return [...definitions].sort((a, b) => {
+  return definitions.toSorted((a, b) => {
     const aCompat = isDefinitionCompatibleWithScene(a, scene) ? 0 : 1;
     const bCompat = isDefinitionCompatibleWithScene(b, scene) ? 0 : 1;
     if (aCompat !== bCompat) return aCompat - bCompat;
@@ -150,7 +150,7 @@ export function sortCatalogWorkflows(
   workflows: CatalogWorkflow[],
   scene: OrchestrationScene
 ): CatalogWorkflow[] {
-  return [...workflows].sort((a, b) => {
+  return workflows.toSorted((a, b) => {
     const aCompat = isWorkflowCompatibleWithScene(a, scene) ? 0 : 1;
     const bCompat = isWorkflowCompatibleWithScene(b, scene) ? 0 : 1;
     if (aCompat !== bCompat) return aCompat - bCompat;

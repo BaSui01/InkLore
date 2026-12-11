@@ -40,6 +40,7 @@ export interface ChronologicalNodeMeta {
   cost_micros?: number;
   status: string;
   phase?: string;
+  error_code?: string | null;
 }
 
 export interface RunChronologicalStreamProps {
@@ -434,12 +435,20 @@ export const RunChronologicalStream: React.FC<RunChronologicalStreamProps> = ({
           .filter(Boolean)
           .join("\n\n");
         const subProse = (sub.textBuffer || "").trim() || artifactText || (sub.outputSummary || "").trim();
+        const subErrorCode = sub.errorCode || nodeMeta?.error_code || null;
+        const subErrorMessage = (sub.errorMessage || "").trim();
+        const failedSubTools = sub.completedTools.filter((t) => !t.success);
         const hasLongProse = subProse.length > 420 || subProse.split("\n").length > 8;
         const isProseExpanded = Boolean(expandedSubProse[sub.id]);
 
         const hasExpandableDetails =
-          Boolean(sub.taskSummary) || subProcessCount > 0 || Boolean(subProse);
-        const defaultOpen = isNodeRunning || Boolean(subProse) || subProcessCount > 0;
+          Boolean(sub.taskSummary) ||
+          subProcessCount > 0 ||
+          Boolean(subProse) ||
+          Boolean(subErrorCode) ||
+          Boolean(subErrorMessage) ||
+          isNodeFail;
+        const defaultOpen = isNodeRunning || isNodeFail || Boolean(subProse) || subProcessCount > 0;
         const isOpen = expandedSubagents[sub.id] ?? defaultOpen;
 
         const defaultProcessOpen = isNodeRunning || !subProse;
@@ -739,6 +748,34 @@ export const RunChronologicalStream: React.FC<RunChronologicalStreamProps> = ({
                         {isProseExpanded ? "收起报告" : "展开完整报告"}
                       </button>
                     ) : null}
+                  </div>
+                ) : null}
+
+                {isNodeFail || subErrorCode || subErrorMessage ? (
+                  <div
+                    role="alert"
+                    className="border-l-2 border-[var(--status-danger)]/75 pl-2.5 py-0.5 text-[11.5px] leading-relaxed text-[var(--status-danger)] space-y-0.5"
+                  >
+                    <div className="flex flex-wrap items-center gap-1.5 font-medium">
+                      <span>{effectiveStatus === "cancelled" ? "子代理已取消" : "子代理执行中断"}</span>
+                      {subErrorCode ? (
+                        <code className="rounded bg-[var(--status-danger-bg)] px-1.5 py-px font-mono text-[10.5px]">
+                          {subErrorCode}
+                        </code>
+                      ) : null}
+                    </div>
+                    <p className="text-[11px] text-[var(--text-secondary)]">
+                      {subErrorMessage ||
+                        (failedSubTools.length > 0
+                          ? `工具调用异常：${failedSubTools
+                              .map((t) => `${resolveToolLabel(t.tool_key)}${t.error_code ? ` (${t.error_code})` : ""}`)
+                              .join("、")}`
+                          : "该子代理在产出最终报告前异常中断，未能输出正文结果。")}
+                    </p>
+                  </div>
+                ) : !subProse && isNodeRunning && subToolCount > 0 && subActive.length === 0 ? (
+                  <div className="text-[11px] text-[var(--text-muted)] italic">
+                    正在梳理工具结果并生成汇报…
                   </div>
                 ) : null}
               </div>

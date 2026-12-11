@@ -10,7 +10,7 @@ import {
   Plus,
   Trash2,
 } from "lucide-react";
-import { Button, ConfirmDialog, Input, Modal, Textarea, cn, useToast } from "@inklore/ui";
+import { Button, ConfirmDialog, Input, isImeComposing, Modal, Textarea, cn, useToast } from "@inklore/ui";
 import { getApiSDK, reportSafeDiagnostic, safeErrorText } from "@inklore/transport";
 import { useTranslation } from "@inklore/i18n";
 import { Chapter, Volume, isValidRevision } from "@inklore/contracts";
@@ -256,7 +256,7 @@ export function SidebarCatalogTab({
 
   const sortedVolumes = useMemo(
     () =>
-      [...volumes].sort(
+      volumes.toSorted(
         (a, b) => (a.position ?? a.order_index ?? 0) - (b.position ?? b.order_index ?? 0)
       ),
     [volumes]
@@ -264,7 +264,7 @@ export function SidebarCatalogTab({
 
   const sortedChapters = useMemo(
     () =>
-      [...chapters].sort(
+      chapters.toSorted(
         (a, b) => (a.position ?? a.order_index ?? 0) - (b.position ?? b.order_index ?? 0)
       ),
     [chapters]
@@ -549,6 +549,7 @@ export function SidebarCatalogTab({
                     if (inlineError) setInlineError(null);
                   }}
                   onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing || isImeComposing(e)) return;
                     if (e.key === "Enter") {
                       e.preventDefault();
                       void commitInlineEdit();
@@ -715,6 +716,7 @@ export function SidebarCatalogTab({
                           if (inlineError) setInlineError(null);
                         }}
                         onKeyDown={(e) => {
+                          if (e.nativeEvent.isComposing || isImeComposing(e)) return;
                           if (e.key === "Enter") {
                             e.preventDefault();
                             void commitInlineEdit();

@@ -199,6 +199,8 @@ export function ProfileSettingsModal({ open, onClose, onOpenAgentSettings }: Pro
               <img
                 src={avatarUrl.trim()}
                 alt={displayName || t("home.author")}
+                loading="lazy"
+                decoding="async"
                 className="h-full w-full object-cover"
                 onError={() => setAvatarBroken(true)}
               />
@@ -247,6 +249,8 @@ export function ProfileSettingsModal({ open, onClose, onOpenAgentSettings }: Pro
               <img
                 src={avatarUrl.trim()}
                 alt={displayName || t("home.author")}
+                loading="lazy"
+                decoding="async"
                 className="h-full w-full object-cover"
                 onError={() => setAvatarBroken(true)}
               />

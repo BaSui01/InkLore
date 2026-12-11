@@ -15,7 +15,7 @@ import {
   Wrench,
   X,
 } from "lucide-react";
-import { Badge, CopyButton, Input, SegmentedControl, useToast } from "@inklore/ui";
+import { Badge, CopyButton, Input, isImeComposing, SegmentedControl, useToast } from "@inklore/ui";
 import { useTranslation } from "@inklore/i18n";
 import type { PlatformMcpToolSummary } from "../api/adminApi";
 
@@ -351,6 +351,7 @@ export function McpOpsToolsPanel({ tools, resources, runtimeReadOnly }: McpOpsTo
               value={rawSearch}
               onChange={(e) => setRawSearch(e.target.value)}
               onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing || isImeComposing(e)) return;
                 if (e.key === "Enter") {
                   setDebouncedSearch(rawSearch.trim().toLowerCase());
                 }

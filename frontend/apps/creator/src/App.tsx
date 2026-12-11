@@ -1,24 +1,39 @@
-import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import React, { Suspense, lazy, useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { BarChart3, BookOpen, Check, ChevronDown, Compass, Feather, Globe, Languages, Library, LogOut, Moon, Search, SlidersHorizontal, Sun, User, X } from "lucide-react";
 import { AppShell, type AppNavItem, Button, SegmentedControl, ThemeProvider, cn, useAppShell, useImeComposition, useTheme } from "@inklore/ui";
 import { I18nProvider, useI18n } from "@inklore/i18n";
 import { type AgentApprovalMode, type Novel } from "@inklore/contracts";
 import { getApiSDK, reportSafeDiagnostic } from "@inklore/transport";
-import { HomeRoute } from "./routes/HomeRoute";
-import { EditorRoute } from "./routes/EditorRoute";
-import { OutlineRoute } from "./routes/OutlineRoute";
-import { WorldviewRoute } from "./routes/WorldviewRoute";
-import { AnalysisRoute } from "./routes/AnalysisRoute";
-import { KnowledgeRoute } from "./routes/KnowledgeRoute";
-import { CreatorLoginRoute } from "./routes/CreatorLoginRoute";
 import { CreatorSessionProvider, useCreatorSession } from "./context/CreatorSessionContext";
 import { WorkspaceSyncProvider, useWorkspaceSync } from "./context/WorkspaceSyncContext";
 import type { CreateNovelAgentRole } from "./components/home/CreateNovelDialog";
-import { CreatorAgentSettingsModal } from "./components/CreatorAgentSettingsModal";
-import { CreatorCommandPalette } from "./components/CreatorCommandPalette";
+
+const HomeRoute = lazy(() => import("./routes/HomeRoute").then((m) => ({ default: m.HomeRoute })));
+const EditorRoute = lazy(() => import("./routes/EditorRoute").then((m) => ({ default: m.EditorRoute })));
+const OutlineRoute = lazy(() => import("./routes/OutlineRoute").then((m) => ({ default: m.OutlineRoute })));
+const WorldviewRoute = lazy(() => import("./routes/WorldviewRoute").then((m) => ({ default: m.WorldviewRoute })));
+const AnalysisRoute = lazy(() => import("./routes/AnalysisRoute").then((m) => ({ default: m.AnalysisRoute })));
+const KnowledgeRoute = lazy(() => import("./routes/KnowledgeRoute").then((m) => ({ default: m.KnowledgeRoute })));
+const CreatorLoginRoute = lazy(() => import("./routes/CreatorLoginRoute").then((m) => ({ default: m.CreatorLoginRoute })));
+const CreatorAgentSettingsModal = lazy(() => import("./components/CreatorAgentSettingsModal").then((m) => ({ default: m.CreatorAgentSettingsModal })));
+const CreatorCommandPalette = lazy(() => import("./components/CreatorCommandPalette").then((m) => ({ default: m.CreatorCommandPalette })));
 
 import { AUTH_VIEWS, type CreatorView, type NavView, authPath, creatorPath, isHomeShellView, isPublicHomeView, navigateCreator, normalizeCreatorLocation, readCreatorLocation, subscribeCreatorLocation } from "./navigation";
 export type { CreatorView, NavView } from "./navigation";
+
+function RouteLoadingFallback({ fullScreen = false, label }: { fullScreen?: boolean; label: string }) {
+  return (
+    <div
+      className={cn(
+        "flex flex-col items-center justify-center bg-[var(--bg-canvas)] text-[var(--text-secondary)]",
+        fullScreen ? "min-h-dvh w-full" : "flex-1 min-h-[280px] w-full"
+      )}
+    >
+      <div className="w-7 h-7 border-2 border-[var(--action-primary)] border-t-transparent rounded-full animate-spin" />
+      <p className="mt-3 text-xs font-mono tracking-wider">{label}</p>
+    </div>
+  );
+}
 
 function CreatorSidebarFooter({ onOpenAgentSettings }: { onOpenAgentSettings?: () => void }) {
   const { collapsed, mobileNavOpen } = useAppShell();
@@ -511,20 +526,24 @@ function CreatorContent() {
   if (isHomeShellView(currentView)) {
     return (
       <>
-        <HomeRoute
-          activePage={currentView}
-          onSelectPage={(page) => navigateTo(page)}
-          onOpenNovel={handleOpenNovel}
-          onNavigate={navigateTo}
-          idea={homeIdea}
-          onIdeaChange={setHomeIdea}
-          onOpenAgentSettings={isAuthenticated ? () => setAgentSettingsOpen(true) : undefined}
-        />
-        {isAuthenticated ? (
-          <CreatorAgentSettingsModal
-            open={agentSettingsOpen}
-            onClose={() => setAgentSettingsOpen(false)}
+        <Suspense fallback={<RouteLoadingFallback fullScreen label={t("common.loading")} />}>
+          <HomeRoute
+            activePage={currentView}
+            onSelectPage={(page) => navigateTo(page)}
+            onOpenNovel={handleOpenNovel}
+            onNavigate={navigateTo}
+            idea={homeIdea}
+            onIdeaChange={setHomeIdea}
+            onOpenAgentSettings={isAuthenticated ? () => setAgentSettingsOpen(true) : undefined}
           />
+        </Suspense>
+        {isAuthenticated && agentSettingsOpen ? (
+          <Suspense fallback={null}>
+            <CreatorAgentSettingsModal
+              open={agentSettingsOpen}
+              onClose={() => setAgentSettingsOpen(false)}
+            />
+          </Suspense>
         ) : null}
       </>
     );
@@ -533,7 +552,7 @@ function CreatorContent() {
   // 会话初始化引导中：展示居中优雅加载指示器，避免未鉴权闪烁
   if (snapshot.status === "bootstrapping") {
     return (
-      <div className="h-screen w-screen flex flex-col items-center justify-center bg-[var(--bg-canvas)] text-[var(--text-secondary)]">
+      <div className="h-dvh w-full flex flex-col items-center justify-center bg-[var(--bg-canvas)] text-[var(--text-secondary)]">
         <div className="w-8 h-8 border-2 border-[var(--action-primary)] border-t-transparent rounded-full animate-spin" />
         <p className="mt-4 text-xs font-mono tracking-wider">{t("common.loading")}</p>
       </div>
@@ -544,33 +563,37 @@ function CreatorContent() {
   if (!isAuthenticated || AUTH_VIEWS.includes(currentView)) {
     const authMode = (AUTH_VIEWS.includes(currentView) ? currentView : "login") as "login" | "register" | "forgot-password";
     return (
-      <CreatorLoginRoute
-        mode={authMode}
-        onNavigateMode={(m) => navigateTo(m, returnTo)}
-      />
+      <Suspense fallback={<RouteLoadingFallback fullScreen label={t("common.loading")} />}>
+        <CreatorLoginRoute
+          mode={authMode}
+          onNavigateMode={(m) => navigateTo(m, returnTo)}
+        />
+      </Suspense>
     );
   }
 
   // 当处于编辑器视图时，彻底独立全屏，绝不渲染外层导航侧栏与外层顶栏！
   if (canRenderEditor) {
     return (
-      <EditorRoute
-        key={`${snapshot.sessionEpoch}:${editorSessionKeyRef.current}`}
-        novelId={activeNovelId}
-        initialAgentLaunch={
-          pendingAgentLaunch?.novelId === activeNovelId ? pendingAgentLaunch : null
-        }
-        onConsumeAgentLaunch={() => setPendingAgentLaunch(null)}
-        onNovelBound={(newId) => {
-          justBoundNovelRef.current = true;
-          setPendingAgentLaunch(null);
-          const nextParams = new URLSearchParams(window.location.search);
-          nextParams.set("novelId", newId);
-          nextParams.set("agentOpen", "1");
-          navigateCreator(`/editor?${nextParams.toString()}`, true);
-        }}
-        onBack={() => navigateTo("home")}
-      />
+      <Suspense fallback={<RouteLoadingFallback fullScreen label={t("common.loading")} />}>
+        <EditorRoute
+          key={`${snapshot.sessionEpoch}:${editorSessionKeyRef.current}`}
+          novelId={activeNovelId}
+          initialAgentLaunch={
+            pendingAgentLaunch?.novelId === activeNovelId ? pendingAgentLaunch : null
+          }
+          onConsumeAgentLaunch={() => setPendingAgentLaunch(null)}
+          onNovelBound={(newId) => {
+            justBoundNovelRef.current = true;
+            setPendingAgentLaunch(null);
+            const nextParams = new URLSearchParams(window.location.search);
+            nextParams.set("novelId", newId);
+            nextParams.set("agentOpen", "1");
+            navigateCreator(`/editor?${nextParams.toString()}`, true);
+          }}
+          onBack={() => navigateTo("home")}
+        />
+      </Suspense>
     );
   }
 
@@ -667,13 +690,18 @@ function CreatorContent() {
       sidebarFooter={<CreatorSidebarFooter onOpenAgentSettings={() => setAgentSettingsOpen(true)} />}
       mainClassName="min-h-0 overflow-hidden"
     >
-      <CreatorAgentSettingsModal
-        open={agentSettingsOpen}
-        onClose={() => setAgentSettingsOpen(false)}
-        novelId={resolvedNovelId || undefined}
-      />
-      <CreatorCommandPalette
-        actions={[
+      {agentSettingsOpen ? (
+        <Suspense fallback={null}>
+          <CreatorAgentSettingsModal
+            open={agentSettingsOpen}
+            onClose={() => setAgentSettingsOpen(false)}
+            novelId={resolvedNovelId || undefined}
+          />
+        </Suspense>
+      ) : null}
+      <Suspense fallback={null}>
+        <CreatorCommandPalette
+          actions={[
           {
             id: "ws-home",
             group: "导航",
@@ -717,41 +745,44 @@ function CreatorContent() {
             onSelect: () => setAgentSettingsOpen(true),
           },
         ]}
-      />
+        />
+      </Suspense>
       <div key={workspaceView} className="inklore-route-enter h-full">
-        {workspaceView === "outline" && (
-          <OutlineRoute
-            key={`${snapshot.sessionEpoch}:${resolvedNovelId || "empty"}`}
-            novelId={resolvedNovelId || undefined}
-            onOpenChapter={(chapterId) =>
-              navigateCreator(`/editor?${new URLSearchParams({ novelId: resolvedNovelId || "", chapterId })}`)
-            }
-            onOpenAgentAssist={(nId: string, instruction?: string) =>
-              handleOpenNovel(nId, { role: "architect", instruction })
-            }
-          />
-        )}
-        {workspaceView === "worldview" && (
-          <WorldviewRoute
-            key={`${snapshot.sessionEpoch}:${resolvedNovelId || "empty"}`}
-            novelId={resolvedNovelId || undefined}
-            onOpenAgentAssist={(nId: string, instruction?: string) =>
-              handleOpenNovel(nId, { role: "architect", instruction })
-            }
-          />
-        )}
-        {workspaceView === "knowledge" && (
-          <KnowledgeRoute
-            key={`${snapshot.sessionEpoch}:${resolvedNovelId || "global"}`}
-            novelId={resolvedNovelId || undefined}
-          />
-        )}
-        {workspaceView === "analysis" && (
-          <AnalysisRoute
-            key={`${snapshot.sessionEpoch}:${resolvedNovelId || "empty"}`}
-            novelId={resolvedNovelId || undefined}
-          />
-        )}
+        <Suspense fallback={<RouteLoadingFallback label={t("common.loading")} />}>
+          {workspaceView === "outline" && (
+            <OutlineRoute
+              key={`${snapshot.sessionEpoch}:${resolvedNovelId || "empty"}`}
+              novelId={resolvedNovelId || undefined}
+              onOpenChapter={(chapterId) =>
+                navigateCreator(`/editor?${new URLSearchParams({ novelId: resolvedNovelId || "", chapterId })}`)
+              }
+              onOpenAgentAssist={(nId: string, instruction?: string) =>
+                handleOpenNovel(nId, { role: "architect", instruction })
+              }
+            />
+          )}
+          {workspaceView === "worldview" && (
+            <WorldviewRoute
+              key={`${snapshot.sessionEpoch}:${resolvedNovelId || "empty"}`}
+              novelId={resolvedNovelId || undefined}
+              onOpenAgentAssist={(nId: string, instruction?: string) =>
+                handleOpenNovel(nId, { role: "architect", instruction })
+              }
+            />
+          )}
+          {workspaceView === "knowledge" && (
+            <KnowledgeRoute
+              key={`${snapshot.sessionEpoch}:${resolvedNovelId || "global"}`}
+              novelId={resolvedNovelId || undefined}
+            />
+          )}
+          {workspaceView === "analysis" && (
+            <AnalysisRoute
+              key={`${snapshot.sessionEpoch}:${resolvedNovelId || "empty"}`}
+              novelId={resolvedNovelId || undefined}
+            />
+          )}
+        </Suspense>
       </div>
     </AppShell>
   );

@@ -9,6 +9,7 @@ import {
   CopyButton,
   Drawer,
   ErrorPresenter,
+  isImeComposing,
   SegmentedControl,
   SkeletonCard,
   SkeletonTableRows,
@@ -235,6 +236,7 @@ export function AgentRunAudit() {
                 value={keywordInput}
                 onChange={(e) => setKeywordInput(e.target.value)}
                 onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing || isImeComposing(e)) return;
                   if (e.key === "Enter") {
                     if (debounceRef.current) clearTimeout(debounceRef.current);
                     setDebouncedKeyword(keywordInput);

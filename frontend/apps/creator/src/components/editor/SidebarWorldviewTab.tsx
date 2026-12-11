@@ -686,6 +686,8 @@ export function SidebarWorldviewTab({
                     <img
                       src={`/v1/platform/files/${encodeURIComponent(novel.cover_file_id)}/download`}
                       alt={novel.title}
+                      loading="lazy"
+                      decoding="async"
                       className="w-full h-full object-cover"
                     />
                   ) : (
@@ -796,6 +798,8 @@ export function SidebarWorldviewTab({
                           <img
                             src={`/v1/platform/files/${encodeURIComponent(c.portrait_file_id)}/download`}
                             alt={c.name}
+                            loading="lazy"
+                            decoding="async"
                             className="w-full h-full object-cover"
                           />
                         ) : (

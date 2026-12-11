@@ -302,7 +302,7 @@ export function SidebarOutlineTab({
   // --- Filtered lists ---
   const sortedNodes = useMemo(() => {
     const orderWeight = (lvl: string) => (lvl === "master" || lvl === "novel" ? 0 : lvl === "volume" ? 1 : 2);
-    return [...nodes].sort((a, b) => {
+    return nodes.toSorted((a, b) => {
       const lw = orderWeight(a.level) - orderWeight(b.level);
       if (lw !== 0) return lw;
       return (a.position ?? a.order_index ?? 0) - (b.position ?? b.order_index ?? 0);
@@ -319,7 +319,7 @@ export function SidebarOutlineTab({
   }, [sortedNodes, normalizedQuery]);
 
   const filteredBeats = useMemo(() => {
-    const ordered = [...beats].sort((a, b) => a.position - b.position);
+    const ordered = beats.toSorted((a, b) => a.position - b.position);
     if (!normalizedQuery) return ordered;
     return ordered.filter(
       (b) =>
@@ -329,7 +329,7 @@ export function SidebarOutlineTab({
   }, [beats, normalizedQuery]);
 
   const filteredScenes = useMemo(() => {
-    const ordered = [...scenes].sort((a, b) => (a.position ?? a.order_index ?? 0) - (b.position ?? b.order_index ?? 0));
+    const ordered = scenes.toSorted((a, b) => (a.position ?? a.order_index ?? 0) - (b.position ?? b.order_index ?? 0));
     if (!normalizedQuery) return ordered;
     return ordered.filter(
       (s) =>

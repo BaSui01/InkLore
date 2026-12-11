@@ -480,6 +480,8 @@ export function NovelSettingsModal({
                 <img
                   src={coverUrl}
                   alt={title || novel.title}
+                  loading="lazy"
+                  decoding="async"
                   className="h-full w-full object-cover"
                   onError={() => setCoverImgFailed(true)}
                 />

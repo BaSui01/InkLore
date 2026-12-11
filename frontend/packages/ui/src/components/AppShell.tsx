@@ -9,6 +9,7 @@ import React, {
   useCallback,
   useContext,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -28,6 +29,7 @@ import {
 } from "lucide-react";
 import { useTranslation } from "@inklore/i18n";
 import { cn } from "../utils/cn";
+import { useModalOverlay } from "../hooks/useModalOverlay";
 
 export interface AppNavItem {
   id: string;
@@ -226,12 +228,10 @@ export function AppShell({
   const [reorderMode, setReorderMode] = useState(false);
   const [dragState, setDragState] = useState<DragReorderState | null>(null);
 
-  // Mobile drawer 1:1 swipe-to-dismiss state
-  const [drawerOffsetX, setDrawerOffsetX] = useState(0);
-  const [isDrawerSwiping, setIsDrawerSwiping] = useState(false);
-
+  const mainId = useId();
   const sidebarRef = useRef<HTMLElement | null>(null);
   const drawerRef = useRef<HTMLElement | null>(null);
+  const drawerBackdropRef = useRef<HTMLDivElement | null>(null);
   const navRowRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const navButtonRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const suppressClickRef = useRef(false);
@@ -286,31 +286,37 @@ export function AppShell({
     [orderedNavItems, commitOrder]
   );
 
-  // Close mobile drawer on Escape or viewport >= 768px
+  // Close mobile drawer when viewport expands >= 768px
   useEffect(() => {
     const handleResize = () => {
       if (window.innerWidth >= 768) {
         setMobileNavOpen(false);
       }
     };
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && mobileNavOpen) {
-        setMobileNavOpen(false);
-      }
-    };
     window.addEventListener("resize", handleResize);
-    window.addEventListener("keydown", handleKeyDown);
-    return () => {
-      window.removeEventListener("resize", handleResize);
-      window.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [mobileNavOpen]);
+    return () => window.removeEventListener("resize", handleResize);
+  }, []);
 
-  // Reset swipe offset whenever mobile drawer opens/closes
+  useModalOverlay({
+    open: mobileNavOpen,
+    containerRef: drawerRef,
+    initialFocusRef: drawerRef,
+    onEscape: (e) => {
+      e.preventDefault();
+      setMobileNavOpen(false);
+    },
+  });
+
+  // Reset inline swipe styles whenever mobile drawer opens/closes
   useEffect(() => {
     if (!mobileNavOpen) {
-      setDrawerOffsetX(0);
-      setIsDrawerSwiping(false);
+      if (drawerRef.current) {
+        drawerRef.current.style.transform = "";
+        drawerRef.current.style.transition = "";
+      }
+      if (drawerBackdropRef.current) {
+        drawerBackdropRef.current.style.opacity = "";
+      }
     }
   }, [mobileNavOpen]);
 
@@ -545,7 +551,9 @@ export function AppShell({
       if (Math.hypot(dx, dy) < 8) return;
       if (Math.abs(dx) > Math.abs(dy) * 1.15 && dx < 0) {
         session.axis = "x";
-        setIsDrawerSwiping(true);
+        if (drawerRef.current) {
+          drawerRef.current.style.transition = "none";
+        }
       } else {
         session.axis = "y";
         return;
@@ -555,7 +563,15 @@ export function AppShell({
     if (session.axis === "x") {
       const clampedOffset = Math.min(0, dx);
       session.lastOffsetX = clampedOffset;
-      setDrawerOffsetX(clampedOffset);
+      const drawerEl = drawerRef.current;
+      if (drawerEl) {
+        drawerEl.style.transform = `translateX(${clampedOffset}px)`;
+        const backdropEl = drawerBackdropRef.current;
+        if (backdropEl) {
+          const progress = Math.max(0, 1 - Math.abs(clampedOffset) / Math.max(1, drawerEl.offsetWidth));
+          backdropEl.style.opacity = String(progress);
+        }
+      }
     }
   }, []);
 
@@ -564,24 +580,36 @@ export function AppShell({
     if (!session || session.pointerId !== e.pointerId) return;
     swipeSessionRef.current = null;
 
+    const drawerEl = drawerRef.current;
+    const backdropEl = drawerBackdropRef.current;
+
     if (session.axis !== "x") {
-      setIsDrawerSwiping(false);
-      setDrawerOffsetX(0);
+      if (drawerEl) {
+        drawerEl.style.transition = "";
+        drawerEl.style.transform = "";
+      }
+      if (backdropEl) {
+        backdropEl.style.opacity = "";
+      }
       return;
     }
 
-    const drawerWidth = drawerRef.current?.getBoundingClientRect().width ?? 272;
+    const drawerWidth = drawerEl?.getBoundingClientRect().width ?? 272;
     const elapsed = Math.max(1, performance.now() - session.startTime);
     const velocityX = session.lastOffsetX / elapsed; // px per ms (negative = left)
     const shouldDismiss =
       Math.abs(session.lastOffsetX) > drawerWidth * 0.35 || velocityX < -0.45;
 
-    setIsDrawerSwiping(false);
+    if (drawerEl) {
+      drawerEl.style.transition = "";
+      drawerEl.style.transform = "";
+    }
+    if (backdropEl) {
+      backdropEl.style.opacity = "";
+    }
+
     if (shouldDismiss) {
-      setDrawerOffsetX(0);
       setMobileNavOpen(false);
-    } else {
-      setDrawerOffsetX(0);
     }
   }, []);
 
@@ -952,24 +980,24 @@ export function AppShell({
     );
   };
 
-  // Compute proportional backdrop opacity while swiping mobile drawer
-  const drawerProgress =
-    isDrawerSwiping && drawerRef.current
-      ? Math.max(0, 1 - Math.abs(drawerOffsetX) / Math.max(1, drawerRef.current.offsetWidth))
-      : 1;
-
   return (
     <AppShellContext.Provider value={contextValue}>
+      <a
+        href={`#${mainId}`}
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[120] focus:px-3.5 focus:py-2 focus:rounded-xl focus:bg-[var(--action-primary)] focus:text-[var(--action-on-primary)] focus:text-xs focus:font-semibold focus:shadow-lg focus:outline-none focus:ring-2 focus:ring-[var(--focus-ring)]"
+      >
+        {t("ui.skipToContent")}
+      </a>
       <div
         data-audience={audience}
-        className="inklore-glass-canvas min-h-screen w-full flex bg-[var(--bg-canvas)] text-[var(--text-primary)]"
+        className="inklore-glass-canvas min-h-dvh w-full flex bg-[var(--bg-canvas)] text-[var(--text-primary)]"
       >
         {/* Desktop Resizable Sidebar (>=768px) */}
         <aside
           ref={sidebarRef}
           style={{ width: `${effectiveDesktopWidth}px` }}
           className={cn(
-            "inklore-glass-sidebar hidden md:flex flex-col shrink-0 bg-[var(--bg-surface)] border-r border-[var(--border-decorative)] select-none sticky top-0 h-screen",
+            "inklore-glass-sidebar hidden md:flex flex-col shrink-0 bg-[var(--bg-surface)] border-r border-[var(--border-decorative)] select-none sticky top-0 h-dvh",
             isResizing ? "z-40 transition-none" : "z-20 transition-[width] duration-200 ease-out"
           )}
         >
@@ -1019,25 +1047,29 @@ export function AppShell({
         {mobileNavOpen &&
           (() => {
             const mobileDrawer = (
-              <div className="fixed inset-0 z-50 flex md:hidden" role="dialog" aria-modal="true">
+              <div
+                className="fixed inset-0 z-50 flex md:hidden overscroll-contain"
+                role="dialog"
+                aria-modal="true"
+                aria-label={navSectionTitle || t("ui.navMenuOpen")}
+              >
                 <div
-                  style={{ opacity: drawerProgress }}
-                  className="fixed inset-0 bg-[var(--overlay-backdrop)] backdrop-blur-xs transition-opacity"
+                  ref={drawerBackdropRef}
+                  className="fixed inset-0 overflow-hidden overscroll-contain bg-[var(--overlay-backdrop)] backdrop-blur-xs transition-opacity"
                   onClick={() => setMobileNavOpen(false)}
+                  aria-hidden="true"
                 />
                 <aside
                   ref={drawerRef}
+                  tabIndex={-1}
                   onPointerDown={handleDrawerPointerDown}
                   onPointerMove={handleDrawerPointerMove}
                   onPointerUp={handleDrawerPointerEnd}
                   onPointerCancel={handleDrawerPointerEnd}
                   style={{
-                    transform: `translateX(${drawerOffsetX}px)`,
-                    transition: isDrawerSwiping
-                      ? "none"
-                      : "transform 220ms cubic-bezier(0.22, 1, 0.36, 1)",
+                    transition: "transform 220ms cubic-bezier(0.22, 1, 0.36, 1)",
                   }}
-                  className="inklore-glass-sidebar relative z-10 w-72 max-w-[84vw] h-full bg-[var(--bg-surface)] border-r border-[var(--border-decorative)] flex flex-col shadow-2xl select-none touch-pan-y"
+                  className="inklore-glass-sidebar relative z-10 w-72 max-w-[84vw] h-full bg-[var(--bg-surface)] border-r border-[var(--border-decorative)] flex flex-col shadow-2xl select-none touch-pan-y overscroll-contain focus:outline-none"
                 >
                   {renderSidebarBody(false, true)}
                 </aside>
@@ -1049,7 +1081,7 @@ export function AppShell({
           })()}
 
         {/* Main Viewport Column */}
-        <div className="flex-1 min-w-0 flex flex-col min-h-screen">
+        <div className="flex-1 min-w-0 flex flex-col min-h-dvh">
           {/* Sticky Translucent Header */}
           <header className="inklore-glass inklore-glass-header sticky top-0 z-30 min-h-[60px] px-4 sm:px-6 py-2.5 bg-[var(--bg-surface)]/85 backdrop-blur-md border-b border-[var(--border-subtle)] flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
@@ -1087,7 +1119,11 @@ export function AppShell({
           </header>
 
           {/* Main Content */}
-          <main className={cn("flex-1 min-w-0 flex flex-col", mainClassName)}>
+          <main
+            id={mainId}
+            tabIndex={-1}
+            className={cn("flex-1 min-w-0 flex flex-col focus:outline-none", mainClassName)}
+          >
             {children}
           </main>
 
