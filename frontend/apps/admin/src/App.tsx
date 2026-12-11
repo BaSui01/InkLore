@@ -23,11 +23,13 @@ import {
 import {
   AppShell,
   type AppNavItem,
+  ErrorBoundary,
   ThemeProvider,
   useAppShell,
   useTheme,
 } from "@inklore/ui";
 import { I18nProvider, useTranslation, LoadingSpinner } from "@inklore/i18n";
+import { adminZhCNBundle } from "@inklore/i18n/locales/admin-zh-CN";
 import { AdminSessionProvider, useAdminSession } from "./context/AdminSessionContext";
 import { AdminShellProvider, useAdminShell } from "./components/AdminShellContext";
 import { AdminUserMenu } from "./components/AdminUserMenu";
@@ -204,24 +206,26 @@ function AdminAuthenticatedShell({
         key={`${snapshot.principal?.tenant_id || "anonymous"}:${currentView}`}
         className="inklore-route-enter inklore-glass-canvas flex-1 flex flex-col min-w-0 min-h-0 bg-[var(--bg-canvas)]"
       >
-        <Suspense
-          fallback={
-            <div className="flex-1 min-h-[280px] flex flex-col items-center justify-center text-[var(--text-secondary)]">
-              <LoadingSpinner size={28} />
-              <p className="mt-3 text-xs font-mono tracking-wider">{t("common.loading")}</p>
-            </div>
-          }
-        >
-          {currentView === "dashboard" && <LlmDashboardRoute />}
-          {currentView === "channels" && <ChannelsRoute />}
-          {currentView === "models" && <ModelConfigRoute />}
-          {currentView === "users" && <UserManagementRoute />}
-          {currentView === "quotas" && <UserQuotasRoute />}
-          {currentView === "agents" && <AgentGovernanceRoute />}
-          {currentView === "mcp-servers" && <McpServersRoute />}
-          {currentView === "logs" && <LogsCenterRoute />}
-          {currentView === "mail-settings" && <MailSettingsRoute />}
-        </Suspense>
+        <ErrorBoundary resetKey={`${snapshot.principal?.tenant_id || "anonymous"}:${currentView}`}>
+          <Suspense
+            fallback={
+              <div className="flex-1 min-h-[280px] flex flex-col items-center justify-center text-[var(--text-secondary)]">
+                <LoadingSpinner size={28} />
+                <p className="mt-3 text-xs font-mono tracking-wider">{t("common.loading")}</p>
+              </div>
+            }
+          >
+            {currentView === "dashboard" && <LlmDashboardRoute />}
+            {currentView === "channels" && <ChannelsRoute />}
+            {currentView === "models" && <ModelConfigRoute />}
+            {currentView === "users" && <UserManagementRoute />}
+            {currentView === "quotas" && <UserQuotasRoute />}
+            {currentView === "agents" && <AgentGovernanceRoute />}
+            {currentView === "mcp-servers" && <McpServersRoute />}
+            {currentView === "logs" && <LogsCenterRoute />}
+            {currentView === "mail-settings" && <MailSettingsRoute />}
+          </Suspense>
+        </ErrorBoundary>
       </div>
     </AppShell>
   );
@@ -281,23 +285,25 @@ function AdminRouter() {
       AUTH_ADMIN_VIEWS.includes(currentView as AdminAuthView) ? currentView : "login"
     ) as AdminAuthView;
     return (
-      <Suspense
-        fallback={
-          <div className="h-dvh w-full flex flex-col items-center justify-center bg-[var(--bg-canvas)] text-[var(--text-secondary)]">
-            <LoadingSpinner size={36} />
-            <p className="mt-4 text-xs font-mono tracking-wider">{t("common.loading")}</p>
-          </div>
-        }
-      >
-        <AdminLoginRoute
-          mode={authMode}
-          onNavigateMode={(mode) => navigateTo(mode === "forgot-password" ? mode : "login", returnToView)}
-          onSuccess={() => {
-            const nextView = returnToView || "dashboard";
-            navigateTo(nextView, undefined, true);
-          }}
-        />
-      </Suspense>
+      <ErrorBoundary resetKey={authMode} fullScreen>
+        <Suspense
+          fallback={
+            <div className="h-dvh w-full flex flex-col items-center justify-center bg-[var(--bg-canvas)] text-[var(--text-secondary)]">
+              <LoadingSpinner size={36} />
+              <p className="mt-4 text-xs font-mono tracking-wider">{t("common.loading")}</p>
+            </div>
+          }
+        >
+          <AdminLoginRoute
+            mode={authMode}
+            onNavigateMode={(mode) => navigateTo(mode === "forgot-password" ? mode : "login", returnToView)}
+            onSuccess={() => {
+              const nextView = returnToView || "dashboard";
+              navigateTo(nextView, undefined, true);
+            }}
+          />
+        </Suspense>
+      </ErrorBoundary>
     );
   }
 
@@ -311,18 +317,23 @@ function AdminRouter() {
   );
 }
 
+const loadAdminEnDict = () =>
+  import("@inklore/i18n/locales/admin-en-US").then((m) => m.adminEnUSBundle);
+
 export function AdminApp() {
   useEffect(() => {
     normalizeAdminLocation();
   }, []);
 
   return (
-    <I18nProvider defaultLocale="zh-CN">
-      <AdminSessionProvider>
-        <ThemeProvider audience="admin" defaultMode="dark" defaultAccent="glacier" defaultSurface="glass">
-          <AdminRouter />
-        </ThemeProvider>
-      </AdminSessionProvider>
+    <I18nProvider defaultLocale="zh-CN" zhDict={adminZhCNBundle} loadEnDict={loadAdminEnDict}>
+      <ThemeProvider audience="admin" defaultMode="dark" defaultAccent="glacier" defaultSurface="glass">
+        <ErrorBoundary fullScreen>
+          <AdminSessionProvider>
+            <AdminRouter />
+          </AdminSessionProvider>
+        </ErrorBoundary>
+      </ThemeProvider>
     </I18nProvider>
   );
 }

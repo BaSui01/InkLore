@@ -129,7 +129,7 @@ export default defineConfig(({ mode }) => {
         output: {
           manualChunks(id) {
             if (id.includes("node_modules")) {
-              if (id.includes("@tiptap")) {
+              if (id.includes("@tiptap") || id.includes("prosemirror")) {
                 return "vendor-tiptap"
               }
               if (id.includes("lucide-react")) {
@@ -138,7 +138,12 @@ export default defineConfig(({ mode }) => {
               if (id.includes("cytoscape")) {
                 return "vendor-graph"
               }
-              return "vendor-core"
+              if (/[\\/]three[\\/]/.test(id)) {
+                return "vendor-three"
+              }
+              if (/[\\/](react|react-dom|scheduler|@tanstack)[\\/]/.test(id)) {
+                return "vendor-core"
+              }
             }
           },
         },

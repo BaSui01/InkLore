@@ -1,7 +1,8 @@
 import React, { Suspense, lazy, useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { BarChart3, BookOpen, Check, ChevronDown, Compass, Feather, Globe, Languages, Library, LogOut, Moon, Search, SlidersHorizontal, Sun, User, X } from "lucide-react";
-import { AppShell, type AppNavItem, Button, SegmentedControl, ThemeProvider, cn, useAppShell, useImeComposition, useTheme } from "@inklore/ui";
+import { AppShell, type AppNavItem, Button, ErrorBoundary, SegmentedControl, ThemeProvider, cn, useAppShell, useImeComposition, useTheme } from "@inklore/ui";
 import { I18nProvider, useI18n } from "@inklore/i18n";
+import { creatorZhCN } from "@inklore/i18n/locales/creator-zh-CN";
 import { type AgentApprovalMode, type Novel } from "@inklore/contracts";
 import { getApiSDK, reportSafeDiagnostic } from "@inklore/transport";
 import { CreatorSessionProvider, useCreatorSession } from "./context/CreatorSessionContext";
@@ -526,17 +527,19 @@ function CreatorContent() {
   if (isHomeShellView(currentView)) {
     return (
       <>
-        <Suspense fallback={<RouteLoadingFallback fullScreen label={t("common.loading")} />}>
-          <HomeRoute
-            activePage={currentView}
-            onSelectPage={(page) => navigateTo(page)}
-            onOpenNovel={handleOpenNovel}
-            onNavigate={navigateTo}
-            idea={homeIdea}
-            onIdeaChange={setHomeIdea}
-            onOpenAgentSettings={isAuthenticated ? () => setAgentSettingsOpen(true) : undefined}
-          />
-        </Suspense>
+        <ErrorBoundary resetKey={currentView} fullScreen>
+          <Suspense fallback={<RouteLoadingFallback fullScreen label={t("common.loading")} />}>
+            <HomeRoute
+              activePage={currentView}
+              onSelectPage={(page) => navigateTo(page)}
+              onOpenNovel={handleOpenNovel}
+              onNavigate={navigateTo}
+              idea={homeIdea}
+              onIdeaChange={setHomeIdea}
+              onOpenAgentSettings={isAuthenticated ? () => setAgentSettingsOpen(true) : undefined}
+            />
+          </Suspense>
+        </ErrorBoundary>
         {isAuthenticated && agentSettingsOpen ? (
           <Suspense fallback={null}>
             <CreatorAgentSettingsModal
@@ -563,37 +566,41 @@ function CreatorContent() {
   if (!isAuthenticated || AUTH_VIEWS.includes(currentView)) {
     const authMode = (AUTH_VIEWS.includes(currentView) ? currentView : "login") as "login" | "register" | "forgot-password";
     return (
-      <Suspense fallback={<RouteLoadingFallback fullScreen label={t("common.loading")} />}>
-        <CreatorLoginRoute
-          mode={authMode}
-          onNavigateMode={(m) => navigateTo(m, returnTo)}
-        />
-      </Suspense>
+      <ErrorBoundary resetKey={authMode} fullScreen>
+        <Suspense fallback={<RouteLoadingFallback fullScreen label={t("common.loading")} />}>
+          <CreatorLoginRoute
+            mode={authMode}
+            onNavigateMode={(m) => navigateTo(m, returnTo)}
+          />
+        </Suspense>
+      </ErrorBoundary>
     );
   }
 
   // 当处于编辑器视图时，彻底独立全屏，绝不渲染外层导航侧栏与外层顶栏！
   if (canRenderEditor) {
     return (
-      <Suspense fallback={<RouteLoadingFallback fullScreen label={t("common.loading")} />}>
-        <EditorRoute
-          key={`${snapshot.sessionEpoch}:${editorSessionKeyRef.current}`}
-          novelId={activeNovelId}
-          initialAgentLaunch={
-            pendingAgentLaunch?.novelId === activeNovelId ? pendingAgentLaunch : null
-          }
-          onConsumeAgentLaunch={() => setPendingAgentLaunch(null)}
-          onNovelBound={(newId) => {
-            justBoundNovelRef.current = true;
-            setPendingAgentLaunch(null);
-            const nextParams = new URLSearchParams(window.location.search);
-            nextParams.set("novelId", newId);
-            nextParams.set("agentOpen", "1");
-            navigateCreator(`/editor?${nextParams.toString()}`, true);
-          }}
-          onBack={() => navigateTo("home")}
-        />
-      </Suspense>
+      <ErrorBoundary resetKey={`editor:${activeNovelId}:${snapshot.sessionEpoch}`} fullScreen>
+        <Suspense fallback={<RouteLoadingFallback fullScreen label={t("common.loading")} />}>
+          <EditorRoute
+            key={`${snapshot.sessionEpoch}:${editorSessionKeyRef.current}`}
+            novelId={activeNovelId}
+            initialAgentLaunch={
+              pendingAgentLaunch?.novelId === activeNovelId ? pendingAgentLaunch : null
+            }
+            onConsumeAgentLaunch={() => setPendingAgentLaunch(null)}
+            onNovelBound={(newId) => {
+              justBoundNovelRef.current = true;
+              setPendingAgentLaunch(null);
+              const nextParams = new URLSearchParams(window.location.search);
+              nextParams.set("novelId", newId);
+              nextParams.set("agentOpen", "1");
+              navigateCreator(`/editor?${nextParams.toString()}`, true);
+            }}
+            onBack={() => navigateTo("home")}
+          />
+        </Suspense>
+      </ErrorBoundary>
     );
   }
 
@@ -748,7 +755,8 @@ function CreatorContent() {
         />
       </Suspense>
       <div key={workspaceView} className="inklore-route-enter h-full">
-        <Suspense fallback={<RouteLoadingFallback label={t("common.loading")} />}>
+        <ErrorBoundary resetKey={`${workspaceView}:${resolvedNovelId}:${snapshot.sessionEpoch}`}>
+          <Suspense fallback={<RouteLoadingFallback label={t("common.loading")} />}>
           {workspaceView === "outline" && (
             <OutlineRoute
               key={`${snapshot.sessionEpoch}:${resolvedNovelId || "empty"}`}
@@ -782,21 +790,27 @@ function CreatorContent() {
               novelId={resolvedNovelId || undefined}
             />
           )}
-        </Suspense>
+          </Suspense>
+        </ErrorBoundary>
       </div>
     </AppShell>
   );
 }
+const loadCreatorEnDict = () =>
+  import("@inklore/i18n/locales/creator-en-US").then((m) => m.creatorEnUS);
+
 export function CreatorApp() {
   return (
-    <I18nProvider>
-    <ThemeProvider audience="creator" defaultMode="light">
-      <CreatorSessionProvider>
-        <WorkspaceSyncProvider>
-          <CreatorContent />
-        </WorkspaceSyncProvider>
-      </CreatorSessionProvider>
-    </ThemeProvider>
+    <I18nProvider zhDict={creatorZhCN} loadEnDict={loadCreatorEnDict}>
+      <ThemeProvider audience="creator" defaultMode="light">
+        <ErrorBoundary fullScreen>
+          <CreatorSessionProvider>
+            <WorkspaceSyncProvider>
+              <CreatorContent />
+            </WorkspaceSyncProvider>
+          </CreatorSessionProvider>
+        </ErrorBoundary>
+      </ThemeProvider>
     </I18nProvider>
   );
 }
