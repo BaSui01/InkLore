@@ -17,24 +17,29 @@ import type {
   Character,
   LoreCategory,
   LoreEntry,
+  MediaAsset,
   Novel,
   WorldRelation,
 } from "@inklore/contracts";
 import type { CenterWorkspaceSelection } from "./workspaceSelection";
+import { VisualAssetFrame } from "./VisualAssetFrame";
 
 export interface WorldviewDetailPanelProps {
   mode: "book" | "lore" | "relation";
+  novelId: string;
   novel: Novel | null;
   loreItem?: LoreEntry | null;
   relationItem?: WorldRelation | null;
   characters: Character[];
   allLore: LoreEntry[];
   relations: WorldRelation[];
+  mediaAssets?: MediaAsset[];
   activeChapterTitle?: string;
   onBackToEditor: () => void;
   onNovelUpdated: (updated: Novel) => void;
   onLoreUpdated: (updated: LoreEntry) => void;
   onRelationUpdated: (updated: WorldRelation) => void;
+  onMediaGenerated?: () => void;
   onSelectCenter: (selection: CenterWorkspaceSelection) => void;
 }
 
@@ -84,17 +89,20 @@ function loreCategoryLabel(cat: string | undefined): string {
 
 export function WorldviewDetailPanel({
   mode,
+  novelId,
   novel,
   loreItem,
   relationItem,
   characters,
   allLore,
   relations,
+  mediaAssets = [],
   activeChapterTitle,
   onBackToEditor,
   onNovelUpdated,
   onLoreUpdated,
   onRelationUpdated,
+  onMediaGenerated,
   onSelectCenter,
 }: WorldviewDetailPanelProps) {
   const { t } = useTranslation();
@@ -442,43 +450,86 @@ export function WorldviewDetailPanel({
             </div>
           ) : (
             <div className="max-w-5xl space-y-6 select-text">
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/45 p-3.5 tabular-nums">
-                  <div className="text-[11px] font-semibold text-[var(--text-muted)]">写作字数进度</div>
-                  <div className="mt-1 text-sm font-mono font-bold text-[var(--text-primary)]">
-                    {novel.word_count.toLocaleString()} / {novel.target_words.toLocaleString()} 字
+              <div className="flex flex-col sm:flex-row gap-5 items-start">
+                <VisualAssetFrame
+                  novelId={novelId}
+                  fileId={novel.cover_file_id}
+                  title={novel.title}
+                  generateLabel="AI 生成封面"
+                  emptyLabel="暂无书籍封面"
+                  mediaAssets={mediaAssets}
+                  onMediaGenerated={onMediaGenerated}
+                  buildDefaultPrompt={() =>
+                    [
+                      novel.cover_prompt?.trim(),
+                      novel.title ? `小说《${novel.title}》竖版精装封面` : "",
+                      novel.category ? `题材：${novel.category}` : "",
+                      novel.tone ? `氛围基调：${novel.tone}` : "",
+                      novel.logline || novel.summary || "",
+                    ]
+                      .filter(Boolean)
+                      .join("，")
+                  }
+                  onBoundFileId={async (nextFileId, promptUsed) => {
+                    const updated = await api.content.updateNovel(novel.id, {
+                      expected_revision: novel.revision,
+                      title: novel.title,
+                      summary: novel.summary || "",
+                      category: novel.category || "未分类",
+                      target_words: novel.target_words ?? 100000,
+                      target_completion_date: novel.target_completion_date || null,
+                      logline: novel.logline || "",
+                      tags: novel.tags || [],
+                      tone: novel.tone || "",
+                      narrative_pov: novel.narrative_pov || "",
+                      target_audience: novel.target_audience || "",
+                      cover_file_id: nextFileId,
+                      cover_prompt: promptUsed ?? novel.cover_prompt ?? "",
+                    });
+                    onNovelUpdated(updated);
+                  }}
+                />
+
+                <div className="flex-1 min-w-0 w-full space-y-4">
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/45 p-3.5 tabular-nums">
+                      <div className="text-[11px] font-semibold text-[var(--text-muted)]">写作字数进度</div>
+                      <div className="mt-1 text-sm font-mono font-bold text-[var(--text-primary)]">
+                        {novel.word_count.toLocaleString()} / {novel.target_words.toLocaleString()} 字
+                      </div>
+                    </div>
+                    <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/45 p-3.5">
+                      <div className="text-[11px] font-semibold text-[var(--text-muted)]">基调文风</div>
+                      <div className="mt-1 text-sm font-medium text-[var(--text-primary)]">
+                        {novel.tone?.trim() || "未设置"}
+                      </div>
+                    </div>
+                    <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/45 p-3.5">
+                      <div className="text-[11px] font-semibold text-[var(--text-muted)]">叙事视角</div>
+                      <div className="mt-1 text-sm font-medium text-[var(--text-primary)]">
+                        {novel.narrative_pov?.trim() || "未设置"}
+                      </div>
+                    </div>
+                    <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/45 p-3.5 tabular-nums">
+                      <div className="text-[11px] font-semibold text-[var(--text-muted)]">目标读者 · 完本</div>
+                      <div className="mt-1 text-sm font-medium text-[var(--text-primary)] truncate">
+                        {(novel.target_audience?.trim() || "未设置") +
+                          (novel.target_completion_date ? ` · ${novel.target_completion_date}` : "")}
+                      </div>
+                    </div>
                   </div>
-                </div>
-                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/45 p-3.5">
-                  <div className="text-[11px] font-semibold text-[var(--text-muted)]">基调文风</div>
-                  <div className="mt-1 text-sm font-medium text-[var(--text-primary)]">
-                    {novel.tone?.trim() || "未设置"}
-                  </div>
-                </div>
-                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/45 p-3.5">
-                  <div className="text-[11px] font-semibold text-[var(--text-muted)]">叙事视角</div>
-                  <div className="mt-1 text-sm font-medium text-[var(--text-primary)]">
-                    {novel.narrative_pov?.trim() || "未设置"}
-                  </div>
-                </div>
-                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/45 p-3.5 tabular-nums">
-                  <div className="text-[11px] font-semibold text-[var(--text-muted)]">目标读者 · 完本</div>
-                  <div className="mt-1 text-sm font-medium text-[var(--text-primary)] truncate">
-                    {(novel.target_audience?.trim() || "未设置") +
-                      (novel.target_completion_date ? ` · ${novel.target_completion_date}` : "")}
-                  </div>
+
+                  <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/55 p-4 sm:p-5 space-y-2">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-muted)]">
+                      <Sparkles className="w-3.5 h-3.5 text-[var(--action-primary)]" />
+                      <span>核心卖点</span>
+                    </div>
+                    <p className="text-sm text-[var(--text-primary)] leading-relaxed">
+                      {novel.logline?.trim() || "暂未填写一句话核心卖点，点击右上角「编辑」补充。"}
+                    </p>
+                  </section>
                 </div>
               </div>
-
-              <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/55 p-4 sm:p-5 space-y-2">
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-muted)]">
-                  <Sparkles className="w-3.5 h-3.5 text-[var(--action-primary)]" />
-                  <span>核心卖点</span>
-                </div>
-                <p className="text-sm text-[var(--text-primary)] leading-relaxed">
-                  {novel.logline?.trim() || "暂未填写一句话核心卖点，点击右上角「编辑」补充。"}
-                </p>
-              </section>
 
               <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/55 p-4 sm:p-5 space-y-2">
                 <h3 className="text-xs font-semibold text-[var(--text-muted)]">书籍简介与大纲导读</h3>
@@ -541,12 +592,44 @@ export function WorldviewDetailPanel({
             </div>
           ) : (
             <div className="max-w-5xl space-y-6 select-text">
-              <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/55 p-4 sm:p-5 space-y-2">
-                <h3 className="text-xs font-semibold text-[var(--text-muted)]">世界观词条内容</h3>
-                <p className="text-sm text-[var(--text-primary)] leading-relaxed whitespace-pre-wrap">
-                  {loreItem.description || loreItem.content || "暂无详细设定描述。"}
-                </p>
-              </section>
+              <div className="flex flex-col sm:flex-row gap-5 items-start">
+                <VisualAssetFrame
+                  novelId={novelId}
+                  fileId={loreItem.portrait_file_id}
+                  title={loreItem.title}
+                  generateLabel="AI 生成设定图"
+                  emptyLabel="暂无设定配图"
+                  mediaAssets={mediaAssets}
+                  onMediaGenerated={onMediaGenerated}
+                  buildDefaultPrompt={() =>
+                    [
+                      `世界观概念设定图：${loreItem.title}`,
+                      loreCategoryLabel(loreItem.category),
+                      loreItem.description || loreItem.content || "",
+                    ]
+                      .filter(Boolean)
+                      .join("，")
+                  }
+                  onBoundFileId={async (nextFileId) => {
+                    const updated = await api.worldview.updateLore(loreItem.id, {
+                      expected_revision: loreItem.revision,
+                      title: loreItem.title,
+                      description: loreItem.description || loreItem.content || "",
+                      category: normalizeLoreCategory(loreItem.category),
+                      status: loreItem.status === "archived" ? "archived" : "active",
+                      portrait_file_id: nextFileId,
+                      profile: loreItem.profile || {},
+                    });
+                    onLoreUpdated(updated);
+                  }}
+                />
+                <section className="flex-1 min-w-0 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/55 p-4 sm:p-5 space-y-2">
+                  <h3 className="text-xs font-semibold text-[var(--text-muted)]">世界观词条内容</h3>
+                  <p className="text-sm text-[var(--text-primary)] leading-relaxed whitespace-pre-wrap">
+                    {loreItem.description || loreItem.content || "暂无详细设定描述。"}
+                  </p>
+                </section>
+              </div>
 
               {loreProfileEntries.length > 0 && (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">

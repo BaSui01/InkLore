@@ -801,7 +801,7 @@ export function SidebarOutlineTab({
               <p>暂无大纲节点</p>
             </div>
           ) : (
-            <div className="space-y-1.5">
+            <div className="space-y-0.5">
               {filteredNodes.map((node) => {
                 const isSelected = isCenterSelectionActive(centerSelection, "outline_node", node.id);
                 return (
@@ -818,12 +818,12 @@ export function SidebarOutlineTab({
                     }
                   }}
                   className={cn(
-                    "group p-2 rounded-xl border space-y-1 transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]/40",
-                    node.level === "volume" && "ml-2",
-                    node.level === "chapter" && "ml-4",
+                    "group px-2 py-1.5 rounded-md border-l-2 space-y-0.5 transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]/40",
+                    node.level === "volume" && "ml-2.5",
+                    node.level === "chapter" && "ml-5",
                     isSelected
-                      ? "border-[var(--action-primary)] bg-[var(--action-primary)]/8 ring-1 ring-[var(--action-primary)]/25"
-                      : "border-[var(--border-decorative)] bg-[var(--bg-subtle)]/40 hover:bg-[var(--bg-subtle)]/75 hover:border-[var(--border-control)]"
+                      ? "border-l-[var(--action-primary)] bg-[var(--action-primary)]/10 text-[var(--action-primary)]"
+                      : "border-l-transparent hover:bg-[var(--bg-subtle)]/65"
                   )}
                 >
                   <div className="flex items-center justify-between gap-1.5">
@@ -840,7 +840,7 @@ export function SidebarOutlineTab({
                         </span>
                       )}
                     </div>
-                    <div className="flex items-center gap-0.5 shrink-0">
+                    <div className="flex items-center gap-0.5 shrink-0 opacity-70 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
                       <button
                         type="button"
                         onClick={(e) => {
@@ -866,7 +866,7 @@ export function SidebarOutlineTab({
                     </div>
                   </div>
                   {(node.summary || node.synopsis) && (
-                    <p className="text-[11px] text-[var(--text-secondary)] line-clamp-2 leading-relaxed">
+                    <p className="text-[11px] text-[var(--text-secondary)] line-clamp-1 leading-relaxed">
                       {node.summary || node.synopsis}
                     </p>
                   )}
@@ -895,7 +895,7 @@ export function SidebarOutlineTab({
               <p>暂无剧情节拍</p>
             </div>
           ) : (
-            <div className="space-y-1.5">
+            <div className="divide-y divide-[var(--border-subtle)]/45">
               {filteredBeats.map((beat) => {
                 const isSelected = isCenterSelectionActive(centerSelection, "outline_beat", beat.id);
                 return (
@@ -912,10 +912,10 @@ export function SidebarOutlineTab({
                     }
                   }}
                   className={cn(
-                    "p-2 rounded-xl border space-y-1.5 transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]/40",
+                    "group px-2 py-2 rounded-md border-l-2 space-y-1 transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]/40",
                     isSelected
-                      ? "border-[var(--action-primary)] bg-[var(--action-primary)]/8 ring-1 ring-[var(--action-primary)]/25"
-                      : "border-[var(--border-decorative)] bg-[var(--bg-subtle)]/40 hover:bg-[var(--bg-subtle)]/75 hover:border-[var(--border-control)]"
+                      ? "border-l-[var(--action-primary)] bg-[var(--action-primary)]/10"
+                      : "border-l-transparent hover:bg-[var(--bg-subtle)]/65"
                   )}
                 >
                   <div className="flex items-start justify-between gap-1.5">
@@ -937,7 +937,7 @@ export function SidebarOutlineTab({
                         )}
                       </div>
                     </div>
-                    <div className="flex items-center gap-0.5 shrink-0">
+                    <div className="flex items-center gap-0.5 shrink-0 opacity-70 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
                       <button
                         type="button"
                         onClick={(e) => {
@@ -996,7 +996,7 @@ export function SidebarOutlineTab({
               <p>暂无场景卡片</p>
             </div>
           ) : (
-            <div className="space-y-1.5">
+            <div className="divide-y divide-[var(--border-subtle)]/45">
               {filteredScenes.map((scene) => {
                 const isSelected = isCenterSelectionActive(centerSelection, "scene", scene.id);
                 return (
@@ -1013,10 +1013,10 @@ export function SidebarOutlineTab({
                     }
                   }}
                   className={cn(
-                    "p-2 rounded-xl border space-y-1 transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]/40",
+                    "group px-2 py-2 rounded-md border-l-2 space-y-1 transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]/40",
                     isSelected
-                      ? "border-[var(--action-primary)] bg-[var(--action-primary)]/8 ring-1 ring-[var(--action-primary)]/25"
-                      : "border-[var(--border-decorative)] bg-[var(--bg-subtle)]/40 hover:bg-[var(--bg-subtle)]/75 hover:border-[var(--border-control)]"
+                      ? "border-l-[var(--action-primary)] bg-[var(--action-primary)]/10"
+                      : "border-l-transparent hover:bg-[var(--bg-subtle)]/65"
                   )}
                 >
                   <div className="flex items-start justify-between gap-1.5">
@@ -1040,7 +1040,7 @@ export function SidebarOutlineTab({
                         )}
                       </div>
                     </div>
-                    <div className="flex items-center gap-0.5 shrink-0">
+                    <div className="flex items-center gap-0.5 shrink-0 opacity-70 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
                       <button
                         type="button"
                         onClick={(e) => {
@@ -1095,7 +1095,7 @@ export function SidebarOutlineTab({
               <p>暂无伏笔线索</p>
             </div>
           ) : (
-            <div className="space-y-1.5">
+            <div className="divide-y divide-[var(--border-subtle)]/45">
               {filteredClues.map((clue) => {
                 const canTransition = Boolean(CLUE_TRANSITIONS[clue.status]?.length);
                 const isSelected = isCenterSelectionActive(centerSelection, "clue", clue.id);
@@ -1113,10 +1113,10 @@ export function SidebarOutlineTab({
                       }
                     }}
                     className={cn(
-                      "p-2 rounded-xl border space-y-1.5 transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]/40",
+                      "group px-2 py-2 rounded-md border-l-2 space-y-1 transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]/40",
                       isSelected
-                        ? "border-[var(--action-primary)] bg-[var(--action-primary)]/8 ring-1 ring-[var(--action-primary)]/25"
-                        : "border-[var(--border-decorative)] bg-[var(--bg-subtle)]/40 hover:bg-[var(--bg-subtle)]/75 hover:border-[var(--border-control)]"
+                        ? "border-l-[var(--action-primary)] bg-[var(--action-primary)]/10"
+                        : "border-l-transparent hover:bg-[var(--bg-subtle)]/65"
                     )}
                   >
                     <div className="flex items-start justify-between gap-1.5">
@@ -1144,7 +1144,7 @@ export function SidebarOutlineTab({
                           )}
                         </div>
                       </div>
-                      <div className="flex items-center gap-0.5 shrink-0">
+                      <div className="flex items-center gap-0.5 shrink-0 opacity-70 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
                         {canTransition && (
                           <button
                             type="button"

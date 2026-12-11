@@ -580,7 +580,7 @@ export function SidebarWorldviewTab({
 
       {/* 0. Book Intro & Meta */}
       {subTab === "book" && (
-        <div className="space-y-2.5">
+        <div className="space-y-2">
           {!novel ? (
             <div className="p-4 text-center text-xs text-[var(--text-muted)]">{t("common.loading")}</div>
           ) : (
@@ -596,19 +596,40 @@ export function SidebarWorldviewTab({
                 }
               }}
               className={cn(
-                "rounded-xl border p-3 space-y-3 transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]/40",
+                "rounded-md border-l-2 p-2 space-y-2.5 transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]/40",
                 isCenterSelectionActive(centerSelection, "book")
-                  ? "border-[var(--action-primary)] bg-[var(--action-primary)]/8 ring-1 ring-[var(--action-primary)]/25"
-                  : "border-[var(--border-decorative)] bg-[var(--bg-paper)]/75 hover:border-[var(--border-control)]"
+                  ? "border-l-[var(--action-primary)] bg-[var(--action-primary)]/10"
+                  : "border-l-transparent hover:bg-[var(--bg-subtle)]/55"
               )}
             >
-              <div className="flex items-start justify-between gap-2">
+              <div className="flex items-start gap-2.5">
+                <div className="w-11 aspect-[3/4] rounded-md overflow-hidden border border-[var(--border-subtle)] bg-[var(--bg-paper)] shrink-0 flex items-center justify-center">
+                  {novel.cover_file_id ? (
+                    <img
+                      src={`/v1/platform/files/${encodeURIComponent(novel.cover_file_id)}/download`}
+                      alt={novel.title}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <BookOpen className="w-4 h-4 text-[var(--action-primary)]/60" />
+                  )}
+                </div>
                 <div className="min-w-0 flex-1 space-y-1">
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <BookOpen className="w-3.5 h-3.5 text-[var(--action-primary)] shrink-0" />
+                  <div className="flex items-start justify-between gap-1.5">
                     <span className="font-semibold text-sm text-[var(--text-primary)] truncate">
                       {novel.title}
                     </span>
+                    <button
+                      type="button"
+                      aria-label="编辑书籍介绍"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openEditNovelModal();
+                      }}
+                      className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer shrink-0"
+                    >
+                      <Pencil className="w-3 h-3" />
+                    </button>
                   </div>
                   <div className="flex items-center gap-1.5 flex-wrap text-[11px] text-[var(--text-muted)] tabular-nums">
                     <Badge size="sm" variant="secondary">
@@ -619,65 +640,23 @@ export function SidebarWorldviewTab({
                     </span>
                   </div>
                 </div>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  icon={<Pencil className="w-3 h-3" />}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    openEditNovelModal();
-                  }}
-                  className="h-7 px-2 text-[11px] shrink-0"
-                >
-                  编辑
-                </Button>
               </div>
 
-              <div className="space-y-1.5 border-t border-[var(--border-subtle)] pt-2.5">
-                <div className="text-[11px] font-medium text-[var(--text-muted)]">核心卖点</div>
-                <p className="text-xs text-[var(--text-primary)] leading-relaxed">
-                  {novel.logline?.trim() || "暂未填写一句话卖点"}
+              {novel.logline?.trim() && (
+                <p className="text-[11px] text-[var(--text-primary)] line-clamp-2 leading-relaxed">
+                  {novel.logline}
                 </p>
-              </div>
+              )}
 
-              <div className="space-y-1.5 border-t border-[var(--border-subtle)] pt-2.5">
-                <div className="text-[11px] font-medium text-[var(--text-muted)]">书籍简介</div>
-                <p className="text-xs text-[var(--text-secondary)] leading-relaxed whitespace-pre-wrap">
-                  {novel.summary?.trim() || "暂未填写书籍简介"}
+              {novel.summary?.trim() && (
+                <p className="text-[11px] text-[var(--text-secondary)] line-clamp-4 leading-relaxed">
+                  {novel.summary}
                 </p>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2 border-t border-[var(--border-subtle)] pt-2.5 text-[11px]">
-                <div className="rounded-lg bg-[var(--bg-subtle)]/50 px-2.5 py-1.5">
-                  <span className="text-[var(--text-muted)] block">基调文风</span>
-                  <span className="font-medium text-[var(--text-primary)] truncate block">
-                    {novel.tone?.trim() || "未设置"}
-                  </span>
-                </div>
-                <div className="rounded-lg bg-[var(--bg-subtle)]/50 px-2.5 py-1.5">
-                  <span className="text-[var(--text-muted)] block">叙事视角</span>
-                  <span className="font-medium text-[var(--text-primary)] truncate block">
-                    {novel.narrative_pov?.trim() || "未设置"}
-                  </span>
-                </div>
-                <div className="rounded-lg bg-[var(--bg-subtle)]/50 px-2.5 py-1.5">
-                  <span className="text-[var(--text-muted)] block">目标读者</span>
-                  <span className="font-medium text-[var(--text-primary)] truncate block">
-                    {novel.target_audience?.trim() || "未设置"}
-                  </span>
-                </div>
-                <div className="rounded-lg bg-[var(--bg-subtle)]/50 px-2.5 py-1.5 tabular-nums">
-                  <span className="text-[var(--text-muted)] block">预计完本</span>
-                  <span className="font-medium font-mono text-[var(--text-primary)] truncate block">
-                    {novel.target_completion_date || "未设定"}
-                  </span>
-                </div>
-              </div>
+              )}
 
               {(novel.tags?.length || 0) > 0 && (
-                <div className="flex flex-wrap gap-1 border-t border-[var(--border-subtle)] pt-2.5">
-                  {(novel.tags || []).map((tag) => (
+                <div className="flex flex-wrap gap-1 pt-0.5">
+                  {(novel.tags || []).slice(0, 5).map((tag) => (
                     <Badge key={tag} size="sm" variant="outline">
                       {tag}
                     </Badge>
@@ -708,9 +687,10 @@ export function SidebarWorldviewTab({
               <p>暂无角色记录</p>
             </div>
           ) : (
-            <div className="space-y-1.5">
+            <div className="divide-y divide-[var(--border-subtle)]/45">
               {filteredCharacters.map((c) => {
                 const isSelected = isCenterSelectionActive(centerSelection, "character", c.id);
+                const initialChar = c.name.trim().slice(0, 1) || "角";
                 return (
                 <div
                   key={c.id}
@@ -725,14 +705,25 @@ export function SidebarWorldviewTab({
                     }
                   }}
                   className={cn(
-                    "p-2 rounded-xl border space-y-1 transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]/40",
+                    "group px-2 py-2 rounded-md border-l-2 space-y-1 transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]/40",
                     isSelected
-                      ? "border-[var(--action-primary)] bg-[var(--action-primary)]/8 ring-1 ring-[var(--action-primary)]/25"
-                      : "bg-[var(--bg-subtle)]/45 border-[var(--border-decorative)] hover:bg-[var(--bg-subtle)]/80 hover:border-[var(--border-control)]"
+                      ? "border-l-[var(--action-primary)] bg-[var(--action-primary)]/10"
+                      : "border-l-transparent hover:bg-[var(--bg-subtle)]/65"
                   )}
                 >
                   <div className="flex items-center justify-between gap-1.5">
-                    <div className="flex items-center gap-1.5 min-w-0">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="h-6 w-6 rounded-full overflow-hidden bg-[var(--action-primary)]/12 text-[var(--action-primary)] text-[11px] font-bold flex items-center justify-center shrink-0">
+                        {c.portrait_file_id ? (
+                          <img
+                            src={`/v1/platform/files/${encodeURIComponent(c.portrait_file_id)}/download`}
+                            alt={c.name}
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          initialChar
+                        )}
+                      </span>
                       <span className="font-semibold text-[var(--text-primary)] truncate">{c.name}</span>
                       {highlightedIds[c.id] && (
                         <span className="shrink-0 rounded-full bg-[var(--action-primary)]/15 px-1.5 py-0.5 text-[10px] font-medium text-[var(--action-primary)]">
@@ -748,7 +739,7 @@ export function SidebarWorldviewTab({
                         </Badge>
                       )}
                     </div>
-                    <div className="flex items-center gap-0.5 shrink-0">
+                    <div className="flex items-center gap-0.5 shrink-0 opacity-70 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
                       <button
                         type="button"
                         onClick={(e) => {
@@ -773,19 +764,7 @@ export function SidebarWorldviewTab({
                       </button>
                     </div>
                   </div>
-                  {(c.aliases?.length || 0) > 0 && (
-                    <div className="flex flex-wrap gap-1">
-                      {(c.aliases || []).slice(0, 3).map((alias) => (
-                        <span
-                          key={alias}
-                          className="px-1.5 py-0.2 rounded bg-[var(--bg-paper)] border border-[var(--border-subtle)] text-[10px] text-[var(--text-muted)]"
-                        >
-                          {alias}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                  <p className="text-[11px] text-[var(--text-secondary)] line-clamp-2 leading-relaxed">
+                  <p className="pl-8 text-[11px] text-[var(--text-secondary)] line-clamp-2 leading-relaxed">
                     {c.description || c.summary || "暂无描述"}
                   </p>
                 </div>
@@ -813,7 +792,7 @@ export function SidebarWorldviewTab({
               <p>暂无世界观词条</p>
             </div>
           ) : (
-            <div className="space-y-1.5">
+            <div className="divide-y divide-[var(--border-subtle)]/45">
               {filteredLore.map((item) => {
                 const isSelected = isCenterSelectionActive(centerSelection, "lore", item.id);
                 return (
@@ -830,10 +809,10 @@ export function SidebarWorldviewTab({
                     }
                   }}
                   className={cn(
-                    "p-2 rounded-xl border space-y-1 transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]/40",
+                    "group px-2 py-2 rounded-md border-l-2 space-y-1 transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]/40",
                     isSelected
-                      ? "border-[var(--action-primary)] bg-[var(--action-primary)]/8 ring-1 ring-[var(--action-primary)]/25"
-                      : "bg-[var(--bg-subtle)]/45 border-[var(--border-decorative)] hover:bg-[var(--bg-subtle)]/80 hover:border-[var(--border-control)]"
+                      ? "border-l-[var(--action-primary)] bg-[var(--action-primary)]/10"
+                      : "border-l-transparent hover:bg-[var(--bg-subtle)]/65"
                   )}
                 >
                   <div className="flex items-center justify-between gap-1.5">
@@ -850,7 +829,7 @@ export function SidebarWorldviewTab({
                         </Badge>
                       )}
                     </div>
-                    <div className="flex items-center gap-0.5 shrink-0">
+                    <div className="flex items-center gap-0.5 shrink-0 opacity-70 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
                       <button
                         type="button"
                         onClick={(e) => {
@@ -905,7 +884,7 @@ export function SidebarWorldviewTab({
               <p>暂无人物与设定关系</p>
             </div>
           ) : (
-            <div className="space-y-1.5">
+            <div className="divide-y divide-[var(--border-subtle)]/45">
               {filteredRelations.map((rel) => {
                 const isSelected = isCenterSelectionActive(centerSelection, "relation", rel.id);
                 return (
@@ -922,10 +901,10 @@ export function SidebarWorldviewTab({
                     }
                   }}
                   className={cn(
-                    "p-2 rounded-xl border space-y-1 transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]/40",
+                    "group px-2 py-2 rounded-md border-l-2 space-y-1 transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]/40",
                     isSelected
-                      ? "border-[var(--action-primary)] bg-[var(--action-primary)]/8 ring-1 ring-[var(--action-primary)]/25"
-                      : "bg-[var(--bg-subtle)]/45 border-[var(--border-decorative)] hover:bg-[var(--bg-subtle)]/80 hover:border-[var(--border-control)]"
+                      ? "border-l-[var(--action-primary)] bg-[var(--action-primary)]/10"
+                      : "border-l-transparent hover:bg-[var(--bg-subtle)]/65"
                   )}
                 >
                   <div className="flex items-start justify-between gap-1.5">
@@ -938,7 +917,7 @@ export function SidebarWorldviewTab({
                       <ArrowRight className="w-3 h-3 text-[var(--text-muted)] shrink-0" />
                       <span className="truncate">{entityNameMap.get(rel.object_id) || "未知客体"}</span>
                     </div>
-                    <div className="flex items-center gap-0.5 shrink-0">
+                    <div className="flex items-center gap-0.5 shrink-0 opacity-70 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
                       <button
                         type="button"
                         onClick={(e) => {

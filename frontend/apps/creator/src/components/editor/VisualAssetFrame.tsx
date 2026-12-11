@@ -1,0 +1,257 @@
+import React, { useEffect, useRef, useState } from "react";
+import { Image as ImageIcon, Images, Loader2, Sparkles, Trash2, Upload } from "lucide-react";
+import { Button, cn, useToast } from "@inklore/ui";
+import { getApiSDK, reportSafeDiagnostic, safeErrorText } from "@inklore/transport";
+import { useTranslation } from "@inklore/i18n";
+import type { MediaAsset } from "@inklore/contracts";
+
+export interface VisualAssetFrameProps {
+  novelId: string;
+  fileId: string | null | undefined;
+  title: string;
+  generateLabel: string;
+  emptyLabel: string;
+  buildDefaultPrompt: () => string;
+  mediaAssets?: MediaAsset[];
+  disabled?: boolean;
+  onBoundFileId: (nextFileId: string | null, promptUsed?: string) => Promise<void> | void;
+  onMediaGenerated?: () => void;
+}
+
+export function VisualAssetFrame({
+  novelId,
+  fileId,
+  title,
+  generateLabel,
+  emptyLabel,
+  buildDefaultPrompt,
+  mediaAssets = [],
+  disabled = false,
+  onBoundFileId,
+  onMediaGenerated,
+}: VisualAssetFrameProps) {
+  const { t } = useTranslation();
+  const toast = useToast();
+  const api = getApiSDK();
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const [imgFailed, setImgFailed] = useState(false);
+  const [generating, setGenerating] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [savingBind, setSavingBind] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [fileId]);
+
+  const busy = disabled || generating || uploading || savingBind;
+  const imageUrl = fileId ? `/v1/platform/files/${encodeURIComponent(fileId)}/download` : "";
+
+  const handleGenerate = async () => {
+    if (busy || !novelId) return;
+    setGenerating(true);
+    try {
+      const models = await api.llm.listModels({ limit: 100 });
+      const imageModel = (models || []).find(
+        (m) => m.model_type === "image" && m.enabled !== false && m.status !== "offline"
+      );
+      if (!imageModel) {
+        toast.warning("尚未在管理端启用生图模型，可点击「上传图片」使用本地图片或前往管理端配置生图渠道");
+        return;
+      }
+      const prompt = buildDefaultPrompt().trim() || title;
+      const res = await api.llm.generateImage(
+        {
+          model_id: imageModel.id,
+          prompt,
+          aspect_ratio: "3:4",
+          n: 1,
+          task_key: "novel_image",
+        },
+        crypto.randomUUID()
+      );
+      const generatedFileId = res?.images?.[0]?.file_id;
+      if (!generatedFileId) {
+        toast.error("生图模型未返回有效图片文件");
+        return;
+      }
+      await onBoundFileId(generatedFileId, prompt);
+      setImgFailed(false);
+      onMediaGenerated?.();
+      toast.success("已生成并绑定图片");
+    } catch (err) {
+      reportSafeDiagnostic("creator.visual_asset_generate_failed", err);
+      toast.error(safeErrorText(err, t));
+    } finally {
+      setGenerating(false);
+    }
+  };
+
+  const handleUploadFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file || busy || !novelId) return;
+    setUploading(true);
+    try {
+      const uploaded = await api.content.uploadFile(file, "avatar", novelId);
+      await onBoundFileId(uploaded.id);
+      setImgFailed(false);
+      toast.success("图片已上传并绑定");
+    } catch (err) {
+      reportSafeDiagnostic("creator.visual_asset_upload_failed", err);
+      toast.error(safeErrorText(err, t));
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const handleSelectExisting = async (selectedFileId: string) => {
+    if (busy) return;
+    setSavingBind(true);
+    try {
+      await onBoundFileId(selectedFileId);
+      setImgFailed(false);
+      setPickerOpen(false);
+      toast.success("已从素材库绑定图片");
+    } catch (err) {
+      reportSafeDiagnostic("creator.visual_asset_pick_failed", err);
+      toast.error(safeErrorText(err, t));
+    } finally {
+      setSavingBind(false);
+    }
+  };
+
+  const handleRemove = async () => {
+    if (busy || !fileId) return;
+    setSavingBind(true);
+    try {
+      await onBoundFileId(null);
+      toast.info("已移除当前图片绑定");
+    } catch (err) {
+      reportSafeDiagnostic("creator.visual_asset_remove_failed", err);
+      toast.error(safeErrorText(err, t));
+    } finally {
+      setSavingBind(false);
+    }
+  };
+
+  return (
+    <div className="shrink-0 flex flex-col gap-2 w-36 sm:w-44">
+      <div className="relative aspect-[3/4] w-full rounded-xl overflow-hidden border border-[var(--border-subtle)] bg-[var(--bg-surface)]/70 flex items-center justify-center group">
+        {fileId && !imgFailed ? (
+          <img
+            src={imageUrl}
+            alt={title}
+            className="w-full h-full object-cover"
+            onError={() => setImgFailed(true)}
+          />
+        ) : (
+          <div className="p-3 text-center space-y-1.5 text-[var(--text-muted)]">
+            <ImageIcon className="w-7 h-7 mx-auto opacity-50" />
+            <p className="text-[11px] leading-snug">{emptyLabel}</p>
+          </div>
+        )}
+        {(generating || uploading || savingBind) && (
+          <div className="absolute inset-0 bg-[var(--bg-paper)]/75 backdrop-blur-xs flex flex-col items-center justify-center gap-1.5 text-xs text-[var(--text-primary)]">
+            <Loader2 className="w-5 h-5 animate-spin text-[var(--action-primary)]" />
+            <span>{generating ? "AI 生成中..." : uploading ? "上传中..." : "保存中..."}</span>
+          </div>
+        )}
+      </div>
+
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/*"
+        onChange={(e) => void handleUploadFile(e)}
+        className="hidden"
+      />
+
+      <div className="grid grid-cols-1 gap-1.5">
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={busy}
+          loading={generating}
+          icon={<Sparkles className="w-3 h-3 text-[var(--action-primary)]" />}
+          onClick={() => void handleGenerate()}
+          className="h-7 px-2 text-[11px] justify-center"
+        >
+          {generateLabel}
+        </Button>
+        <div className="flex items-center gap-1">
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            disabled={busy}
+            loading={uploading}
+            icon={<Upload className="w-3 h-3" />}
+            onClick={() => fileInputRef.current?.click()}
+            className="flex-1 h-7 px-1.5 text-[11px] border border-[var(--border-subtle)]"
+          >
+            上传
+          </Button>
+          {mediaAssets.length > 0 && (
+            <Button
+              type="button"
+              size="sm"
+              variant={pickerOpen ? "secondary" : "ghost"}
+              disabled={busy}
+              icon={<Images className="w-3 h-3" />}
+              onClick={() => setPickerOpen((prev) => !prev)}
+              title="从本书视觉素材库选择"
+              className="h-7 px-2 text-[11px] border border-[var(--border-subtle)]"
+            >
+              图库
+            </Button>
+          )}
+          {fileId && (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              disabled={busy}
+              aria-label="移除图片"
+              title="移除图片"
+              onClick={() => void handleRemove()}
+              className="h-7 w-7 p-0 text-[var(--text-muted)] hover:text-[var(--status-danger)] border border-[var(--border-subtle)]"
+            >
+              <Trash2 className="w-3 h-3" />
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {pickerOpen && mediaAssets.length > 0 && (
+        <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1.5 grid grid-cols-3 gap-1 max-h-32 overflow-y-auto">
+          {mediaAssets.map((asset) => {
+            const active = fileId === asset.file_id;
+            return (
+              <button
+                key={asset.id}
+                type="button"
+                onClick={() => void handleSelectExisting(asset.file_id)}
+                title={asset.caption || asset.kind}
+                className={cn(
+                  "aspect-square rounded overflow-hidden border transition-all cursor-pointer",
+                  active
+                    ? "border-[var(--action-primary)] ring-1 ring-[var(--action-primary)]"
+                    : "border-[var(--border-subtle)] hover:border-[var(--action-primary)]/60"
+                )}
+              >
+                <img
+                  src={`/v1/platform/files/${encodeURIComponent(asset.file_id)}/download`}
+                  alt={asset.caption || asset.kind}
+                  className="w-full h-full object-cover"
+                />
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}

@@ -632,34 +632,29 @@ export function SidebarCatalogTab({
   return (
     <div className="space-y-2.5">
       {/* Action Toolbar */}
-      <div className="flex items-center justify-between gap-2 px-1 py-0.5 border-b border-[var(--border-subtle)] text-[11px] text-[var(--text-muted)] tabular-nums">
-        <span>
-          {volumes.length} 卷 · {chapters.length} 章
-        </span>
-        <div className="flex items-center gap-1">
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            disabled={!chaptersLoaded || loadError != null}
-            onClick={openCreateVolume}
-            icon={<FolderPlus className="w-3 h-3" />}
-            className="h-6 px-1.5 text-[11px] text-[var(--text-secondary)]"
-          >
-            加卷
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            disabled={!chaptersLoaded || loadError != null || isDraftLocked()}
-            onClick={() => openCreateChapter()}
-            icon={<Plus className="w-3 h-3" />}
-            className="h-6 px-1.5 text-[11px] text-[var(--action-primary)]"
-          >
-            加章
-          </Button>
-        </div>
+      <div className="flex items-center justify-end gap-1 px-1 py-0.5 border-b border-[var(--border-subtle)] text-[11px] text-[var(--text-muted)]">
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          disabled={!chaptersLoaded || loadError != null}
+          onClick={openCreateVolume}
+          icon={<FolderPlus className="w-3 h-3" />}
+          className="h-6 px-1.5 text-[11px] text-[var(--text-secondary)]"
+        >
+          加卷
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          disabled={!chaptersLoaded || loadError != null || isDraftLocked()}
+          onClick={() => openCreateChapter()}
+          icon={<Plus className="w-3 h-3" />}
+          className="h-6 px-1.5 text-[11px] text-[var(--action-primary)]"
+        >
+          加章
+        </Button>
       </div>
 
       {/* Volume + Chapter Tree */}

@@ -193,9 +193,9 @@ export function EditorSidebar({
 
       {/* Search + Refresh Bar */}
       {effectiveNovelId && (
-        <div className="p-2.5 pb-2 border-b border-[var(--border-subtle)] flex items-center gap-1.5 shrink-0">
+        <div className="px-2 py-1.5 border-b border-[var(--border-subtle)] flex items-center gap-1.5 shrink-0">
           <div className="relative flex-1 min-w-0">
-            <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] pointer-events-none" />
+            <Search className="w-3 h-3 absolute left-2 top-1/2 -translate-y-1/2 text-[var(--text-muted)] pointer-events-none" />
             <input
               type="text"
               value={searchInput}
@@ -205,7 +205,7 @@ export function EditorSidebar({
               }}
               placeholder="搜索目录、设定、章纲、文档..."
               aria-label="搜索侧边栏数据"
-              className="w-full h-8 rounded-lg pl-8 pr-7 text-xs bg-[var(--bg-paper)] border border-[var(--border-control)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--focus-ring)]/25 focus:border-[var(--action-primary)] transition-colors"
+              className="w-full h-7 rounded-md pl-7 pr-6 text-[11.5px] bg-[var(--bg-paper)] border border-[var(--border-control)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--focus-ring)]/25 focus:border-[var(--action-primary)] transition-colors"
             />
             {searchInput && (
               <button
@@ -215,9 +215,9 @@ export function EditorSidebar({
                   setDebouncedSearch("");
                 }}
                 aria-label="清空搜索"
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
               >
-                <X className="w-3.5 h-3.5" />
+                <X className="w-3 h-3" />
               </button>
             )}
           </div>
@@ -229,9 +229,9 @@ export function EditorSidebar({
             }}
             title="刷新全部侧栏数据"
             aria-label="刷新全部侧栏数据"
-            className="h-8 w-8 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-paper)] flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer shrink-0"
+            className="h-7 w-7 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-paper)] flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer shrink-0"
           >
-            <RefreshCw className={cn("w-3.5 h-3.5", extraLoading && "animate-spin")} />
+            <RefreshCw className={cn("w-3 h-3", extraLoading && "animate-spin")} />
           </button>
         </div>
       )}

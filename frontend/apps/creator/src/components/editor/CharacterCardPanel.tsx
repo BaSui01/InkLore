@@ -12,17 +12,21 @@ import {
 import { Badge, Button, Input, Textarea, cn, useToast } from "@inklore/ui";
 import { getApiSDK, reportSafeDiagnostic, safeErrorText } from "@inklore/transport";
 import { useTranslation } from "@inklore/i18n";
-import { Character, CharacterProfile, LoreEntry, WorldRelation } from "@inklore/contracts";
+import { Character, CharacterProfile, LoreEntry, MediaAsset, WorldRelation } from "@inklore/contracts";
 import type { CenterWorkspaceSelection } from "./workspaceSelection";
+import { VisualAssetFrame } from "./VisualAssetFrame";
 
 export interface CharacterCardPanelProps {
+  novelId: string;
   character: Character;
   allCharacters: Character[];
   allLore?: LoreEntry[];
   relations: WorldRelation[];
+  mediaAssets?: MediaAsset[];
   activeChapterTitle?: string;
   onBackToEditor: () => void;
   onCharacterUpdated: (updated: Character) => void;
+  onMediaGenerated?: () => void;
   onSelectCenter?: (selection: CenterWorkspaceSelection) => void;
 }
 
@@ -108,13 +112,16 @@ function parseAliases(raw: string): string[] {
 }
 
 export function CharacterCardPanel({
+  novelId,
   character,
   allCharacters,
   allLore = [],
   relations,
+  mediaAssets = [],
   activeChapterTitle,
   onBackToEditor,
   onCharacterUpdated,
+  onMediaGenerated,
   onSelectCenter,
 }: CharacterCardPanelProps) {
   const { t } = useTranslation();
@@ -406,39 +413,87 @@ export function CharacterCardPanel({
           </div>
         ) : (
           <div className="max-w-5xl space-y-6 select-text">
-            {((character.aliases?.length || 0) > 0 || character.gender || character.life_status) && (
-              <div className="flex flex-wrap items-center gap-2">
-                {character.gender && (
-                  <span className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1 text-xs text-[var(--text-secondary)]">
-                    <User className="w-3 h-3 text-[var(--text-muted)]" />
-                    {character.gender}
-                  </span>
-                )}
-                {character.life_status && (
-                  <span className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1 text-xs text-[var(--text-secondary)]">
-                    状态：{lifeStatusLabel(character.life_status)}
-                  </span>
-                )}
-                {(character.aliases || []).map((alias) => (
-                  <span
-                    key={alias}
-                    className="inline-flex items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/70 px-2.5 py-1 text-xs text-[var(--text-secondary)]"
-                  >
-                    别名 · {alias}
-                  </span>
-                ))}
-              </div>
-            )}
+            <div className="flex flex-col sm:flex-row gap-5 items-start">
+              <VisualAssetFrame
+                novelId={novelId}
+                fileId={character.portrait_file_id}
+                title={character.name}
+                generateLabel="AI 生成形象图"
+                emptyLabel="暂无角色形象图"
+                mediaAssets={mediaAssets}
+                onMediaGenerated={onMediaGenerated}
+                buildDefaultPrompt={() =>
+                  [
+                    `小说角色立绘：${character.name}`,
+                    roleLabel(character.role_type),
+                    profileStr(character.profile, "faction")
+                      ? `势力：${profileStr(character.profile, "faction")}`
+                      : "",
+                    profileStr(character.profile, "appearance")
+                      ? `外貌：${profileStr(character.profile, "appearance")}`
+                      : "",
+                    profileStr(character.profile, "abilities")
+                      ? `法宝技能：${profileStr(character.profile, "abilities")}`
+                      : "",
+                    profileStr(character.profile, "personality")
+                      ? `气质：${profileStr(character.profile, "personality")}`
+                      : "",
+                    character.description || character.summary || "",
+                  ]
+                    .filter(Boolean)
+                    .join("，")
+                }
+                onBoundFileId={async (nextFileId) => {
+                  const updated = await api.worldview.updateCharacter(character.id, {
+                    expected_revision: character.revision,
+                    name: character.name,
+                    description: character.description || character.summary || "",
+                    aliases: character.aliases || [],
+                    role_type: normalizeRoleForBackend(character.role_type),
+                    status: character.status === "archived" ? "archived" : "active",
+                    portrait_file_id: nextFileId,
+                    profile: character.profile || {},
+                  });
+                  onCharacterUpdated(updated);
+                }}
+              />
 
-            <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/55 p-4 sm:p-5 space-y-2">
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-muted)]">
-                <Sparkles className="w-3.5 h-3.5 text-[var(--action-primary)]" />
-                <span>人物小传与核心设定</span>
+              <div className="flex-1 min-w-0 w-full space-y-4">
+                {((character.aliases?.length || 0) > 0 || character.gender || character.life_status) && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {character.gender && (
+                      <span className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1 text-xs text-[var(--text-secondary)]">
+                        <User className="w-3 h-3 text-[var(--text-muted)]" />
+                        {character.gender}
+                      </span>
+                    )}
+                    {character.life_status && (
+                      <span className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1 text-xs text-[var(--text-secondary)]">
+                        状态：{lifeStatusLabel(character.life_status)}
+                      </span>
+                    )}
+                    {(character.aliases || []).map((alias) => (
+                      <span
+                        key={alias}
+                        className="inline-flex items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/70 px-2.5 py-1 text-xs text-[var(--text-secondary)]"
+                      >
+                        别名 · {alias}
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/55 p-4 sm:p-5 space-y-2">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-muted)]">
+                    <Sparkles className="w-3.5 h-3.5 text-[var(--action-primary)]" />
+                    <span>人物小传与核心设定</span>
+                  </div>
+                  <p className="text-sm text-[var(--text-primary)] leading-relaxed whitespace-pre-wrap">
+                    {character.description || character.summary || "暂无人物描述，可点击右上角「编辑角色」补充详细设定。"}
+                  </p>
+                </section>
               </div>
-              <p className="text-sm text-[var(--text-primary)] leading-relaxed whitespace-pre-wrap">
-                {character.description || character.summary || "暂无人物描述，可点击右上角「编辑角色」补充详细设定。"}
-              </p>
-            </section>
+            </div>
 
             {(character.goals?.length || 0) > 0 && (
               <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/45 p-4 space-y-2">

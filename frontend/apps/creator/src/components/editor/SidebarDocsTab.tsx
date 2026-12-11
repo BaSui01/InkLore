@@ -304,7 +304,7 @@ export function SidebarDocsTab({
               <p>暂无知识库文档</p>
             </div>
           ) : (
-            <div className="space-y-1.5">
+            <div className="divide-y divide-[var(--border-subtle)]/45">
               {filteredDocs.map((doc) => {
                 const isSelected = isCenterSelectionActive(centerSelection, "knowledge_doc", doc.id);
                 return (
@@ -321,10 +321,10 @@ export function SidebarDocsTab({
                     }
                   }}
                   className={cn(
-                    "p-2 rounded-xl border space-y-1 transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]/40",
+                    "group px-2 py-2 rounded-md border-l-2 space-y-1 transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]/40",
                     isSelected
-                      ? "border-[var(--action-primary)] bg-[var(--action-primary)]/8 ring-1 ring-[var(--action-primary)]/25"
-                      : "bg-[var(--bg-subtle)]/45 border-[var(--border-decorative)] hover:bg-[var(--bg-subtle)]/80 hover:border-[var(--border-control)]"
+                      ? "border-l-[var(--action-primary)] bg-[var(--action-primary)]/10"
+                      : "border-l-transparent hover:bg-[var(--bg-subtle)]/65"
                   )}
                 >
                   <div className="flex items-start justify-between gap-1.5">
@@ -353,7 +353,7 @@ export function SidebarDocsTab({
                         )}
                       </div>
                     </div>
-                    <div className="flex items-center gap-0.5 shrink-0">
+                    <div className="flex items-center gap-0.5 shrink-0 opacity-70 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
                       <button
                         type="button"
                         disabled={togglingPinId === doc.id}

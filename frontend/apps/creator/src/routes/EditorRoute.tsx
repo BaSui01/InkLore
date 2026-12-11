@@ -2145,15 +2145,18 @@ export function EditorRoute({
                 />
               ) : centerSelection.kind === "character" && selectedCharacter && effectiveNovelId ? (
                 <CharacterCardPanel
+                  novelId={effectiveNovelId}
                   character={selectedCharacter}
                   allCharacters={characters}
                   allLore={lore}
                   relations={relations}
+                  mediaAssets={mediaAssets}
                   activeChapterTitle={activeChapter?.title}
                   onBackToEditor={() => setCenterSelection({ kind: "chapter" })}
                   onCharacterUpdated={(updated) => {
                     setCharacters((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
                   }}
+                  onMediaGenerated={() => void loadExtraDomains()}
                   onSelectCenter={setCenterSelection}
                 />
               ) : (centerSelection.kind === "book" ||
@@ -2168,12 +2171,14 @@ export function EditorRoute({
                         ? "lore"
                         : "relation"
                   }
+                  novelId={effectiveNovelId}
                   novel={novel}
                   loreItem={selectedLore}
                   relationItem={selectedRelation}
                   characters={characters}
                   allLore={lore}
                   relations={relations}
+                  mediaAssets={mediaAssets}
                   activeChapterTitle={activeChapter?.title}
                   onBackToEditor={() => setCenterSelection({ kind: "chapter" })}
                   onNovelUpdated={setNovel}
@@ -2183,6 +2188,7 @@ export function EditorRoute({
                   onRelationUpdated={(updated) => {
                     setRelations((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
                   }}
+                  onMediaGenerated={() => void loadExtraDomains()}
                   onSelectCenter={setCenterSelection}
                 />
               ) : ((centerSelection.kind === "outline_node" && selectedOutlineNode) ||
