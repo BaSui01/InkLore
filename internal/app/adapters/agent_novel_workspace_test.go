@@ -3,6 +3,7 @@ package adapters_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -306,5 +307,95 @@ func TestParseLLMToolGuardJSON(t *testing.T) {
 	malformed := adapters.ParseLLMToolGuardJSON("not json at all")
 	if malformed.Verdict != "require_human" {
 		t.Fatalf("expected require_human on malformed output, got: %+v", malformed)
+	}
+}
+
+type chapterLookupStubRepo struct {
+	boundNovelStubRepo
+	chapters []contentdomain.ChapterRecord
+}
+
+func (r chapterLookupStubRepo) ListChapters(_ context.Context, o contentapp.Owner, _ contentapp.Query) ([]contentdomain.Chapter, error) {
+	items := make([]contentdomain.Chapter, 0, len(r.chapters))
+	for _, ch := range r.chapters {
+		if o.NovelID == "" || ch.NovelID == o.NovelID {
+			items = append(items, ch.Chapter)
+		}
+	}
+	return items, nil
+}
+
+func (r chapterLookupStubRepo) Chapter(_ context.Context, _ contentapp.Owner, id string, _ bool) (contentdomain.ChapterRecord, error) {
+	for _, ch := range r.chapters {
+		if ch.ID == id {
+			return ch, nil
+		}
+	}
+	return contentdomain.ChapterRecord{}, context.Canceled
+}
+
+func TestAgentNovelWorkspace_NovelChaptersReadByTitleAndArgError(t *testing.T) {
+	tenantID := "11111111-1111-4111-8111-111111111111"
+	userID := "22222222-2222-4222-8222-222222222222"
+	novelID := "33333333-3333-4333-8333-333333333333"
+	chapterID := "55555555-5555-4555-8555-555555555555"
+	volumeID := "66666666-6666-4666-8666-666666666666"
+	repo := chapterLookupStubRepo{
+		boundNovelStubRepo: boundNovelStubRepo{
+			novel: contentdomain.Novel{
+				ID:       novelID,
+				TenantID: tenantID,
+				OwnerID:  userID,
+				Title:    "青云格物录",
+				Status:   "active",
+				Revision: 1,
+			},
+		},
+		chapters: []contentdomain.ChapterRecord{
+			{
+				Chapter: contentdomain.Chapter{
+					ID:        chapterID,
+					NovelID:   novelID,
+					VolumeID:  volumeID,
+					Title:     "第一章 实测序幕",
+					Status:    "draft",
+					WordCount: 71,
+					Revision:  8,
+				},
+				Body: "青石试炼台上微风拂过，沈砚握紧竹尺与铜针。",
+			},
+		},
+	}
+	svc, err := contentapp.New(contentapp.Options{
+		Repo:        repo,
+		UOW:         boundNovelUOW{},
+		Scope:       boundNovelScope{novelID: novelID},
+		Identity:    boundNovelIdentity{},
+		Idempotency: boundNovelIdemp{},
+		Cursor:      boundNovelCursor{},
+		Events:      boundNovelEvents{},
+		World:       boundNovelWorld{},
+	})
+	if err != nil {
+		t.Fatalf("contentapp.New: %v", err)
+	}
+	ws := adapters.AgentNovelWorkspace{Content: svc}
+	sc := agentdomain.NovelToolScope{
+		TenantID:    tenantID,
+		OwnerUserID: userID,
+		NovelID:     novelID,
+	}
+
+	res, err := ws.NovelChapters(context.Background(), sc, json.RawMessage(`{"action":"read","title":"第一章 实测序幕"}`))
+	if err != nil {
+		t.Fatalf("expected title-resolved read to succeed, got err: %v", err)
+	}
+	if ok, _ := res["ok"].(bool); !ok || res["chapter_id"] != chapterID {
+		t.Fatalf("unexpected chapter read result: %+v", res)
+	}
+
+	_, missingErr := ws.NovelChapters(context.Background(), sc, json.RawMessage(`{"action":"read","title":"不存在的章节"}`))
+	if !errors.Is(missingErr, agentdomain.ErrToolArgumentsInvalid) {
+		t.Fatalf("expected unknown chapter title to return ErrToolArgumentsInvalid, got: %v", missingErr)
 	}
 }

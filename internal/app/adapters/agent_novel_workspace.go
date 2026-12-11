@@ -26,6 +26,10 @@ import (
 
 var _ agentdomain.NovelWorkspacePort = AgentNovelWorkspace{}
 
+func errToolArg(format string, args ...any) error {
+	return fmt.Errorf("%w: "+format, append([]any{agentdomain.ErrToolArgumentsInvalid}, args...)...)
+}
+
 // AgentNovelWorkspace exposes authorized read/write novel operations for built-in Agent tools.
 type AgentNovelWorkspace struct {
 	Content        *contentapp.Service
@@ -166,7 +170,7 @@ func (w AgentNovelWorkspace) NovelProject(ctx context.Context, sc agentdomain.No
 	var args novelProjectArgs
 	if len(rawArgs) > 0 {
 		if err := json.Unmarshal(rawArgs, &args); err != nil {
-			return nil, fmt.Errorf("invalid novel_project arguments: %w", err)
+			return nil, errToolArg("invalid novel_project arguments: %v", err)
 		}
 	}
 	switch strings.TrimSpace(args.Action) {
@@ -179,7 +183,7 @@ func (w AgentNovelWorkspace) NovelProject(ctx context.Context, sc agentdomain.No
 	case "upsert_volume":
 		return w.novelProjectUpsertVolume(ctx, sc, args)
 	default:
-		return nil, fmt.Errorf("unsupported novel_project action %q", args.Action)
+		return nil, errToolArg("unsupported novel_project action %q", args.Action)
 	}
 }
 
@@ -365,7 +369,7 @@ func (w AgentNovelWorkspace) novelProjectUpsertVolume(ctx context.Context, sc ag
 	if vid != "" {
 		cur, err := w.Content.GetVolume(ctx, ip, vid)
 		if err != nil || cur.NovelID != sc.NovelID {
-			return nil, errors.New("volume not found in current novel")
+			return nil, errToolArg("volume not found in current novel")
 		}
 		summary := cur.Summary
 		if summaryPtr != nil {
@@ -388,7 +392,7 @@ func (w AgentNovelWorkspace) novelProjectUpsertVolume(ctx context.Context, sc ag
 		}, nil
 	}
 	if title == "" {
-		return nil, errors.New("title or volume_title is required to create a volume")
+		return nil, errToolArg("title or volume_title is required to create a volume")
 	}
 	res, err := w.Content.CreateVolume(ctx, newContentCommand(ctx, ip), sc.NovelID, contentdomain.CreateVolume{
 		Title:   title,
@@ -428,7 +432,7 @@ func (w AgentNovelWorkspace) NovelChapters(ctx context.Context, sc agentdomain.N
 	var args novelChaptersArgs
 	if len(rawArgs) > 0 {
 		if err := json.Unmarshal(rawArgs, &args); err != nil {
-			return nil, fmt.Errorf("invalid novel_chapters arguments: %w", err)
+			return nil, errToolArg("invalid novel_chapters arguments: %v", err)
 		}
 	}
 	switch strings.TrimSpace(args.Action) {
@@ -443,7 +447,7 @@ func (w AgentNovelWorkspace) NovelChapters(ctx context.Context, sc agentdomain.N
 	case "write_draft":
 		return w.novelChaptersWriteDraft(ctx, sc, args)
 	default:
-		return nil, fmt.Errorf("unsupported novel_chapters action %q", args.Action)
+		return nil, errToolArg("unsupported novel_chapters action %q", args.Action)
 	}
 }
 
@@ -494,7 +498,7 @@ func (w AgentNovelWorkspace) novelChaptersSearch(ctx context.Context, sc agentdo
 	}
 	q := strings.TrimSpace(args.Query)
 	if q == "" {
-		return nil, errors.New("query is required for chapter search")
+		return nil, errToolArg("query is required for chapter search")
 	}
 	limit := clampLimitAdapter(args.Limit, 10, 50)
 	page, err := w.Content.Search(ctx, ip, sc.NovelID, q, contentapp.ListQuery{Limit: limit})
@@ -520,6 +524,49 @@ func (w AgentNovelWorkspace) novelChaptersSearch(ctx context.Context, sc agentdo
 	}, nil
 }
 
+// resolveNovelChapterID resolves a chapter UUID directly or falls back to matching by chapter title within the novel.
+func (w AgentNovelWorkspace) resolveNovelChapterID(
+	ctx context.Context,
+	ip identity.Principal,
+	novelID, rawChapterID, titleHint string,
+	allowSubstring bool,
+) (string, error) {
+	cid := strings.TrimSpace(rawChapterID)
+	if scope.ValidID(cid) {
+		return cid, nil
+	}
+	lookup := strings.TrimSpace(titleHint)
+	if lookup == "" {
+		lookup = cid
+	}
+	if lookup != "" && scope.ValidID(novelID) {
+		page, err := w.Content.ListChapters(ctx, ip, novelID, contentapp.ListQuery{Limit: 100})
+		if err != nil {
+			return "", err
+		}
+		lower := strings.ToLower(lookup)
+		for _, ch := range page.Items {
+			if strings.EqualFold(strings.TrimSpace(ch.Title), lookup) {
+				return ch.ID, nil
+			}
+		}
+		if allowSubstring {
+			var matchID string
+			matches := 0
+			for _, ch := range page.Items {
+				if strings.Contains(strings.ToLower(strings.TrimSpace(ch.Title)), lower) {
+					matchID = ch.ID
+					matches++
+				}
+			}
+			if matches == 1 {
+				return matchID, nil
+			}
+		}
+	}
+	return "", errToolArg("valid chapter_id is required (pass chapter_id UUID or exact chapter title; call action=list to inspect available chapters)")
+}
+
 func (w AgentNovelWorkspace) novelChaptersRead(ctx context.Context, sc agentdomain.NovelToolScope, args novelChaptersArgs) (map[string]any, error) {
 	ip, _, err := validateTenantOwnerScope(sc)
 	if err != nil {
@@ -528,13 +575,13 @@ func (w AgentNovelWorkspace) novelChaptersRead(ctx context.Context, sc agentdoma
 	if !scope.ValidID(sc.NovelID) {
 		return unboundNovelResult("read", map[string]any{"mode": "read"}), nil
 	}
-	cid := strings.TrimSpace(args.ChapterID)
-	if !scope.ValidID(cid) {
-		return nil, errors.New("valid chapter_id is required")
+	cid, err := w.resolveNovelChapterID(ctx, ip, sc.NovelID, args.ChapterID, firstNonEmpty(args.Title, args.Query), true)
+	if err != nil {
+		return nil, err
 	}
 	body, err := w.Content.GetBody(ctx, ip, cid)
 	if err != nil || body.Chapter.NovelID != sc.NovelID {
-		return nil, errors.New("chapter not found in current novel")
+		return nil, errToolArg("chapter not found in current novel")
 	}
 	maxChars := clampLimitAdapter(args.MaxChars, 6000, 12000)
 	content, truncated := truncateRunesAdapter(body.Body, maxChars)
@@ -601,7 +648,7 @@ func (w AgentNovelWorkspace) novelChaptersCreate(ctx context.Context, sc agentdo
 	}
 	title := strings.TrimSpace(args.Title)
 	if title == "" {
-		return nil, errors.New("title is required to create a chapter")
+		return nil, errToolArg("title is required to create a chapter")
 	}
 	minW, targetW, maxW, err := w.validateChapterContentWordBounds(ctx, sc, args.Content, true)
 	if err != nil {
@@ -648,9 +695,9 @@ func (w AgentNovelWorkspace) novelChaptersWriteDraft(ctx context.Context, sc age
 	if err != nil {
 		return nil, err
 	}
-	cid := strings.TrimSpace(args.ChapterID)
-	if !scope.ValidID(cid) {
-		return nil, errors.New("valid chapter_id is required")
+	cid, err := w.resolveNovelChapterID(ctx, ip, sc.NovelID, args.ChapterID, args.Title, false)
+	if err != nil {
+		return nil, err
 	}
 	minW, targetW, maxW, err := w.validateChapterContentWordBounds(ctx, sc, args.Content, false)
 	if err != nil {
@@ -658,7 +705,7 @@ func (w AgentNovelWorkspace) novelChaptersWriteDraft(ctx context.Context, sc age
 	}
 	cur, err := w.Content.GetChapter(ctx, ip, cid)
 	if err != nil || cur.NovelID != sc.NovelID {
-		return nil, errors.New("chapter not found in current novel")
+		return nil, errToolArg("chapter not found in current novel")
 	}
 	if args.Content != nil {
 		draftRes, err := w.Content.SaveAgentDraft(ctx, newContentCommand(ctx, ip), cur.ID, cur.Revision, *args.Content, args.ChapterSummary, args.OutlineSummary, args.StoryTime)
@@ -717,11 +764,11 @@ func (w AgentNovelWorkspace) NovelChapterDelete(ctx context.Context, sc agentdom
 	}
 	cid := strings.TrimSpace(chapterID)
 	if !scope.ValidID(cid) {
-		return nil, errors.New("valid chapter_id is required")
+		return nil, errToolArg("valid chapter_id is required")
 	}
 	body, err := w.Content.GetBody(ctx, ip, cid)
 	if err != nil || body.Chapter.NovelID != sc.NovelID {
-		return nil, errors.New("chapter not found in current novel")
+		return nil, errToolArg("chapter not found in current novel")
 	}
 	res, err := w.Content.DeleteChapter(ctx, newContentCommand(ctx, ip), cid, contentdomain.RevisionCommand{
 		ExpectedRevision: body.Chapter.Revision,
@@ -916,14 +963,14 @@ func (w AgentNovelWorkspace) validateChapterContentWordBounds(
 	}
 	words := int(contentdomain.Words(*content))
 	if words < minW {
-		return minW, targetW, maxW, fmt.Errorf(
-			"tool_arguments_invalid: 正文字数不足：当前仅 %d 字，低于当前作品单章最低字数要求（%d 字，推荐目标 %d 字，上限 %d 字）。请充分展开场景描写、人物对话、心理与动作细节，扩写至至少 %d 字后再提交。",
+		return minW, targetW, maxW, errToolArg(
+			"正文字数不足：当前仅 %d 字，低于当前作品单章最低字数要求（%d 字，推荐目标 %d 字，上限 %d 字）。请充分展开场景描写、人物对话、心理与动作细节，扩写至至少 %d 字后再提交。",
 			words, minW, targetW, maxW, minW,
 		)
 	}
 	if words > maxW {
-		return minW, targetW, maxW, fmt.Errorf(
-			"tool_arguments_invalid: 正文字数超限：当前 %d 字，超过当前作品单章字数上限（%d 字，推荐目标 %d 字）。请精炼冗余描写至 %d 字以内后再提交。",
+		return minW, targetW, maxW, errToolArg(
+			"正文字数超限：当前 %d 字，超过当前作品单章字数上限（%d 字，推荐目标 %d 字）。请精炼冗余描写至 %d 字以内后再提交。",
 			words, maxW, targetW, maxW,
 		)
 	}

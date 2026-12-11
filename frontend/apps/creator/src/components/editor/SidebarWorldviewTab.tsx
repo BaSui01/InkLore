@@ -674,10 +674,10 @@ export function SidebarWorldviewTab({
                 }
               }}
               className={cn(
-                "rounded-md border-l-2 p-2 space-y-2.5 transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]/40",
+                "rounded-lg border p-2.5 space-y-2.5 transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]/40",
                 isCenterSelectionActive(centerSelection, "book")
-                  ? "border-l-[var(--action-primary)] bg-[var(--action-primary)]/10"
-                  : "border-l-transparent hover:bg-[var(--bg-subtle)]/55"
+                  ? "border-[var(--action-primary)]/25 bg-[var(--action-primary)]/8"
+                  : "border-transparent hover:bg-[var(--bg-subtle)]/55"
               )}
             >
               <div className="flex items-start gap-2.5">
@@ -783,10 +783,10 @@ export function SidebarWorldviewTab({
                     }
                   }}
                   className={cn(
-                    "group px-2 py-2 rounded-md border-l-2 space-y-1 transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]/40",
+                    "group px-2 py-2 rounded-lg border space-y-1 transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]/40",
                     isSelected
-                      ? "border-l-[var(--action-primary)] bg-[var(--action-primary)]/10"
-                      : "border-l-transparent hover:bg-[var(--bg-subtle)]/65"
+                      ? "border-[var(--action-primary)]/25 bg-[var(--action-primary)]/8"
+                      : "border-transparent hover:bg-[var(--bg-subtle)]/60"
                   )}
                 >
                   <div className="flex items-center justify-between gap-1.5">
@@ -887,10 +887,10 @@ export function SidebarWorldviewTab({
                     }
                   }}
                   className={cn(
-                    "group px-2 py-2 rounded-md border-l-2 space-y-1 transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]/40",
+                    "group px-2 py-2 rounded-lg border space-y-1 transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]/40",
                     isSelected
-                      ? "border-l-[var(--action-primary)] bg-[var(--action-primary)]/10"
-                      : "border-l-transparent hover:bg-[var(--bg-subtle)]/65"
+                      ? "border-[var(--action-primary)]/25 bg-[var(--action-primary)]/8"
+                      : "border-transparent hover:bg-[var(--bg-subtle)]/60"
                   )}
                 >
                   <div className="flex items-center justify-between gap-1.5">
@@ -1055,10 +1055,10 @@ export function SidebarWorldviewTab({
                       }
                     }}
                     className={cn(
-                      "group px-2 py-2.5 rounded-lg border-l-2 space-y-1.5 transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-[var(--action-primary)]/40",
+                      "group px-2 py-2.5 rounded-lg border space-y-1.5 transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-[var(--action-primary)]/40",
                       isSelected
-                        ? "border-l-[var(--action-primary)] bg-[var(--action-primary)]/10"
-                        : "border-l-transparent hover:bg-[var(--bg-subtle)]/65"
+                        ? "border-[var(--action-primary)]/25 bg-[var(--action-primary)]/8"
+                        : "border-transparent hover:bg-[var(--bg-subtle)]/60"
                     )}
                   >
                     {/* Line 1: Subject -> Object + Weight / Quick Actions */}

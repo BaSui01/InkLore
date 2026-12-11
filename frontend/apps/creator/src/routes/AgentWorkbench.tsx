@@ -5,16 +5,20 @@ import {
   ArrowDown,
   ArrowUp,
   AtSign,
+  BookmarkPlus,
   Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   Copy,
+  FilePlus2,
   GitCompare,
   History,
   ImagePlus,
   Maximize2,
+  MessageSquarePlus,
   Minimize2,
+  RefreshCw,
   RotateCcw,
   Settings,
   Square,
@@ -111,6 +115,7 @@ export interface AgentWorkbenchProps {
   onNavigateSyncedResource?: (change: WorkspaceChangedPayload) => void;
   onOpenChapterDiff?: () => void;
   onRollbackChapter?: () => void;
+  onInsertReplyToChapter?: (text: string, mode: 'append' | 'replace_selection') => void;
   onClose: () => void;
   onPendingChange?: (pending: boolean) => void;
   onAdopt: (
@@ -462,6 +467,7 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
   const [historyChecked, setHistoryChecked] = useState(false);
   const [historyMenuOpen, setHistoryMenuOpen] = useState(false);
   const [copiedReply, setCopiedReply] = useState(false);
+  const [savingReplyDoc, setSavingReplyDoc] = useState(false);
   const [showScrollBottom, setShowScrollBottom] = useState(false);
   const historyPopoverRef = useRef<HTMLDivElement | null>(null);
   const historyToggleRef = useRef<HTMLButtonElement | null>(null);
@@ -1744,6 +1750,50 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
     }
   }, []);
 
+  const handleFollowUpReply = useCallback((text: string) => {
+    const cleaned = text.replace(/\s+/g, ' ').trim();
+    const excerpt = cleaned.length > 44 ? `${cleaned.slice(0, 44)}…` : cleaned;
+    const starter = excerpt ? `基于上文「${excerpt}」，请进一步：` : '请基于上文进一步展开：';
+    setInstruction(starter);
+    setDraftTouched(true);
+    window.requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(starter.length, starter.length);
+      }
+    });
+  }, []);
+
+  const handleSaveReplyAsDoc = useCallback(
+    async (text: string) => {
+      if (!props.novelId || !text.trim() || savingReplyDoc) return;
+      setSavingReplyDoc(true);
+      try {
+        const firstHeading = text
+          .split('\n')
+          .map((line) => line.replace(/^#+\s*/, '').trim())
+          .find((line) => line.length > 0);
+        const rawTitle = firstHeading || activePrompt || run?.instruction || '智能体分析笔记';
+        const title = rawTitle.length > 36 ? `${rawTitle.slice(0, 36)}…` : rawTitle;
+        await api.content.createKnowledgeDoc(props.novelId, {
+          category: 'note',
+          title,
+          content: text.trim(),
+          tags: ['AI生成'],
+          pinned: false,
+        });
+        props.onRefreshWorkspace?.();
+        toast.success('已保存至作品文档');
+      } catch (err) {
+        state.handleError(err);
+      } finally {
+        setSavingReplyDoc(false);
+      }
+    },
+    [props.novelId, props.onRefreshWorkspace, savingReplyDoc, activePrompt, run?.instruction, api, state, toast]
+  );
+
   useEffect(() => {
     seenToolsRef.current.clear();
   }, [run?.id]);
@@ -2562,29 +2612,74 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                       {isRunActive ? (
                         <span className='mt-1 inline-block h-4 w-0.5 animate-pulse bg-[var(--accent-gold)] align-middle' />
                       ) : (
-                        <div className='flex items-center gap-1 pt-0.5 text-[11px] text-[var(--text-muted)]'>
+                        <div className='flex flex-wrap items-center gap-1 pt-1 text-[11px] text-[var(--text-muted)]'>
                           <button
                             type='button'
+                            title='复制全文到剪贴板'
                             onClick={() => void handleCopyReply(snapshot.textBuffer)}
-                            className='inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 transition-colors hover:bg-[var(--bg-subtle)]/70 hover:text-[var(--text-primary)] cursor-pointer'
+                            className='inline-flex items-center gap-1 rounded-md border border-transparent px-2 py-1 transition-colors hover:border-[var(--border-subtle)] hover:bg-[var(--bg-subtle)]/70 hover:text-[var(--text-primary)] cursor-pointer'
                           >
                             {copiedReply ? (
-                              <Check size={11} className='text-[var(--status-success)]' aria-hidden='true' />
+                              <Check size={11.5} className='text-[var(--status-success)]' aria-hidden='true' />
                             ) : (
-                              <Copy size={11} aria-hidden='true' />
+                              <Copy size={11.5} aria-hidden='true' />
                             )}
-                            <span>{copiedReply ? '已复制' : '复制回复'}</span>
+                            <span>{copiedReply ? '已复制' : '复制'}</span>
                           </button>
                           {(activePrompt || run.instruction || run.prompt) && !offline && !creating ? (
                             <button
                               type='button'
+                              title='使用相同指令重新生成'
                               onClick={() =>
                                 void executeSubmit(activePrompt || run.instruction || run.prompt || '')
                               }
-                              className='inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 transition-colors hover:bg-[var(--bg-subtle)]/70 hover:text-[var(--text-primary)] cursor-pointer'
+                              className='inline-flex items-center gap-1 rounded-md border border-transparent px-2 py-1 transition-colors hover:border-[var(--border-subtle)] hover:bg-[var(--bg-subtle)]/70 hover:text-[var(--text-primary)] cursor-pointer'
                             >
-                              <RotateCcw size={11} aria-hidden='true' />
-                              <span>重新生成</span>
+                              <RefreshCw size={11.5} aria-hidden='true' />
+                              <span>重写</span>
+                            </button>
+                          ) : null}
+                          {!offline && !creating ? (
+                            <button
+                              type='button'
+                              title='引用此回复继续追问'
+                              onClick={() => handleFollowUpReply(snapshot.textBuffer)}
+                              className='inline-flex items-center gap-1 rounded-md border border-transparent px-2 py-1 transition-colors hover:border-[var(--border-subtle)] hover:bg-[var(--bg-subtle)]/70 hover:text-[var(--text-primary)] cursor-pointer'
+                            >
+                              <MessageSquarePlus size={11.5} aria-hidden='true' />
+                              <span>追问</span>
+                            </button>
+                          ) : null}
+                          {props.chapterId && props.onInsertReplyToChapter ? (
+                            <button
+                              type='button'
+                              title={
+                                props.initialSelection
+                                  ? '用此回复替换编辑器当前选中文本'
+                                  : '将此回复追加到当前章节正文末尾'
+                              }
+                              onClick={() =>
+                                props.onInsertReplyToChapter?.(
+                                  snapshot.textBuffer,
+                                  props.initialSelection ? 'replace_selection' : 'append'
+                                )
+                              }
+                              className='inline-flex items-center gap-1 rounded-md border border-transparent px-2 py-1 transition-colors hover:border-[var(--border-subtle)] hover:bg-[var(--bg-subtle)]/70 hover:text-[var(--action-primary)] cursor-pointer'
+                            >
+                              <FilePlus2 size={11.5} aria-hidden='true' />
+                              <span>{props.initialSelection ? '替换选区' : '插入正文'}</span>
+                            </button>
+                          ) : null}
+                          {props.novelId ? (
+                            <button
+                              type='button'
+                              disabled={savingReplyDoc}
+                              title='保存为作品文档（知识库笔记）'
+                              onClick={() => void handleSaveReplyAsDoc(snapshot.textBuffer)}
+                              className='inline-flex items-center gap-1 rounded-md border border-transparent px-2 py-1 transition-colors hover:border-[var(--border-subtle)] hover:bg-[var(--bg-subtle)]/70 hover:text-[var(--text-primary)] disabled:opacity-45 cursor-pointer'
+                            >
+                              <BookmarkPlus size={11.5} aria-hidden='true' />
+                              <span>{savingReplyDoc ? '保存中…' : '存为文档'}</span>
                             </button>
                           ) : null}
                         </div>

@@ -2,18 +2,28 @@ import React, { useEffect, useMemo, useState } from "react";
 import {
   ArrowRight,
   BookMarked,
-  BookOpen,
+  BookOpenText,
+  CalendarClock,
   Check,
+  Compass,
+  Feather,
   GitFork,
-  Share2,
+  Hash,
+  Library,
+  Network,
+  PenLine,
+  ScrollText,
   SlidersHorizontal,
   Sparkles,
+  Tag,
+  Users,
   X,
 } from "lucide-react";
 import { Badge, Button, Input, useToast } from "@inklore/ui";
 import { getApiSDK, reportSafeDiagnostic, safeErrorText } from "@inklore/transport";
 import { useTranslation } from "@inklore/i18n";
 import type {
+  Chapter,
   Character,
   LoreCategory,
   LoreEntry,
@@ -33,6 +43,7 @@ export interface WorldviewDetailPanelProps {
   loreItem?: LoreEntry | null;
   relationItem?: WorldRelation | null;
   characters: Character[];
+  chapters?: Chapter[];
   allLore: LoreEntry[];
   relations: WorldRelation[];
   mediaAssets?: MediaAsset[];
@@ -96,6 +107,7 @@ export function WorldviewDetailPanel({
   loreItem,
   relationItem,
   characters,
+  chapters = [],
   allLore,
   relations,
   mediaAssets = [],
@@ -288,17 +300,20 @@ export function WorldviewDetailPanel({
       <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)]/80 bg-[var(--bg-surface)]/45 px-5 sm:px-7 py-2.5">
         <div className="flex items-center gap-2.5 min-w-0">
           <div className="flex items-center gap-2 min-w-0">
-            {mode === "book" ? (
-              <BookOpen className="w-4 h-4 text-[var(--action-primary)] shrink-0" />
-            ) : mode === "lore" ? (
-              <BookMarked className="w-4 h-4 text-[var(--action-primary)] shrink-0" />
-            ) : (
-              <GitFork className="w-4 h-4 text-[var(--action-primary)] shrink-0" />
-            )}
+            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--action-primary)]/10 text-[var(--action-primary)]">
+              {mode === "book" ? (
+                <BookOpenText className="w-4 h-4" />
+              ) : mode === "lore" ? (
+                <BookMarked className="w-4 h-4" />
+              ) : (
+                <GitFork className="w-4 h-4" />
+              )}
+            </span>
             <h2 className="truncate text-base font-bold text-[var(--text-primary)]">{headerTitle}</h2>
             {mode === "book" && novel && (
-              <Badge size="sm" variant="secondary">
-                {novel.category || "未分类"}
+              <Badge size="sm" variant="secondary" className="gap-1">
+                <Tag className="w-3 h-3" />
+                <span>{novel.category || "未分类"}</span>
               </Badge>
             )}
             {mode === "lore" && loreItem && (
@@ -326,7 +341,7 @@ export function WorldviewDetailPanel({
             type="button"
             size="sm"
             variant="ghost"
-            icon={<Share2 className="w-3.5 h-3.5" />}
+            icon={<Network className="w-3.5 h-3.5" />}
             onClick={() => onSelectCenter({ kind: "worldview_graph" })}
           >
             全书关系图谱
@@ -468,32 +483,104 @@ export function WorldviewDetailPanel({
                 />
 
                 <div className="flex-1 min-w-0 w-full space-y-4">
-                  <div className="grid grid-cols-2 gap-3">
-                    <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/45 p-3.5 tabular-nums">
-                      <div className="text-[11px] font-semibold text-[var(--text-muted)]">写作字数进度</div>
-                      <div className="mt-1 text-sm font-mono font-bold text-[var(--text-primary)]">
-                        {novel.word_count.toLocaleString()} / {novel.target_words.toLocaleString()} 字
+                  {(() => {
+                    const draftWordsTotal = chapters.reduce((acc, ch) => acc + (ch.word_count || 0), 0);
+                    const displayedWords = Math.max(novel.word_count || 0, draftWordsTotal);
+                    const progressPct =
+                      novel.target_words > 0
+                        ? Math.min(100, Math.round((displayedWords / novel.target_words) * 100))
+                        : 0;
+                    const showDraftHint = novel.word_count === 0 && draftWordsTotal > 0;
+                    return (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/55 p-3.5 tabular-nums transition-colors hover:border-[var(--border-control)]">
+                          <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-[var(--text-muted)]">
+                            <span className="inline-flex items-center gap-1.5">
+                              <PenLine className="w-3.5 h-3.5 text-[var(--action-primary)]" />
+                              <span>写作字数进度</span>
+                            </span>
+                            {showDraftHint ? (
+                              <span className="text-[10px] font-normal text-[var(--text-muted)]">
+                                含草稿 {chapters.length} 章
+                              </span>
+                            ) : novel.target_words > 0 ? (
+                              <span className="font-mono text-[10.5px]">{progressPct}%</span>
+                            ) : null}
+                          </div>
+                          <div className="mt-1.5 text-sm font-mono font-bold text-[var(--text-primary)]">
+                            {displayedWords.toLocaleString()} / {novel.target_words.toLocaleString()} 字
+                          </div>
+                          {novel.target_words > 0 && (
+                            <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-[var(--border-subtle)]/70">
+                              <div
+                                className="h-full rounded-full bg-[var(--action-primary)] transition-all"
+                                style={{ width: `${progressPct}%` }}
+                              />
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/55 p-3.5 transition-colors hover:border-[var(--border-control)]">
+                          <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--text-muted)]">
+                            <Feather className="w-3.5 h-3.5 text-[var(--action-primary)]" />
+                            <span>基调文风</span>
+                          </div>
+                          <div className="mt-1.5 text-sm font-medium text-[var(--text-primary)] line-clamp-2">
+                            {novel.tone?.trim() || "未设置"}
+                          </div>
+                        </div>
+
+                        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/55 p-3.5 transition-colors hover:border-[var(--border-control)]">
+                          <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--text-muted)]">
+                            <Compass className="w-3.5 h-3.5 text-[var(--action-primary)]" />
+                            <span>叙事视角</span>
+                          </div>
+                          <div className="mt-1.5 text-sm font-medium text-[var(--text-primary)]">
+                            {novel.narrative_pov?.trim() || "未设置"}
+                          </div>
+                        </div>
+
+                        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/55 p-3.5 tabular-nums transition-colors hover:border-[var(--border-control)]">
+                          <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-[var(--text-muted)]">
+                            <span className="inline-flex items-center gap-1.5">
+                              <Users className="w-3.5 h-3.5 text-[var(--action-primary)]" />
+                              <span>目标读者</span>
+                            </span>
+                            {novel.target_completion_date ? (
+                              <span className="inline-flex items-center gap-1 font-mono text-[10.5px]">
+                                <CalendarClock className="w-3 h-3" />
+                                {novel.target_completion_date}
+                              </span>
+                            ) : null}
+                          </div>
+                          <div className="mt-1.5 text-sm font-medium text-[var(--text-primary)] truncate">
+                            {novel.target_audience?.trim() || "未设置"}
+                          </div>
+                        </div>
                       </div>
-                    </div>
-                    <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/45 p-3.5">
-                      <div className="text-[11px] font-semibold text-[var(--text-muted)]">基调文风</div>
-                      <div className="mt-1 text-sm font-medium text-[var(--text-primary)]">
-                        {novel.tone?.trim() || "未设置"}
-                      </div>
-                    </div>
-                    <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/45 p-3.5">
-                      <div className="text-[11px] font-semibold text-[var(--text-muted)]">叙事视角</div>
-                      <div className="mt-1 text-sm font-medium text-[var(--text-primary)]">
-                        {novel.narrative_pov?.trim() || "未设置"}
-                      </div>
-                    </div>
-                    <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/45 p-3.5 tabular-nums">
-                      <div className="text-[11px] font-semibold text-[var(--text-muted)]">目标读者 · 完本</div>
-                      <div className="mt-1 text-sm font-medium text-[var(--text-primary)] truncate">
-                        {(novel.target_audience?.trim() || "未设置") +
-                          (novel.target_completion_date ? ` · ${novel.target_completion_date}` : "")}
-                      </div>
-                    </div>
+                    );
+                  })()}
+
+                  <div className="flex flex-wrap items-center gap-2 text-[11.5px] text-[var(--text-secondary)]">
+                    <span className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)]/45 px-2.5 py-1 tabular-nums">
+                      <Users className="w-3.5 h-3.5 text-[var(--action-primary)]" />
+                      <span>角色</span>
+                      <span className="font-mono font-semibold text-[var(--text-primary)]">{characters.length}</span>
+                    </span>
+                    <span className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)]/45 px-2.5 py-1 tabular-nums">
+                      <Library className="w-3.5 h-3.5 text-[var(--action-primary)]" />
+                      <span>设定词条</span>
+                      <span className="font-mono font-semibold text-[var(--text-primary)]">{allLore.length}</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onSelectCenter({ kind: "worldview_graph" })}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)]/45 px-2.5 py-1 tabular-nums transition-colors hover:border-[var(--action-primary)]/40 hover:text-[var(--action-primary)] cursor-pointer"
+                    >
+                      <Network className="w-3.5 h-3.5 text-[var(--action-primary)]" />
+                      <span>关系连线</span>
+                      <span className="font-mono font-semibold text-[var(--text-primary)]">{relations.length}</span>
+                    </button>
                   </div>
 
                   <InlineEditableBlock
@@ -533,8 +620,9 @@ export function WorldviewDetailPanel({
 
               <RichMarkdownEditor
                 label="书籍简介与大纲导读"
+                icon={<ScrollText className="w-3.5 h-3.5 text-[var(--action-primary)]" />}
                 value={novel.summary || ""}
-                emptyText="暂未填写书籍简介，点击下方编辑区或切换「编辑 / 分屏」开始撰写..."
+                emptyText="暂未填写书籍简介，点击下方编辑区或切换「编辑」开始撰写..."
                 minRows={8}
                 defaultMode="preview"
                 onSave={async (nextSummary) => {
@@ -567,8 +655,9 @@ export function WorldviewDetailPanel({
               {(novel.tags?.length || 0) > 0 && (
                 <div className="flex flex-wrap gap-2">
                   {(novel.tags || []).map((tag) => (
-                    <Badge key={tag} size="sm" variant="outline">
-                      {tag}
+                    <Badge key={tag} size="sm" variant="outline" className="gap-1">
+                      <Hash className="w-3 h-3 text-[var(--text-muted)]" />
+                      <span>{tag}</span>
                     </Badge>
                   ))}
                 </div>
@@ -669,8 +758,9 @@ export function WorldviewDetailPanel({
               />
               <RichMarkdownEditor
                 label="世界观词条内容"
+                icon={<ScrollText className="w-3.5 h-3.5 text-[var(--action-primary)]" />}
                 value={loreItem.description || loreItem.content || ""}
-                emptyText="暂无详细设定描述，点击下方编辑区或切换「编辑 / 分屏」开始撰写..."
+                emptyText="暂无详细设定描述，点击下方编辑区或切换「编辑」开始撰写..."
                 minRows={8}
                 defaultMode="preview"
                 className="flex-1 min-w-0 w-full"
@@ -852,8 +942,9 @@ export function WorldviewDetailPanel({
 
             <RichMarkdownEditor
               label="关系脉络与背景说明"
+              icon={<ScrollText className="w-3.5 h-3.5 text-[var(--action-primary)]" />}
               value={relationItem.description || ""}
-              emptyText="暂无关系说明，点击下方编辑区或切换「编辑 / 分屏」开始撰写..."
+              emptyText="暂无关系说明，点击下方编辑区或切换「编辑」开始撰写..."
               minRows={7}
               defaultMode="preview"
               onSave={async (nextDesc) => {

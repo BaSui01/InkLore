@@ -321,10 +321,10 @@ export function SidebarDocsTab({
                     }
                   }}
                   className={cn(
-                    "group px-2 py-2 rounded-md border-l-2 space-y-1 transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]/40",
+                    "group px-2 py-2 rounded-lg border space-y-1 transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]/40",
                     isSelected
-                      ? "border-l-[var(--action-primary)] bg-[var(--action-primary)]/10"
-                      : "border-l-transparent hover:bg-[var(--bg-subtle)]/65"
+                      ? "border-[var(--action-primary)]/25 bg-[var(--action-primary)]/8"
+                      : "border-transparent hover:bg-[var(--bg-subtle)]/60"
                   )}
                 >
                   <div className="flex items-start justify-between gap-1.5">

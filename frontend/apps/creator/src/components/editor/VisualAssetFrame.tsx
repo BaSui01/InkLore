@@ -1,5 +1,13 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Image as ImageIcon, Images, Loader2, Sparkles, Trash2, Upload } from "lucide-react";
+import {
+  BookImage,
+  GalleryHorizontalEnd,
+  Image as ImageIcon,
+  Loader2,
+  Trash2,
+  UploadCloud,
+  Wand2,
+} from "lucide-react";
 import { Button, cn, useToast } from "@inklore/ui";
 import { getApiSDK, reportSafeDiagnostic, safeErrorText } from "@inklore/transport";
 import { useTranslation } from "@inklore/i18n";
@@ -184,7 +192,7 @@ export function VisualAssetFrame({
               variant="outline"
               disabled={busy}
               loading={generating}
-              icon={<Sparkles className="w-3 h-3 text-[var(--action-primary)]" />}
+              icon={<Wand2 className="w-3 h-3 text-[var(--action-primary)]" />}
               onClick={() => void handleGenerate()}
               className="w-full h-7 px-2 text-[11px] justify-center"
             >
@@ -197,7 +205,7 @@ export function VisualAssetFrame({
                 variant="ghost"
                 disabled={busy}
                 loading={uploading}
-                icon={<Upload className="w-3 h-3" />}
+                icon={<UploadCloud className="w-3 h-3" />}
                 onClick={() => fileInputRef.current?.click()}
                 className="flex-1 h-7 px-1.5 text-[11px] border border-[var(--border-subtle)]"
               >
@@ -209,7 +217,7 @@ export function VisualAssetFrame({
                   size="sm"
                   variant={pickerOpen ? "secondary" : "ghost"}
                   disabled={busy}
-                  icon={<Images className="w-3 h-3" />}
+                  icon={<GalleryHorizontalEnd className="w-3 h-3" />}
                   onClick={() => setPickerOpen((prev) => !prev)}
                   title="从本书视觉素材库选择"
                   className="h-7 px-2 text-[11px] border border-[var(--border-subtle)]"
@@ -268,7 +276,11 @@ export function VisualAssetFrame({
 
   return (
     <div className="shrink-0 flex flex-col gap-2 w-36 sm:w-44">
-      <div className="relative aspect-[3/4] w-full rounded-xl overflow-hidden border border-[var(--border-subtle)] bg-[var(--bg-surface)]/70 flex items-center justify-center group">
+      <div className="relative aspect-[3/4] w-full rounded-xl overflow-hidden border border-[var(--border-subtle)] bg-gradient-to-br from-[var(--bg-surface)] via-[var(--bg-paper)] to-[var(--bg-subtle)]/75 shadow-sm flex items-center justify-center group">
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-y-0 left-2 w-px bg-[var(--border-subtle)]/80"
+        />
         {fileId && !imgFailed ? (
           <img
             src={imageUrl}
@@ -277,9 +289,11 @@ export function VisualAssetFrame({
             onError={() => setImgFailed(true)}
           />
         ) : (
-          <div className="p-3 text-center space-y-1.5 text-[var(--text-muted)]">
-            <ImageIcon className="w-7 h-7 mx-auto opacity-50" />
-            <p className="text-[11px] leading-snug">{emptyLabel}</p>
+          <div className="p-3.5 text-center space-y-2 text-[var(--text-muted)]">
+            <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)]/85 text-[var(--action-primary)]/80 shadow-xs">
+              <BookImage className="w-5 h-5" />
+            </div>
+            <p className="text-[11px] font-medium leading-snug">{emptyLabel}</p>
           </div>
         )}
         {(generating || uploading || savingBind) && (
@@ -305,7 +319,7 @@ export function VisualAssetFrame({
           variant="outline"
           disabled={busy}
           loading={generating}
-          icon={<Sparkles className="w-3 h-3 text-[var(--action-primary)]" />}
+          icon={<Wand2 className="w-3 h-3 text-[var(--action-primary)]" />}
           onClick={() => void handleGenerate()}
           className="h-7 px-2 text-[11px] justify-center"
         >
@@ -318,7 +332,7 @@ export function VisualAssetFrame({
             variant="ghost"
             disabled={busy}
             loading={uploading}
-            icon={<Upload className="w-3 h-3" />}
+            icon={<UploadCloud className="w-3 h-3" />}
             onClick={() => fileInputRef.current?.click()}
             className="flex-1 h-7 px-1.5 text-[11px] border border-[var(--border-subtle)]"
           >
@@ -330,7 +344,7 @@ export function VisualAssetFrame({
               size="sm"
               variant={pickerOpen ? "secondary" : "ghost"}
               disabled={busy}
-              icon={<Images className="w-3 h-3" />}
+              icon={<GalleryHorizontalEnd className="w-3 h-3" />}
               onClick={() => setPickerOpen((prev) => !prev)}
               title="从本书视觉素材库选择"
               className="h-7 px-2 text-[11px] border border-[var(--border-subtle)]"
@@ -403,7 +417,7 @@ export function VisualAssetFrame({
               variant="outline"
               disabled={busy}
               loading={generating}
-              icon={<Sparkles className="w-3 h-3 text-[var(--action-primary)]" />}
+              icon={<Wand2 className="w-3 h-3 text-[var(--action-primary)]" />}
               onClick={() => void handleGenerate()}
               className="w-full h-7 px-2 text-[11px] justify-center"
             >
@@ -416,7 +430,7 @@ export function VisualAssetFrame({
                 variant="ghost"
                 disabled={busy}
                 loading={uploading}
-                icon={<Upload className="w-3 h-3" />}
+                icon={<UploadCloud className="w-3 h-3" />}
                 onClick={() => fileInputRef.current?.click()}
                 className="flex-1 h-7 px-1.5 text-[11px] border border-[var(--border-subtle)]"
               >
@@ -428,7 +442,7 @@ export function VisualAssetFrame({
                   size="sm"
                   variant={pickerOpen ? "secondary" : "ghost"}
                   disabled={busy}
-                  icon={<Images className="w-3 h-3" />}
+                  icon={<GalleryHorizontalEnd className="w-3 h-3" />}
                   onClick={() => setPickerOpen((prev) => !prev)}
                   title="从本书视觉素材库选择"
                   className="h-7 px-2 text-[11px] border border-[var(--border-subtle)]"

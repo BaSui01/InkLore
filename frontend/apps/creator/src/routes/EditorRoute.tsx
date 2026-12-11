@@ -1293,6 +1293,34 @@ export function EditorRoute({
     toast.success("已采纳工作台建议至本地草稿");
   };
 
+  const handleInsertReplyToChapter = (
+    replyText: string,
+    mode: "append" | "replace_selection"
+  ) => {
+    const cleaned = replyText.trim();
+    if (!cleaned || !activeChapterRef.current) return;
+    const normalizedSource = normalizeLf(bodyTextRef.current);
+    let nextBody: string;
+    if (mode === "replace_selection" && workbenchSelection) {
+      const codepoints = Array.from(normalizedSource);
+      nextBody = [
+        ...codepoints.slice(0, workbenchSelection.startOffset),
+        ...Array.from(cleaned),
+        ...codepoints.slice(workbenchSelection.endOffset),
+      ].join("");
+      setWorkbenchSelection(null);
+      toast.success("已将回复内容替换当前选区");
+    } else {
+      nextBody = normalizedSource.trim()
+        ? `${normalizedSource.replace(/\s+$/, "")}\n\n${cleaned}`
+        : cleaned;
+      toast.success("已追加至当前章节正文");
+    }
+    handleBodyChange(normalizeLf(nextBody));
+    setCenterSelection({ kind: "chapter" });
+    if (!isDesktop) setMobileTab("writing");
+  };
+
   // Compliance suggestions are code-point anchored and still require author adoption.
   const handleAdoptComplianceSuggestion = (
     startOffset: number,
@@ -2334,6 +2362,7 @@ export function EditorRoute({
                   loreItem={selectedLore}
                   relationItem={selectedRelation}
                   characters={characters}
+                  chapters={chapters}
                   allLore={lore}
                   relations={relations}
                   mediaAssets={mediaAssets}
@@ -2606,6 +2635,7 @@ export function EditorRoute({
           onNavigateSyncedResource={handleNavigateSyncedResource}
           onOpenChapterDiff={activeChapter ? () => void handleOpenVersionDiff() : undefined}
           onRollbackChapter={activeChapter && hasPrevVersion ? () => setRollbackConfirmOpen(true) : undefined}
+          onInsertReplyToChapter={activeChapter ? handleInsertReplyToChapter : undefined}
           onClose={() => {
             setWorkbenchOpen(false);
             if (isDesktop) writeStoredWorkbenchOpen(false);

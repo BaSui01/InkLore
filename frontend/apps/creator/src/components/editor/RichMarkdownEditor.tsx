@@ -3,7 +3,6 @@ import {
   Bold,
   Check,
   Code,
-  Columns2,
   Eye,
   FileEdit,
   Heading1,
@@ -27,13 +26,13 @@ export interface RichMarkdownEditorProps {
   emptyText?: string;
   minRows?: number;
   fullBleed?: boolean;
-  defaultMode?: "preview" | "split" | "edit";
+  defaultMode?: "preview" | "edit";
   headerExtra?: React.ReactNode;
   onSave: (nextValue: string) => Promise<void>;
   className?: string;
 }
 
-type EditorViewMode = "preview" | "split" | "edit";
+type EditorViewMode = "preview" | "edit";
 
 export function RichMarkdownEditor({
   label,
@@ -59,7 +58,7 @@ export function RichMarkdownEditor({
   }, [value, defaultMode]);
 
   const isDirty = draft !== value;
-  const showToolbarActions = mode === "edit" || mode === "split";
+  const showToolbarActions = mode === "edit";
 
   const applyWrapFormat = (prefix: string, suffix: string, fallbackText: string) => {
     const el = textareaRef.current;
@@ -142,7 +141,7 @@ export function RichMarkdownEditor({
   const handleClickPreview = () => {
     const selected = typeof window !== "undefined" ? window.getSelection()?.toString() : "";
     if (selected && selected.trim().length > 0) return;
-    setMode(fullBleed && typeof window !== "undefined" && window.innerWidth >= 1024 ? "split" : "edit");
+    setMode("edit");
   };
 
   const handleTextareaKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -186,7 +185,6 @@ export function RichMarkdownEditor({
 
   const modeTabs: Array<{ key: EditorViewMode; label: string; icon: React.ReactNode }> = [
     { key: "preview", label: "预览", icon: <Eye className="w-3 h-3" /> },
-    { key: "split", label: "分屏", icon: <Columns2 className="w-3 h-3" /> },
     { key: "edit", label: "编辑", icon: <FileEdit className="w-3 h-3" /> },
   ];
 
@@ -297,7 +295,7 @@ export function RichMarkdownEditor({
         )}
       </div>
 
-      {/* Body Area: Preview / Split / Edit */}
+      {/* Body Area: Preview / Edit */}
       {mode === "preview" ? (
         <div
           role="button"
@@ -309,7 +307,7 @@ export function RichMarkdownEditor({
               handleClickPreview();
             }
           }}
-          title="点击直接进入富文本编辑"
+          title="点击直接进入编辑"
           className={cn(
             "w-full text-left cursor-text outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]/30",
             fullBleed ? "flex-1 min-h-0 overflow-y-auto px-5 sm:px-8 py-5" : "p-4 sm:p-5"
@@ -320,40 +318,6 @@ export function RichMarkdownEditor({
           ) : (
             <p className="text-sm text-[var(--text-muted)] italic">{emptyText}</p>
           )}
-        </div>
-      ) : mode === "split" ? (
-        <div
-          className={cn(
-            "grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-[var(--border-subtle)] w-full",
-            fullBleed ? "flex-1 min-h-0 overflow-hidden" : "min-h-[260px]"
-          )}
-        >
-          <div className={cn("flex flex-col min-h-0", fullBleed ? "h-full" : "")}>
-            <textarea
-              ref={textareaRef}
-              rows={minRows}
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              onKeyDown={handleTextareaKeyDown}
-              placeholder={placeholder}
-              className={cn(
-                "w-full flex-1 resize-none border-0 bg-transparent font-mono text-sm leading-relaxed text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)]/70",
-                fullBleed ? "h-full min-h-0 overflow-y-auto px-5 py-4" : "min-h-[220px] p-4"
-              )}
-            />
-          </div>
-          <div
-            className={cn(
-              "overflow-y-auto bg-[var(--bg-paper)]",
-              fullBleed ? "h-full min-h-0 px-6 py-4" : "max-h-[420px] p-4"
-            )}
-          >
-            {draft.trim() ? (
-              <MarkdownPreview content={draft} />
-            ) : (
-              <p className="text-sm text-[var(--text-muted)] italic">{emptyText}</p>
-            )}
-          </div>
         </div>
       ) : (
         <div className={cn("flex flex-col w-full", fullBleed ? "flex-1 min-h-0" : "")}>

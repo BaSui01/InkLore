@@ -222,7 +222,7 @@ func (e *ToolExecutor) runNovelChapterDelete(ctx context.Context, input d.ToolCa
 	}
 	if len(input.Arguments) > 0 {
 		if err := json.Unmarshal(input.Arguments, &args); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%w: %v", d.ErrToolArgumentsInvalid, err)
 		}
 	}
 	return e.novelWorkspace.NovelChapterDelete(ctx, novelScopeFromInput(input), args.ChapterID, args.Reason)
@@ -238,13 +238,13 @@ func (e *ToolExecutor) runWebResearch(ctx context.Context, input d.ToolCallInput
 		IncludeDomains []string `json:"include_domains"`
 	}
 	if err := json.Unmarshal(input.Arguments, &args); err != nil {
-		return nil, fmt.Errorf("web_research: invalid arguments: %w", err)
+		return nil, fmt.Errorf("%w: web_research: invalid arguments: %v", d.ErrToolArgumentsInvalid, err)
 	}
 	switch args.Action {
 	case "search":
 		q := strings.TrimSpace(args.Query)
 		if q == "" {
-			return nil, errors.New("web_research: query is required for action=search")
+			return nil, fmt.Errorf("%w: web_research: query is required for action=search", d.ErrToolArgumentsInvalid)
 		}
 		if len(args.IncludeDomains) > 0 && !strings.Contains(q, "site:") {
 			sites := make([]string, 0, len(args.IncludeDomains))
@@ -275,6 +275,9 @@ func (e *ToolExecutor) runWebResearch(ctx context.Context, input d.ToolCallInput
 		res["action"] = "search"
 		return res, nil
 	case "fetch":
+		if strings.TrimSpace(args.URL) == "" {
+			return nil, fmt.Errorf("%w: web_research: url is required for action=fetch", d.ErrToolArgumentsInvalid)
+		}
 		subArgs, err := json.Marshal(struct {
 			URL      string `json:"url"`
 			MaxChars int    `json:"max_chars,omitempty"`
@@ -292,7 +295,7 @@ func (e *ToolExecutor) runWebResearch(ctx context.Context, input d.ToolCallInput
 		res["action"] = "fetch"
 		return res, nil
 	default:
-		return nil, fmt.Errorf("web_research: unsupported action %q", args.Action)
+		return nil, fmt.Errorf("%w: web_research: unsupported action %q", d.ErrToolArgumentsInvalid, args.Action)
 	}
 }
 

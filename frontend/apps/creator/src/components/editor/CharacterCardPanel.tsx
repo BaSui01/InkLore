@@ -471,7 +471,7 @@ export function CharacterCardPanel({
                 <RichMarkdownEditor
                   label="人物小传与核心设定"
                   value={character.description || character.summary || ""}
-                  emptyText="暂无人物描述，点击下方编辑区或切换「编辑 / 分屏」开始撰写..."
+                  emptyText="暂无人物描述，点击下方编辑区或切换「编辑」开始撰写..."
                   minRows={7}
                   defaultMode="preview"
                   onSave={async (nextDesc) => {

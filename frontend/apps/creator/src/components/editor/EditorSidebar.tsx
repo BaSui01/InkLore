@@ -158,21 +158,16 @@ export function EditorSidebar({
     }
   };
 
-  const settingsCount = characters.length + lore.length + relations.length;
-  const outlineCount = outlineNodes.length + beats.length + scenes.length + clues.length;
-  const catalogCount = chapters.length;
-  const docsCount = knowledgeDocs.length + mediaAssets.length;
-
   return (
     <div className="flex flex-col flex-1 min-h-0">
       {/* 4-Tab Bar */}
       <div className="h-10 border-b border-[var(--border-subtle)] flex items-center px-1.5 text-xs gap-0.5 shrink-0">
         {(
           [
-            { key: "settings", label: `设定 (${settingsCount})` },
-            { key: "outline", label: `章纲 (${outlineCount})` },
-            { key: "catalog", label: `目录 (${catalogCount})` },
-            { key: "docs", label: `文档 (${docsCount})` },
+            { key: "settings", label: "设定" },
+            { key: "outline", label: "章纲" },
+            { key: "catalog", label: "目录" },
+            { key: "docs", label: "文档" },
           ] as Array<{ key: EditorSidebarTab; label: string }>
         ).map((tab) => (
           <button

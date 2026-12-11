@@ -60,7 +60,7 @@ func (w AgentNovelWorkspace) NovelOutline(ctx context.Context, sc agentdomain.No
 	var args novelOutlineArgs
 	if len(rawArgs) > 0 {
 		if err := json.Unmarshal(rawArgs, &args); err != nil {
-			return nil, fmt.Errorf("invalid novel_outline arguments: %w", err)
+			return nil, errToolArg("invalid novel_outline arguments: %v", err)
 		}
 	}
 	switch strings.TrimSpace(args.Action) {
@@ -75,7 +75,7 @@ func (w AgentNovelWorkspace) NovelOutline(ctx context.Context, sc agentdomain.No
 	case "upsert_clue":
 		return w.outlineUpsertClue(ctx, sc, args)
 	default:
-		return nil, fmt.Errorf("unsupported novel_outline action %q", args.Action)
+		return nil, errToolArg("unsupported novel_outline action %q", args.Action)
 	}
 }
 
@@ -167,7 +167,7 @@ func (w AgentNovelWorkspace) outlineUpsertNode(ctx context.Context, sc agentdoma
 	if nid != "" {
 		cur, err := w.Outline.GetNode(ctx, sp, nid)
 		if err != nil || cur.NovelID != sc.NovelID {
-			return nil, errors.New("outline node not found in current novel")
+			return nil, errToolArg("outline node not found in current novel")
 		}
 		summary := cur.Summary
 		if args.Summary != nil {
@@ -194,11 +194,11 @@ func (w AgentNovelWorkspace) outlineUpsertNode(ctx context.Context, sc agentdoma
 
 	level := strings.TrimSpace(args.Level)
 	if level == "" {
-		return nil, errors.New("level is required when creating an outline node")
+		return nil, errToolArg("level is required when creating an outline node")
 	}
 	title := strings.TrimSpace(args.Title)
 	if title == "" {
-		return nil, errors.New("title is required when creating an outline node")
+		return nil, errToolArg("title is required when creating an outline node")
 	}
 	targetID := strings.TrimSpace(args.TargetID)
 	parentID := args.ParentID
@@ -243,7 +243,7 @@ func (w AgentNovelWorkspace) outlineUpsertBeat(ctx context.Context, sc agentdoma
 	if bid != "" {
 		cur, err := w.Outline.GetBeat(ctx, sp, bid)
 		if err != nil || cur.NovelID != sc.NovelID {
-			return nil, errors.New("outline beat not found in current novel")
+			return nil, errToolArg("outline beat not found in current novel")
 		}
 		desc := cur.Description
 		if args.Description != nil {
@@ -324,7 +324,7 @@ func (w AgentNovelWorkspace) outlineUpsertScene(ctx context.Context, sc agentdom
 	if sid != "" {
 		cur, err := w.Outline.GetScene(ctx, sp, sid)
 		if err != nil || cur.NovelID != sc.NovelID {
-			return nil, errors.New("outline scene not found in current novel")
+			return nil, errToolArg("outline scene not found in current novel")
 		}
 		summary := cur.Summary
 		if args.Summary != nil {
@@ -390,7 +390,7 @@ func (w AgentNovelWorkspace) outlineUpsertClue(ctx context.Context, sc agentdoma
 	if cid != "" {
 		cur, err := w.Outline.GetClue(ctx, sp, cid)
 		if err != nil || cur.NovelID != sc.NovelID {
-			return nil, errors.New("outline clue not found in current novel")
+			return nil, errToolArg("outline clue not found in current novel")
 		}
 		clue = cur
 		hasMetaPatch := strings.TrimSpace(args.Title) != "" || args.Description != nil || args.Summary != nil || args.PlannedRevealNode != nil
@@ -497,7 +497,7 @@ func (w AgentNovelWorkspace) NovelWorldview(ctx context.Context, sc agentdomain.
 	var args novelWorldviewArgs
 	if len(rawArgs) > 0 {
 		if err := json.Unmarshal(rawArgs, &args); err != nil {
-			return nil, fmt.Errorf("invalid novel_worldview arguments: %w", err)
+			return nil, errToolArg("invalid novel_worldview arguments: %v", err)
 		}
 	}
 	switch strings.TrimSpace(args.Action) {
@@ -516,7 +516,7 @@ func (w AgentNovelWorkspace) NovelWorldview(ctx context.Context, sc agentdomain.
 	case "check_facts":
 		return w.worldviewCheckFacts(ctx, sc, args)
 	default:
-		return nil, fmt.Errorf("unsupported novel_worldview action %q", args.Action)
+		return nil, errToolArg("unsupported novel_worldview action %q", args.Action)
 	}
 }
 
@@ -653,7 +653,7 @@ func (w AgentNovelWorkspace) worldviewUpsertCharacter(ctx context.Context, sc ag
 	if targetID != "" {
 		cur, err := w.Worldview.GetEntity(ctx, sp, "character", targetID)
 		if err != nil || cur.NovelID != sc.NovelID {
-			return nil, errors.New("character not found in current novel")
+			return nil, errToolArg("character not found in current novel")
 		}
 		aliases := cur.Aliases
 		if args.Aliases != nil {
@@ -687,7 +687,7 @@ func (w AgentNovelWorkspace) worldviewUpsertCharacter(ctx context.Context, sc ag
 		}, nil
 	}
 	if name == "" {
-		return nil, errors.New("name is required when creating a character")
+		return nil, errToolArg("name is required when creating a character")
 	}
 	aliases := []string{}
 	if args.Aliases != nil {
@@ -729,7 +729,7 @@ func (w AgentNovelWorkspace) worldviewUpsertLore(ctx context.Context, sc agentdo
 	if targetID != "" {
 		cur, err := w.Worldview.GetEntity(ctx, sp, "lore", targetID)
 		if err != nil || cur.NovelID != sc.NovelID {
-			return nil, errors.New("lore entry not found in current novel")
+			return nil, errToolArg("lore entry not found in current novel")
 		}
 		portrait := args.PortraitFileID
 		if portrait == nil {
@@ -755,7 +755,7 @@ func (w AgentNovelWorkspace) worldviewUpsertLore(ctx context.Context, sc agentdo
 		}, nil
 	}
 	if title == "" {
-		return nil, errors.New("title is required when creating a lore entry")
+		return nil, errToolArg("title is required when creating a lore entry")
 	}
 	created, err := w.Worldview.CreateLore(ctx, sp, sc.NovelID, worlddomain.CreateLore{
 		Title:          title,
@@ -785,18 +785,18 @@ func (w AgentNovelWorkspace) upsertSingleRelation(
 ) (map[string]any, string, error) {
 	subject, ok := findEntityByNameOrID(entities, item.SubjectID, item.SubjectName, "")
 	if !ok {
-		return nil, "", fmt.Errorf("subject entity %q not found in worldview; create the character or lore entry first", firstNonEmpty(item.SubjectName, item.SubjectID))
+		return nil, "", errToolArg("subject entity %q not found in worldview; create the character or lore entry first", firstNonEmpty(item.SubjectName, item.SubjectID))
 	}
 	object, ok := findEntityByNameOrID(entities, item.ObjectID, item.ObjectName, "")
 	if !ok {
-		return nil, "", fmt.Errorf("object entity %q not found in worldview; create the character or lore entry first", firstNonEmpty(item.ObjectName, item.ObjectID))
+		return nil, "", errToolArg("object entity %q not found in worldview; create the character or lore entry first", firstNonEmpty(item.ObjectName, item.ObjectID))
 	}
 	if subject.ID == object.ID {
-		return nil, "", errors.New("subject and object entities cannot be the same")
+		return nil, "", errToolArg("subject and object entities cannot be the same")
 	}
 	predicate := firstNonEmpty(item.Predicate, item.RelationType)
 	if predicate == "" {
-		return nil, "", errors.New("predicate or relation_type is required for upsert_relation")
+		return nil, "", errToolArg("predicate or relation_type is required for upsert_relation")
 	}
 	var existing *worlddomain.Relation
 	var existingIdx = -1
@@ -921,10 +921,10 @@ func (w AgentNovelWorkspace) worldviewBatchUpsertRelations(ctx context.Context, 
 		return nil, err
 	}
 	if len(args.Relations) == 0 {
-		return nil, errors.New("relations array is required and cannot be empty for batch_upsert_relations")
+		return nil, errToolArg("relations array is required and cannot be empty for batch_upsert_relations")
 	}
 	if len(args.Relations) > 25 {
-		return nil, errors.New("batch_upsert_relations supports at most 25 relations per call")
+		return nil, errToolArg("batch_upsert_relations supports at most 25 relations per call")
 	}
 	res, err := w.Worldview.ReadContext(ctx, sp, sc.NovelID, worldapp.ContextRequest{
 		RecordBudget: 250,
@@ -996,7 +996,7 @@ func (w AgentNovelWorkspace) worldviewDeleteRelation(ctx context.Context, sc age
 		}
 	}
 	if target == nil {
-		return nil, errors.New("relation not found in current novel")
+		return nil, errToolArg("relation not found in current novel")
 	}
 	deletedRel, err := w.Worldview.DeleteRelation(ctx, sp, target.ID, target.Revision)
 	if err != nil {
@@ -1109,7 +1109,7 @@ func (w AgentNovelWorkspace) NovelKnowledge(ctx context.Context, sc agentdomain.
 	var args novelKnowledgeArgs
 	if len(rawArgs) > 0 {
 		if err := json.Unmarshal(rawArgs, &args); err != nil {
-			return nil, fmt.Errorf("invalid novel_knowledge arguments: %w", err)
+			return nil, errToolArg("invalid novel_knowledge arguments: %v", err)
 		}
 	}
 	switch strings.TrimSpace(args.Action) {
@@ -1122,7 +1122,7 @@ func (w AgentNovelWorkspace) NovelKnowledge(ctx context.Context, sc agentdomain.
 	case "save_note":
 		return w.knowledgeSaveNote(ctx, sc, args)
 	default:
-		return nil, fmt.Errorf("unsupported novel_knowledge action %q", args.Action)
+		return nil, errToolArg("unsupported novel_knowledge action %q", args.Action)
 	}
 }
 
@@ -1147,7 +1147,7 @@ func resolveKnowledgeScopeNovelID(sc agentdomain.NovelToolScope, scopeMode strin
 		}
 		return nil, false, nil
 	default:
-		return nil, false, fmt.Errorf("unsupported knowledge scope %q", scopeMode)
+		return nil, false, errToolArg("unsupported knowledge scope %q", scopeMode)
 	}
 }
 
@@ -1165,7 +1165,7 @@ func (w AgentNovelWorkspace) knowledgeSearch(ctx context.Context, sc agentdomain
 	}
 	query := firstNonEmpty(args.Query, args.Keyword)
 	if query == "" {
-		return nil, errors.New("query is required for knowledge search")
+		return nil, errToolArg("query is required for knowledge search")
 	}
 	pinnedOnly := false
 	if args.PinnedOnly != nil {
@@ -1273,7 +1273,7 @@ func (w AgentNovelWorkspace) knowledgeRead(ctx context.Context, sc agentdomain.N
 	}
 	docID := strings.TrimSpace(args.DocID)
 	if !scope.ValidID(docID) {
-		return nil, errors.New("valid doc_id is required")
+		return nil, errToolArg("valid doc_id is required")
 	}
 	doc, err := w.KnowledgeMedia.GetKnowledgeDoc(ctx, ip, docID)
 	if err != nil {
@@ -1437,16 +1437,39 @@ func (w AgentNovelWorkspace) NovelGenerateImage(ctx context.Context, sc agentdom
 	var args novelGenerateImageArgs
 	if len(rawArgs) > 0 {
 		if err := json.Unmarshal(rawArgs, &args); err != nil {
-			return nil, fmt.Errorf("invalid novel_generate_image arguments: %w", err)
+			return nil, errToolArg("invalid novel_generate_image arguments: %v", err)
 		}
 	}
 	kind := firstNonEmpty(args.Kind, contentdomain.MediaKindIllustration)
 	if err := contentdomain.ValidateMediaKind(kind); err != nil {
-		return nil, fmt.Errorf("invalid image kind %q", kind)
+		return nil, errToolArg("invalid image kind %q", kind)
 	}
 	prompt := strings.TrimSpace(args.Prompt)
 	if prompt == "" {
-		return nil, errors.New("prompt is required for image generation")
+		return nil, errToolArg("prompt is required for image generation")
+	}
+	var chapterPtr *string
+	if cid := strings.TrimSpace(args.ChapterID); cid != "" {
+		if !scope.ValidID(cid) {
+			return nil, errToolArg("invalid chapter_id")
+		}
+		chapterPtr = &cid
+	}
+	entityKind := "character"
+	var entityPtr *string
+	if eid := strings.TrimSpace(args.EntityID); eid != "" {
+		if !scope.ValidID(eid) {
+			return nil, errToolArg("invalid entity_id")
+		}
+		entityPtr = &eid
+	} else if ename := strings.TrimSpace(args.EntityName); ename != "" && w.Worldview != nil {
+		if ctxRes, rErr := w.Worldview.ReadContext(ctx, sp, sc.NovelID, worldapp.ContextRequest{RecordBudget: 200, TokenBudget: 40000}); rErr == nil {
+			if matched, ok := findEntityByNameOrID(ctxRes.Entities, "", ename, ""); ok {
+				id := matched.ID
+				entityPtr = &id
+				entityKind = matched.Kind
+			}
+		}
 	}
 
 	modelID, modelName, policyVersionID, err := w.resolveImageModel(ctx, sc.TenantID)
@@ -1481,30 +1504,6 @@ func (w AgentNovelWorkspace) NovelGenerateImage(ctx context.Context, sc agentdom
 	fileID, err := w.persistGeneratedImage(ctx, ip, sc.NovelID, kind, resp.Images[0])
 	if err != nil {
 		return nil, err
-	}
-
-	var chapterPtr *string
-	if cid := strings.TrimSpace(args.ChapterID); cid != "" {
-		if !scope.ValidID(cid) {
-			return nil, errors.New("invalid chapter_id")
-		}
-		chapterPtr = &cid
-	}
-	entityKind := "character"
-	var entityPtr *string
-	if eid := strings.TrimSpace(args.EntityID); eid != "" {
-		if !scope.ValidID(eid) {
-			return nil, errors.New("invalid entity_id")
-		}
-		entityPtr = &eid
-	} else if ename := strings.TrimSpace(args.EntityName); ename != "" && w.Worldview != nil {
-		if ctxRes, rErr := w.Worldview.ReadContext(ctx, sp, sc.NovelID, worldapp.ContextRequest{RecordBudget: 200, TokenBudget: 40000}); rErr == nil {
-			if matched, ok := findEntityByNameOrID(ctxRes.Entities, "", ename, ""); ok {
-				id := matched.ID
-				entityPtr = &id
-				entityKind = matched.Kind
-			}
-		}
 	}
 
 	promptStored, _ := truncateRunesAdapter(prompt, 4000)

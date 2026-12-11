@@ -489,7 +489,7 @@ export function OutlineDetailPanel({
             <RichMarkdownEditor
               label="大纲概要"
               value={node.summary || node.synopsis || ""}
-              emptyText="暂无大纲概要描述，点击下方编辑区或切换「编辑 / 分屏」开始撰写..."
+              emptyText="暂无大纲概要描述，点击下方编辑区或切换「编辑」开始撰写..."
               minRows={9}
               defaultMode="preview"
               onSave={async (nextSummary) => {
@@ -725,7 +725,7 @@ export function OutlineDetailPanel({
             <RichMarkdownEditor
               label="节拍细纲内容"
               value={beat.description || ""}
-              emptyText="暂无节拍细节说明，点击下方编辑区或切换「编辑 / 分屏」开始撰写..."
+              emptyText="暂无节拍细节说明，点击下方编辑区或切换「编辑」开始撰写..."
               minRows={9}
               defaultMode="preview"
               onSave={async (nextDesc) => {
@@ -867,7 +867,7 @@ export function OutlineDetailPanel({
             <RichMarkdownEditor
               label="场景演出安排"
               value={scene.summary || ""}
-              emptyText="暂无场景描述，点击下方编辑区或切换「编辑 / 分屏」开始撰写..."
+              emptyText="暂无场景描述，点击下方编辑区或切换「编辑」开始撰写..."
               minRows={9}
               defaultMode="preview"
               onSave={async (nextSummary) => {
@@ -1012,7 +1012,7 @@ export function OutlineDetailPanel({
             <RichMarkdownEditor
               label="伏笔详情"
               value={clue.description || ""}
-              emptyText="暂无伏笔详情描述，点击下方编辑区或切换「编辑 / 分屏」开始撰写..."
+              emptyText="暂无伏笔详情描述，点击下方编辑区或切换「编辑」开始撰写..."
               minRows={9}
               defaultMode="preview"
               onSave={async (nextDesc) => {
