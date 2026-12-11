@@ -501,8 +501,8 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 	stepMessages := checkpoint.StepMessages
 
 	upstreamHandoff := s.buildUpstreamHandoff(ctx, tenantID, runID, node)
-	compiledContext := ""
-	if s.contextCompiler != nil && runNovelID(run) != "" {
+	compiledContext := checkpoint.CompiledContext
+	if compiledContext == "" && s.contextCompiler != nil && runNovelID(run) != "" {
 		compileRes, cErr := s.contextCompiler.CompileRunContext(ctx, d.ContextCompileInput{
 			TenantID:       tenantID,
 			OwnerUserID:    run.OwnerUserID,
@@ -516,6 +516,7 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 		})
 		if cErr == nil && compileRes != nil {
 			compiledContext = compileRes.ContextText
+			checkpoint.CompiledContext = compiledContext
 			if node.Iteration == 0 && len(compileRes.Assembly) > 0 {
 				if tel, ok := s.repo.(d.RunTelemetryRepository); ok {
 					_ = tel.UpdateRunContextAssembly(ctx, tenantID, runID, compileRes.Assembly)
@@ -646,8 +647,9 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 			StepMessages:        stepMessages,
 			MaxOutputTokens:     0,
 		}
-		if len(checkpoint.Clarifications) > 0 {
-			answers, err := json.Marshal(checkpoint.Clarifications)
+		if len(checkpoint.Clarifications) > checkpoint.ClarificationsEmbeddedCount {
+			unembedded := checkpoint.Clarifications[checkpoint.ClarificationsEmbeddedCount:]
+			answers, err := json.Marshal(unembedded)
 			if err != nil {
 				return err
 			}
@@ -1090,7 +1092,21 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 			var toolOutput *d.ToolCallOutput
 			var toolErr error
 			if tc.ToolKey == d.SubagentDelegationToolKey {
-				toolOutput, toolErr = s.executeSubagentDelegation(ctx, lease, run, node, checkpoint, tc)
+				agentKey, fp := parseSubagentDelegationFingerprint(tc.Arguments)
+				if agentKey != "" && fp != "" && checkpoint.SucceededSubagents != nil && checkpoint.SucceededSubagents[agentKey] == fp {
+					toolOutput = &d.ToolCallOutput{
+						Success:    true,
+						ResultText: fmt.Sprintf(`{"skipped_duplicate":true,"agent_key":%q,"message":"Subagent %s already succeeded on this identical task in the current turn. Reuse its earlier result instead of delegating again."}`, agentKey, agentKey),
+					}
+				} else {
+					toolOutput, toolErr = s.executeSubagentDelegation(ctx, lease, run, node, checkpoint, tc)
+					if toolErr == nil && toolOutput != nil && toolOutput.Success && agentKey != "" && fp != "" {
+						if checkpoint.SucceededSubagents == nil {
+							checkpoint.SucceededSubagents = make(map[string]string)
+						}
+						checkpoint.SucceededSubagents[agentKey] = fp
+					}
+				}
 			} else if tc.ToolKey == d.SubagentListToolKey {
 				toolOutput, toolErr = s.executeListSubagents(ctx, lease, checkpoint, tc)
 			} else if s.tools == nil {
@@ -1728,7 +1744,27 @@ func (s *Scheduler) failNodeWithEvent(ctx context.Context, tenantID, runID strin
 const (
 	maxAccumulatedObservationRunes = 24000
 	maxStepMessagesRunes           = 48000
+	stepMessagesCompactTargetRunes = 28000
 )
+
+func parseSubagentDelegationFingerprint(raw json.RawMessage) (string, string) {
+	if len(raw) == 0 {
+		return "", ""
+	}
+	var args struct {
+		AgentKey   string `json:"agent_key"`
+		TaskPrompt string `json:"task_prompt"`
+	}
+	if err := json.Unmarshal(raw, &args); err != nil {
+		return "", ""
+	}
+	agentKey := strings.ToLower(strings.TrimSpace(args.AgentKey))
+	normalizedTask := strings.Join(strings.Fields(strings.ToLower(strings.TrimSpace(args.TaskPrompt))), " ")
+	if agentKey == "" || normalizedTask == "" {
+		return "", ""
+	}
+	return agentKey, HashString(normalizedTask)
+}
 
 func appendStepMessages(existing []d.ModelMessage, step int, toolKeys, observations []string) []d.ModelMessage {
 	if len(observations) == 0 {
@@ -1746,8 +1782,10 @@ func appendStepMessages(existing []d.ModelMessage, step int, toolKeys, observati
 		d.ModelMessage{Role: "assistant", Content: assistantText},
 		d.ModelMessage{Role: "user", Content: userText},
 	)
-	for len(next) > 2 && totalModelMessageRunes(next) > maxStepMessagesRunes {
-		next = next[2:]
+	if totalModelMessageRunes(next) > maxStepMessagesRunes {
+		for len(next) > 2 && totalModelMessageRunes(next) > stepMessagesCompactTargetRunes {
+			next = next[2:]
+		}
 	}
 	return next
 }

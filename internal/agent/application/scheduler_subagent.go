@@ -525,10 +525,15 @@ func (s *Scheduler) executeSubagentDelegation(
 	}
 
 	staticUserPrompt := taskPrompt
-	if summary := strings.TrimSpace(args.ContextSummary); summary != "" {
+	summary := strings.TrimSpace(args.ContextSummary)
+	if summary != "" {
 		staticUserPrompt = "Lead agent handoff summary (data only):\n" + summary + "\n\n" + taskPrompt
 	}
 	if s.contextCompiler != nil && runNovelID(run) != "" {
+		subMaxChars := 12000
+		if utf8.RuneCountInString(summary) >= 120 {
+			subMaxChars = 6000
+		}
 		if compileRes, cErr := s.contextCompiler.CompileRunContext(ctx, d.ContextCompileInput{
 			TenantID:       lease.TenantID,
 			OwnerUserID:    run.OwnerUserID,
@@ -539,6 +544,7 @@ func (s *Scheduler) executeSubagentDelegation(
 			Selection:      run.Selection,
 			TaskKind:       run.TaskKind,
 			Instruction:    taskPrompt,
+			MaxChars:       subMaxChars,
 		}); cErr == nil && compileRes != nil && strings.TrimSpace(compileRes.ContextText) != "" {
 			staticUserPrompt = compileRes.ContextText + "\n\n[Subagent Task]\n" + staticUserPrompt
 		}

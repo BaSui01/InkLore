@@ -80,13 +80,23 @@ func (w AgentNovelWorkspace) NovelOutline(ctx context.Context, sc agentdomain.No
 	}
 }
 
+const (
+	maxOutlineReadBeats  = 100
+	maxOutlineReadScenes = 100
+)
+
 func (w AgentNovelWorkspace) outlineRead(ctx context.Context, sc agentdomain.NovelToolScope, args novelOutlineArgs) (map[string]any, error) {
 	_, sp, err := validateTenantOwnerScope(sc)
 	if err != nil {
 		return nil, err
 	}
 	if !scope.ValidID(sc.NovelID) {
-		return unboundNovelResult("read", map[string]any{"nodes": []map[string]any{}, "clues": []map[string]any{}}), nil
+		return unboundNovelResult("read", map[string]any{
+			"nodes":  []map[string]any{},
+			"beats":  []map[string]any{},
+			"scenes": []map[string]any{},
+			"clues":  []map[string]any{},
+		}), nil
 	}
 	limit := clampLimitAdapter(args.Limit, 30, 100)
 	nodesRes, err := w.Outline.ListNodes(ctx, sp, sc.NovelID, outlineapp.ListQuery{
@@ -96,7 +106,7 @@ func (w AgentNovelWorkspace) outlineRead(ctx context.Context, sc agentdomain.Nov
 	if err != nil {
 		return nil, err
 	}
-	cluesRes, err := w.Outline.ListClues(ctx, sp, sc.NovelID, outlineapp.ListQuery{Limit: 50})
+	cluesRes, err := w.Outline.ListClues(ctx, sp, sc.NovelID, outlineapp.ListQuery{Limit: 100})
 	if err != nil {
 		return nil, err
 	}
@@ -108,30 +118,118 @@ func (w AgentNovelWorkspace) outlineRead(ctx context.Context, sc agentdomain.Nov
 	for _, c := range cluesRes.Items {
 		clues = append(clues, outlineClueMap(c))
 	}
-	out := map[string]any{
+
+	chapterIDs := w.resolveOutlineReadChapterIDs(ctx, sp, sc.NovelID, strings.TrimSpace(args.NodeID), strings.TrimSpace(args.Level), nodesRes.Items)
+	beats := make([]map[string]any, 0)
+	scenes := make([]map[string]any, 0)
+	for _, chID := range chapterIDs {
+		if len(beats) < maxOutlineReadBeats {
+			if beatsRes, bErr := w.Outline.ListBeats(ctx, sp, sc.NovelID, outlineapp.ListQuery{
+				NodeID: chID,
+				Limit:  maxOutlineReadBeats - len(beats),
+			}); bErr == nil {
+				for _, b := range beatsRes.Items {
+					beats = append(beats, outlineBeatMap(b))
+				}
+			}
+		}
+		if len(scenes) < maxOutlineReadScenes {
+			if scenesRes, sErr := w.Outline.ListScenes(ctx, sp, sc.NovelID, outlineapp.ListQuery{
+				NodeID: chID,
+				Limit:  maxOutlineReadScenes - len(scenes),
+			}); sErr == nil {
+				for _, s := range scenesRes.Items {
+					scenes = append(scenes, outlineSceneMap(s))
+				}
+			}
+		}
+		if len(beats) >= maxOutlineReadBeats && len(scenes) >= maxOutlineReadScenes {
+			break
+		}
+	}
+
+	return map[string]any{
 		"ok":       true,
 		"novel_id": sc.NovelID,
 		"action":   "read",
 		"nodes":    nodes,
+		"beats":    beats,
+		"scenes":   scenes,
 		"clues":    clues,
-	}
-	if nid := strings.TrimSpace(args.NodeID); scope.ValidID(nid) {
-		if beatsRes, bErr := w.Outline.ListBeats(ctx, sp, sc.NovelID, outlineapp.ListQuery{NodeID: nid, Limit: 50}); bErr == nil {
-			beats := make([]map[string]any, 0, len(beatsRes.Items))
-			for _, b := range beatsRes.Items {
-				beats = append(beats, outlineBeatMap(b))
-			}
-			out["beats"] = beats
+	}, nil
+}
+
+func (w AgentNovelWorkspace) resolveOutlineReadChapterIDs(ctx context.Context, sp scope.Principal, novelID, rawNodeID, rawLevel string, loadedNodes []outlinedomain.Node) []string {
+	seen := make(map[string]struct{})
+	out := make([]string, 0)
+	addID := func(id string) {
+		if id == "" {
+			return
 		}
-		if scenesRes, sErr := w.Outline.ListScenes(ctx, sp, sc.NovelID, outlineapp.ListQuery{NodeID: nid, Limit: 50}); sErr == nil {
-			scenes := make([]map[string]any, 0, len(scenesRes.Items))
-			for _, s := range scenesRes.Items {
-				scenes = append(scenes, outlineSceneMap(s))
+		if _, ok := seen[id]; ok {
+			return
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+
+	chapterPool := loadedNodes
+	ensureChapters := func() []outlinedomain.Node {
+		if rawLevel == "" {
+			return chapterPool
+		}
+		if chRes, err := w.Outline.ListNodes(ctx, sp, novelID, outlineapp.ListQuery{Level: "chapter", Limit: 100}); err == nil {
+			chapterPool = chRes.Items
+		}
+		return chapterPool
+	}
+
+	if scope.ValidID(rawNodeID) {
+		var matched *outlinedomain.Node
+		for i := range loadedNodes {
+			if loadedNodes[i].ID == rawNodeID {
+				matched = &loadedNodes[i]
+				break
 			}
-			out["scenes"] = scenes
+		}
+		if matched == nil && rawLevel != "" {
+			if allRes, err := w.Outline.ListNodes(ctx, sp, novelID, outlineapp.ListQuery{Limit: 100}); err == nil {
+				for i := range allRes.Items {
+					if allRes.Items[i].ID == rawNodeID {
+						matched = &allRes.Items[i]
+						break
+					}
+				}
+			}
+		}
+		if matched == nil || matched.Level == "chapter" {
+			addID(rawNodeID)
+			return out
+		}
+		pool := ensureChapters()
+		if matched.Level == "volume" {
+			for _, n := range pool {
+				if n.DeletedAt == nil && n.Level == "chapter" && n.ParentID != nil && *n.ParentID == rawNodeID {
+					addID(n.ID)
+				}
+			}
+			return out
+		}
+		// master node: aggregate across all chapters
+		for _, n := range pool {
+			if n.DeletedAt == nil && n.Level == "chapter" {
+				addID(n.ID)
+			}
+		}
+		return out
+	}
+
+	for _, n := range loadedNodes {
+		if n.DeletedAt == nil && n.Level == "chapter" {
+			addID(n.ID)
 		}
 	}
-	return out, nil
+	return out
 }
 
 func (w AgentNovelWorkspace) ensureMasterOutlineNode(ctx context.Context, ip identity.Principal, sp scope.Principal, novelID string) (string, error) {

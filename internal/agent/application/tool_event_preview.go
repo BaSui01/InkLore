@@ -277,7 +277,10 @@ func buildToolArgsPreview(toolKey string, rawArgs json.RawMessage) (string, map[
 	case "novel_outline":
 		switch action {
 		case "", "read", "get", "list":
-			return "读取大纲与伏笔", preview
+			if nodeID := previewString(parsed, "node_id"); nodeID != "" {
+				return fmt.Sprintf("读取节点大纲（%s）", truncatePreviewRunes(nodeID, 8)), preview
+			}
+			return "读取全书大纲与伏笔", preview
 		case "upsert_node":
 			if title != "" {
 				return fmt.Sprintf("保存大纲节点《%s》", title), preview
@@ -628,6 +631,9 @@ func summarizeToolResultJSON(toolKey string, parsed map[string]any) string {
 			return fmt.Sprintf("找到 %s 个可用子智能体", strconv.FormatFloat(toFloat64(countVal), 'f', 0, 64))
 		}
 	case "delegate_subagent":
+		if skipped, _ := parsed["skipped_duplicate"].(bool); skipped {
+			return "复用已完成的子智能体结果"
+		}
 		agentTitle := previewString(parsed, "agent_title", "agent_key")
 		if agentTitle != "" {
 			return fmt.Sprintf("「%s」已完成协作", truncatePreviewRunes(agentTitle, 20))
@@ -677,9 +683,26 @@ func summarizeToolResultJSON(toolKey string, parsed map[string]any) string {
 		}
 	case "novel_outline":
 		nodeCount, hasNodes := previewSliceLen(parsed, "nodes")
+		beatCount, hasBeats := previewSliceLen(parsed, "beats")
+		sceneCount, hasScenes := previewSliceLen(parsed, "scenes")
 		clueCount, hasClues := previewSliceLen(parsed, "clues", "foreshadowings")
-		if hasNodes || hasClues {
-			return fmt.Sprintf("返回 %d 个大纲节点 · %d 条伏笔", nodeCount, clueCount)
+		if hasNodes || hasClues || hasBeats || hasScenes {
+			parts := make([]string, 0, 4)
+			if hasNodes || hasClues {
+				parts = append(parts, fmt.Sprintf("%d 个大纲节点", nodeCount))
+			}
+			if hasBeats && beatCount > 0 {
+				parts = append(parts, fmt.Sprintf("%d 条节拍", beatCount))
+			}
+			if hasScenes && sceneCount > 0 {
+				parts = append(parts, fmt.Sprintf("%d 个场景", sceneCount))
+			}
+			if hasNodes || hasClues {
+				parts = append(parts, fmt.Sprintf("%d 条伏笔", clueCount))
+			}
+			if len(parts) > 0 {
+				return "返回 " + strings.Join(parts, " · ")
+			}
 		}
 		for _, k := range []string{"node", "beat", "scene", "clue"} {
 			if sub := previewMap(parsed, k); sub != nil {
