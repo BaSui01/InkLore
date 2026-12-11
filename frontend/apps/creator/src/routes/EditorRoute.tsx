@@ -2162,14 +2162,18 @@ export function EditorRoute({
                   characters={characters}
                   lore={lore}
                   relations={relations}
+                  scenes={scenes}
                   mediaAssets={mediaAssets}
-                  activeChapterTitle={activeChapter?.title}
-                  onBackToEditor={() => setCenterSelection({ kind: "chapter" })}
+                  focusNodeId={centerSelection.focusNodeId}
+                  focusRelationId={centerSelection.focusRelationId}
                   onCharacterUpdated={(updated) => {
                     setCharacters((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
                   }}
                   onLoreUpdated={(updated) => {
                     setLore((prev) => prev.map((l) => (l.id === updated.id ? updated : l)));
+                  }}
+                  onRelationCreated={(created) => {
+                    setRelations((prev) => [created, ...prev.filter((r) => r.id !== created.id)]);
                   }}
                   onMediaGenerated={() => void loadExtraDomains()}
                   onSelectCenter={setCenterSelection}

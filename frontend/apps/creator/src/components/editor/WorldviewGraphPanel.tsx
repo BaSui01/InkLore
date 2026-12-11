@@ -1,16 +1,17 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowLeft,
   ArrowRight,
   BookMarked,
   Camera,
   ChevronDown,
   ChevronUp,
+  Clapperboard,
   Compass,
   GitFork,
   Link2,
   MapPin,
   Maximize,
+  Plus,
   RefreshCw,
   Route,
   ScrollText,
@@ -22,13 +23,15 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
-import { Badge, Button, cn } from "@inklore/ui";
-import { getApiSDK } from "@inklore/transport";
+import { Badge, Button, Input, Modal, Textarea, cn, useToast } from "@inklore/ui";
+import { getApiSDK, reportSafeDiagnostic, safeErrorText } from "@inklore/transport";
+import { useTranslation } from "@inklore/i18n";
 import type {
   Character,
   LoreCategory,
   LoreEntry,
   MediaAsset,
+  Scene,
   WorldRelation,
   WorldviewGraph,
 } from "@inklore/contracts";
@@ -41,18 +44,38 @@ export interface WorldviewGraphPanelProps {
   characters: Character[];
   lore: LoreEntry[];
   relations: WorldRelation[];
+  scenes?: Scene[];
   mediaAssets?: MediaAsset[];
   activeChapterTitle?: string;
-  onBackToEditor: () => void;
+  focusNodeId?: string;
+  focusRelationId?: string;
+  onBackToEditor?: () => void;
   onCharacterUpdated?: (updated: Character) => void;
   onLoreUpdated?: (updated: LoreEntry) => void;
+  onRelationCreated?: (created: WorldRelation) => void;
   onMediaGenerated?: () => void;
   onSelectCenter: (selection: CenterWorkspaceSelection) => void;
 }
 
 type GraphFilter = "all" | "characters" | "connected";
 type GraphLayout = "core" | "force" | "circle";
+type EdgeSemanticKind = "interpersonal" | "affiliation" | "lore" | "conflict" | "scene";
 type Point = { x: number; y: number };
+
+const GRAPH_PREDICATE_PRESETS = [
+  "师徒",
+  "同门",
+  "父女",
+  "隶属",
+  "掌管坐镇",
+  "重构解析",
+  "研造使用",
+  "协助校准",
+  "身负秘闻",
+  "暗中推演",
+  "传承自",
+  "宿敌",
+];
 
 interface GraphNodeItem {
   id: string;
@@ -73,8 +96,57 @@ interface GraphEdgeItem {
   target: string;
   predicate: string;
   weight: number;
+  semantic: EdgeSemanticKind;
+  isDerivedScene?: boolean;
   description?: string;
   relation?: WorldRelation;
+}
+
+function classifyEdgeSemantic(
+  predicate: string,
+  sourceNode?: GraphNodeItem,
+  targetNode?: GraphNodeItem
+): EdgeSemanticKind {
+  if (/敌|宿敌|对立|冲突|背叛|仇|击杀|克制|猜忌/.test(predicate)) return "conflict";
+  if (/隶属|掌管|坐镇|加入|门下|弟子|首座|创立|统领|归属/.test(predicate)) return "affiliation";
+  if (
+    sourceNode?.entityKind === "lore" ||
+    targetNode?.entityKind === "lore" ||
+    /传承|重构|研造|校准|持有|秘闻|推演|功法|法宝/.test(predicate)
+  ) {
+    return "lore";
+  }
+  return "interpersonal";
+}
+
+function edgeSemanticAccent(semantic: EdgeSemanticKind): string {
+  switch (semantic) {
+    case "conflict":
+      return "var(--status-danger)";
+    case "affiliation":
+      return "var(--status-success)";
+    case "lore":
+      return "var(--status-info)";
+    case "scene":
+      return "var(--text-secondary)";
+    default:
+      return "var(--status-warning)";
+  }
+}
+
+function edgeSemanticLabel(semantic: EdgeSemanticKind): string {
+  switch (semantic) {
+    case "conflict":
+      return "冲突对立";
+    case "affiliation":
+      return "势力归属";
+    case "lore":
+      return "器法秘闻";
+    case "scene":
+      return "场次联动";
+    default:
+      return "人物羁绊";
+  }
 }
 
 interface PositionedEdge extends GraphEdgeItem {
@@ -502,14 +574,18 @@ export function WorldviewGraphPanel({
   characters,
   lore,
   relations,
+  scenes = [],
   mediaAssets = [],
-  activeChapterTitle,
-  onBackToEditor,
+  focusNodeId,
+  focusRelationId,
   onCharacterUpdated,
   onLoreUpdated,
+  onRelationCreated,
   onMediaGenerated,
   onSelectCenter,
 }: WorldviewGraphPanelProps) {
+  const { t } = useTranslation();
+  const toast = useToast();
   const api = getApiSDK();
   const stageRef = useRef<HTMLDivElement>(null);
   const userMovedCameraRef = useRef(false);
@@ -532,6 +608,7 @@ export function WorldviewGraphPanel({
 
   const [filter, setFilter] = useState<GraphFilter>("all");
   const [layout, setLayout] = useState<GraphLayout>("core");
+  const [showSceneLinks, setShowSceneLinks] = useState(true);
   const [graphData, setGraphData] = useState<WorldviewGraph | null>(null);
   const [loadingGraph, setLoadingGraph] = useState(false);
 
@@ -544,6 +621,15 @@ export function WorldviewGraphPanel({
   const [pan, setPan] = useState<Point>({ x: 0, y: 0 });
   const [zoom, setZoom] = useState(1);
   const [reducedMotion, setReducedMotion] = useState(false);
+
+  // In-graph relation creation modal state
+  const [createRelOpen, setCreateRelOpen] = useState(false);
+  const [createSubjectId, setCreateSubjectId] = useState("");
+  const [createObjectId, setCreateObjectId] = useState("");
+  const [createPredicate, setCreatePredicate] = useState("");
+  const [createWeight, setCreateWeight] = useState("85");
+  const [createDesc, setCreateDesc] = useState("");
+  const [creatingRel, setCreatingRel] = useState(false);
 
   useEffect(() => {
     if (typeof window === "undefined" || !window.matchMedia) return;
@@ -572,7 +658,7 @@ export function WorldviewGraphPanel({
   }, [loadGraph, characters.length, lore.length, relations.length]);
 
   // Build normalized graph nodes & edges
-  const { allNodes, allEdges, nodeById, coreHubId, topHubs } = useMemo(() => {
+  const { allNodes, allEdges, nodeById, coreHubId, topHubs, sceneLinksCount } = useMemo(() => {
     const nodesMap = new Map<string, GraphNodeItem>();
     const edgesList: GraphEdgeItem[] = [];
     const edgeKeys = new Set<string>();
@@ -634,6 +720,7 @@ export function WorldviewGraphPanel({
         target: r.object_id,
         predicate: r.predicate,
         weight: r.weight ?? 60,
+        semantic: classifyEdgeSemantic(r.predicate, nodesMap.get(r.subject_id), nodesMap.get(r.object_id)),
         description: r.description,
         relation: r,
       });
@@ -665,11 +752,35 @@ export function WorldviewGraphPanel({
           target,
           predicate,
           weight: typeof e.weight === "number" ? e.weight : 60,
+          semantic: classifyEdgeSemantic(predicate, nodesMap.get(source), nodesMap.get(target)),
         });
       }
     }
 
-    for (const edge of edgesList) {
+    // Derived scene POV <-> Location links (toggled via showSceneLinks)
+    const derivedSceneEdges: GraphEdgeItem[] = [];
+    for (const s of scenes) {
+      if (!s.pov_entity_id || !s.location_entity_id) continue;
+      if (s.pov_entity_id === s.location_entity_id) continue;
+      if (!nodesMap.has(s.pov_entity_id) || !nodesMap.has(s.location_entity_id)) continue;
+      const key = `scene|${s.pov_entity_id}|${s.location_entity_id}|${s.id}`;
+      if (edgeKeys.has(key)) continue;
+      edgeKeys.add(key);
+      derivedSceneEdges.push({
+        id: `scene-${s.id}`,
+        source: s.pov_entity_id,
+        target: s.location_entity_id,
+        predicate: `场次 · ${s.title}`,
+        weight: 55,
+        semantic: "scene",
+        isDerivedScene: true,
+        description: s.summary || "由章节场景 POV 视角与发生地点自动映射的剧情链路",
+      });
+    }
+
+    const activeEdges = showSceneLinks ? [...edgesList, ...derivedSceneEdges] : edgesList;
+
+    for (const edge of activeEdges) {
       const sNode = nodesMap.get(edge.source);
       const tNode = nodesMap.get(edge.target);
       if (sNode) {
@@ -700,12 +811,13 @@ export function WorldviewGraphPanel({
 
     return {
       allNodes: list,
-      allEdges: edgesList,
+      allEdges: activeEdges,
       nodeById: nodesMap,
       coreHubId: hubId,
       topHubs: sortedHubs.slice(0, 4),
+      sceneLinksCount: derivedSceneEdges.length,
     };
-  }, [characters, lore, relations, graphData]);
+  }, [characters, lore, relations, scenes, showSceneLinks, graphData]);
 
   // Apply filter
   const { visibleNodes, visibleEdges, stageNodes, unlinkedNodes } = useMemo(() => {
@@ -972,6 +1084,71 @@ export function WorldviewGraphPanel({
     [selectedNodeId, positions, pan.x, zoom]
   );
 
+  // Sync deep-link focus from sidebar or command shortcuts
+  useEffect(() => {
+    if (focusRelationId) {
+      const matched = visibleEdges.find((e) => e.id === focusRelationId);
+      if (matched) {
+        setSelectedEdgeId(matched.id);
+        setSelectedNodeId(null);
+        setTraceTargetId("");
+        return;
+      }
+    }
+    if (focusNodeId && nodeById.has(focusNodeId)) {
+      selectNode(focusNodeId);
+      focusNodeOnCanvas(focusNodeId);
+    }
+  }, [focusRelationId, focusNodeId, visibleEdges, nodeById]);
+
+  const openCreateRelationModal = useCallback(
+    (subjectOverrideId?: string) => {
+      if (allNodes.length < 2) {
+        toast.info("请至少先创建两个角色或设定词条，再建立关系链路");
+        return;
+      }
+      const subId = subjectOverrideId && nodeById.has(subjectOverrideId) ? subjectOverrideId : allNodes[0].id;
+      const objId = allNodes.find((n) => n.id !== subId)?.id || allNodes[1].id;
+      setCreateSubjectId(subId);
+      setCreateObjectId(objId);
+      setCreatePredicate("同门");
+      setCreateWeight("85");
+      setCreateDesc("");
+      setCreateRelOpen(true);
+    },
+    [allNodes, nodeById, toast]
+  );
+
+  const handleCreateRelationSubmit = async () => {
+    if (!novelId || !createSubjectId || !createObjectId || !createPredicate.trim()) return;
+    if (createSubjectId === createObjectId) {
+      toast.warning("主体与客体不能是同一个实体");
+      return;
+    }
+    const weight = Math.max(0, Math.min(100, Math.round(Number(createWeight) || 0)));
+    setCreatingRel(true);
+    try {
+      const created = await api.worldview.createRelation(novelId, {
+        subject_id: createSubjectId,
+        predicate: createPredicate.trim().slice(0, 60),
+        object_id: createObjectId,
+        description: createDesc.trim().slice(0, 2000),
+        weight,
+      });
+      onRelationCreated?.(created);
+      setCreateRelOpen(false);
+      setSelectedNodeId(null);
+      setSelectedEdgeId(created.id);
+      setTraceTargetId("");
+      toast.success(`已建立关系链路：${created.predicate}`);
+    } catch (err) {
+      reportSafeDiagnostic("creator.graph_create_relation_failed", err);
+      toast.error(safeErrorText(err, t));
+    } finally {
+      setCreatingRel(false);
+    }
+  };
+
   // Shortest-path trace & ego-network highlighting
   const traceResult = useMemo(() => {
     if (!selectedNodeId || !traceTargetId || selectedNodeId === traceTargetId) return null;
@@ -1108,6 +1285,43 @@ export function WorldviewGraphPanel({
     return allEdges.filter((e) => e.source === inspectedNode.id || e.target === inspectedNode.id);
   }, [inspectedNode, allEdges]);
 
+  // Compute 2-hop indirect chains (nodes at exact distance 2 via a bridge entity)
+  const twoHopChains = useMemo(() => {
+    if (!inspectedNode) return [];
+    const directNeighbors = new Map<string, GraphEdgeItem>();
+    for (const e of visibleEdges) {
+      if (e.source === inspectedNode.id) directNeighbors.set(e.target, e);
+      else if (e.target === inspectedNode.id) directNeighbors.set(e.source, e);
+    }
+    const result: Array<{
+      targetNode: GraphNodeItem;
+      bridgeNode: GraphNodeItem;
+      firstPredicate: string;
+      secondPredicate: string;
+    }> = [];
+    const seenTargets = new Set<string>([inspectedNode.id]);
+    for (const k of directNeighbors.keys()) seenTargets.add(k);
+
+    for (const [bridgeId, edge1] of directNeighbors.entries()) {
+      const bridgeNode = nodeById.get(bridgeId);
+      if (!bridgeNode) continue;
+      for (const e2 of visibleEdges) {
+        const nextId = e2.source === bridgeId ? e2.target : e2.target === bridgeId ? e2.source : "";
+        if (!nextId || seenTargets.has(nextId)) continue;
+        const targetNode = nodeById.get(nextId);
+        if (!targetNode) continue;
+        seenTargets.add(nextId);
+        result.push({
+          targetNode,
+          bridgeNode,
+          firstPredicate: edge1.predicate,
+          secondPredicate: e2.predicate,
+        });
+      }
+    }
+    return result.slice(0, 8);
+  }, [inspectedNode, visibleEdges, nodeById]);
+
   const traceCandidateNodes = useMemo(() => {
     if (!inspectedNode) return [];
     return allNodes.filter((n) => n.id !== inspectedNode.id && n.degree > 0);
@@ -1149,30 +1363,41 @@ export function WorldviewGraphPanel({
     <div className="flex-1 min-h-0 flex flex-col w-full bg-[var(--bg-paper)] overflow-hidden">
       {/* Top Toolbar */}
       <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)]/80 bg-[var(--bg-surface)]/55 px-5 sm:px-7 py-2.5">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <Button
-            type="button"
-            size="sm"
-            variant="ghost"
-            icon={<ArrowLeft className="w-3.5 h-3.5" />}
-            onClick={onBackToEditor}
-            className="shrink-0"
-          >
-            {activeChapterTitle ? `返回正文 · ${activeChapterTitle}` : "返回正文"}
-          </Button>
-          <span className="h-4 w-px bg-[var(--border-subtle)] shrink-0" aria-hidden="true" />
-          <div className="flex items-center gap-2 min-w-0">
-            <Share2 className="w-4 h-4 text-[var(--action-primary)] shrink-0" />
-            <h2 className="truncate text-base font-bold text-[var(--text-primary)]">
-              {novelTitle ? `${novelTitle} · 关系图谱` : "全书关系图谱"}
-            </h2>
-            <span className="hidden sm:inline font-mono text-[11px] text-[var(--text-muted)] tabular-nums">
-              {visibleNodes.length} 节点 · {visibleEdges.length} 关系
-            </span>
-          </div>
+        <div className="flex items-center gap-2 min-w-0">
+          <Share2 className="w-4 h-4 text-[var(--action-primary)] shrink-0" />
+          <h2 className="truncate text-base font-bold text-[var(--text-primary)]">
+            {novelTitle ? `${novelTitle} · 关系图谱` : "全书关系图谱"}
+          </h2>
+          <span className="hidden sm:inline font-mono text-[11px] text-[var(--text-muted)] tabular-nums">
+            {visibleNodes.length} 节点 · {visibleEdges.length} 关系
+          </span>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
+          {allNodes.length >= 2 && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              icon={<Plus className="w-3.5 h-3.5 text-[var(--action-primary)]" />}
+              onClick={() => openCreateRelationModal(selectedNodeId ?? undefined)}
+              className="h-7 px-2.5 text-[11px]"
+            >
+              新增关系
+            </Button>
+          )}
+          {sceneLinksCount > 0 && (
+            <Button
+              type="button"
+              size="sm"
+              variant={showSceneLinks ? "secondary" : "ghost"}
+              icon={<Clapperboard className="w-3.5 h-3.5" />}
+              onClick={() => setShowSceneLinks((prev) => !prev)}
+              className="h-7 px-2 text-[11px]"
+            >
+              剧情链路 ({sceneLinksCount})
+            </Button>
+          )}
           {/* Filter Pills */}
           <div className="inline-flex items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-paper)] p-0.5 text-[11px]">
             {(
@@ -1325,31 +1550,29 @@ export function WorldviewGraphPanel({
               style={{ position: "absolute", left: -2400, top: -2400, overflow: "visible", pointerEvents: "none" }}
             >
               <defs>
-                <marker
-                  id="graph-arrow-default"
-                  viewBox="0 0 10 10"
-                  refX="8"
-                  refY="5"
-                  markerWidth="6.5"
-                  markerHeight="6.5"
-                  orient="auto-start-reverse"
-                >
-                  <path
-                    d="M 1 1.5 L 8.5 5 L 1 8.5 z"
-                    fill="color-mix(in srgb, var(--text-secondary) 55%, var(--border-control))"
-                  />
-                </marker>
-                <marker
-                  id="graph-arrow-active"
-                  viewBox="0 0 10 10"
-                  refX="8"
-                  refY="5"
-                  markerWidth="7"
-                  markerHeight="7"
-                  orient="auto-start-reverse"
-                >
-                  <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="var(--action-primary)" />
-                </marker>
+                {(
+                  [
+                    { id: "graph-arrow-interpersonal", fill: "var(--status-warning)" },
+                    { id: "graph-arrow-affiliation", fill: "var(--status-success)" },
+                    { id: "graph-arrow-lore", fill: "var(--status-info)" },
+                    { id: "graph-arrow-conflict", fill: "var(--status-danger)" },
+                    { id: "graph-arrow-scene", fill: "var(--text-secondary)" },
+                    { id: "graph-arrow-active", fill: "var(--action-primary)" },
+                  ] as const
+                ).map((m) => (
+                  <marker
+                    key={m.id}
+                    id={m.id}
+                    viewBox="0 0 10 10"
+                    refX="8"
+                    refY="5"
+                    markerWidth="6.5"
+                    markerHeight="6.5"
+                    orient="auto-start-reverse"
+                  >
+                    <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill={m.fill} />
+                  </marker>
+                ))}
               </defs>
 
               {/* Concentric Orbital Rings in Core Constellation Mode */}
@@ -1385,19 +1608,30 @@ export function WorldviewGraphPanel({
                 const isSelected = selectedEdgeId === edge.id;
                 const isHighlighted = highlightedEdges ? highlightedEdges.has(edge.id) : false;
                 const isDimmed = Boolean(highlightedEdges && !isHighlighted);
-                const isStrong = edge.weight >= 80;
+                const isStrong = edge.weight >= 85 && !edge.isDerivedScene;
                 const pathD = `M ${edge.x1} ${edge.y1} Q ${edge.cx} ${edge.cy} ${edge.x2} ${edge.y2}`;
+                const semanticColor = edgeSemanticAccent(edge.semantic);
                 const strokeColor =
-                  isSelected || isHighlighted || isStrong
+                  isSelected || isHighlighted
                     ? "var(--action-primary)"
-                    : "color-mix(in srgb, var(--text-secondary) 46%, var(--border-control))";
-                const strokeWidth = isSelected || isHighlighted ? 2.8 : Math.max(1.6, Math.min(3.2, 1.3 + edge.weight / 55));
+                    : `color-mix(in srgb, ${semanticColor} ${isStrong ? "82%" : "64%"}, var(--border-control))`;
+                const strokeWidth =
+                  isSelected || isHighlighted
+                    ? 2.8
+                    : edge.isDerivedScene
+                      ? 1.5
+                      : Math.max(1.6, Math.min(3.1, 1.35 + edge.weight / 58));
+                const dashPattern = edge.isDerivedScene
+                  ? "3 5"
+                  : edge.semantic === "lore" && !isSelected && !isHighlighted
+                    ? "6 3"
+                    : undefined;
 
                 return (
                   <g
                     key={edge.id}
                     style={{
-                      opacity: isDimmed ? 0.16 : isHighlighted || isSelected ? 1 : isStrong ? 0.88 : 0.72,
+                      opacity: isDimmed ? 0.16 : isHighlighted || isSelected ? 1 : isStrong ? 0.92 : 0.78,
                       transition: "opacity 180ms ease",
                     }}
                   >
@@ -1423,34 +1657,36 @@ export function WorldviewGraphPanel({
                       fill="none"
                       stroke={strokeColor}
                       strokeWidth={strokeWidth}
+                      strokeDasharray={dashPattern}
                       strokeLinecap="round"
                       markerEnd={
-                        isSelected || isHighlighted || isStrong
+                        isSelected || isHighlighted
                           ? "url(#graph-arrow-active)"
-                          : "url(#graph-arrow-default)"
+                          : `url(#graph-arrow-${edge.semantic})`
                       }
                     />
 
                     {/* Animated Flowing Light Pulse on Core / Traced Links */}
-                    {!reducedMotion && (isHighlighted || isSelected || (!highlightedEdges && isStrong)) && (
-                      <path
-                        d={pathD}
-                        fill="none"
-                        stroke="var(--bg-paper)"
-                        strokeOpacity={0.72}
-                        strokeWidth={Math.max(1.4, strokeWidth - 0.8)}
-                        strokeLinecap="round"
-                        strokeDasharray="6 14"
-                      >
-                        <animate
-                          attributeName="stroke-dashoffset"
-                          from="40"
-                          to="0"
-                          dur="1.5s"
-                          repeatCount="indefinite"
-                        />
-                      </path>
-                    )}
+                    {!reducedMotion &&
+                      (isHighlighted || isSelected || (!highlightedEdges && isStrong)) && (
+                        <path
+                          d={pathD}
+                          fill="none"
+                          stroke="var(--bg-paper)"
+                          strokeOpacity={0.72}
+                          strokeWidth={Math.max(1.4, strokeWidth - 0.8)}
+                          strokeLinecap="round"
+                          strokeDasharray="6 14"
+                        >
+                          <animate
+                            attributeName="stroke-dashoffset"
+                            from="40"
+                            to="0"
+                            dur="1.5s"
+                            repeatCount="indefinite"
+                          />
+                        </path>
+                      )}
                   </g>
                 );
               })}
@@ -1461,13 +1697,13 @@ export function WorldviewGraphPanel({
               const isSelected = selectedEdgeId === edge.id;
               const isHighlighted = highlightedEdges ? highlightedEdges.has(edge.id) : false;
               const isDimmed = Boolean(highlightedEdges && !isHighlighted);
-              const isStrong = edge.weight >= 80;
+              const semanticColor = edgeSemanticAccent(edge.semantic);
               return (
                 <button
                   key={`pill-${edge.id}`}
                   type="button"
                   data-graph-interactive="true"
-                  title={`${edge.predicate}（羁绊强度 ${edge.weight}/100）`}
+                  title={`${edge.predicate}（${edgeSemanticLabel(edge.semantic)} · 强度 ${edge.weight}/100）`}
                   onClick={(e) => {
                     e.stopPropagation();
                     setSelectedEdgeId(edge.id);
@@ -1479,16 +1715,25 @@ export function WorldviewGraphPanel({
                     top: edge.my,
                     transform: "translate(-50%, -50%)",
                     opacity: isDimmed ? 0.18 : 1,
+                    borderColor:
+                      isSelected || isHighlighted
+                        ? "var(--action-primary)"
+                        : `color-mix(in srgb, ${semanticColor} 32%, var(--border-subtle))`,
                   }}
                   className={cn(
                     "absolute z-10 inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10.5px] font-medium backdrop-blur-md transition-all cursor-pointer shadow-xs",
                     isSelected || isHighlighted
-                      ? "border-[var(--action-primary)] bg-[var(--bg-paper)] text-[var(--action-primary)] font-semibold shadow-sm"
-                      : isStrong
-                        ? "border-[var(--action-primary)]/35 bg-[var(--bg-surface)]/92 text-[var(--text-primary)] hover:border-[var(--action-primary)]"
-                        : "border-[var(--border-subtle)] bg-[var(--bg-paper)]/90 text-[var(--text-secondary)] hover:border-[var(--action-primary)]/60 hover:text-[var(--text-primary)]"
+                      ? "bg-[var(--bg-paper)] text-[var(--action-primary)] font-semibold shadow-sm"
+                      : "bg-[var(--bg-paper)]/92 text-[var(--text-primary)] hover:shadow-sm"
                   )}
                 >
+                  <span
+                    className="h-1.5 w-1.5 rounded-full shrink-0"
+                    style={{
+                      backgroundColor:
+                        isSelected || isHighlighted ? "var(--action-primary)" : semanticColor,
+                    }}
+                  />
                   <span className="max-w-[116px] truncate">{edge.predicate}</span>
                   {(isSelected || isHighlighted) && (
                     <span className="font-mono text-[9.5px] opacity-75 tabular-nums">{edge.weight}</span>
@@ -1690,15 +1935,19 @@ export function WorldviewGraphPanel({
               </span>
               <span className="inline-flex items-center gap-1">
                 <span className="h-2 w-2 rounded-full bg-[var(--status-warning)]" />
-                配角
-              </span>
-              <span className="inline-flex items-center gap-1">
-                <span className="h-2 w-2 rounded-full bg-[var(--status-danger)]" />
-                反派
+                羁绊/配角
               </span>
               <span className="inline-flex items-center gap-1">
                 <span className="h-2 w-2 rounded-xs bg-[var(--status-success)]" />
-                词条
+                归属/词条
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="h-2 w-2 rounded-full bg-[var(--status-info)]" />
+                器法秘闻
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="h-2 w-2 rounded-full bg-[var(--status-danger)]" />
+                冲突
               </span>
               <span className="hidden lg:inline text-[var(--text-muted)]">
                 · 单击检视 · Shift+点击查链路 · 双击开卡
@@ -1930,13 +2179,25 @@ export function WorldviewGraphPanel({
 
                   {/* Direct Relations */}
                   <div className="space-y-2">
-                    <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--text-muted)]">
-                      <Link2 className="w-3.5 h-3.5" />
-                      <span>直接关联链路 ({inspectedNodeRelations.length})</span>
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--text-muted)]">
+                        <Link2 className="w-3.5 h-3.5" />
+                        <span>直接关联链路 ({inspectedNodeRelations.length})</span>
+                      </div>
+                      {allNodes.length >= 2 && (
+                        <button
+                          type="button"
+                          onClick={() => openCreateRelationModal(inspectedNode.id)}
+                          className="inline-flex items-center gap-0.5 text-[10.5px] font-medium text-[var(--action-primary)] hover:underline cursor-pointer"
+                        >
+                          <Plus className="w-3 h-3" />
+                          <span>建立关联</span>
+                        </button>
+                      )}
                     </div>
                     {inspectedNodeRelations.length === 0 ? (
-                      <div className="rounded-xl border border-dashed border-[var(--border-subtle)] px-3 py-2.5 text-[11px] text-[var(--text-muted)]">
-                        尚未建立任何关系连线，可在左侧「设定 → 关系」中新增关系将此节点接入网络。
+                      <div className="rounded-xl border border-dashed border-[var(--border-subtle)] px-3 py-2.5 text-[11px] text-[var(--text-muted)] space-y-2">
+                        <p>尚未建立任何关系连线，点击上方「建立关联」直接接入星图网络。</p>
                       </div>
                     ) : (
                       <div className="space-y-1.5">
@@ -1973,7 +2234,8 @@ export function WorldviewGraphPanel({
                                     setSelectedEdgeId(rel.id);
                                     setSelectedNodeId(null);
                                   }}
-                                  className="text-[var(--action-primary)] hover:underline cursor-pointer truncate"
+                                  className="hover:underline cursor-pointer truncate font-medium"
+                                  style={{ color: edgeSemanticAccent(rel.semantic) }}
                                 >
                                   {rel.predicate}
                                 </button>
@@ -1984,6 +2246,38 @@ export function WorldviewGraphPanel({
                       </div>
                     )}
                   </div>
+
+                  {/* Two-Hop Indirect Chains */}
+                  {twoHopChains.length > 0 && (
+                    <div className="space-y-2">
+                      <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--text-muted)]">
+                        <Share2 className="w-3.5 h-3.5" />
+                        <span>二度间接链路 ({twoHopChains.length})</span>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {twoHopChains.map((hop) => (
+                          <button
+                            key={`hop2-${hop.targetNode.id}`}
+                            type="button"
+                            title={`${inspectedNode.label} —[${hop.firstPredicate}]— ${hop.bridgeNode.label} —[${hop.secondPredicate}]— ${hop.targetNode.label}`}
+                            onClick={() => setTraceTargetId(hop.targetNode.id)}
+                            className={cn(
+                              "inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[10.5px] transition-colors cursor-pointer",
+                              traceTargetId === hop.targetNode.id
+                                ? "border-[var(--action-primary)] bg-[var(--action-primary)]/12 text-[var(--action-primary)] font-semibold"
+                                : "border-[var(--border-subtle)] bg-[var(--bg-paper)]/70 text-[var(--text-primary)] hover:border-[var(--action-primary)]/60"
+                            )}
+                          >
+                            {renderNodeAvatarMini(hop.targetNode, "w-4 h-4")}
+                            <span className="truncate max-w-[90px]">{hop.targetNode.label}</span>
+                            <span className="text-[9.5px] text-[var(--text-muted)]">
+                              经 {hop.bridgeNode.label}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               </>
             )}
@@ -2124,6 +2418,117 @@ export function WorldviewGraphPanel({
           </div>
         )}
       </div>
+
+      {/* In-Graph Create Relation Modal */}
+      <Modal
+        open={createRelOpen}
+        onClose={() => {
+          if (!creatingRel) setCreateRelOpen(false);
+        }}
+        title="在星图网络中新增关系链路"
+        maxWidth="md"
+        footer={
+          <div className="flex w-full justify-end gap-2">
+            <Button variant="ghost" disabled={creatingRel} onClick={() => setCreateRelOpen(false)}>
+              取消
+            </Button>
+            <Button
+              variant="primary"
+              loading={creatingRel}
+              disabled={
+                !createSubjectId ||
+                !createObjectId ||
+                createSubjectId === createObjectId ||
+                !createPredicate.trim()
+              }
+              onClick={() => void handleCreateRelationSubmit()}
+            >
+              创建关系链路
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-[var(--text-secondary)]">主体实体</label>
+              <select
+                value={createSubjectId}
+                onChange={(e) => setCreateSubjectId(e.target.value)}
+                className="h-9 w-full rounded-lg border border-[var(--border-control)] bg-[var(--bg-surface)] px-2.5 text-sm text-[var(--text-primary)] outline-none focus:border-[var(--action-primary)]"
+              >
+                {allNodes.map((n) => (
+                  <option key={n.id} value={n.id}>
+                    [{n.entityKind === "character" ? "角色" : "设定"}] {n.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-[var(--text-secondary)]">客体实体</label>
+              <select
+                value={createObjectId}
+                onChange={(e) => setCreateObjectId(e.target.value)}
+                className="h-9 w-full rounded-lg border border-[var(--border-control)] bg-[var(--bg-surface)] px-2.5 text-sm text-[var(--text-primary)] outline-none focus:border-[var(--action-primary)]"
+              >
+                {allNodes.map((n) => (
+                  <option key={n.id} value={n.id}>
+                    [{n.entityKind === "character" ? "角色" : "设定"}] {n.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="sm:col-span-2 space-y-1.5">
+              <label className="text-xs font-medium text-[var(--text-secondary)]">关系谓词 *</label>
+              <Input
+                value={createPredicate}
+                onChange={(e) => setCreatePredicate(e.target.value)}
+                placeholder="如：重构解析、研造使用、掌管坐镇、宿敌"
+              />
+              <div className="flex flex-wrap gap-1">
+                {GRAPH_PREDICATE_PRESETS.map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setCreatePredicate(preset)}
+                    className={cn(
+                      "rounded-full border px-2 py-0.5 text-[10.5px] transition-colors cursor-pointer",
+                      createPredicate === preset
+                        ? "border-[var(--action-primary)] bg-[var(--action-primary)]/12 text-[var(--action-primary)] font-semibold"
+                        : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--action-primary)]/50"
+                    )}
+                  >
+                    {preset}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-[var(--text-secondary)]">羁绊强度 (0-100)</label>
+              <Input
+                type="number"
+                min={0}
+                max={100}
+                value={createWeight}
+                onChange={(e) => setCreateWeight(e.target.value)}
+              />
+            </div>
+          </div>
+
+          <div className="space-y-1">
+            <label className="text-xs font-medium text-[var(--text-secondary)]">关系背景与脉络说明</label>
+            <Textarea
+              rows={3}
+              value={createDesc}
+              onChange={(e) => setCreateDesc(e.target.value)}
+              placeholder="简述双方因果联系、冲突张力或设定关联..."
+            />
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }

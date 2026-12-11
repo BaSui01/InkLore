@@ -170,13 +170,7 @@ export function ChapterVersionPanel({
             onClick={onBackToEditor}
             className="shrink-0"
           >
-            {chapterTitle
-              ? isEn
-                ? `Back · ${chapterTitle}`
-                : `返回正文 · ${chapterTitle}`
-              : isEn
-                ? "Back to Editor"
-                : "返回正文"}
+            {isEn ? "Exit Timeline" : "退出时光轴"}
           </Button>
           <span className="h-4 w-px bg-[var(--border-subtle)] shrink-0" aria-hidden="true" />
           <div className="flex items-center gap-2 min-w-0">

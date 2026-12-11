@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
-  ArrowLeft,
   ArrowRight,
   Check,
   GitFork,
@@ -26,7 +25,7 @@ export interface CharacterCardPanelProps {
   relations: WorldRelation[];
   mediaAssets?: MediaAsset[];
   activeChapterTitle?: string;
-  onBackToEditor: () => void;
+  onBackToEditor?: () => void;
   onCharacterUpdated: (updated: Character) => void;
   onMediaGenerated?: () => void;
   onSelectCenter?: (selection: CenterWorkspaceSelection) => void;
@@ -120,8 +119,6 @@ export function CharacterCardPanel({
   allLore = [],
   relations,
   mediaAssets = [],
-  activeChapterTitle,
-  onBackToEditor,
   onCharacterUpdated,
   onMediaGenerated,
   onSelectCenter,
@@ -233,17 +230,6 @@ export function CharacterCardPanel({
     <div className="flex-1 min-h-0 flex flex-col w-full bg-[var(--bg-paper)] overflow-hidden">
       <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)]/80 bg-[var(--bg-surface)]/45 px-5 sm:px-7 py-2.5">
         <div className="flex items-center gap-2.5 min-w-0">
-          <Button
-            type="button"
-            size="sm"
-            variant="ghost"
-            icon={<ArrowLeft className="w-3.5 h-3.5" />}
-            onClick={onBackToEditor}
-            className="shrink-0"
-          >
-            {activeChapterTitle ? `返回正文 · ${activeChapterTitle}` : "返回正文"}
-          </Button>
-          <span className="h-4 w-px bg-[var(--border-subtle)] shrink-0" aria-hidden="true" />
           <div className="flex items-center gap-2 min-w-0">
             <span
               aria-hidden="true"

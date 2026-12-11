@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
-  ArrowLeft,
   ArrowRight,
   BookMarked,
   BookOpen,
@@ -38,7 +37,7 @@ export interface WorldviewDetailPanelProps {
   relations: WorldRelation[];
   mediaAssets?: MediaAsset[];
   activeChapterTitle?: string;
-  onBackToEditor: () => void;
+  onBackToEditor?: () => void;
   onNovelUpdated: (updated: Novel) => void;
   onLoreUpdated: (updated: LoreEntry) => void;
   onRelationUpdated: (updated: WorldRelation) => void;
@@ -100,8 +99,6 @@ export function WorldviewDetailPanel({
   allLore,
   relations,
   mediaAssets = [],
-  activeChapterTitle,
-  onBackToEditor,
   onNovelUpdated,
   onLoreUpdated,
   onRelationUpdated,
@@ -290,17 +287,6 @@ export function WorldviewDetailPanel({
       {/* Top Bar */}
       <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)]/80 bg-[var(--bg-surface)]/45 px-5 sm:px-7 py-2.5">
         <div className="flex items-center gap-2.5 min-w-0">
-          <Button
-            type="button"
-            size="sm"
-            variant="ghost"
-            icon={<ArrowLeft className="w-3.5 h-3.5" />}
-            onClick={onBackToEditor}
-            className="shrink-0"
-          >
-            {activeChapterTitle ? `返回正文 · ${activeChapterTitle}` : "返回正文"}
-          </Button>
-          <span className="h-4 w-px bg-[var(--border-subtle)] shrink-0" aria-hidden="true" />
           <div className="flex items-center gap-2 min-w-0">
             {mode === "book" ? (
               <BookOpen className="w-4 h-4 text-[var(--action-primary)] shrink-0" />

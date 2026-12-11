@@ -1,5 +1,17 @@
 import React, { useMemo, useState } from "react";
-import { ArrowRight, BookMarked, BookOpen, GitFork, Pencil, Plus, Share2, Trash2, Users } from "lucide-react";
+import {
+  ArrowRight,
+  BookMarked,
+  BookOpen,
+  ChevronRight,
+  Compass,
+  GitFork,
+  Pencil,
+  Plus,
+  Share2,
+  Trash2,
+  Users,
+} from "lucide-react";
 import {
   Badge,
   Button,
@@ -57,6 +69,47 @@ const LORE_CATEGORY_OPTIONS: Array<{ value: LoreCategory; label: string }> = [
 ];
 
 const PREDICATE_SUGGESTIONS = ["师徒", "宿敌", "盟友", "亲属", "隶属", "挚爱", "主仆", "同门"];
+
+type RelationSemanticKind = "conflict" | "affiliation" | "lore" | "interpersonal";
+
+interface EntityMeta {
+  id: string;
+  name: string;
+  kind: "character" | "lore";
+  dotVar: string;
+}
+
+function classifyRelationSemantic(
+  rel: WorldRelation,
+  entityMetaMap: Map<string, EntityMeta>
+): RelationSemanticKind {
+  const pred = rel.predicate || "";
+  if (/敌|宿敌|对立|冲突|背叛|仇|击杀|克制|猜忌/.test(pred)) return "conflict";
+  if (/隶属|掌管|坐镇|加入|门下|弟子|首座|创立|统领|归属/.test(pred)) return "affiliation";
+  const sub = entityMetaMap.get(rel.subject_id);
+  const obj = entityMetaMap.get(rel.object_id);
+  if (
+    sub?.kind === "lore" ||
+    obj?.kind === "lore" ||
+    /传承|重构|研造|校准|持有|秘闻|推演|功法|法宝/.test(pred)
+  ) {
+    return "lore";
+  }
+  return "interpersonal";
+}
+
+function semanticAccentVar(kind: RelationSemanticKind): string {
+  switch (kind) {
+    case "conflict":
+      return "var(--status-danger)";
+    case "affiliation":
+      return "var(--status-success)";
+    case "lore":
+      return "var(--action-primary)";
+    default:
+      return "var(--status-warning)";
+  }
+}
 
 function normalizeRoleForBackend(role: string | undefined): BackendRoleType {
   if (role === "protagonist" || role === "supporting" || role === "antagonist") return role;
@@ -203,6 +256,7 @@ export function SidebarWorldviewTab({
   const [savingRel, setSavingRel] = useState(false);
   const [deletingRel, setDeletingRel] = useState<WorldRelation | null>(null);
   const [relDeleting, setRelDeleting] = useState(false);
+  const [relKindFilter, setRelKindFilter] = useState<"all" | "interpersonal" | "lore">("all");
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
 
@@ -210,6 +264,23 @@ export function SidebarWorldviewTab({
     const chars = characters.map((c) => ({ id: c.id, label: `[角色] ${c.name}`, name: c.name }));
     const lores = lore.map((l) => ({ id: l.id, label: `[设定] ${l.title}`, name: l.title }));
     return [...chars, ...lores];
+  }, [characters, lore]);
+
+  const entityMetaMap = useMemo(() => {
+    const map = new Map<string, EntityMeta>();
+    for (const c of characters) {
+      const dotVar =
+        c.role_type === "protagonist"
+          ? "var(--action-primary)"
+          : c.role_type === "antagonist"
+            ? "var(--status-danger)"
+            : "var(--status-warning)";
+      map.set(c.id, { id: c.id, name: c.name, kind: "character", dotVar });
+    }
+    for (const l of lore) {
+      map.set(l.id, { id: l.id, name: l.title, kind: "lore", dotVar: "var(--status-success)" });
+    }
+    return map;
   }, [characters, lore]);
 
   const entityNameMap = useMemo(() => {
@@ -238,8 +309,15 @@ export function SidebarWorldviewTab({
   }, [lore, normalizedQuery]);
 
   const filteredRelations = useMemo(() => {
-    if (!normalizedQuery) return relations;
     return relations.filter((r) => {
+      if (relKindFilter !== "all") {
+        const subKind = entityMetaMap.get(r.subject_id)?.kind;
+        const objKind = entityMetaMap.get(r.object_id)?.kind;
+        const involvesLore = subKind === "lore" || objKind === "lore";
+        if (relKindFilter === "interpersonal" && involvesLore) return false;
+        if (relKindFilter === "lore" && !involvesLore) return false;
+      }
+      if (!normalizedQuery) return true;
       const subName = entityNameMap.get(r.subject_id) || "";
       const objName = entityNameMap.get(r.object_id) || "";
       return (
@@ -249,7 +327,7 @@ export function SidebarWorldviewTab({
         objName.toLowerCase().includes(normalizedQuery)
       );
     });
-  }, [relations, normalizedQuery, entityNameMap]);
+  }, [relations, relKindFilter, normalizedQuery, entityNameMap, entityMetaMap]);
 
   // --- Novel Meta ---
   const openEditNovelModal = () => {
@@ -867,111 +945,225 @@ export function SidebarWorldviewTab({
 
       {/* 3. Relations */}
       {subTab === "relations" && (
-        <div className="space-y-2">
+        <div className="space-y-2.5">
           <div className="flex items-center justify-between gap-2 px-1">
             <span className="text-[11px] font-semibold text-[var(--text-muted)] tabular-nums whitespace-nowrap">
               关系网络 ({filteredRelations.length})
             </span>
-            <Button size="sm" variant="ghost" icon={<Plus className="w-3 h-3" />} onClick={openCreateRel} className="h-6 px-2 text-[11px] text-[var(--action-primary)] whitespace-nowrap shrink-0">
+            <Button
+              size="sm"
+              variant="ghost"
+              icon={<Plus className="w-3 h-3" />}
+              onClick={openCreateRel}
+              className="h-6 px-2 text-[11px] text-[var(--action-primary)] whitespace-nowrap shrink-0"
+            >
               新增关系
             </Button>
           </div>
+
           {(characters.length > 0 || lore.length > 0) && (
             <button
               type="button"
               onClick={() => onSelectCenter?.({ kind: "worldview_graph" })}
+              style={{
+                background: isCenterSelectionActive(centerSelection, "worldview_graph")
+                  ? "linear-gradient(135deg, color-mix(in srgb, var(--action-primary) 16%, var(--bg-paper)), color-mix(in srgb, var(--action-primary) 6%, var(--bg-surface)))"
+                  : "linear-gradient(135deg, color-mix(in srgb, var(--action-primary) 10%, var(--bg-paper)), var(--bg-surface))",
+              }}
               className={cn(
-                "w-full flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left text-xs transition-colors cursor-pointer",
+                "group w-full flex items-center justify-between gap-2 rounded-xl border px-2.5 py-2 text-left transition-all cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-[var(--action-primary)]/40",
                 isCenterSelectionActive(centerSelection, "worldview_graph")
-                  ? "border-[var(--action-primary)] bg-[var(--action-primary)]/10 text-[var(--action-primary)] font-semibold"
-                  : "border-[var(--border-subtle)] bg-[var(--bg-paper)]/60 text-[var(--text-secondary)] hover:border-[var(--action-primary)]/50 hover:text-[var(--text-primary)]"
+                  ? "border-[var(--action-primary)] shadow-xs"
+                  : "border-[var(--action-primary)]/28 hover:border-[var(--action-primary)]/70"
               )}
             >
-              <span className="inline-flex items-center gap-1.5 truncate">
-                <Share2 className="w-3.5 h-3.5 text-[var(--action-primary)] shrink-0" />
-                <span className="truncate">全书关系图谱</span>
-              </span>
-              <span className="font-mono text-[10px] text-[var(--text-muted)] shrink-0 tabular-nums">
-                {characters.length + lore.length} 节点 · {relations.length} 边
-              </span>
+              <div className="flex items-center gap-2 min-w-0">
+                <span
+                  style={{
+                    backgroundColor: "color-mix(in srgb, var(--action-primary) 14%, var(--bg-paper))",
+                    color: "var(--action-primary)",
+                  }}
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[var(--action-primary)]/20"
+                >
+                  <Share2 className="w-3.5 h-3.5" />
+                </span>
+                <div className="min-w-0">
+                  <div className="truncate text-xs font-semibold text-[var(--text-primary)]">
+                    全书关系图谱
+                  </div>
+                  <div className="truncate font-mono text-[10px] text-[var(--text-muted)] tabular-nums">
+                    {characters.length + lore.length} 节点 · {relations.length} 链路
+                  </div>
+                </div>
+              </div>
+              <ChevronRight className="w-3.5 h-3.5 text-[var(--action-primary)] opacity-75 group-hover:translate-x-0.5 transition-transform shrink-0" />
             </button>
           )}
+
+          {relations.length >= 4 && (
+            <div className="flex items-center gap-1 px-0.5">
+              {(
+                [
+                  { key: "all", label: "全部" },
+                  { key: "interpersonal", label: "人物羁绊" },
+                  { key: "lore", label: "设定关联" },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.key}
+                  type="button"
+                  onClick={() => setRelKindFilter(opt.key)}
+                  className={cn(
+                    "flex-1 rounded-md py-1 text-[10.5px] font-medium transition-colors cursor-pointer",
+                    relKindFilter === opt.key
+                      ? "bg-[var(--action-primary)]/12 text-[var(--action-primary)] font-semibold"
+                      : "text-[var(--text-muted)] hover:bg-[var(--bg-subtle)]/70 hover:text-[var(--text-primary)]"
+                  )}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          )}
+
           {loadingExtra && relations.length === 0 ? (
             <div className="p-4 text-center text-xs text-[var(--text-muted)]">{t("common.loading")}</div>
           ) : filteredRelations.length === 0 ? (
             <div className="p-5 text-center text-xs text-[var(--text-muted)] space-y-2">
               <GitFork className="w-6 h-6 mx-auto text-[var(--text-muted)]/60" />
-              <p>暂无人物与设定关系</p>
+              <p>{relations.length === 0 ? "暂无人物与设定关系" : "当前筛选下暂无关系链路"}</p>
             </div>
           ) : (
             <div className="divide-y divide-[var(--border-subtle)]/45">
               {filteredRelations.map((rel) => {
                 const isSelected = isCenterSelectionActive(centerSelection, "relation", rel.id);
+                const subMeta = entityMetaMap.get(rel.subject_id);
+                const objMeta = entityMetaMap.get(rel.object_id);
+                const sem = classifyRelationSemantic(rel, entityMetaMap);
+                const accent = semanticAccentVar(sem);
                 return (
-                <div
-                  key={rel.id}
-                  role="button"
-                  tabIndex={0}
-                  aria-pressed={isSelected}
-                  onClick={() => onSelectCenter?.({ kind: "relation", id: rel.id })}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      onSelectCenter?.({ kind: "relation", id: rel.id });
-                    }
-                  }}
-                  className={cn(
-                    "group px-2 py-2 rounded-md border-l-2 space-y-1 transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]/40",
-                    isSelected
-                      ? "border-l-[var(--action-primary)] bg-[var(--action-primary)]/10"
-                      : "border-l-transparent hover:bg-[var(--bg-subtle)]/65"
-                  )}
-                >
-                  <div className="flex items-start justify-between gap-1.5">
-                    <div className="min-w-0 flex-1 flex items-center gap-1 flex-wrap text-xs font-medium text-[var(--text-primary)]">
-                      <span className="truncate">{entityNameMap.get(rel.subject_id) || "未知主体"}</span>
-                      <ArrowRight className="w-3 h-3 text-[var(--text-muted)] shrink-0" />
-                      <Badge size="sm" variant="info">
-                        {rel.predicate}
-                      </Badge>
-                      <ArrowRight className="w-3 h-3 text-[var(--text-muted)] shrink-0" />
-                      <span className="truncate">{entityNameMap.get(rel.object_id) || "未知客体"}</span>
+                  <div
+                    key={rel.id}
+                    role="button"
+                    tabIndex={0}
+                    aria-pressed={isSelected}
+                    onClick={() => onSelectCenter?.({ kind: "relation", id: rel.id })}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        onSelectCenter?.({ kind: "relation", id: rel.id });
+                      }
+                    }}
+                    className={cn(
+                      "group px-2 py-2.5 rounded-lg border-l-2 space-y-1.5 transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-[var(--action-primary)]/40",
+                      isSelected
+                        ? "border-l-[var(--action-primary)] bg-[var(--action-primary)]/10"
+                        : "border-l-transparent hover:bg-[var(--bg-subtle)]/65"
+                    )}
+                  >
+                    {/* Line 1: Subject -> Object + Weight / Quick Actions */}
+                    <div className="flex items-center justify-between gap-1.5">
+                      <div className="min-w-0 flex-1 flex items-center gap-1 text-xs font-semibold text-[var(--text-primary)]">
+                        <span
+                          className="h-1.5 w-1.5 rounded-full shrink-0"
+                          style={{ backgroundColor: subMeta?.dotVar || "var(--text-muted)" }}
+                        />
+                        <span className="truncate">{subMeta?.name || entityNameMap.get(rel.subject_id) || "未知主体"}</span>
+                        <ArrowRight className="w-3 h-3 text-[var(--text-muted)] shrink-0" />
+                        <span
+                          className="h-1.5 w-1.5 rounded-full shrink-0"
+                          style={{ backgroundColor: objMeta?.dotVar || "var(--text-muted)" }}
+                        />
+                        <span className="truncate">{objMeta?.name || entityNameMap.get(rel.object_id) || "未知客体"}</span>
+                      </div>
+
+                      <div className="relative flex items-center shrink-0">
+                        <span
+                          style={{
+                            color: rel.weight >= 85 ? "var(--action-primary)" : "var(--text-muted)",
+                          }}
+                          className="font-mono text-[10px] font-semibold tabular-nums group-hover:opacity-0 transition-opacity"
+                        >
+                          {rel.weight}
+                        </span>
+                        <div className="absolute right-0 flex items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity bg-[var(--bg-surface)]/95 rounded-md px-0.5">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onSelectCenter?.({ kind: "worldview_graph", focusRelationId: rel.id });
+                            }}
+                            title="在全书关系图谱中定位"
+                            aria-label={`在图谱中定位 ${rel.predicate}`}
+                            className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--action-primary)] cursor-pointer"
+                          >
+                            <Compass className="w-3 h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openEditRel(rel);
+                            }}
+                            aria-label={`编辑关系 ${rel.predicate}`}
+                            className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                          >
+                            <Pencil className="w-3 h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setDeletingRel(rel);
+                            }}
+                            aria-label={`删除关系 ${rel.predicate}`}
+                            className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--status-danger)] cursor-pointer"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        </div>
+                      </div>
                     </div>
-                    <div className="flex items-center gap-0.5 shrink-0 opacity-70 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          openEditRel(rel);
+
+                    {/* Line 2: Semantic Predicate Pill + Strength Bar */}
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        title={rel.predicate}
+                        style={{
+                          color: accent,
+                          backgroundColor: `color-mix(in srgb, ${accent} 11%, transparent)`,
+                          borderColor: `color-mix(in srgb, ${accent} 26%, transparent)`,
                         }}
-                        aria-label={`编辑关系 ${rel.predicate}`}
-                        className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                        className="inline-flex max-w-[152px] items-center truncate rounded-full border px-2 py-0.5 text-[10.5px] font-medium leading-none"
                       >
-                        <Pencil className="w-3 h-3" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setDeletingRel(rel);
-                        }}
-                        aria-label={`删除关系 ${rel.predicate}`}
-                        className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--status-danger)] cursor-pointer"
-                      >
-                        <Trash2 className="w-3 h-3" />
-                      </button>
+                        <span className="truncate">{rel.predicate}</span>
+                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {rel.status === "retired" && (
+                          <span className="text-[9.5px] text-[var(--text-muted)]">停用</span>
+                        )}
+                        <div
+                          title={`羁绊强度 ${rel.weight}/100`}
+                          className="h-1 w-10 rounded-full bg-[var(--bg-subtle)] overflow-hidden"
+                        >
+                          <div
+                            className="h-full rounded-full"
+                            style={{
+                              width: `${Math.max(8, Math.min(100, rel.weight))}%`,
+                              backgroundColor: accent,
+                            }}
+                          />
+                        </div>
+                      </div>
                     </div>
+
+                    {/* Line 3: Description */}
+                    {rel.description && (
+                      <p className="text-[11px] leading-relaxed text-[var(--text-secondary)] line-clamp-2">
+                        {rel.description}
+                      </p>
+                    )}
                   </div>
-                  {rel.description && (
-                    <p className="text-[11px] text-[var(--text-secondary)] line-clamp-2">
-                      {rel.description}
-                    </p>
-                  )}
-                  <div className="flex items-center justify-between text-[10px] text-[var(--text-muted)] font-mono tabular-nums">
-                    <span>权重 {rel.weight}/100</span>
-                    {rel.status === "retired" && <span>已停用</span>}
-                  </div>
-                </div>
                 );
               })}
             </div>
