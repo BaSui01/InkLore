@@ -78,6 +78,11 @@ export interface RunTimelineSubagentItem {
   agentKey?: string;
   agentTitle?: string;
   status: NodeUpdatedPayload["status"];
+  phase?: string;
+  taskSummary?: string;
+  outputSummary?: string;
+  textBuffer: string;
+  thinkingItems: RunTimelineThinkingItem[];
   startedAtMs: number;
   endedAtMs: number | null;
   activeTools: RunTimelineActiveSubTool[];
@@ -235,8 +240,17 @@ export class RunEventBuffer {
 
     switch (event) {
       case "text.delta": {
-        const p = payload as { delta: string };
+        const p = payload as { delta: string; node_id?: string; parent_node_id?: string };
         if (p?.delta) {
+          if (p.node_id && (p.parent_node_id || this.findSubagentByNodeId(p.node_id))) {
+            const sub = this.findSubagentForTool(p.node_id, p.parent_node_id, undefined, undefined, envelope.seq, ts);
+            if (sub) {
+              this.closeOpenSubagentThinking(sub, ts);
+              sub.phase = "observe";
+              sub.textBuffer += p.delta;
+              break;
+            }
+          }
           this.closeOpenThinking(ts);
           if (this.firstTextOccurredAt === null && Number.isFinite(occurredMs)) {
             this.firstTextOccurredAt = occurredMs;
@@ -246,8 +260,32 @@ export class RunEventBuffer {
         break;
       }
       case "reasoning.summary": {
-        const p = payload as { summary: string };
+        const p = payload as { summary: string; node_id?: string; parent_node_id?: string };
         if (p?.summary) {
+          let targetSub: RunTimelineSubagentItem | undefined;
+          if (p.node_id && (p.parent_node_id || this.findSubagentByNodeId(p.node_id))) {
+            targetSub = this.findSubagentForTool(p.node_id, p.parent_node_id, undefined, undefined, envelope.seq, ts);
+          } else if (!p.node_id) {
+            targetSub = this.findLatestOpenSubagent();
+          }
+          if (targetSub) {
+            const subTail = targetSub.thinkingItems[targetSub.thinkingItems.length - 1];
+            if (subTail && subTail.status === "thinking") {
+              subTail.summary = p.summary;
+            } else {
+              targetSub.thinkingItems.push({
+                kind: "thinking",
+                id: `sub-think-${targetSub.nodeId}-${envelope.seq}`,
+                seq: envelope.seq,
+                summary: p.summary,
+                status: "thinking",
+                startedAtMs: ts,
+                endedAtMs: null,
+              });
+            }
+            break;
+          }
+
           this.reasoningSummary = p.summary;
           const tail = this.timeline[this.timeline.length - 1];
           if (tail && tail.kind === "thinking" && tail.status === "thinking") {
@@ -269,7 +307,6 @@ export class RunEventBuffer {
       case "tool.started": {
         const p = payload as ToolStartedPayload;
         if (p?.invocation_id) {
-          this.closeOpenThinking(ts);
           this.activeTools.set(p.invocation_id, {
             toolName: p.tool_key || p.tool_id,
             toolKey: p.tool_key,
@@ -282,6 +319,8 @@ export class RunEventBuffer {
           });
           const sub = this.findSubagentForTool(p.node_id, p.parent_node_id, p.agent_key, p.agent_title, envelope.seq, ts);
           if (sub) {
+            this.closeOpenSubagentThinking(sub, ts);
+            sub.phase = "act";
             if (!sub.activeTools.some((t) => t.invocationId === p.invocation_id)) {
               sub.activeTools.push({
                 invocationId: p.invocation_id,
@@ -296,6 +335,7 @@ export class RunEventBuffer {
               });
             }
           } else {
+            this.closeOpenThinking(ts);
             const rawTarget = p.arguments_preview?.agent_key;
             this.timeline.push({
               kind: "tool",
@@ -358,6 +398,31 @@ export class RunEventBuffer {
           }
 
           if (!matchedInSub) {
+            if (merged.tool_key === "delegate_subagent") {
+              const subNodeId =
+                typeof merged.result_preview?.sub_node_id === "string"
+                  ? merged.result_preview.sub_node_id
+                  : "";
+              const subAgentKey =
+                typeof merged.result_preview?.agent_key === "string"
+                  ? merged.result_preview.agent_key
+                  : typeof merged.arguments_preview?.agent_key === "string"
+                    ? merged.arguments_preview.agent_key
+                    : "";
+              const targetSub =
+                (subNodeId ? this.findSubagentByNodeId(subNodeId) : undefined) ??
+                (subAgentKey ? this.findLatestSubagentByAgentKey(subAgentKey) : undefined);
+              if (targetSub) {
+                const taskPrompt = merged.arguments_preview?.task_prompt;
+                if (!targetSub.taskSummary && typeof taskPrompt === "string" && taskPrompt.trim()) {
+                  targetSub.taskSummary = taskPrompt.trim();
+                }
+                const summaryText = merged.result_preview?.summary;
+                if (!targetSub.textBuffer.trim() && typeof summaryText === "string" && summaryText.trim()) {
+                  targetSub.textBuffer = summaryText.trim();
+                }
+              }
+            }
             const toolItem = this.findToolItem(p.invocation_id);
             if (toolItem) {
               toolItem.status = p.success ? "succeeded" : "failed";
@@ -426,6 +491,11 @@ export class RunEventBuffer {
                 agentKey: p.agent_key,
                 agentTitle: p.agent_title,
                 status: p.status,
+                phase: p.phase,
+                taskSummary: p.task_summary,
+                outputSummary: p.output_summary,
+                textBuffer: "",
+                thinkingItems: [],
                 startedAtMs: ts,
                 endedAtMs: isTerminalNodeStatus(p.status) ? ts : null,
                 activeTools: [],
@@ -440,9 +510,13 @@ export class RunEventBuffer {
               sub.status = p.status;
               if (p.agent_key) sub.agentKey = p.agent_key;
               if (p.agent_title) sub.agentTitle = p.agent_title;
+              if (p.phase) sub.phase = p.phase;
+              if (p.task_summary && !sub.taskSummary) sub.taskSummary = p.task_summary;
+              if (p.output_summary) sub.outputSummary = p.output_summary;
               if (isTerminalNodeStatus(p.status)) {
                 if (sub.endedAtMs === null) sub.endedAtMs = ts;
                 sub.activeTools = [];
+                this.closeOpenSubagentThinking(sub, ts);
               }
             }
           }
@@ -502,8 +576,9 @@ export class RunEventBuffer {
         this.terminalEvent = event;
         this.activeTools.clear();
         for (const item of this.timeline) {
-          if (item.kind === "subagent" && item.activeTools.length > 0) {
-            item.activeTools = [];
+          if (item.kind === "subagent") {
+            if (item.activeTools.length > 0) item.activeTools = [];
+            this.closeOpenSubagentThinking(item, ts);
           }
         }
         break;
@@ -518,6 +593,35 @@ export class RunEventBuffer {
         item.endedAtMs = ts;
       }
     }
+  }
+
+  private closeOpenSubagentThinking(sub: RunTimelineSubagentItem, ts: number): void {
+    for (const item of sub.thinkingItems) {
+      if (item.status === "thinking") {
+        item.status = "done";
+        item.endedAtMs = ts;
+      }
+    }
+  }
+
+  private findLatestOpenSubagent(): RunTimelineSubagentItem | undefined {
+    for (let i = this.timeline.length - 1; i >= 0; i--) {
+      const item = this.timeline[i];
+      if (item.kind === "subagent" && item.endedAtMs === null && !isTerminalNodeStatus(item.status)) {
+        return item;
+      }
+    }
+    return undefined;
+  }
+
+  private findLatestSubagentByAgentKey(agentKey: string): RunTimelineSubagentItem | undefined {
+    for (let i = this.timeline.length - 1; i >= 0; i--) {
+      const item = this.timeline[i];
+      if (item.kind === "subagent" && item.agentKey === agentKey) {
+        return item;
+      }
+    }
+    return undefined;
   }
 
   private findToolItem(invocationId: string): RunTimelineToolItem | undefined {
@@ -562,6 +666,8 @@ export class RunEventBuffer {
         agentKey,
         agentTitle,
         status: "running",
+        textBuffer: "",
+        thinkingItems: [],
         startedAtMs: ts,
         endedAtMs: null,
         activeTools: [],
@@ -628,6 +734,7 @@ export class RunEventBuffer {
         item.kind === "subagent"
           ? {
               ...item,
+              thinkingItems: item.thinkingItems.map((t) => ({ ...t })),
               activeTools: item.activeTools.map((t) => ({ ...t })),
               completedTools: [...item.completedTools],
             }

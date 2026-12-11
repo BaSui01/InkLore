@@ -37,11 +37,15 @@ export interface RunStartedPayload {
 export interface TextDeltaPayload {
   delta: string;
   index?: number;
+  node_id?: string;
+  parent_node_id?: string;
 }
 
 /** 推理摘要载荷 (仅公开安全摘要，严禁隐藏思考过程) */
 export interface ReasoningSummaryPayload {
   summary: string;
+  node_id?: string;
+  parent_node_id?: string;
 }
 
 /** 工具调用开始载荷 */
@@ -98,6 +102,9 @@ export interface NodeUpdatedPayload {
   agent_key?: string;
   agent_title?: string;
   status: "pending" | "ready" | "running" | "waiting_approval" | "waiting_clarification" | "retry_wait" | "succeeded" | "failed" | "cancelled" | "skipped";
+  phase?: string;
+  task_summary?: string;
+  output_summary?: string;
 }
 
 export interface UsageUpdatedPayload {

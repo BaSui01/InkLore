@@ -65,10 +65,12 @@ import {
   isDefinitionCompatibleWithScene,
   isOrchestratorDefinition,
   ModelCapabilityCascade,
+  resolveActionFromPreviews,
   resolveAgentSpecialty,
   resolveDefaultOrchestrator,
   resolveDefaultWorkflow,
   resolveEffectiveAgentModel,
+  resolveToolMotionKind,
   RunChronologicalStream,
   RunTelemetryStrip,
   THINK_LABELS,
@@ -79,6 +81,7 @@ import {
   WorkbenchOrchestratorDropdown,
   WorkbenchSettingsModal,
   type ModelCapabilitySpec,
+  type MotionIconKind,
   type OrchestrationScene,
   type OrchestrationSelectionMode,
   type WorkbenchImageAttachment,
@@ -218,12 +221,16 @@ function resolveNodePhaseText(status: string, phase?: string): string {
     if (phase === 'observe') return '汇总结果中';
     return '执行中';
   }
+  if (status === 'queued') return '排队调度中';
   if (status === 'pending' || status === 'ready') return '等待执行';
+  if (status === 'retry_wait') return '等待重试中';
+  if (status === 'cancelling') return '正在取消';
   if (status === 'succeeded' || status === 'completed') return '已完成';
   if (status === 'waiting_approval') return '待确认';
   if (status === 'waiting_clarification') return '待补充';
   if (status === 'failed') return '失败';
   if (status === 'cancelled') return '已取消';
+  if (status === 'skipped') return '已跳过';
   return status;
 }
 
@@ -2775,9 +2782,31 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                         </span>
                       </div>
                       <div className={cn('flex items-center gap-1 text-[10.5px]', isRunActive ? 'font-semibold ink-shimmer-text' : 'text-[var(--text-muted)]')}>
-                        {isRunActive && leadNode && leadNode.status === 'running' ? (
-                          <AgentMotionIcon kind={activeTools.length > 0 ? 'radar' : 'orbit'} pack={prefs.animPack} />
-                        ) : activeRunStatus === 'failed' || activeRunStatus === 'cancelled' || leadNode?.status === 'failed' ? (
+                        {isRunActive ? (() => {
+                          let leadMotionKind: MotionIconKind = 'orbit';
+                          if (activeRunStatus === 'queued' || leadNode?.status === 'pending' || leadNode?.status === 'ready') {
+                            leadMotionKind = 'queued';
+                          } else if (activeRunStatus === 'waiting_approval' || activeRunStatus === 'waiting_clarification') {
+                            leadMotionKind = 'clarify';
+                          } else if (activeRunStatus === 'cancelling') {
+                            leadMotionKind = 'delete';
+                          } else if (leadNode?.status === 'retry_wait') {
+                            leadMotionKind = 'retry';
+                          } else if (activeTools.length > 0) {
+                            const headTool = activeTools[0][1];
+                            leadMotionKind = resolveToolMotionKind(
+                              headTool.toolKey ?? headTool.toolName,
+                              resolveActionFromPreviews(headTool.argumentsPreview)
+                            );
+                          } else if (snapshot?.textBuffer) {
+                            leadMotionKind = 'nib';
+                          } else if (leadNode?.phase === 'think') {
+                            leadMotionKind = 'think';
+                          } else if (leadNode?.phase === 'observe') {
+                            leadMotionKind = 'observe';
+                          }
+                          return <AgentMotionIcon kind={leadMotionKind} pack={prefs.animPack} />;
+                        })() : activeRunStatus === 'failed' || activeRunStatus === 'cancelled' || leadNode?.status === 'failed' ? (
                           <AlertTriangle size={11} className='shrink-0 text-[var(--status-danger)]' aria-hidden='true' />
                         ) : activeRunStatus === 'succeeded' || activeRunStatus === 'completed' || leadNode?.status === 'succeeded' ? (
                           <CheckCircle2 size={11} className='shrink-0 text-[var(--status-success)]' aria-hidden='true' />

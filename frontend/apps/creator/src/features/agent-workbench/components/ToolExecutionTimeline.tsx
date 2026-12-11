@@ -37,6 +37,7 @@ export interface ToolExecutionTimelineProps {
   compactHeaderLabel?: string;
   defaultCollapsed?: boolean;
   hideHeader?: boolean;
+  hideAgentPrefix?: boolean;
 }
 
 const ARG_FIELD_LABELS: Record<string, string> = {
@@ -178,7 +179,7 @@ const ACTION_VALUE_LABELS: Record<string, string> = {
   updated: '更新',
 };
 
-function resolveActionFromPreviews(
+export function resolveActionFromPreviews(
   argsPreview?: Record<string, unknown>,
   resultPreview?: Record<string, unknown>
 ): string {
@@ -624,36 +625,78 @@ function RelationPreviewList({
   );
 }
 
-function resolveToolMotionKind(toolKey?: string, action?: string): MotionIconKind {
+export function resolveToolMotionKind(toolKey?: string | null, action?: string): MotionIconKind {
   const act = (action || '').toLowerCase();
   const key = (toolKey || '').toLowerCase();
-  if (key === 'delegate_subagent' || key === 'query_agents' || act.includes('subagent')) {
+  if (
+    key === 'delegate_subagent' ||
+    key === 'list_subagents' ||
+    key === 'query_agents' ||
+    act.includes('subagent')
+  ) {
     return 'spawn';
   }
-  if (
-    key === 'novel_chapters' &&
-    ['create_chapter', 'update_chapter', 'save_body', 'rewrite_chapter', 'draft', 'write'].includes(act)
-  ) {
-    return 'nib';
+  if (key === 'ask_user') {
+    return 'clarify';
+  }
+  if (key === 'novel_chapter_delete' || act === 'delete_relation' || act.includes('delete')) {
+    return 'delete';
+  }
+  if (key === 'novel_generate_image' || act.includes('image') || act.includes('cover')) {
+    return 'image';
+  }
+  if (key === 'novel_outline') {
+    return 'outline';
+  }
+  if (key === 'novel_project') {
+    return ['create', 'update_meta', 'upsert_volume', 'update'].includes(act) ? 'nib' : 'radar';
+  }
+  if (key === 'novel_chapters') {
+    return [
+      'create',
+      'write_draft',
+      'update',
+      'create_chapter',
+      'update_chapter',
+      'save_body',
+      'rewrite_chapter',
+      'draft',
+      'write',
+    ].includes(act)
+      ? 'nib'
+      : 'radar';
+  }
+  if (key === 'novel_worldview') {
+    if (act === 'check_facts') return 'guard';
+    if (
+      ['upsert_character', 'upsert_lore', 'upsert_relation', 'batch_upsert_relations'].includes(
+        act
+      )
+    ) {
+      return 'link';
+    }
+    return 'radar';
+  }
+  if (key === 'novel_knowledge') {
+    return ['save_note', 'create', 'update'].includes(act) ? 'nib' : 'radar';
   }
   if (
-    key === 'novel_outline' ||
     key === 'novel_compliance' ||
-    key === 'novel_analysis' ||
+    key === 'compliance' ||
     act.includes('audit') ||
-    act.includes('analyze') ||
-    act.includes('check')
+    act.includes('check') ||
+    act.includes('verify')
   ) {
-    return 'think';
+    return 'guard';
   }
   if (
+    key === 'web_research' ||
     key === 'web_search' ||
-    key === 'novel_worldview' ||
-    key === 'novel_knowledge' ||
     act.includes('list') ||
     act.includes('get') ||
     act.includes('search') ||
-    act.includes('read')
+    act.includes('read') ||
+    act.includes('query')
   ) {
     return 'radar';
   }
@@ -672,6 +715,7 @@ export const ToolExecutionTimeline: React.FC<ToolExecutionTimelineProps> = ({
   compactHeaderLabel,
   defaultCollapsed = false,
   hideHeader = false,
+  hideAgentPrefix = false,
 }) => {
   const [groupOpen, setGroupOpen] = useState(!defaultCollapsed);
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
@@ -819,7 +863,7 @@ export const ToolExecutionTimeline: React.FC<ToolExecutionTimelineProps> = ({
                   <span className='flex min-w-0 items-center gap-2'>
                     <AgentMotionIcon kind={activeMotionKind} pack={animPack} />
                     <ToolGlyph toolKey={toolKey} action={action} targetAgentKey={targetAgentKey} />
-                    {tool.agentTitle ? (
+                    {!hideAgentPrefix && tool.agentTitle ? (
                       <span className='shrink-0 text-[10.5px] font-semibold text-[var(--text-secondary)]'>
                         [{tool.agentTitle}]
                       </span>
@@ -906,7 +950,7 @@ export const ToolExecutionTimeline: React.FC<ToolExecutionTimelineProps> = ({
                       failed={!tool.success}
                       targetAgentKey={targetAgentKey}
                     />
-                    {tool.agent_title ? (
+                    {!hideAgentPrefix && tool.agent_title ? (
                       <span className='shrink-0 text-[10.5px] font-semibold text-[var(--text-secondary)]'>
                         [{tool.agent_title}]
                       </span>

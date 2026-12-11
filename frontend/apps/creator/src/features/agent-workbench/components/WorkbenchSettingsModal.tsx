@@ -59,7 +59,7 @@ import {
   isValidModelTernarySpec,
 } from "../utils/modelSpecs";
 import { renderAgentRoleIcon } from "../utils/agentMeta";
-import { AgentMotionIcon } from "./AgentMotionIcons";
+import { AgentMotionIcon, MOTION_STAGE_CATALOG } from "./AgentMotionIcons";
 import { AgentPreferenceCard } from "./AgentPreferenceCard";
 import { BillingAnalyticsCharts } from "./BillingAnalyticsCharts";
 
@@ -3043,6 +3043,7 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                               <AgentMotionIcon kind="think" pack={pk.id} />
                               <AgentMotionIcon kind="radar" pack={pk.id} />
                               <AgentMotionIcon kind="nib" pack={pk.id} />
+                              <AgentMotionIcon kind="guard" pack={pk.id} />
                               <AgentMotionIcon kind="spawn" pack={pk.id} />
                               <span className="ml-1 text-xs font-bold text-[var(--text-primary)]">
                                 {zh ? pk.nameZh : pk.nameEn}
@@ -3076,36 +3077,21 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                       ] ?? prefs.animPack}
                     </span>
                   </div>
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-5">
-                    {[
-                      {
-                        kind: "think" as const,
-                        title: zh ? "深度推演" : "Reasoning",
-                      },
-                      {
-                        kind: "radar" as const,
-                        title: zh ? "检索考据" : "Retrieval",
-                      },
-                      {
-                        kind: "nib" as const,
-                        title: zh ? "正文撰写" : "Drafting",
-                      },
-                      {
-                        kind: "run" as const,
-                        title: zh ? "工具执行" : "Executing",
-                      },
-                      {
-                        kind: "spawn" as const,
-                        title: zh ? "派发子代理" : "Delegating",
-                      },
-                    ].map((stage) => (
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
+                    {MOTION_STAGE_CATALOG.map((stage) => (
                       <div
                         key={stage.kind}
-                        className="flex items-center gap-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2.5"
+                        title={zh ? stage.scopeZh : stage.scopeEn}
+                        className="flex items-center gap-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2"
                       >
                         <AgentMotionIcon kind={stage.kind} pack={prefs.animPack} />
-                        <div className="min-w-0 truncate text-[11.5px] font-semibold text-[var(--text-primary)]">
-                          {stage.title}
+                        <div className="min-w-0">
+                          <div className="truncate text-[11.5px] font-semibold text-[var(--text-primary)]">
+                            {zh ? stage.titleZh : stage.titleEn}
+                          </div>
+                          <div className="truncate text-[10px] text-[var(--text-muted)]">
+                            {zh ? stage.scopeZh : stage.scopeEn}
+                          </div>
                         </div>
                       </div>
                     ))}

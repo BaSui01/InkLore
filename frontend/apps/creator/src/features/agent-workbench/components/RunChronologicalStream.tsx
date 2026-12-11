@@ -14,11 +14,17 @@ import type {
 } from "@inklore/transport";
 import { AgentAvatarIcon, ModelBrandIcon, cn } from "@inklore/ui";
 import { MarkdownPreview } from "../../../components/editor/MarkdownPreview";
+import { formatCnyFromMicros } from "../../../api/llm";
 import { formatTokenCount, THINK_LABELS } from "../utils/modelSpecs";
 import type { AgentMotionPack, ModelCapabilitySpec } from "../types";
-import { AgentMotionIcon } from "./AgentMotionIcons";
+import { AgentMotionIcon, type MotionIconKind } from "./AgentMotionIcons";
 import { formatDurationLabel } from "./RunTelemetryStrip";
-import { ToolExecutionTimeline, type ActiveToolItem } from "./ToolExecutionTimeline";
+import {
+  resolveActionFromPreviews,
+  resolveToolMotionKind,
+  ToolExecutionTimeline,
+  type ActiveToolItem,
+} from "./ToolExecutionTimeline";
 
 export interface ChronologicalNodeMeta {
   id: string;
@@ -105,6 +111,8 @@ export const RunChronologicalStream: React.FC<RunChronologicalStreamProps> = ({
 }) => {
   const [expandedThinking, setExpandedThinking] = useState<Record<string, boolean>>({});
   const [expandedSubagents, setExpandedSubagents] = useState<Record<string, boolean>>({});
+  const [expandedSubProcess, setExpandedSubProcess] = useState<Record<string, boolean>>({});
+  const [expandedSubProse, setExpandedSubProse] = useState<Record<string, boolean>>({});
 
   const nodeById = useMemo(() => {
     const map = new Map<string, ChronologicalNodeMeta>();
@@ -337,11 +345,17 @@ export const RunChronologicalStream: React.FC<RunChronologicalStreamProps> = ({
         const sub = seg.item;
         const nodeMeta = nodeById.get(sub.nodeId);
         const effectiveStatus = nodeMeta?.status ?? sub.status;
+        const effectivePhase = nodeMeta?.phase ?? sub.phase;
         const isNodeRunning =
           isRunActive &&
-          (effectiveStatus === "running" || effectiveStatus === "pending" || effectiveStatus === "ready");
+          (effectiveStatus === "running" ||
+            effectiveStatus === "queued" ||
+            effectiveStatus === "pending" ||
+            effectiveStatus === "ready" ||
+            effectiveStatus === "retry_wait");
         const isNodeDone = effectiveStatus === "succeeded" || effectiveStatus === "completed";
-        const isNodeWarn = effectiveStatus === "waiting_approval" || effectiveStatus === "waiting_clarification";
+        const isNodeWarn =
+          effectiveStatus === "waiting_approval" || effectiveStatus === "waiting_clarification";
         const isNodeFail = effectiveStatus === "failed" || effectiveStatus === "cancelled";
 
         const subTitle = nodeMeta
@@ -351,7 +365,7 @@ export const RunChronologicalStream: React.FC<RunChronologicalStreamProps> = ({
             sub.agentKey ||
             `子代理 #${seg.index}`;
 
-        const phaseText = resolveNodePhaseText(effectiveStatus, nodeMeta?.phase);
+        const phaseText = resolveNodePhaseText(effectiveStatus, effectivePhase);
         const subActive: Array<[string, ActiveToolItem]> = isNodeRunning
           ? sub.activeTools.map((t) => [
               t.invocationId,
@@ -367,10 +381,25 @@ export const RunChronologicalStream: React.FC<RunChronologicalStreamProps> = ({
               },
             ])
           : [];
+        const subThinkingItems = sub.thinkingItems ?? [];
         const subToolCount = sub.completedTools.length + subActive.length;
+        const subProcessCount = subThinkingItems.length + subToolCount;
         const subArtifacts = artifacts.filter((a) => a.node_id === sub.nodeId);
-        const hasExpandableDetails = subToolCount > 0 || subArtifacts.length > 0;
-        const isOpen = expandedSubagents[sub.id] ?? isNodeRunning;
+        const artifactText = subArtifacts
+          .map((art) => (art.text_content ?? "").trim())
+          .filter(Boolean)
+          .join("\n\n");
+        const subProse = (sub.textBuffer || "").trim() || artifactText || (sub.outputSummary || "").trim();
+        const hasLongProse = subProse.length > 420 || subProse.split("\n").length > 8;
+        const isProseExpanded = Boolean(expandedSubProse[sub.id]);
+
+        const hasExpandableDetails =
+          Boolean(sub.taskSummary) || subProcessCount > 0 || Boolean(subProse);
+        const defaultOpen = isNodeRunning || Boolean(subProse) || subProcessCount > 0;
+        const isOpen = expandedSubagents[sub.id] ?? defaultOpen;
+
+        const defaultProcessOpen = isNodeRunning || !subProse;
+        const isProcessOpen = expandedSubProcess[sub.id] ?? defaultProcessOpen;
 
         const durSec =
           sub.endedAtMs && sub.endedAtMs > sub.startedAtMs
@@ -386,11 +415,42 @@ export const RunChronologicalStream: React.FC<RunChronologicalStreamProps> = ({
         const modelKey = sub.modelUsed || nodeMeta?.model_used || nodeMeta?.model_id;
         const nodeModelSpec =
           (modelKey
-            ? modelSpecs.find((m) => m.id === modelKey || m.upstreamName === modelKey || m.label === modelKey)
+            ? modelSpecs.find(
+                (m) => m.id === modelKey || m.upstreamName === modelKey || m.label === modelKey
+              )
             : undefined) ?? selectedModel;
         const effortLabel = nodeMeta?.reasoning_effort
           ? THINK_LABELS[nodeMeta.reasoning_effort as keyof typeof THINK_LABELS] ?? nodeMeta.reasoning_effort
           : "";
+
+        let subMotionKind: MotionIconKind = "spawn";
+        if (effectiveStatus === "queued" || effectiveStatus === "pending" || effectiveStatus === "ready") {
+          subMotionKind = "queued";
+        } else if (isNodeWarn) {
+          subMotionKind = "clarify";
+        } else if (effectiveStatus === "retry_wait") {
+          subMotionKind = "retry";
+        } else if (effectiveStatus === "cancelling") {
+          subMotionKind = "delete";
+        } else if (subActive.length > 0) {
+          const headTool = subActive[0][1];
+          subMotionKind = resolveToolMotionKind(
+            headTool.toolKey ?? headTool.toolName,
+            resolveActionFromPreviews(headTool.argumentsPreview)
+          );
+        } else if (effectivePhase === "think") {
+          subMotionKind = "think";
+        } else if (effectivePhase === "observe" || Boolean(sub.textBuffer)) {
+          subMotionKind = sub.textBuffer ? "nib" : "observe";
+        }
+
+        const processParts: string[] = [];
+        if (subThinkingItems.length > 0) {
+          processParts.push(`${subThinkingItems.length} 轮思考`);
+        }
+        if (subToolCount > 0) {
+          processParts.push(`${subToolCount} 步工具`);
+        }
 
         return (
           <div key={sub.id} className="group/sub py-0.5">
@@ -398,7 +458,10 @@ export const RunChronologicalStream: React.FC<RunChronologicalStreamProps> = ({
               type="button"
               onClick={() =>
                 hasExpandableDetails &&
-                setExpandedSubagents((prev) => ({ ...prev, [sub.id]: !(prev[sub.id] ?? isNodeRunning) }))
+                setExpandedSubagents((prev) => ({
+                  ...prev,
+                  [sub.id]: !(prev[sub.id] ?? defaultOpen),
+                }))
               }
               aria-expanded={hasExpandableDetails ? isOpen : undefined}
               className={cn(
@@ -410,14 +473,11 @@ export const RunChronologicalStream: React.FC<RunChronologicalStreamProps> = ({
             >
               <span className="flex min-w-0 flex-1 items-center gap-1.5">
                 {isNodeRunning ? (
-                  <AgentMotionIcon
-                    kind={nodeMeta?.phase === "act" ? "radar" : nodeMeta?.phase === "think" ? "think" : "run"}
-                    pack={animPack}
-                  />
+                  <AgentMotionIcon kind={subMotionKind} pack={animPack} />
                 ) : isNodeDone ? (
                   <CheckCircle2 size={12} className="shrink-0 text-[var(--status-success)]" aria-hidden="true" />
                 ) : isNodeWarn ? (
-                  <AgentMotionIcon kind="warn" pack={animPack} />
+                  <AgentMotionIcon kind="clarify" pack={animPack} />
                 ) : isNodeFail ? (
                   <AlertTriangle size={12} className="shrink-0 text-[var(--status-danger)]" aria-hidden="true" />
                 ) : (
@@ -448,7 +508,7 @@ export const RunChronologicalStream: React.FC<RunChronologicalStreamProps> = ({
                   {subToolCount > 0 ? ` · ${subToolCount} 步工具` : ""}
                   {durationText ? ` · ${durationText}` : ""}
                   {totalTok > 0 ? ` · ${formatTokenCount(totalTok)} tok` : ""}
-                  {costMicros > 0 ? ` · $${(costMicros / 1_000_000).toFixed(4)}` : ""}
+                  {costMicros > 0 ? ` · ${formatCnyFromMicros(costMicros)}` : ""}
                 </span>
               </span>
 
@@ -478,27 +538,129 @@ export const RunChronologicalStream: React.FC<RunChronologicalStreamProps> = ({
             </button>
 
             {isOpen && hasExpandableDetails ? (
-              <div className="ml-2.5 mt-0.5 space-y-1.5 border-l border-[var(--border-subtle)]/75 pl-3 pb-1">
-                {subToolCount > 0 ? (
-                  <ToolExecutionTimeline
-                    hideHeader
-                    activeTools={subActive}
-                    completedTools={sub.completedTools}
-                    seenTools={seenTools}
-                    animPack={animPack}
-                    resolveToolLabel={resolveToolLabel}
-                    onNavigateRelation={onNavigateRelation}
-                  />
+              <div
+                className={cn(
+                  "ml-2.5 mt-1 space-y-2 border-l-2 pl-3.5 pb-1.5",
+                  isNodeRunning
+                    ? "border-[var(--action-primary)]/40"
+                    : isNodeFail
+                      ? "border-[var(--status-danger)]/45"
+                      : "border-[var(--border-subtle)]/85"
+                )}
+              >
+                {sub.taskSummary ? (
+                  <div className="text-[11px] leading-relaxed text-[var(--text-muted)] line-clamp-2">
+                    <span className="font-semibold text-[var(--text-secondary)]">委派：</span>
+                    {sub.taskSummary}
+                  </div>
                 ) : null}
-                {subArtifacts.length > 0 ? (
-                  <div className="space-y-1.5 pt-0.5">
-                    {subArtifacts.map((art) => (
+
+                {subProcessCount > 0 ? (
+                  <div className="space-y-1">
+                    {!isNodeRunning ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedSubProcess((prev) => ({
+                            ...prev,
+                            [sub.id]: !(prev[sub.id] ?? defaultProcessOpen),
+                          }))
+                        }
+                        aria-expanded={isProcessOpen}
+                        className="inline-flex items-center gap-1.5 rounded px-1 py-0.5 text-[11px] font-medium text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-subtle)]/40 hover:text-[var(--text-primary)] cursor-pointer"
+                      >
+                        <ChevronRight
+                          size={11}
+                          className={cn(
+                            "shrink-0 transition-transform duration-150",
+                            isProcessOpen && "rotate-90"
+                          )}
+                          aria-hidden="true"
+                        />
+                        <span>
+                          执行过程
+                          {processParts.length > 0 ? ` · ${processParts.join(" · ")}` : ""}
+                        </span>
+                      </button>
+                    ) : null}
+
+                    {isProcessOpen ? (
+                      <div className="space-y-1 pl-1">
+                        {subThinkingItems.map((th) => {
+                          const thRunning = th.status === "thinking" && isNodeRunning;
+                          const thDur =
+                            th.endedAtMs && th.endedAtMs > th.startedAtMs
+                              ? (th.endedAtMs - th.startedAtMs) / 1000
+                              : 0;
+                          const thDurText = thDur >= 0.1 ? formatDurationLabel(thDur) : null;
+                          const thOpen = expandedThinking[th.id] ?? thRunning;
+                          return (
+                            <ThinkingRow
+                              key={th.id}
+                              id={th.id}
+                              summary={th.summary}
+                              isThinking={thRunning}
+                              durationText={thDurText}
+                              expanded={thOpen}
+                              onToggle={() =>
+                                setExpandedThinking((prev) => ({
+                                  ...prev,
+                                  [th.id]: !(prev[th.id] ?? thRunning),
+                                }))
+                              }
+                              animPack={animPack}
+                            />
+                          );
+                        })}
+
+                        {subToolCount > 0 ? (
+                          <ToolExecutionTimeline
+                            hideHeader
+                            hideAgentPrefix
+                            activeTools={subActive}
+                            completedTools={sub.completedTools}
+                            seenTools={seenTools}
+                            animPack={animPack}
+                            resolveToolLabel={resolveToolLabel}
+                            onNavigateRelation={onNavigateRelation}
+                          />
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
+
+                {subProse ? (
+                  <div className="space-y-1">
+                    <div
+                      className={cn(
+                        hasLongProse && !isNodeRunning && !isProseExpanded
+                          ? "relative max-h-56 overflow-hidden"
+                          : ""
+                      )}
+                    >
                       <MarkdownPreview
-                        key={art.id}
-                        content={art.text_content ?? ""}
-                        className="text-xs leading-relaxed text-[var(--text-secondary)] [&_p]:mb-1.5 [&_p:last-child]:mb-0"
+                        content={subProse}
+                        className="text-xs leading-relaxed text-[var(--text-primary)]/90 [&_p]:mb-1.5 [&_p:last-child]:mb-0 [&_ul]:my-1 [&_ol]:my-1"
                       />
-                    ))}
+                      {hasLongProse && !isNodeRunning && !isProseExpanded ? (
+                        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-[var(--bg-paper)] to-transparent" />
+                      ) : null}
+                    </div>
+                    {hasLongProse && !isNodeRunning ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedSubProse((prev) => ({
+                            ...prev,
+                            [sub.id]: !prev[sub.id],
+                          }))
+                        }
+                        className="text-[11px] font-medium text-[var(--action-primary)] hover:underline cursor-pointer"
+                      >
+                        {isProseExpanded ? "收起报告" : "展开完整报告"}
+                      </button>
+                    ) : null}
                   </div>
                 ) : null}
               </div>

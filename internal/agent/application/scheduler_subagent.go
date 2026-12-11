@@ -412,34 +412,35 @@ func (s *Scheduler) executeSubagentDelegation(
 		StartedAt:           &now,
 	}
 	subPersisted := false
-	if subRepo, ok := s.repo.(d.SubagentNodeRepository); ok {
-		if insertErr := subRepo.InsertRunNode(ctx, lease.TenantID, &subNode); insertErr == nil {
-			subPersisted = true
-			if payload, mErr := json.Marshal(d.NodeUpdatedPayload{
-				NodeID:       subNode.ID,
-				ParentNodeID: parentNode.ID,
-				AgentKey:     subDef.DefinitionKey,
-				AgentTitle:   subDef.Title,
-				Status:       d.NodeStatusRunning,
-			}); mErr == nil {
-				_ = s.appendWorkerEvent(ctx, lease.TenantID, run.ID, "node.updated", payload)
-			}
-		}
-	}
-
-	finishSubNode := func(status d.NodeStatus, errCode *string) {
+	emitSubNodeState := func(status d.NodeStatus, phase d.NodePhase, taskSummary, outputSummary string) {
 		if !subPersisted {
 			return
 		}
 		if payload, mErr := json.Marshal(d.NodeUpdatedPayload{
-			NodeID:       subNode.ID,
-			ParentNodeID: parentNode.ID,
-			AgentKey:     subDef.DefinitionKey,
-			AgentTitle:   subDef.Title,
-			Status:       status,
+			NodeID:        subNode.ID,
+			ParentNodeID:  parentNode.ID,
+			AgentKey:      subDef.DefinitionKey,
+			AgentTitle:    subDef.Title,
+			Status:        status,
+			Phase:         string(phase),
+			TaskSummary:   truncateSubagentSummary(taskSummary, 240),
+			OutputSummary: truncateSubagentSummary(outputSummary, 320),
 		}); mErr == nil {
 			_ = s.appendWorkerEvent(ctx, lease.TenantID, run.ID, "node.updated", payload)
 		}
+	}
+	if subRepo, ok := s.repo.(d.SubagentNodeRepository); ok {
+		if insertErr := subRepo.InsertRunNode(ctx, lease.TenantID, &subNode); insertErr == nil {
+			subPersisted = true
+			emitSubNodeState(d.NodeStatusRunning, d.NodePhaseThink, taskPrompt, "")
+		}
+	}
+
+	finishSubNode := func(status d.NodeStatus, errCode *string, outputSummary string) {
+		if !subPersisted {
+			return
+		}
+		emitSubNodeState(status, "", "", outputSummary)
 		_ = s.repo.FinishNode(ctx, lease.TenantID, subNode.ID, subNode.Revision, lease.LeaseEpoch, subNode.FencingToken, status, errCode)
 	}
 
@@ -473,14 +474,17 @@ func (s *Scheduler) executeSubagentDelegation(
 
 	subSpentMicros := parentCP.SpentCostMicros
 	for subIter := 0; subIter < maxSubagentIterations; subIter++ {
+		if subIter > 0 {
+			emitSubNodeState(d.NodeStatusRunning, d.NodePhaseThink, "", "")
+		}
 		if ctx.Err() != nil {
 			code := "agent.cancelled"
-			finishSubNode(d.NodeStatusFailed, &code)
+			finishSubNode(d.NodeStatusFailed, &code, "")
 			return nil, ctx.Err()
 		}
 		if run.MaxBudgetMicros != nil && *run.MaxBudgetMicros > 0 && subSpentMicros >= *run.MaxBudgetMicros {
 			code := "agent.budget_exceeded"
-			finishSubNode(d.NodeStatusFailed, &code)
+			finishSubNode(d.NodeStatusFailed, &code, "")
 			return subagentResultJSON(map[string]any{
 				"ok":          false,
 				"agent_key":   subDef.DefinitionKey,
@@ -521,7 +525,7 @@ func (s *Scheduler) executeSubagentDelegation(
 			cancelModel()
 			if usageErr := s.recordModelUsage(ctx, lease.TenantID, run.ID, subNodeID, subNode.NodeKey, genOut); usageErr != nil {
 				code := "agent.execution_outcome_unknown"
-				finishSubNode(d.NodeStatusFailed, &code)
+				finishSubNode(d.NodeStatusFailed, &code, "")
 				return nil, errors.Join(gErr, usageErr)
 			}
 			if genOut != nil && genOut.CostMicros > 0 {
@@ -562,7 +566,7 @@ func (s *Scheduler) executeSubagentDelegation(
 			} else if gErr != nil {
 				code = extractGatewayFailCode(gErr)
 			}
-			finishSubNode(d.NodeStatusFailed, &code)
+			finishSubNode(d.NodeStatusFailed, &code, "")
 			msg := "subagent model invocation failed"
 			if gErr != nil {
 				msg = gErr.Error()
@@ -580,7 +584,11 @@ func (s *Scheduler) executeSubagentDelegation(
 		}
 
 		if genOut.ReasoningSummary != nil && strings.TrimSpace(*genOut.ReasoningSummary) != "" {
-			if payload, mErr := json.Marshal(d.ReasoningSummaryPayload{Summary: *genOut.ReasoningSummary}); mErr == nil {
+			if payload, mErr := json.Marshal(d.ReasoningSummaryPayload{
+				NodeID:       subNodeID,
+				ParentNodeID: parentNode.ID,
+				Summary:      *genOut.ReasoningSummary,
+			}); mErr == nil {
 				_ = s.appendWorkerEvent(ctx, lease.TenantID, run.ID, "reasoning.summary", payload)
 			}
 		}
@@ -590,7 +598,19 @@ func (s *Scheduler) executeSubagentDelegation(
 			if genOut.FinalText != nil {
 				summary = *genOut.FinalText
 			}
-			finishSubNode(d.NodeStatusSucceeded, nil)
+			if strings.TrimSpace(summary) != "" {
+				for _, chunk := range chunkSubagentText(summary, 3000) {
+					if deltaPayload, mErr := json.Marshal(d.TextDeltaPayload{
+						ArtifactID:   subNodeID,
+						NodeID:       subNodeID,
+						ParentNodeID: parentNode.ID,
+						Delta:        chunk,
+					}); mErr == nil {
+						_ = s.appendWorkerEvent(ctx, lease.TenantID, run.ID, "text.delta", deltaPayload)
+					}
+				}
+			}
+			finishSubNode(d.NodeStatusSucceeded, nil, summary)
 			return subagentResultJSON(map[string]any{
 				"ok":               true,
 				"agent_key":        subDef.DefinitionKey,
@@ -601,6 +621,8 @@ func (s *Scheduler) executeSubagentDelegation(
 				"summary":          summary,
 			}), nil
 		}
+
+		emitSubNodeState(d.NodeStatusRunning, d.NodePhaseAct, "", "")
 
 		subStepObs := make([]string, 0, len(genOut.ToolCalls))
 		subStepKeys := make([]string, 0, len(genOut.ToolCalls))
@@ -615,7 +637,7 @@ func (s *Scheduler) executeSubagentDelegation(
 			}
 			if dupCount >= MaxConsecutiveDuplicateCalls {
 				code := "agent.loop_detected"
-				finishSubNode(d.NodeStatusFailed, &code)
+				finishSubNode(d.NodeStatusFailed, &code, "")
 				return subagentResultJSON(map[string]any{
 					"ok":          false,
 					"agent_key":   subDef.DefinitionKey,
@@ -754,7 +776,7 @@ func (s *Scheduler) executeSubagentDelegation(
 	}
 
 	code := "agent.loop_detected"
-	finishSubNode(d.NodeStatusFailed, &code)
+	finishSubNode(d.NodeStatusFailed, &code, "")
 	return subagentResultJSON(map[string]any{
 		"ok":               false,
 		"agent_key":        subDef.DefinitionKey,
@@ -764,4 +786,35 @@ func (s *Scheduler) executeSubagentDelegation(
 		"reasoning_effort": subCP.ReasoningEffort,
 		"summary":          "subagent reached maximum step limit without final summary",
 	}), nil
+}
+
+func truncateSubagentSummary(s string, maxRunes int) string {
+	trimmed := strings.TrimSpace(s)
+	if trimmed == "" || maxRunes <= 0 {
+		return ""
+	}
+	runes := []rune(trimmed)
+	if len(runes) <= maxRunes {
+		return trimmed
+	}
+	return string(runes[:maxRunes]) + "…"
+}
+
+func chunkSubagentText(s string, chunkRunes int) []string {
+	if s == "" || chunkRunes <= 0 {
+		return nil
+	}
+	runes := []rune(s)
+	if len(runes) <= chunkRunes {
+		return []string{s}
+	}
+	out := make([]string, 0, (len(runes)+chunkRunes-1)/chunkRunes)
+	for i := 0; i < len(runes); i += chunkRunes {
+		end := i + chunkRunes
+		if end > len(runes) {
+			end = len(runes)
+		}
+		out = append(out, string(runes[i:end]))
+	}
+	return out
 }

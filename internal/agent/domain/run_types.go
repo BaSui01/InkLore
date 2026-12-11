@@ -345,12 +345,16 @@ type RunStartedPayload struct {
 }
 
 type TextDeltaPayload struct {
-	ArtifactID string `json:"artifact_id"`
-	Delta      string `json:"delta"`
+	ArtifactID   string `json:"artifact_id"`
+	NodeID       string `json:"node_id,omitempty"`
+	ParentNodeID string `json:"parent_node_id,omitempty"`
+	Delta        string `json:"delta"`
 }
 
 type ReasoningSummaryPayload struct {
-	Summary string `json:"summary"`
+	NodeID       string `json:"node_id,omitempty"`
+	ParentNodeID string `json:"parent_node_id,omitempty"`
+	Summary      string `json:"summary"`
 }
 
 type ToolStartedPayload struct {
@@ -398,11 +402,14 @@ type ToolGuardDecidedPayload struct {
 }
 
 type NodeUpdatedPayload struct {
-	NodeID       string     `json:"node_id"`
-	ParentNodeID string     `json:"parent_node_id,omitempty"`
-	AgentKey     string     `json:"agent_key,omitempty"`
-	AgentTitle   string     `json:"agent_title,omitempty"`
-	Status       NodeStatus `json:"status"`
+	NodeID        string     `json:"node_id"`
+	ParentNodeID  string     `json:"parent_node_id,omitempty"`
+	AgentKey      string     `json:"agent_key,omitempty"`
+	AgentTitle    string     `json:"agent_title,omitempty"`
+	Status        NodeStatus `json:"status"`
+	Phase         string     `json:"phase,omitempty"`
+	TaskSummary   string     `json:"task_summary,omitempty"`
+	OutputSummary string     `json:"output_summary,omitempty"`
 }
 
 type UsageUpdatedPayload struct {

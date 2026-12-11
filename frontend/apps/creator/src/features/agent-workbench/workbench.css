@@ -10,6 +10,9 @@
 @keyframes inkRippleOut { 0% { transform: scale(0.45); opacity: 0.88; } 100% { transform: scale(1.38); opacity: 0; } }
 @keyframes inkGearStep { to { transform: rotate(360deg); } }
 @keyframes inkPendulum { 0%, 100% { transform: rotate(-18deg); } 50% { transform: rotate(18deg); } }
+@keyframes inkBreathPulse { 0%, 100% { transform: scale(0.9); opacity: 0.62; } 50% { transform: scale(1.08); opacity: 1; } }
+@keyframes inkFloatY { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-1.6px); } }
+@keyframes inkTiltSlow { 0%, 100% { transform: rotate(-7deg); } 50% { transform: rotate(7deg); } }
 
 .ink-ico { display: inline-block; vertical-align: middle; flex-shrink: 0; overflow: visible; }
 .ink-svg-spin { transform-box: view-box; transform-origin: center; animation: inkSpin 1.15s linear infinite; }
@@ -28,6 +31,9 @@
 .ink-svg-ripple-delay { transform-box: view-box; transform-origin: center; animation: inkRippleOut 1.75s cubic-bezier(0.22, 1, 0.36, 1) 0.72s infinite; }
 .ink-svg-gear { transform-box: view-box; transform-origin: center; animation: inkGearStep 4.8s steps(12, end) infinite; }
 .ink-svg-pendulum { transform-box: view-box; transform-origin: 12px 4px; animation: inkPendulum 1.6s ease-in-out infinite; }
+.ink-svg-pulse { transform-box: view-box; transform-origin: center; animation: inkBreathPulse 1.5s ease-in-out infinite; }
+.ink-svg-float { transform-box: view-box; transform-origin: center; animation: inkFloatY 1.5s ease-in-out infinite; }
+.ink-svg-tilt { transform-box: view-box; transform-origin: center; animation: inkTiltSlow 1.4s ease-in-out infinite; }
 
 .ink-shimmer-text {
   background: linear-gradient(90deg, var(--text-primary) 0%, var(--accent-gold) 48%, var(--text-primary) 100%);
@@ -60,6 +66,9 @@ html[data-anim="reduced"] .ink-svg-ripple,
 html[data-anim="reduced"] .ink-svg-ripple-delay,
 html[data-anim="reduced"] .ink-svg-gear,
 html[data-anim="reduced"] .ink-svg-pendulum,
+html[data-anim="reduced"] .ink-svg-pulse,
+html[data-anim="reduced"] .ink-svg-float,
+html[data-anim="reduced"] .ink-svg-tilt,
 html[data-anim="reduced"] .ink-sweep-bar {
   animation: none !important;
 }
