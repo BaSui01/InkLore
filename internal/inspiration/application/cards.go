@@ -285,9 +285,10 @@ func (s *Service) ListCards(ctx context.Context, p scope.Principal, novelID *str
 		last := items[len(items)-1]
 		binding := cursor.Binding{TenantID: p.TenantID, ActorID: p.ActorID, Operation: "inspiration_list_cards"}
 		token, err := s.o.Cursor.Encode(binding, timeCursor{At: last.UpdatedAt, ID: last.ID})
-		if err == nil {
-			nextCursor = &token
+		if err != nil {
+			return d.PageResult[d.Card]{}, err
 		}
+		nextCursor = &token
 	}
 	return d.PageResult[d.Card]{Items: items, NextCursor: nextCursor, HasMore: hasMore}, nil
 }

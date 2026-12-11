@@ -88,7 +88,10 @@ func (s *Service) CreateImport(ctx context.Context, c Command, novel string, r d
 		if len(parsed) > 0 {
 			items := make([]d.ImportItem, len(parsed))
 			for i, p := range parsed {
-				_, hash, words, _ := d.Normalize(p.Body)
+				normBody, hash, words, normErr := d.Normalize(p.Body)
+				if normErr != nil {
+					return nil, normErr
+				}
 				items[i] = d.ImportItem{
 					ID:          uuid.NewString(),
 					TenantID:    o.TenantID,
@@ -98,7 +101,7 @@ func (s *Service) CreateImport(ctx context.Context, c Command, novel string, r d
 					JobID:       jobID,
 					Ordinal:     i,
 					Title:       p.Title,
-					Body:        p.Body,
+					Body:        normBody,
 					WordCount:   words,
 					ContentHash: hash,
 					Selected:    false,

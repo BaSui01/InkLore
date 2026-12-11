@@ -370,11 +370,13 @@ func (s *Service) PublishRuleSet(ctx context.Context, p scope.Principal, ruleSet
 		published = res
 
 		if s.opts.Outbox != nil {
-			_ = s.opts.Outbox.Publish(txctx, p.TenantID, "compliance", "compliance.rule_set_published", published.ID, published.Revision, map[string]any{
+			if pubErr := s.opts.Outbox.Publish(txctx, p.TenantID, "compliance", "compliance.rule_set_published", published.ID, published.Revision, map[string]any{
 				"rule_set_id": published.ID,
 				"version_no":  published.VersionNo,
 				"checksum":    checksum,
-			})
+			}); pubErr != nil {
+				return pubErr
+			}
 		}
 		return nil
 	})

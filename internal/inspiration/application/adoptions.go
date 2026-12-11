@@ -142,9 +142,10 @@ func (s *Service) ListAdoptions(ctx context.Context, p scope.Principal, cardID s
 		last := items[len(items)-1]
 		binding := cursor.Binding{TenantID: p.TenantID, ActorID: p.ActorID, Operation: "inspiration_list_adoptions", Filters: json.RawMessage(`{"card_id":"` + cardID + `"}`)}
 		token, err := s.o.Cursor.Encode(binding, timeCursor{At: last.CreatedAt, ID: last.ID})
-		if err == nil {
-			nextCursor = &token
+		if err != nil {
+			return d.PageResult[d.Adoption]{}, err
 		}
+		nextCursor = &token
 	}
 	return d.PageResult[d.Adoption]{Items: items, NextCursor: nextCursor, HasMore: hasMore}, nil
 }

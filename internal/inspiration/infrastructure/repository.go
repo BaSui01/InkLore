@@ -6,6 +6,7 @@ import (
 	pe "InkLore/internal/platform/errors"
 	"InkLore/internal/platform/uow"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"time"
@@ -82,9 +83,14 @@ func (r *Repository) SoftDeleteAsset(ctx context.Context, tenantID, id string, e
 	var newRev int64
 	row := db.Raw(`UPDATE inspiration_assets SET state='deleted', deleted_at=?, revision=revision+1, updated_at=? WHERE tenant_id=? AND id=? AND revision=? AND state='ready' RETURNING revision`, now, now, tenantID, id, expectedRevision).Row()
 	if err := row.Scan(&newRev); err != nil {
-		return 0, pe.Contract(409, "inspiration.version_conflict", nil)
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, pe.Contract(409, "inspiration.version_conflict", nil)
+		}
+		return 0, err
 	}
-	_ = db.Exec(`UPDATE inspiration_analyses SET state='cancelled', failure_code='inspiration.asset_deleted', updated_at=? WHERE tenant_id=? AND asset_id=? AND state='pending'`, now, tenantID, id)
+	if res := db.Exec(`UPDATE inspiration_analyses SET state='cancelled', failure_code='inspiration.asset_deleted', updated_at=? WHERE tenant_id=? AND asset_id=? AND state='pending'`, now, tenantID, id); res.Error != nil {
+		return 0, res.Error
+	}
 	return newRev, nil
 }
 
@@ -96,7 +102,10 @@ func (r *Repository) RestoreAsset(ctx context.Context, tenantID, id string, expe
 	var newRev int64
 	row := db.Raw(`UPDATE inspiration_assets SET state='ready', deleted_at=NULL, revision=revision+1, updated_at=? WHERE tenant_id=? AND id=? AND revision=? AND state='deleted' RETURNING revision`, now, tenantID, id, expectedRevision).Row()
 	if err := row.Scan(&newRev); err != nil {
-		return 0, pe.Contract(409, "inspiration.version_conflict", nil)
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, pe.Contract(409, "inspiration.version_conflict", nil)
+		}
+		return 0, err
 	}
 	return newRev, nil
 }
@@ -112,10 +121,16 @@ func (r *Repository) GetAsset(ctx context.Context, tenantID, id string, includeD
 		where += " AND deleted_at IS NULL"
 	}
 	res := db.Table("inspiration_assets").Where(where, tenantID, id).Take(&out)
-	if errors.Is(res.Error, gorm.ErrRecordNotFound) || res.RowsAffected != 1 {
+	if errors.Is(res.Error, gorm.ErrRecordNotFound) {
 		return out, pe.Contract(404, "platform.resource_not_found", nil)
 	}
-	return out, res.Error
+	if res.Error != nil {
+		return out, res.Error
+	}
+	if res.RowsAffected != 1 {
+		return out, pe.Contract(404, "platform.resource_not_found", nil)
+	}
+	return out, nil
 }
 
 func (r *Repository) CheckAssetDuplicate(ctx context.Context, tenantID, ownerUserID, contentHash string) (*string, error) {
@@ -125,11 +140,14 @@ func (r *Repository) CheckAssetDuplicate(ctx context.Context, tenantID, ownerUse
 	}
 	var existingID string
 	res := db.Table("inspiration_assets").Select("id").Where("tenant_id=? AND owner_user_id=? AND content_hash=? AND deleted_at IS NULL", tenantID, ownerUserID, contentHash).Take(&existingID)
-	if errors.Is(res.Error, gorm.ErrRecordNotFound) || res.RowsAffected == 0 {
+	if errors.Is(res.Error, gorm.ErrRecordNotFound) {
 		return nil, nil
 	}
 	if res.Error != nil {
 		return nil, res.Error
+	}
+	if res.RowsAffected == 0 {
+		return nil, nil
 	}
 	return &existingID, nil
 }
@@ -195,6 +213,8 @@ type analysisRow struct {
 	Brief           string    `gorm:"column:brief"`
 	State           string    `gorm:"column:state"`
 	RunID           *string   `gorm:"column:run_id"`
+	ExecutionKey    *string   `gorm:"column:execution_key"`
+	ExecutionFence  int64     `gorm:"column:execution_fence"`
 	TotalTokens     int       `gorm:"column:total_tokens"`
 	MaxOutputTokens int       `gorm:"column:max_output_tokens"`
 	MaxCalls        int       `gorm:"column:max_calls"`
@@ -206,22 +226,24 @@ type analysisRow struct {
 
 func rowToAnalysis(r analysisRow) d.Analysis {
 	return d.Analysis{
-		ID:            r.ID,
-		TenantID:      r.TenantID,
-		CreatedAt:     r.CreatedAt,
-		UpdatedAt:     r.UpdatedAt,
-		Revision:      r.Revision,
-		OwnerUserID:   r.OwnerUserID,
-		NovelID:       r.NovelID,
-		AssetID:       r.AssetID,
-		AssetRevision: r.AssetRevision,
-		Kind:          r.Kind,
-		Brief:         r.Brief,
-		State:         r.State,
-		RunID:         r.RunID,
-		Budget:        d.Budget{TotalTokens: r.TotalTokens, MaxOutputTokens: r.MaxOutputTokens, MaxCalls: r.MaxCalls},
-		Usage:         d.Usage{UsedTokens: r.UsedTokens, ReservedTokens: r.ReservedTokens, CallsUsed: r.CallsUsed},
-		FailureCode:   r.FailureCode,
+		ID:             r.ID,
+		TenantID:       r.TenantID,
+		CreatedAt:      r.CreatedAt,
+		UpdatedAt:      r.UpdatedAt,
+		Revision:       r.Revision,
+		OwnerUserID:    r.OwnerUserID,
+		NovelID:        r.NovelID,
+		AssetID:        r.AssetID,
+		AssetRevision:  r.AssetRevision,
+		Kind:           r.Kind,
+		Brief:          r.Brief,
+		State:          r.State,
+		RunID:          r.RunID,
+		ExecutionKey:   r.ExecutionKey,
+		ExecutionFence: r.ExecutionFence,
+		Budget:         d.Budget{TotalTokens: r.TotalTokens, MaxOutputTokens: r.MaxOutputTokens, MaxCalls: r.MaxCalls},
+		Usage:          d.Usage{UsedTokens: r.UsedTokens, ReservedTokens: r.ReservedTokens, CallsUsed: r.CallsUsed},
+		FailureCode:    r.FailureCode,
 	}
 }
 
@@ -242,10 +264,16 @@ func (r *Repository) GetAnalysis(ctx context.Context, tenantID, id string) (d.An
 	}
 	var row analysisRow
 	res := db.Table("inspiration_analyses").Where("tenant_id=? AND id=?", tenantID, id).Take(&row)
-	if errors.Is(res.Error, gorm.ErrRecordNotFound) || res.RowsAffected != 1 {
+	if errors.Is(res.Error, gorm.ErrRecordNotFound) {
 		return d.Analysis{}, pe.Contract(404, "platform.resource_not_found", nil)
 	}
-	return rowToAnalysis(row), res.Error
+	if res.Error != nil {
+		return d.Analysis{}, res.Error
+	}
+	if res.RowsAffected != 1 {
+		return d.Analysis{}, pe.Contract(404, "platform.resource_not_found", nil)
+	}
+	return rowToAnalysis(row), nil
 }
 
 func (r *Repository) ListAnalyses(ctx context.Context, tenantID, ownerUserID string, novelID *string, state *string, limit int, cursorTime *time.Time, cursorID string) ([]d.Analysis, bool, error) {
@@ -293,6 +321,25 @@ func (r *Repository) CountInFlightAnalyses(ctx context.Context, tenantID, ownerU
 		return 0, 0, err
 	}
 	return int(tenantCount), int(authorCount), nil
+}
+
+func (r *Repository) ListPendingAnalyses(ctx context.Context, limit int) ([]d.Analysis, error) {
+	db, err := r.db(ctx, false)
+	if err != nil {
+		return nil, err
+	}
+	if limit <= 0 {
+		limit = 10
+	}
+	var rows []analysisRow
+	if err := db.Table("inspiration_analyses").Where("state = 'pending'").Order("created_at ASC, id ASC").Limit(limit).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	items := make([]d.Analysis, len(rows))
+	for i, row := range rows {
+		items[i] = rowToAnalysis(row)
+	}
+	return items, nil
 }
 
 func (r *Repository) ClaimAnalysis(ctx context.Context, tenantID, id string, runID, executionKey string, fence int64, expectedRevision int64) (d.Analysis, error) {
@@ -345,12 +392,24 @@ func (r *Repository) CompleteAnalysisWithReport(ctx context.Context, tenantID, i
 	if err != nil {
 		return err
 	}
-	findingsJSON, _ := json.Marshal(report.Findings)
-	patternsJSON, _ := json.Marshal(report.Patterns)
-	ideasJSON, _ := json.Marshal(report.Ideas)
+	findingsJSON, err := json.Marshal(report.Findings)
+	if err != nil {
+		return err
+	}
+	patternsJSON, err := json.Marshal(report.Patterns)
+	if err != nil {
+		return err
+	}
+	ideasJSON, err := json.Marshal(report.Ideas)
+	if err != nil {
+		return err
+	}
 	var styleMetricsJSON []byte
 	if report.StyleMetrics != nil {
-		styleMetricsJSON, _ = json.Marshal(report.StyleMetrics)
+		styleMetricsJSON, err = json.Marshal(report.StyleMetrics)
+		if err != nil {
+			return err
+		}
 	}
 
 	const repSQL = `INSERT INTO inspiration_reports (id, tenant_id, created_at, updated_at, revision, analysis_id, summary, findings, patterns, style_metrics, ideas) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
@@ -391,11 +450,14 @@ func (r *Repository) GetReportByAnalysisID(ctx context.Context, tenantID, analys
 		RedactedAt   *time.Time `gorm:"column:redacted_at"`
 	}
 	res := db.Table("inspiration_reports").Where("tenant_id=? AND analysis_id=?", tenantID, analysisID).Take(&row)
-	if errors.Is(res.Error, gorm.ErrRecordNotFound) || res.RowsAffected != 1 {
+	if errors.Is(res.Error, gorm.ErrRecordNotFound) {
 		return d.Report{}, pe.Contract(404, "platform.resource_not_found", nil)
 	}
 	if res.Error != nil {
 		return d.Report{}, res.Error
+	}
+	if res.RowsAffected != 1 {
+		return d.Report{}, pe.Contract(404, "platform.resource_not_found", nil)
 	}
 	rep := d.Report{
 		ID:         row.ID,
@@ -411,19 +473,26 @@ func (r *Repository) GetReportByAnalysisID(ctx context.Context, tenantID, analys
 		Ideas:      []d.Idea{},
 	}
 	if len(row.Findings) > 0 {
-		_ = json.Unmarshal(row.Findings, &rep.Findings)
+		if err := json.Unmarshal(row.Findings, &rep.Findings); err != nil {
+			return d.Report{}, err
+		}
 	}
 	if len(row.Patterns) > 0 {
-		_ = json.Unmarshal(row.Patterns, &rep.Patterns)
+		if err := json.Unmarshal(row.Patterns, &rep.Patterns); err != nil {
+			return d.Report{}, err
+		}
 	}
 	if len(row.Ideas) > 0 {
-		_ = json.Unmarshal(row.Ideas, &rep.Ideas)
+		if err := json.Unmarshal(row.Ideas, &rep.Ideas); err != nil {
+			return d.Report{}, err
+		}
 	}
 	if len(row.StyleMetrics) > 0 && string(row.StyleMetrics) != "null" {
 		var sm d.StyleMetrics
-		if json.Unmarshal(row.StyleMetrics, &sm) == nil {
-			rep.StyleMetrics = &sm
+		if err := json.Unmarshal(row.StyleMetrics, &sm); err != nil {
+			return d.Report{}, err
 		}
+		rep.StyleMetrics = &sm
 	}
 	return rep, nil
 }
@@ -439,7 +508,10 @@ func (r *Repository) CreateStyleWithVersion(ctx context.Context, s d.Style, v d.
 	if err := db.Exec(styleSQL, s.ID, s.TenantID, s.CreatedAt, s.UpdatedAt, s.Revision, s.OwnerUserID, s.Title, s.CurrentVersionID, s.State).Error; err != nil {
 		return err
 	}
-	metricsJSON, _ := json.Marshal(v.Metrics)
+	metricsJSON, err := json.Marshal(v.Metrics)
+	if err != nil {
+		return err
+	}
 	const verSQL = `INSERT INTO inspiration_style_versions (id, tenant_id, created_at, updated_at, revision, style_id, version_no, instructions, metrics, source_report_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 	return db.Exec(verSQL, v.ID, v.TenantID, v.CreatedAt, v.UpdatedAt, v.Revision, v.StyleID, v.VersionNo, v.Instructions, metricsJSON, v.SourceReportID).Error
 }
@@ -450,10 +522,15 @@ func (r *Repository) AddStyleVersion(ctx context.Context, styleID string, expect
 		return d.Style{}, d.StyleVersion{}, err
 	}
 	var maxVer int
-	_ = db.Raw(`SELECT COALESCE(MAX(version_no), 0) FROM inspiration_style_versions WHERE tenant_id=? AND style_id=?`, v.TenantID, styleID).Scan(&maxVer).Error
+	if err := db.Raw(`SELECT COALESCE(MAX(version_no), 0) FROM inspiration_style_versions WHERE tenant_id=? AND style_id=?`, v.TenantID, styleID).Scan(&maxVer).Error; err != nil {
+		return d.Style{}, d.StyleVersion{}, err
+	}
 	v.VersionNo = maxVer + 1
 
-	metricsJSON, _ := json.Marshal(v.Metrics)
+	metricsJSON, err := json.Marshal(v.Metrics)
+	if err != nil {
+		return d.Style{}, d.StyleVersion{}, err
+	}
 	const verSQL = `INSERT INTO inspiration_style_versions (id, tenant_id, created_at, updated_at, revision, style_id, version_no, instructions, metrics, source_report_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 	if err := db.Exec(verSQL, v.ID, v.TenantID, v.CreatedAt, v.UpdatedAt, v.Revision, v.StyleID, v.VersionNo, v.Instructions, metricsJSON, v.SourceReportID).Error; err != nil {
 		return d.Style{}, d.StyleVersion{}, err
@@ -480,7 +557,10 @@ func (r *Repository) SoftDeleteStyle(ctx context.Context, tenantID, id string, e
 	var newRev int64
 	row := db.Raw(`UPDATE inspiration_styles SET state='deleted', deleted_at=?, revision=revision+1, updated_at=? WHERE tenant_id=? AND id=? AND revision=? AND state='active' RETURNING revision`, now, now, tenantID, id, expectedRevision).Row()
 	if err := row.Scan(&newRev); err != nil {
-		return 0, pe.Contract(409, "inspiration.version_conflict", nil)
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, pe.Contract(409, "inspiration.version_conflict", nil)
+		}
+		return 0, err
 	}
 	return newRev, nil
 }
@@ -493,7 +573,10 @@ func (r *Repository) RestoreStyle(ctx context.Context, tenantID, id string, expe
 	var newRev int64
 	row := db.Raw(`UPDATE inspiration_styles SET state='active', deleted_at=NULL, revision=revision+1, updated_at=? WHERE tenant_id=? AND id=? AND revision=? AND state='deleted' RETURNING revision`, now, tenantID, id, expectedRevision).Row()
 	if err := row.Scan(&newRev); err != nil {
-		return 0, pe.Contract(409, "inspiration.version_conflict", nil)
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, pe.Contract(409, "inspiration.version_conflict", nil)
+		}
+		return 0, err
 	}
 	return newRev, nil
 }
@@ -509,10 +592,16 @@ func (r *Repository) GetStyle(ctx context.Context, tenantID, id string, includeD
 		where += " AND deleted_at IS NULL"
 	}
 	res := db.Table("inspiration_styles").Where(where, tenantID, id).Take(&out)
-	if errors.Is(res.Error, gorm.ErrRecordNotFound) || res.RowsAffected != 1 {
+	if errors.Is(res.Error, gorm.ErrRecordNotFound) {
 		return out, pe.Contract(404, "platform.resource_not_found", nil)
 	}
-	return out, res.Error
+	if res.Error != nil {
+		return out, res.Error
+	}
+	if res.RowsAffected != 1 {
+		return out, pe.Contract(404, "platform.resource_not_found", nil)
+	}
+	return out, nil
 }
 
 func (r *Repository) ListStyles(ctx context.Context, tenantID, ownerUserID string, limit int, cursorTime *time.Time, cursorID string, includeDeleted bool) ([]d.Style, bool, error) {
@@ -586,7 +675,9 @@ func (r *Repository) ListStyleVersions(ctx context.Context, tenantID, styleID st
 			RedactedAt:     row.RedactedAt,
 		}
 		if len(row.Metrics) > 0 {
-			_ = json.Unmarshal(row.Metrics, &items[i].Metrics)
+			if err := json.Unmarshal(row.Metrics, &items[i].Metrics); err != nil {
+				return nil, false, err
+			}
 		}
 	}
 	return items, hasMore, nil
@@ -599,11 +690,14 @@ func (r *Repository) GetStyleVersion(ctx context.Context, tenantID, styleID, ver
 	}
 	var row styleVersionRow
 	res := db.Table("inspiration_style_versions").Where("tenant_id=? AND style_id=? AND id=?", tenantID, styleID, versionID).Take(&row)
-	if errors.Is(res.Error, gorm.ErrRecordNotFound) || res.RowsAffected != 1 {
+	if errors.Is(res.Error, gorm.ErrRecordNotFound) {
 		return d.StyleVersion{}, pe.Contract(404, "platform.resource_not_found", nil)
 	}
 	if res.Error != nil {
 		return d.StyleVersion{}, res.Error
+	}
+	if res.RowsAffected != 1 {
+		return d.StyleVersion{}, pe.Contract(404, "platform.resource_not_found", nil)
 	}
 	out := d.StyleVersion{
 		ID:             row.ID,
@@ -618,7 +712,9 @@ func (r *Repository) GetStyleVersion(ctx context.Context, tenantID, styleID, ver
 		RedactedAt:     row.RedactedAt,
 	}
 	if len(row.Metrics) > 0 {
-		_ = json.Unmarshal(row.Metrics, &out.Metrics)
+		if err := json.Unmarshal(row.Metrics, &out.Metrics); err != nil {
+			return d.StyleVersion{}, err
+		}
 	}
 	return out, nil
 }
@@ -646,7 +742,7 @@ type cardRow struct {
 	RedactedAt     *time.Time `gorm:"column:redacted_at"`
 }
 
-func rowToCard(row cardRow) d.Card {
+func rowToCard(row cardRow) (d.Card, error) {
 	c := d.Card{
 		ID:             row.ID,
 		TenantID:       row.TenantID,
@@ -668,9 +764,11 @@ func rowToCard(row cardRow) d.Card {
 		Evidence:       []d.Evidence{},
 	}
 	if len(row.Evidence) > 0 {
-		_ = json.Unmarshal(row.Evidence, &c.Evidence)
+		if err := json.Unmarshal(row.Evidence, &c.Evidence); err != nil {
+			return d.Card{}, err
+		}
 	}
-	return c
+	return c, nil
 }
 
 func (r *Repository) CreateCard(ctx context.Context, c d.Card) error {
@@ -678,7 +776,10 @@ func (r *Repository) CreateCard(ctx context.Context, c d.Card) error {
 	if err != nil {
 		return err
 	}
-	evidenceJSON, _ := json.Marshal(c.Evidence)
+	evidenceJSON, err := json.Marshal(c.Evidence)
+	if err != nil {
+		return err
+	}
 	const sql = `INSERT INTO inspiration_cards (id, tenant_id, created_at, updated_at, revision, owner_user_id, novel_id, title, category, body, rationale, source_kind, source_report_id, evidence, fingerprint, state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 	res := db.Exec(sql, c.ID, c.TenantID, c.CreatedAt, c.UpdatedAt, c.Revision, c.OwnerUserID, c.NovelID, c.Title, c.Category, c.Body, c.Rationale, c.SourceKind, c.SourceReportID, evidenceJSON, c.Fingerprint, c.State)
 	return res.Error
@@ -689,7 +790,10 @@ func (r *Repository) UpdateCard(ctx context.Context, c d.Card, expectedRevision 
 	if err != nil {
 		return err
 	}
-	evidenceJSON, _ := json.Marshal(c.Evidence)
+	evidenceJSON, err := json.Marshal(c.Evidence)
+	if err != nil {
+		return err
+	}
 	res := db.Exec(`UPDATE inspiration_cards SET novel_id=?, title=?, category=?, body=?, rationale=?, source_kind=?, source_report_id=?, evidence=?, fingerprint=?, revision=?, updated_at=? WHERE tenant_id=? AND id=? AND revision=? AND state!='deleted'`,
 		c.NovelID, c.Title, c.Category, c.Body, c.Rationale, c.SourceKind, c.SourceReportID, evidenceJSON, c.Fingerprint, c.Revision, c.UpdatedAt, c.TenantID, c.ID, expectedRevision)
 	if res.Error != nil {
@@ -726,7 +830,10 @@ func (r *Repository) SoftDeleteCard(ctx context.Context, tenantID, id string, ex
 	var newRev int64
 	row := db.Raw(`UPDATE inspiration_cards SET state='deleted', deleted_at=?, revision=revision+1, updated_at=? WHERE tenant_id=? AND id=? AND revision=? AND state!='deleted' RETURNING revision`, now, now, tenantID, id, expectedRevision).Row()
 	if err := row.Scan(&newRev); err != nil {
-		return 0, pe.Contract(409, "inspiration.version_conflict", nil)
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, pe.Contract(409, "inspiration.version_conflict", nil)
+		}
+		return 0, err
 	}
 	return newRev, nil
 }
@@ -739,7 +846,10 @@ func (r *Repository) RestoreCard(ctx context.Context, tenantID, id string, expec
 	var newRev int64
 	row := db.Raw(`UPDATE inspiration_cards SET state='suggested', deleted_at=NULL, revision=revision+1, updated_at=? WHERE tenant_id=? AND id=? AND revision=? AND state='deleted' RETURNING revision`, now, tenantID, id, expectedRevision).Row()
 	if err := row.Scan(&newRev); err != nil {
-		return 0, pe.Contract(409, "inspiration.version_conflict", nil)
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, pe.Contract(409, "inspiration.version_conflict", nil)
+		}
+		return 0, err
 	}
 	return newRev, nil
 }
@@ -755,10 +865,16 @@ func (r *Repository) GetCard(ctx context.Context, tenantID, id string, includeDe
 		where += " AND deleted_at IS NULL"
 	}
 	res := db.Table("inspiration_cards").Where(where, tenantID, id).Take(&row)
-	if errors.Is(res.Error, gorm.ErrRecordNotFound) || res.RowsAffected != 1 {
+	if errors.Is(res.Error, gorm.ErrRecordNotFound) {
 		return d.Card{}, pe.Contract(404, "platform.resource_not_found", nil)
 	}
-	return rowToCard(row), res.Error
+	if res.Error != nil {
+		return d.Card{}, res.Error
+	}
+	if res.RowsAffected != 1 {
+		return d.Card{}, pe.Contract(404, "platform.resource_not_found", nil)
+	}
+	return rowToCard(row)
 }
 
 func (r *Repository) CheckCardDuplicate(ctx context.Context, tenantID, ownerUserID string, novelID *string, fingerprint string, excludeID string) (*string, error) {
@@ -777,11 +893,14 @@ func (r *Repository) CheckCardDuplicate(ctx context.Context, tenantID, ownerUser
 	}
 	var existingID string
 	res := q.Take(&existingID)
-	if errors.Is(res.Error, gorm.ErrRecordNotFound) || res.RowsAffected == 0 {
+	if errors.Is(res.Error, gorm.ErrRecordNotFound) {
 		return nil, nil
 	}
 	if res.Error != nil {
 		return nil, res.Error
+	}
+	if res.RowsAffected == 0 {
+		return nil, nil
 	}
 	return &existingID, nil
 }
@@ -818,7 +937,11 @@ func (r *Repository) ListCards(ctx context.Context, tenantID, ownerUserID string
 	}
 	items := make([]d.Card, len(rows))
 	for i, row := range rows {
-		items[i] = rowToCard(row)
+		card, err := rowToCard(row)
+		if err != nil {
+			return nil, false, err
+		}
+		items[i] = card
 	}
 	return items, hasMore, nil
 }
@@ -866,10 +989,16 @@ func (r *Repository) GetAdoption(ctx context.Context, tenantID, id string) (d.Ad
 	}
 	var out d.Adoption
 	res := db.Table("inspiration_adoptions").Where("tenant_id=? AND id=?", tenantID, id).Take(&out)
-	if errors.Is(res.Error, gorm.ErrRecordNotFound) || res.RowsAffected != 1 {
+	if errors.Is(res.Error, gorm.ErrRecordNotFound) {
 		return out, pe.Contract(404, "platform.resource_not_found", nil)
 	}
-	return out, res.Error
+	if res.Error != nil {
+		return out, res.Error
+	}
+	if res.RowsAffected != 1 {
+		return out, pe.Contract(404, "platform.resource_not_found", nil)
+	}
+	return out, nil
 }
 
 func (r *Repository) ListAdoptions(ctx context.Context, tenantID, cardID string, limit int, cursorTime *time.Time, cursorID string) ([]d.Adoption, bool, error) {
@@ -905,27 +1034,44 @@ func (r *Repository) PurgeSoftDeletedBatch(ctx context.Context, limit int, cutof
 
 	// 1. Redact assets deleted > 30 days ago
 	var assetIDs []string
-	_ = db.Table("inspiration_assets").Select("id").Where("deleted_at <= ? AND redacted_at IS NULL", cutoff).Limit(limit).Find(&assetIDs).Error
+	if err := db.Table("inspiration_assets").Select("id").Where("deleted_at <= ? AND redacted_at IS NULL", cutoff).Limit(limit).Find(&assetIDs).Error; err != nil {
+		return total, err
+	}
 	if len(assetIDs) > 0 {
-		_ = db.Exec(`UPDATE inspiration_assets SET redacted_at=?, revision=revision+1, updated_at=? WHERE id IN (?)`, now, now, assetIDs)
-		total += len(assetIDs)
+		res := db.Exec(`UPDATE inspiration_assets SET redacted_at=?, revision=revision+1, updated_at=? WHERE id IN (?)`, now, now, assetIDs)
+		if res.Error != nil {
+			return total, res.Error
+		}
+		total += int(res.RowsAffected)
 	}
 
 	// 2. Redact cards deleted > 30 days ago
 	var cardIDs []string
-	_ = db.Table("inspiration_cards").Select("id").Where("deleted_at <= ? AND redacted_at IS NULL", cutoff).Limit(limit).Find(&cardIDs).Error
+	if err := db.Table("inspiration_cards").Select("id").Where("deleted_at <= ? AND redacted_at IS NULL", cutoff).Limit(limit).Find(&cardIDs).Error; err != nil {
+		return total, err
+	}
 	if len(cardIDs) > 0 {
-		_ = db.Exec(`UPDATE inspiration_cards SET redacted_at=?, body='', rationale='', evidence='[]', revision=revision+1, updated_at=? WHERE id IN (?)`, now, now, cardIDs)
-		total += len(cardIDs)
+		res := db.Exec(`UPDATE inspiration_cards SET redacted_at=?, body='', rationale='', evidence='[]', revision=revision+1, updated_at=? WHERE id IN (?)`, now, now, cardIDs)
+		if res.Error != nil {
+			return total, res.Error
+		}
+		total += int(res.RowsAffected)
 	}
 
 	// 3. Redact styles deleted > 30 days ago
 	var styleIDs []string
-	_ = db.Table("inspiration_styles").Select("id").Where("deleted_at <= ? AND redacted_at IS NULL", cutoff).Limit(limit).Find(&styleIDs).Error
+	if err := db.Table("inspiration_styles").Select("id").Where("deleted_at <= ? AND redacted_at IS NULL", cutoff).Limit(limit).Find(&styleIDs).Error; err != nil {
+		return total, err
+	}
 	if len(styleIDs) > 0 {
-		_ = db.Exec(`UPDATE inspiration_style_versions SET redacted_at=?, instructions='', revision=revision+1, updated_at=? WHERE style_id IN (?) AND redacted_at IS NULL`, now, now, styleIDs)
-		_ = db.Exec(`UPDATE inspiration_styles SET redacted_at=?, revision=revision+1, updated_at=? WHERE id IN (?)`, now, now, styleIDs)
-		total += len(styleIDs)
+		if res := db.Exec(`UPDATE inspiration_style_versions SET redacted_at=?, instructions='', revision=revision+1, updated_at=? WHERE style_id IN (?) AND redacted_at IS NULL`, now, now, styleIDs); res.Error != nil {
+			return total, res.Error
+		}
+		res := db.Exec(`UPDATE inspiration_styles SET redacted_at=?, revision=revision+1, updated_at=? WHERE id IN (?)`, now, now, styleIDs)
+		if res.Error != nil {
+			return total, res.Error
+		}
+		total += int(res.RowsAffected)
 	}
 
 	return total, nil

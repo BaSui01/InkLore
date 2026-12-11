@@ -7,6 +7,7 @@ import (
 	"InkLore/internal/platform/scope"
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -329,16 +330,21 @@ func (s *KnowledgeMediaService) GetKnowledgeDoc(ctx context.Context, p identity.
 	return doc, nil
 }
 
-func (s *KnowledgeMediaService) buildChunks(ctx context.Context, tenantID, actorUserID, docID string, novelID *string, content string) []d.KnowledgeChunk {
+func (s *KnowledgeMediaService) buildChunks(ctx context.Context, tenantID, actorUserID, docID string, novelID *string, content string) ([]d.KnowledgeChunk, error) {
 	parts := d.SplitKnowledgeChunks(content, 0, 0)
 	if len(parts) == 0 {
-		return nil
+		return nil, nil
 	}
 	var vectors [][]float32
 	if emb := s.embeddingPort(); emb != nil {
-		if vecs, err := emb.EmbedTexts(ctx, tenantID, actorUserID, parts); err == nil && len(vecs) == len(parts) {
-			vectors = vecs
+		vecs, err := emb.EmbedTexts(ctx, tenantID, actorUserID, parts)
+		if err != nil {
+			return nil, err
 		}
+		if vecs != nil && len(vecs) != len(parts) {
+			return nil, fmt.Errorf("knowledge embedding vector count mismatch: got %d for %d chunks", len(vecs), len(parts))
+		}
+		vectors = vecs
 	}
 	chunks := make([]d.KnowledgeChunk, len(parts))
 	for i, part := range parts {
@@ -356,7 +362,7 @@ func (s *KnowledgeMediaService) buildChunks(ctx context.Context, tenantID, actor
 			Embedding:  vec,
 		}
 	}
-	return chunks
+	return chunks, nil
 }
 
 func (s *KnowledgeMediaService) CreateKnowledgeDoc(ctx context.Context, p identity.Principal, req d.CreateKnowledgeDoc) (d.KnowledgeDoc, error) {
@@ -387,7 +393,10 @@ func (s *KnowledgeMediaService) CreateKnowledgeDoc(ctx context.Context, p identi
 	}
 
 	docID := uuid.NewString()
-	chunks := s.buildChunks(ctx, current.TenantID, current.UserID, docID, normNovelID, content)
+	chunks, err := s.buildChunks(ctx, current.TenantID, current.UserID, docID, normNovelID, content)
+	if err != nil {
+		return d.KnowledgeDoc{}, kmPublic(err)
+	}
 
 	var doc d.KnowledgeDoc
 	err = s.uow.Within(ctx, func(tx context.Context) error {
@@ -462,7 +471,10 @@ func (s *KnowledgeMediaService) UpdateKnowledgeDoc(ctx context.Context, p identi
 		return d.KnowledgeDoc{}, kmPublic(err)
 	}
 
-	chunks := s.buildChunks(ctx, existing.TenantID, actorUserID, docID, existing.NovelID, content)
+	chunks, err := s.buildChunks(ctx, existing.TenantID, actorUserID, docID, existing.NovelID, content)
+	if err != nil {
+		return d.KnowledgeDoc{}, kmPublic(err)
+	}
 
 	var updated d.KnowledgeDoc
 	err = s.uow.Within(ctx, func(tx context.Context) error {
@@ -569,16 +581,24 @@ func (s *KnowledgeMediaService) SearchKnowledge(ctx context.Context, p identity.
 
 	var vectorHits []d.KnowledgeSearchHit
 	if emb := s.embeddingPort(); emb != nil {
-		if vecs, embErr := emb.EmbedTexts(ctx, current.TenantID, current.UserID, []string{query}); embErr == nil && len(vecs) == 1 && len(vecs[0]) > 0 {
+		vecs, embErr := emb.EmbedTexts(ctx, current.TenantID, current.UserID, []string{query})
+		if embErr != nil {
+			return d.KnowledgeSearchResult{}, kmPublic(embErr)
+		}
+		if vecs != nil {
+			if len(vecs) != 1 || len(vecs[0]) == 0 {
+				return d.KnowledgeSearchResult{}, fmt.Errorf("knowledge query embedding returned invalid vector slice")
+			}
 			var vecResults []d.KnowledgeSearchHit
 			vecErr := s.uow.Within(ctx, func(tx context.Context) error {
 				var qErr error
 				vecResults, qErr = s.repo.SearchKnowledgeVector(tx, current.TenantID, current.UserID, normNovelID, category, req.PinnedOnly, vecs[0], candidateLimit)
 				return qErr
 			})
-			if vecErr == nil {
-				vectorHits = vecResults
+			if vecErr != nil {
+				return d.KnowledgeSearchResult{}, kmPublic(vecErr)
 			}
+			vectorHits = vecResults
 		}
 	}
 
@@ -595,7 +615,11 @@ func (s *KnowledgeMediaService) SearchKnowledge(ctx context.Context, p identity.
 		for i, h := range hits {
 			docs[i] = h.Title + "\n" + h.Snippet
 		}
-		if order, rrErr := reranker.Rerank(ctx, current.TenantID, current.UserID, query, docs, limit); rrErr == nil && len(order) > 0 {
+		order, rrErr := reranker.Rerank(ctx, current.TenantID, current.UserID, query, docs, limit)
+		if rrErr != nil {
+			return d.KnowledgeSearchResult{}, kmPublic(rrErr)
+		}
+		if len(order) > 0 {
 			reranked := make([]d.KnowledgeSearchHit, 0, len(hits))
 			used := make([]bool, len(hits))
 			for _, idx := range order {

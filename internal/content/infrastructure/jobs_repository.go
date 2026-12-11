@@ -5,9 +5,12 @@ import (
 	d "InkLore/internal/content/domain"
 	"context"
 	"database/sql/driver"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
+
+	"gorm.io/gorm"
 )
 
 type StringArray []string
@@ -240,7 +243,10 @@ func (r *Repository) Job(ctx context.Context, o a.Owner, id string, exclusive bo
 		q = lock(q, true)
 	}
 	if err := q.First(&m).Error; err != nil {
-		return a.JobRecord{}, d.Missing()
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return a.JobRecord{}, d.Missing()
+		}
+		return a.JobRecord{}, err
 	}
 	return toJobRecord(m), nil
 }
