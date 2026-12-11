@@ -15,6 +15,7 @@ import { getApiSDK, reportSafeDiagnostic, safeErrorText } from "@inklore/transpo
 import { useTranslation } from "@inklore/i18n";
 import { useWorkspaceSync } from "../../context/WorkspaceSyncContext";
 import { Character, CharacterProfile, LoreCategory, LoreEntry, Novel, WorldRelation } from "@inklore/contracts";
+import { isCenterSelectionActive, type CenterWorkspaceSelection } from "./workspaceSelection";
 
 export type WorldviewSubTab = "book" | "characters" | "lore" | "relations";
 
@@ -27,8 +28,8 @@ export interface SidebarWorldviewTabProps {
   relations: WorldRelation[];
   loadingExtra: boolean;
   searchQuery: string;
-  selectedCharacterId?: string | null;
-  onSelectCharacter?: (character: Character | null) => void;
+  centerSelection?: CenterWorkspaceSelection;
+  onSelectCenter?: (selection: CenterWorkspaceSelection) => void;
   onNovelUpdated: (novel: Novel) => void;
   onCharactersChange: React.Dispatch<React.SetStateAction<Character[]>>;
   onLoreChange: React.Dispatch<React.SetStateAction<LoreEntry[]>>;
@@ -135,8 +136,8 @@ export function SidebarWorldviewTab({
   relations,
   loadingExtra,
   searchQuery,
-  selectedCharacterId,
-  onSelectCharacter,
+  centerSelection,
+  onSelectCenter,
   onNovelUpdated,
   onCharactersChange,
   onLoreChange,
@@ -388,8 +389,8 @@ export function SidebarWorldviewTab({
       const removedId = deletingChar.id;
       onCharactersChange((prev) => prev.filter((c) => c.id !== removedId));
       onRelationsChange((prev) => prev.filter((r) => r.subject_id !== removedId && r.object_id !== removedId));
-      if (selectedCharacterId === removedId) {
-        onSelectCharacter?.(null);
+      if (isCenterSelectionActive(centerSelection, "character", removedId)) {
+        onSelectCenter?.({ kind: "chapter" });
       }
       setDeletingChar(null);
       toast.success("角色已删除");
@@ -464,6 +465,9 @@ export function SidebarWorldviewTab({
       const removedId = deletingLore.id;
       onLoreChange((prev) => prev.filter((l) => l.id !== removedId));
       onRelationsChange((prev) => prev.filter((r) => r.subject_id !== removedId && r.object_id !== removedId));
+      if (isCenterSelectionActive(centerSelection, "lore", removedId)) {
+        onSelectCenter?.({ kind: "chapter" });
+      }
       setDeletingLore(null);
       toast.success("词条已删除");
     } catch (err) {
@@ -542,8 +546,12 @@ export function SidebarWorldviewTab({
     if (!deletingRel) return;
     setRelDeleting(true);
     try {
-      await api.worldview.deleteRelation(deletingRel.id, deletingRel.revision);
-      onRelationsChange((prev) => prev.filter((r) => r.id !== deletingRel.id));
+      const removedId = deletingRel.id;
+      await api.worldview.deleteRelation(removedId, deletingRel.revision);
+      onRelationsChange((prev) => prev.filter((r) => r.id !== removedId));
+      if (isCenterSelectionActive(centerSelection, "relation", removedId)) {
+        onSelectCenter?.({ kind: "chapter" });
+      }
       setDeletingRel(null);
       toast.success("关系边已删除");
     } catch (err) {
@@ -576,7 +584,24 @@ export function SidebarWorldviewTab({
           {!novel ? (
             <div className="p-4 text-center text-xs text-[var(--text-muted)]">{t("common.loading")}</div>
           ) : (
-            <div className="rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-paper)]/75 p-3 space-y-3">
+            <div
+              role="button"
+              tabIndex={0}
+              aria-pressed={isCenterSelectionActive(centerSelection, "book")}
+              onClick={() => onSelectCenter?.({ kind: "book" })}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  onSelectCenter?.({ kind: "book" });
+                }
+              }}
+              className={cn(
+                "rounded-xl border p-3 space-y-3 transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]/40",
+                isCenterSelectionActive(centerSelection, "book")
+                  ? "border-[var(--action-primary)] bg-[var(--action-primary)]/8 ring-1 ring-[var(--action-primary)]/25"
+                  : "border-[var(--border-decorative)] bg-[var(--bg-paper)]/75 hover:border-[var(--border-control)]"
+              )}
+            >
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0 flex-1 space-y-1">
                   <div className="flex items-center gap-1.5 min-w-0">
@@ -599,7 +624,10 @@ export function SidebarWorldviewTab({
                   size="sm"
                   variant="outline"
                   icon={<Pencil className="w-3 h-3" />}
-                  onClick={openEditNovelModal}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    openEditNovelModal();
+                  }}
                   className="h-7 px-2 text-[11px] shrink-0"
                 >
                   编辑
@@ -682,18 +710,18 @@ export function SidebarWorldviewTab({
           ) : (
             <div className="space-y-1.5">
               {filteredCharacters.map((c) => {
-                const isSelected = selectedCharacterId === c.id;
+                const isSelected = isCenterSelectionActive(centerSelection, "character", c.id);
                 return (
                 <div
                   key={c.id}
                   role="button"
                   tabIndex={0}
                   aria-pressed={isSelected}
-                  onClick={() => onSelectCharacter?.(c)}
+                  onClick={() => onSelectCenter?.({ kind: "character", id: c.id })}
                   onKeyDown={(e) => {
                     if (e.key === "Enter" || e.key === " ") {
                       e.preventDefault();
-                      onSelectCharacter?.(c);
+                      onSelectCenter?.({ kind: "character", id: c.id });
                     }
                   }}
                   className={cn(
@@ -714,6 +742,11 @@ export function SidebarWorldviewTab({
                       <Badge size="sm" variant={c.role_type === "protagonist" ? "success" : "secondary"}>
                         {roleLabel(c.role_type)}
                       </Badge>
+                      {c.status === "archived" && (
+                        <Badge size="sm" variant="warning">
+                          已归档
+                        </Badge>
+                      )}
                     </div>
                     <div className="flex items-center gap-0.5 shrink-0">
                       <button
@@ -755,10 +788,6 @@ export function SidebarWorldviewTab({
                   <p className="text-[11px] text-[var(--text-secondary)] line-clamp-2 leading-relaxed">
                     {c.description || c.summary || "暂无描述"}
                   </p>
-                  <div className="flex items-center justify-between text-[10px] text-[var(--text-muted)] font-mono tabular-nums">
-                    <span>{c.status === "archived" ? "已归档" : "活跃"}</span>
-                    <span>rev.{c.revision}</span>
-                  </div>
                 </div>
                 );
               })}
@@ -785,10 +814,27 @@ export function SidebarWorldviewTab({
             </div>
           ) : (
             <div className="space-y-1.5">
-              {filteredLore.map((item) => (
+              {filteredLore.map((item) => {
+                const isSelected = isCenterSelectionActive(centerSelection, "lore", item.id);
+                return (
                 <div
                   key={item.id}
-                  className="p-2 rounded-xl bg-[var(--bg-subtle)]/45 border border-[var(--border-decorative)] space-y-1"
+                  role="button"
+                  tabIndex={0}
+                  aria-pressed={isSelected}
+                  onClick={() => onSelectCenter?.({ kind: "lore", id: item.id })}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      onSelectCenter?.({ kind: "lore", id: item.id });
+                    }
+                  }}
+                  className={cn(
+                    "p-2 rounded-xl border space-y-1 transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]/40",
+                    isSelected
+                      ? "border-[var(--action-primary)] bg-[var(--action-primary)]/8 ring-1 ring-[var(--action-primary)]/25"
+                      : "bg-[var(--bg-subtle)]/45 border-[var(--border-decorative)] hover:bg-[var(--bg-subtle)]/80 hover:border-[var(--border-control)]"
+                  )}
                 >
                   <div className="flex items-center justify-between gap-1.5">
                     <div className="flex items-center gap-1.5 min-w-0">
@@ -798,11 +844,19 @@ export function SidebarWorldviewTab({
                       <Badge size="sm" variant="secondary">
                         {loreCategoryLabel(item.category)}
                       </Badge>
+                      {item.status === "archived" && (
+                        <Badge size="sm" variant="warning">
+                          已归档
+                        </Badge>
+                      )}
                     </div>
                     <div className="flex items-center gap-0.5 shrink-0">
                       <button
                         type="button"
-                        onClick={() => openEditLore(item)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openEditLore(item);
+                        }}
                         aria-label={`编辑词条 ${item.title}`}
                         className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
                       >
@@ -810,7 +864,10 @@ export function SidebarWorldviewTab({
                       </button>
                       <button
                         type="button"
-                        onClick={() => setDeletingLore(item)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setDeletingLore(item);
+                        }}
                         aria-label={`删除词条 ${item.title}`}
                         className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--status-danger)] cursor-pointer"
                       >
@@ -821,12 +878,9 @@ export function SidebarWorldviewTab({
                   <p className="text-[11px] text-[var(--text-secondary)] line-clamp-2 leading-relaxed">
                     {item.description || item.content || "暂无说明"}
                   </p>
-                  <div className="flex items-center justify-between text-[10px] text-[var(--text-muted)] font-mono tabular-nums">
-                    <span>{item.status === "archived" ? "已归档" : "活跃"}</span>
-                    <span>rev.{item.revision}</span>
-                  </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
@@ -852,10 +906,27 @@ export function SidebarWorldviewTab({
             </div>
           ) : (
             <div className="space-y-1.5">
-              {filteredRelations.map((rel) => (
+              {filteredRelations.map((rel) => {
+                const isSelected = isCenterSelectionActive(centerSelection, "relation", rel.id);
+                return (
                 <div
                   key={rel.id}
-                  className="p-2 rounded-xl bg-[var(--bg-subtle)]/45 border border-[var(--border-decorative)] space-y-1"
+                  role="button"
+                  tabIndex={0}
+                  aria-pressed={isSelected}
+                  onClick={() => onSelectCenter?.({ kind: "relation", id: rel.id })}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      onSelectCenter?.({ kind: "relation", id: rel.id });
+                    }
+                  }}
+                  className={cn(
+                    "p-2 rounded-xl border space-y-1 transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]/40",
+                    isSelected
+                      ? "border-[var(--action-primary)] bg-[var(--action-primary)]/8 ring-1 ring-[var(--action-primary)]/25"
+                      : "bg-[var(--bg-subtle)]/45 border-[var(--border-decorative)] hover:bg-[var(--bg-subtle)]/80 hover:border-[var(--border-control)]"
+                  )}
                 >
                   <div className="flex items-start justify-between gap-1.5">
                     <div className="min-w-0 flex-1 flex items-center gap-1 flex-wrap text-xs font-medium text-[var(--text-primary)]">
@@ -870,7 +941,10 @@ export function SidebarWorldviewTab({
                     <div className="flex items-center gap-0.5 shrink-0">
                       <button
                         type="button"
-                        onClick={() => openEditRel(rel)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openEditRel(rel);
+                        }}
                         aria-label={`编辑关系 ${rel.predicate}`}
                         className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
                       >
@@ -878,7 +952,10 @@ export function SidebarWorldviewTab({
                       </button>
                       <button
                         type="button"
-                        onClick={() => setDeletingRel(rel)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setDeletingRel(rel);
+                        }}
                         aria-label={`删除关系 ${rel.predicate}`}
                         className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--status-danger)] cursor-pointer"
                       >
@@ -892,11 +969,12 @@ export function SidebarWorldviewTab({
                     </p>
                   )}
                   <div className="flex items-center justify-between text-[10px] text-[var(--text-muted)] font-mono tabular-nums">
-                    <span>权重 {rel.weight}/100 · {rel.status}</span>
-                    <span>rev.{rel.revision}</span>
+                    <span>权重 {rel.weight}/100</span>
+                    {rel.status === "retired" && <span>已停用</span>}
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>

@@ -58,8 +58,13 @@ import { useWorkbenchPrefs } from "../features/agent-workbench";
 import { AgentWorkbench } from "./AgentWorkbench";
 import { EditorSidebar } from "../components/editor/EditorSidebar";
 import { CharacterCardPanel } from "../components/editor/CharacterCardPanel";
+import { WorldviewDetailPanel } from "../components/editor/WorldviewDetailPanel";
+import { OutlineDetailPanel } from "../components/editor/OutlineDetailPanel";
+import { DocsDetailPanel } from "../components/editor/DocsDetailPanel";
+import { ChapterVersionPanel } from "../components/editor/ChapterVersionDrawer";
+import { useEditorExtraDomains } from "../components/editor/useEditorExtraDomains";
+import type { CenterWorkspaceSelection } from "../components/editor/workspaceSelection";
 import { PlainTextEditor, type SelectionAIAction } from "./PlainTextEditor";
-import { ChapterVersionDrawer } from "../components/editor/ChapterVersionDrawer";
 import { CreatorCommandPalette, type CommandPaletteAction } from "../components/CreatorCommandPalette";
 import { ConflictResolutionModal } from "./ConflictResolutionModal";
 import { ConfirmChapterModal } from "./ConfirmChapterModal";
@@ -173,7 +178,7 @@ export function EditorRoute({
   }, [novelId]);
   const effectiveNovelId = novelId || boundNovelId;
   useEffect(() => {
-    setSelectedCharacterId(null);
+    setCenterSelection({ kind: "chapter" });
   }, [effectiveNovelId]);
 
   const [isDesktop, setIsDesktop] = useState(() =>
@@ -205,7 +210,7 @@ export function EditorRoute({
 
   const [activeTab, setActiveTab] = useState<"settings" | "outline" | "catalog" | "docs">("catalog");
   const [sidebarRefreshSeq, setSidebarRefreshSeq] = useState(0);
-  const [selectedCharacterId, setSelectedCharacterId] = useState<string | null>(null);
+  const [centerSelection, setCenterSelection] = useState<CenterWorkspaceSelection>({ kind: "chapter" });
   const [fontSize, setFontSize] = useState(18);
   const [workbenchOpen, setWorkbenchOpen] = useState(() => {
     const params = new URL(window.location.href).searchParams;
@@ -257,7 +262,6 @@ export function EditorRoute({
     title: string;
     action: string;
   } | null>(null);
-  const [versionDrawerOpen, setVersionDrawerOpen] = useState(false);
   const [inlineTitleEditing, setInlineTitleEditing] = useState(false);
   const [inlineTitleValue, setInlineTitleValue] = useState("");
   const [selectionPrompt, setSelectionPrompt] = useState<string | null>(null);
@@ -274,9 +278,61 @@ export function EditorRoute({
   const [activeChapter, setActiveChapter] = useState<Chapter | null>(null);
   const [characters, setCharacters] = useState<Character[]>([]);
   const [lore, setLore] = useState<LoreEntry[]>([]);
-  const selectedCharacter = selectedCharacterId
-    ? characters.find((c) => c.id === selectedCharacterId) ?? null
-    : null;
+  const {
+    outlineNodes,
+    setOutlineNodes,
+    beats,
+    setBeats,
+    scenes,
+    setScenes,
+    clues,
+    setClues,
+    relations,
+    setRelations,
+    knowledgeDocs,
+    setKnowledgeDocs,
+    mediaAssets,
+    setMediaAssets,
+    extraLoading,
+    extraError,
+    loadExtraDomains,
+  } = useEditorExtraDomains(effectiveNovelId, sidebarRefreshSeq);
+  const selectedCharacter =
+    centerSelection.kind === "character"
+      ? characters.find((c) => c.id === centerSelection.id) ?? null
+      : null;
+  const selectedLore =
+    centerSelection.kind === "lore"
+      ? lore.find((l) => l.id === centerSelection.id) ?? null
+      : null;
+  const selectedRelation =
+    centerSelection.kind === "relation"
+      ? relations.find((r) => r.id === centerSelection.id) ?? null
+      : null;
+  const selectedOutlineNode =
+    centerSelection.kind === "outline_node"
+      ? outlineNodes.find((n) => n.id === centerSelection.id) ?? null
+      : null;
+  const selectedOutlineBeat =
+    centerSelection.kind === "outline_beat"
+      ? beats.find((b) => b.id === centerSelection.id) ?? null
+      : null;
+  const selectedScene =
+    centerSelection.kind === "scene"
+      ? scenes.find((s) => s.id === centerSelection.id) ?? null
+      : null;
+  const selectedClue =
+    centerSelection.kind === "clue"
+      ? clues.find((c) => c.id === centerSelection.id) ?? null
+      : null;
+  const selectedKnowledgeDoc =
+    centerSelection.kind === "knowledge_doc"
+      ? knowledgeDocs.find((d) => d.id === centerSelection.id) ?? null
+      : null;
+  const selectedMediaAsset =
+    centerSelection.kind === "media_asset"
+      ? mediaAssets.find((m) => m.id === centerSelection.id) ?? null
+      : null;
   const [currentRevision, setCurrentRevision] = useState<number | null>(null);
   const [saveStatus, setSaveStatus] = useState<"saved" | "saving" | "unsaved">("unsaved");
   const [lastSaveTime, setLastSaveTime] = useState("");
@@ -643,7 +699,7 @@ export function EditorRoute({
       toast.warning(t("editor.switchBlocked"));
       return;
     }
-    setSelectedCharacterId(null);
+    setCenterSelection({ kind: "chapter" });
     if (chapter.id === loadedChapterIdRef.current && !bodyLoadError) {
       if (!isDesktop) setMobileTab("writing");
       return;
@@ -1251,7 +1307,7 @@ export function EditorRoute({
       } finally {
         applyingServerBodyRef.current = false;
       }
-      setVersionDrawerOpen(false);
+      setCenterSelection({ kind: "chapter" });
       await refreshChapterVersions(updated.id);
       toast.success(t("editor.rollbackSuccess"));
     } catch (err) {
@@ -1600,18 +1656,35 @@ export function EditorRoute({
         setActiveTab("catalog");
       } else if (rt.startsWith("outline")) {
         setActiveTab("outline");
+        if (rt === "outline_node" && change.resource_id) {
+          setCenterSelection({ kind: "outline_node", id: change.resource_id });
+        } else if (rt === "outline_beat" && change.resource_id) {
+          setCenterSelection({ kind: "outline_beat", id: change.resource_id });
+        } else if (rt === "outline_scene" && change.resource_id) {
+          setCenterSelection({ kind: "scene", id: change.resource_id });
+        } else if (rt === "outline_clue" && change.resource_id) {
+          setCenterSelection({ kind: "clue", id: change.resource_id });
+        }
       } else if (rt === "character" || rt === "lore" || rt === "relation" || rt === "worldview_fact") {
         setActiveTab("settings");
         if (rt === "character" && change.resource_id) {
-          const matchedChar = characters.find((c) => c.id === change.resource_id);
-          if (matchedChar) setSelectedCharacterId(matchedChar.id);
+          setCenterSelection({ kind: "character", id: change.resource_id });
+        } else if (rt === "lore" && change.resource_id) {
+          setCenterSelection({ kind: "lore", id: change.resource_id });
+        } else if (rt === "relation" && change.resource_id) {
+          setCenterSelection({ kind: "relation", id: change.resource_id });
         }
       } else if (rt === "knowledge_doc" || rt === "media_asset") {
         setActiveTab("docs");
+        if (rt === "knowledge_doc" && change.resource_id) {
+          setCenterSelection({ kind: "knowledge_doc", id: change.resource_id });
+        } else if (rt === "media_asset" && change.resource_id) {
+          setCenterSelection({ kind: "media_asset", id: change.resource_id });
+        }
       }
       setSidebarOpen(true);
     },
-    [chapters, characters]
+    [chapters]
   );
 
   const hasPrevVersion = Boolean(activeChapter && isChapterLoaded && chapterVersions.length >= 2);
@@ -1913,6 +1986,16 @@ export function EditorRoute({
               characters={characters}
               charactersLoaded={charactersLoaded}
               lore={lore}
+              outlineNodes={outlineNodes}
+              beats={beats}
+              scenes={scenes}
+              clues={clues}
+              relations={relations}
+              knowledgeDocs={knowledgeDocs}
+              mediaAssets={mediaAssets}
+              extraLoading={extraLoading}
+              extraError={extraError}
+              onReloadExtraDomains={() => void loadExtraDomains()}
               loadError={loadError}
               activeChapter={activeChapter}
               activeTab={activeTab}
@@ -1931,13 +2014,19 @@ export function EditorRoute({
               onActiveChapterDeleted={handleActiveChapterDeleted}
               onCharactersChange={setCharacters}
               onLoreChange={setLore}
-              selectedCharacterId={selectedCharacterId}
-              onSelectCharacter={(char) => {
-                setSelectedCharacterId(char ? char.id : null);
-                if (char && !isDesktop) setMobileTab("writing");
+              onNodesChange={setOutlineNodes}
+              onBeatsChange={setBeats}
+              onScenesChange={setScenes}
+              onCluesChange={setClues}
+              onRelationsChange={setRelations}
+              onDocsChange={setKnowledgeDocs}
+              onMediaChange={setMediaAssets}
+              centerSelection={centerSelection}
+              onSelectCenter={(sel) => {
+                setCenterSelection(sel);
+                if (sel.kind !== "chapter" && !isDesktop) setMobileTab("writing");
               }}
               onRequestRefreshAll={handleRefreshWorkspace}
-              refreshSeq={sidebarRefreshSeq}
             />
 
             {/* Desktop 6px Right-Edge Draggable Splitter */}
@@ -2040,20 +2129,116 @@ export function EditorRoute({
               </div>
             )}
 
-            {/* Full-Bleed Center Content: Character Card Detail OR Prose Editor */}
+            {/* Full-Bleed Center Content: Version Timeline / Domain Cards OR Prose Editor */}
             <div className="flex-1 min-h-0 flex flex-col w-full bg-[var(--bg-paper)] overflow-hidden">
-              {selectedCharacter && effectiveNovelId ? (
+              {centerSelection.kind === "versions" && activeChapter ? (
+                <ChapterVersionPanel
+                  chapterId={activeChapter.id}
+                  chapterTitle={activeChapter.title}
+                  currentBody={bodyText}
+                  currentRevision={currentRevision ?? activeChapter.revision}
+                  versions={chapterVersions}
+                  rollingBack={rollingBack}
+                  disabledRollback={dirtyRef.current || saveStatus === "saving"}
+                  onRollbackVersion={(versionId) => void handleRollbackVersion(versionId)}
+                  onBackToEditor={() => setCenterSelection({ kind: "chapter" })}
+                />
+              ) : centerSelection.kind === "character" && selectedCharacter && effectiveNovelId ? (
                 <CharacterCardPanel
-                  novelId={effectiveNovelId}
                   character={selectedCharacter}
                   allCharacters={characters}
+                  allLore={lore}
+                  relations={relations}
                   activeChapterTitle={activeChapter?.title}
-                  refreshKey={sidebarRefreshSeq}
-                  onBackToEditor={() => setSelectedCharacterId(null)}
+                  onBackToEditor={() => setCenterSelection({ kind: "chapter" })}
                   onCharacterUpdated={(updated) => {
                     setCharacters((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
                   }}
-                  onSelectCharacter={(nextChar) => setSelectedCharacterId(nextChar.id)}
+                  onSelectCenter={setCenterSelection}
+                />
+              ) : (centerSelection.kind === "book" ||
+                  (centerSelection.kind === "lore" && selectedLore) ||
+                  (centerSelection.kind === "relation" && selectedRelation)) &&
+                effectiveNovelId ? (
+                <WorldviewDetailPanel
+                  mode={
+                    centerSelection.kind === "book"
+                      ? "book"
+                      : centerSelection.kind === "lore"
+                        ? "lore"
+                        : "relation"
+                  }
+                  novel={novel}
+                  loreItem={selectedLore}
+                  relationItem={selectedRelation}
+                  characters={characters}
+                  allLore={lore}
+                  relations={relations}
+                  activeChapterTitle={activeChapter?.title}
+                  onBackToEditor={() => setCenterSelection({ kind: "chapter" })}
+                  onNovelUpdated={setNovel}
+                  onLoreUpdated={(updated) => {
+                    setLore((prev) => prev.map((l) => (l.id === updated.id ? updated : l)));
+                  }}
+                  onRelationUpdated={(updated) => {
+                    setRelations((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+                  }}
+                  onSelectCenter={setCenterSelection}
+                />
+              ) : ((centerSelection.kind === "outline_node" && selectedOutlineNode) ||
+                  (centerSelection.kind === "outline_beat" && selectedOutlineBeat) ||
+                  (centerSelection.kind === "scene" && selectedScene) ||
+                  (centerSelection.kind === "clue" && selectedClue)) &&
+                effectiveNovelId ? (
+                <OutlineDetailPanel
+                  mode={
+                    centerSelection.kind === "outline_node"
+                      ? "outline_node"
+                      : centerSelection.kind === "outline_beat"
+                        ? "outline_beat"
+                        : centerSelection.kind === "scene"
+                          ? "scene"
+                          : "clue"
+                  }
+                  node={selectedOutlineNode}
+                  beat={selectedOutlineBeat}
+                  scene={selectedScene}
+                  clue={selectedClue}
+                  nodes={outlineNodes}
+                  beats={beats}
+                  scenes={scenes}
+                  chapters={chapters}
+                  characters={characters}
+                  lore={lore}
+                  activeChapterTitle={activeChapter?.title}
+                  onBackToEditor={() => setCenterSelection({ kind: "chapter" })}
+                  onOpenChapter={(chap) => selectChapter(chap)}
+                  onNodeUpdated={(updated) => {
+                    setOutlineNodes((prev) => prev.map((n) => (n.id === updated.id ? updated : n)));
+                  }}
+                  onBeatUpdated={(updated) => {
+                    setBeats((prev) => prev.map((b) => (b.id === updated.id ? updated : b)));
+                  }}
+                  onSceneUpdated={(updated) => {
+                    setScenes((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+                  }}
+                  onClueUpdated={(updated) => {
+                    setClues((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+                  }}
+                  onSelectCenter={setCenterSelection}
+                />
+              ) : ((centerSelection.kind === "knowledge_doc" && selectedKnowledgeDoc) ||
+                  (centerSelection.kind === "media_asset" && selectedMediaAsset)) &&
+                effectiveNovelId ? (
+                <DocsDetailPanel
+                  mode={centerSelection.kind === "knowledge_doc" ? "knowledge_doc" : "media_asset"}
+                  doc={selectedKnowledgeDoc}
+                  media={selectedMediaAsset}
+                  activeChapterTitle={activeChapter?.title}
+                  onBackToEditor={() => setCenterSelection({ kind: "chapter" })}
+                  onDocUpdated={(updated) => {
+                    setKnowledgeDocs((prev) => prev.map((d) => (d.id === updated.id ? updated : d)));
+                  }}
                 />
               ) : !effectiveNovelId ? (
                 <div className="flex-1 flex flex-col items-center justify-center p-8 text-center text-[var(--text-muted)] space-y-3">
@@ -2148,7 +2333,7 @@ export function EditorRoute({
                           icon={<History className="w-3.5 h-3.5" />}
                           onClick={() => {
                             if (activeChapter) void refreshChapterVersions(activeChapter.id);
-                            setVersionDrawerOpen(true);
+                            setCenterSelection({ kind: "versions" });
                           }}
                         >
                           版本时间轴
@@ -2562,21 +2747,6 @@ export function EditorRoute({
         onAdoptSuggestion={handleAdoptComplianceSuggestion}
       />
 
-      {activeChapter && (
-        <ChapterVersionDrawer
-          open={versionDrawerOpen}
-          chapterId={activeChapter.id}
-          chapterTitle={activeChapter.title}
-          currentBody={bodyText}
-          currentRevision={currentRevision ?? activeChapter.revision}
-          versions={chapterVersions}
-          rollingBack={rollingBack}
-          disabledRollback={dirtyRef.current || saveStatus === "saving"}
-          onRollbackVersion={(versionId) => void handleRollbackVersion(versionId)}
-          onClose={() => setVersionDrawerOpen(false)}
-        />
-      )}
-
       <CreatorCommandPalette
         actions={[
           {
@@ -2623,7 +2793,7 @@ export function EditorRoute({
             icon: <History className="w-3.5 h-3.5" />,
             onSelect: () => {
               if (activeChapter) void refreshChapterVersions(activeChapter.id);
-              setVersionDrawerOpen(true);
+              setCenterSelection({ kind: "versions" });
             },
           },
           {

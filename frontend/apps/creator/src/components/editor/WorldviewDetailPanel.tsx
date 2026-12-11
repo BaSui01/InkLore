@@ -1,0 +1,701 @@
+import React, { useEffect, useMemo, useState } from "react";
+import {
+  ArrowLeft,
+  ArrowRight,
+  BookMarked,
+  BookOpen,
+  Check,
+  GitFork,
+  Pencil,
+  Sparkles,
+  X,
+} from "lucide-react";
+import { Badge, Button, Input, Textarea, cn, useToast } from "@inklore/ui";
+import { getApiSDK, reportSafeDiagnostic, safeErrorText } from "@inklore/transport";
+import { useTranslation } from "@inklore/i18n";
+import type {
+  Character,
+  LoreCategory,
+  LoreEntry,
+  Novel,
+  WorldRelation,
+} from "@inklore/contracts";
+import type { CenterWorkspaceSelection } from "./workspaceSelection";
+
+export interface WorldviewDetailPanelProps {
+  mode: "book" | "lore" | "relation";
+  novel: Novel | null;
+  loreItem?: LoreEntry | null;
+  relationItem?: WorldRelation | null;
+  characters: Character[];
+  allLore: LoreEntry[];
+  relations: WorldRelation[];
+  activeChapterTitle?: string;
+  onBackToEditor: () => void;
+  onNovelUpdated: (updated: Novel) => void;
+  onLoreUpdated: (updated: LoreEntry) => void;
+  onRelationUpdated: (updated: WorldRelation) => void;
+  onSelectCenter: (selection: CenterWorkspaceSelection) => void;
+}
+
+const LORE_CATEGORY_OPTIONS: Array<{ value: LoreCategory; label: string }> = [
+  { value: "faction", label: "势力组织" },
+  { value: "place", label: "地理疆域" },
+  { value: "system", label: "修炼/规则体系" },
+  { value: "item", label: "神兵法宝" },
+  { value: "history", label: "历史纪年" },
+  { value: "other", label: "其他设定" },
+];
+
+const NOVEL_CATEGORY_SUGGESTIONS = ["玄幻", "仙侠", "科幻", "都市", "悬疑", "历史", "奇幻", "轻小说"];
+
+function normalizeLoreCategory(cat: string | undefined): LoreCategory {
+  if (
+    cat === "faction" ||
+    cat === "place" ||
+    cat === "system" ||
+    cat === "item" ||
+    cat === "history" ||
+    cat === "other"
+  ) {
+    return cat;
+  }
+  if (cat === "power_system") return "system";
+  if (cat === "geography") return "place";
+  return "other";
+}
+
+function loreCategoryLabel(cat: string | undefined): string {
+  switch (normalizeLoreCategory(cat)) {
+    case "faction":
+      return "势力组织";
+    case "place":
+      return "地理疆域";
+    case "system":
+      return "规则体系";
+    case "item":
+      return "神兵法宝";
+    case "history":
+      return "历史纪年";
+    default:
+      return "其他设定";
+  }
+}
+
+export function WorldviewDetailPanel({
+  mode,
+  novel,
+  loreItem,
+  relationItem,
+  characters,
+  allLore,
+  relations,
+  activeChapterTitle,
+  onBackToEditor,
+  onNovelUpdated,
+  onLoreUpdated,
+  onRelationUpdated,
+  onSelectCenter,
+}: WorldviewDetailPanelProps) {
+  const { t } = useTranslation();
+  const toast = useToast();
+  const api = getApiSDK();
+
+  const [editing, setEditing] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  // Book form state
+  const [novelTitle, setNovelTitle] = useState("");
+  const [novelCategory, setNovelCategory] = useState("");
+  const [novelSummary, setNovelSummary] = useState("");
+  const [novelLogline, setNovelLogline] = useState("");
+  const [novelTone, setNovelTone] = useState("");
+  const [novelPov, setNovelPov] = useState("");
+  const [novelAudience, setNovelAudience] = useState("");
+  const [novelTargetWords, setNovelTargetWords] = useState("100000");
+  const [novelTargetDate, setNovelTargetDate] = useState("");
+  const [novelTags, setNovelTags] = useState("");
+
+  // Lore form state
+  const [loreTitle, setLoreTitle] = useState("");
+  const [loreCategory, setLoreCategory] = useState<LoreCategory>("system");
+  const [loreDesc, setLoreDesc] = useState("");
+  const [loreStatus, setLoreStatus] = useState<"active" | "archived">("active");
+
+  // Relation form state
+  const [relSubjectId, setRelSubjectId] = useState("");
+  const [relObjectId, setRelObjectId] = useState("");
+  const [relPredicate, setRelPredicate] = useState("");
+  const [relWeight, setRelWeight] = useState("60");
+  const [relDesc, setRelDesc] = useState("");
+  const [relStatus, setRelStatus] = useState<"active" | "retired">("active");
+
+  const activeId =
+    mode === "book" ? novel?.id ?? "" : mode === "lore" ? loreItem?.id ?? "" : relationItem?.id ?? "";
+  const activeRevision =
+    mode === "book"
+      ? novel?.revision ?? 0
+      : mode === "lore"
+        ? loreItem?.revision ?? 0
+        : relationItem?.revision ?? 0;
+
+  useEffect(() => {
+    setEditing(false);
+    if (mode === "book" && novel) {
+      setNovelTitle(novel.title);
+      setNovelCategory(novel.category || "");
+      setNovelSummary(novel.summary || "");
+      setNovelLogline(novel.logline || "");
+      setNovelTone(novel.tone || "");
+      setNovelPov(novel.narrative_pov || "");
+      setNovelAudience(novel.target_audience || "");
+      setNovelTargetWords(String(novel.target_words ?? 100000));
+      setNovelTargetDate(novel.target_completion_date || "");
+      setNovelTags((novel.tags ?? []).join(", "));
+    } else if (mode === "lore" && loreItem) {
+      setLoreTitle(loreItem.title);
+      setLoreCategory(normalizeLoreCategory(loreItem.category));
+      setLoreDesc(loreItem.description || loreItem.content || "");
+      setLoreStatus(loreItem.status === "archived" ? "archived" : "active");
+    } else if (mode === "relation" && relationItem) {
+      setRelSubjectId(relationItem.subject_id);
+      setRelObjectId(relationItem.object_id);
+      setRelPredicate(relationItem.predicate);
+      setRelWeight(String(relationItem.weight));
+      setRelDesc(relationItem.description || "");
+      setRelStatus(relationItem.status === "retired" ? "retired" : "active");
+    }
+  }, [mode, activeId, activeRevision]);
+
+  const entityOptions = useMemo(() => {
+    const chars = characters.map((c) => ({ id: c.id, kind: "character" as const, label: `[角色] ${c.name}`, name: c.name }));
+    const lores = allLore.map((l) => ({ id: l.id, kind: "lore" as const, label: `[设定] ${l.title}`, name: l.title }));
+    return [...chars, ...lores];
+  }, [characters, allLore]);
+
+  const entityById = useMemo(() => {
+    const map = new Map<string, { id: string; kind: "character" | "lore"; name: string }>();
+    for (const item of entityOptions) map.set(item.id, item);
+    return map;
+  }, [entityOptions]);
+
+  const handleSave = async () => {
+    setSaving(true);
+    try {
+      if (mode === "book" && novel) {
+        if (!novelTitle.trim()) return;
+        const targetWords = Math.max(0, Math.min(100000000, Math.round(Number(novelTargetWords) || 0)));
+        const parsedTags = novelTags
+          .split(/[,，\n]+/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+        const updated = await api.content.updateNovel(novel.id, {
+          expected_revision: novel.revision,
+          title: novelTitle.trim(),
+          summary: novelSummary.trim(),
+          category: novelCategory.trim() || "未分类",
+          target_words: targetWords,
+          target_completion_date: novelTargetDate.trim() || null,
+          logline: novelLogline.trim(),
+          tags: parsedTags,
+          tone: novelTone.trim(),
+          narrative_pov: novelPov.trim(),
+          target_audience: novelAudience.trim(),
+          cover_file_id: novel.cover_file_id ?? null,
+          cover_prompt: novel.cover_prompt ?? "",
+        });
+        onNovelUpdated(updated);
+        toast.success("已更新书籍简介与档案");
+      } else if (mode === "lore" && loreItem) {
+        if (!loreTitle.trim()) return;
+        const updated = await api.worldview.updateLore(loreItem.id, {
+          expected_revision: loreItem.revision,
+          title: loreTitle.trim().slice(0, 120),
+          description: loreDesc.trim(),
+          category: loreCategory,
+          status: loreStatus,
+          portrait_file_id: loreItem.portrait_file_id ?? null,
+          profile: loreItem.profile || {},
+        });
+        onLoreUpdated(updated);
+        toast.success(`已更新词条：${updated.title}`);
+      } else if (mode === "relation" && relationItem) {
+        if (!relSubjectId || !relObjectId || !relPredicate.trim()) return;
+        const weight = Math.max(0, Math.min(100, Math.round(Number(relWeight) || 0)));
+        const updated = await api.worldview.updateRelation(relationItem.id, {
+          expected_revision: relationItem.revision,
+          subject_id: relSubjectId,
+          predicate: relPredicate.trim().slice(0, 60),
+          object_id: relObjectId,
+          description: relDesc.trim().slice(0, 2000),
+          weight,
+          status: relStatus,
+        });
+        onRelationUpdated(updated);
+        toast.success("已更新人物与设定关系");
+      }
+      setEditing(false);
+    } catch (err) {
+      reportSafeDiagnostic("creator.worldview_panel_save_failed", err);
+      toast.error(safeErrorText(err, t));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const renderEntityButton = (id: string) => {
+    const ent = entityById.get(id);
+    if (!ent) return <span className="font-semibold text-[var(--text-primary)]">{id.slice(0, 8)}</span>;
+    return (
+      <button
+        type="button"
+        onClick={() =>
+          onSelectCenter(
+            ent.kind === "character"
+              ? { kind: "character", id: ent.id }
+              : { kind: "lore", id: ent.id }
+          )
+        }
+        className="font-semibold text-[var(--action-primary)] hover:underline cursor-pointer"
+      >
+        {ent.name}
+      </button>
+    );
+  };
+
+  const headerTitle =
+    mode === "book"
+      ? novel?.title || "书籍设定"
+      : mode === "lore"
+        ? loreItem?.title || "世界观词条"
+        : relationItem
+          ? `${entityById.get(relationItem.subject_id)?.name || "主体"} · ${relationItem.predicate} · ${entityById.get(relationItem.object_id)?.name || "客体"}`
+          : "关系详情";
+
+  const loreRelations = useMemo(() => {
+    if (mode !== "lore" || !loreItem) return [];
+    return relations.filter((r) => r.subject_id === loreItem.id || r.object_id === loreItem.id);
+  }, [mode, loreItem, relations]);
+
+  const loreProfileEntries = useMemo(() => {
+    if (!loreItem?.profile) return [];
+    return Object.entries(loreItem.profile).filter(([, v]) => typeof v === "string" && v.trim());
+  }, [loreItem]);
+
+  return (
+    <div className="flex-1 min-h-0 flex flex-col w-full bg-[var(--bg-paper)] overflow-hidden">
+      {/* Top Bar */}
+      <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)]/80 bg-[var(--bg-surface)]/45 px-5 sm:px-7 py-2.5">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            icon={<ArrowLeft className="w-3.5 h-3.5" />}
+            onClick={onBackToEditor}
+            className="shrink-0"
+          >
+            {activeChapterTitle ? `返回正文 · ${activeChapterTitle}` : "返回正文"}
+          </Button>
+          <span className="h-4 w-px bg-[var(--border-subtle)] shrink-0" aria-hidden="true" />
+          <div className="flex items-center gap-2 min-w-0">
+            {mode === "book" ? (
+              <BookOpen className="w-4 h-4 text-[var(--action-primary)] shrink-0" />
+            ) : mode === "lore" ? (
+              <BookMarked className="w-4 h-4 text-[var(--action-primary)] shrink-0" />
+            ) : (
+              <GitFork className="w-4 h-4 text-[var(--action-primary)] shrink-0" />
+            )}
+            <h2 className="truncate text-base font-bold text-[var(--text-primary)]">{headerTitle}</h2>
+            {mode === "book" && novel && (
+              <Badge size="sm" variant="secondary">
+                {novel.category || "未分类"}
+              </Badge>
+            )}
+            {mode === "lore" && loreItem && (
+              <>
+                <Badge size="sm" variant="secondary">
+                  {loreCategoryLabel(loreItem.category)}
+                </Badge>
+                {loreItem.status === "archived" && (
+                  <Badge size="sm" variant="warning">
+                    已归档
+                  </Badge>
+                )}
+              </>
+            )}
+            {mode === "relation" && relationItem?.status === "retired" && (
+              <Badge size="sm" variant="warning">
+                已停用
+              </Badge>
+            )}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          {editing ? (
+            <>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                icon={<X className="w-3.5 h-3.5" />}
+                disabled={saving}
+                onClick={() => setEditing(false)}
+              >
+                取消
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="primary"
+                icon={<Check className="w-3.5 h-3.5" />}
+                loading={saving}
+                onClick={() => void handleSave()}
+              >
+                保存修改
+              </Button>
+            </>
+          ) : (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              icon={<Pencil className="w-3.5 h-3.5" />}
+              onClick={() => setEditing(true)}
+            >
+              编辑
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {/* Scrollable Body */}
+      <div className="flex-1 min-h-0 overflow-y-auto px-5 sm:px-8 py-6">
+        {mode === "book" && novel && (
+          editing ? (
+            <div className="max-w-4xl space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-[var(--text-secondary)]">作品书名 *</label>
+                  <Input value={novelTitle} onChange={(e) => setNovelTitle(e.target.value)} />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-[var(--text-secondary)]">题材分类</label>
+                  <Input
+                    value={novelCategory}
+                    onChange={(e) => setNovelCategory(e.target.value)}
+                    list="center-novel-cat-opts"
+                  />
+                  <datalist id="center-novel-cat-opts">
+                    {NOVEL_CATEGORY_SUGGESTIONS.map((item) => (
+                      <option key={item} value={item} />
+                    ))}
+                  </datalist>
+                </div>
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-[var(--text-secondary)]">一句话核心卖点</label>
+                <Input value={novelLogline} onChange={(e) => setNovelLogline(e.target.value)} />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-[var(--text-secondary)]">书籍简介</label>
+                <Textarea rows={5} value={novelSummary} onChange={(e) => setNovelSummary(e.target.value)} />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-[var(--text-secondary)]">基调文风</label>
+                  <Input value={novelTone} onChange={(e) => setNovelTone(e.target.value)} />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-[var(--text-secondary)]">叙事视角</label>
+                  <Input value={novelPov} onChange={(e) => setNovelPov(e.target.value)} />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-[var(--text-secondary)]">目标读者</label>
+                  <Input value={novelAudience} onChange={(e) => setNovelAudience(e.target.value)} />
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-[var(--text-secondary)]">目标字数</label>
+                  <Input
+                    type="number"
+                    min={0}
+                    value={novelTargetWords}
+                    onChange={(e) => setNovelTargetWords(e.target.value)}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-[var(--text-secondary)]">预计完本日期</label>
+                  <Input
+                    type="date"
+                    value={novelTargetDate}
+                    onChange={(e) => setNovelTargetDate(e.target.value)}
+                  />
+                </div>
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-[var(--text-secondary)]">作品标签（逗号分隔）</label>
+                <Input value={novelTags} onChange={(e) => setNovelTags(e.target.value)} />
+              </div>
+            </div>
+          ) : (
+            <div className="max-w-5xl space-y-6 select-text">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/45 p-3.5 tabular-nums">
+                  <div className="text-[11px] font-semibold text-[var(--text-muted)]">写作字数进度</div>
+                  <div className="mt-1 text-sm font-mono font-bold text-[var(--text-primary)]">
+                    {novel.word_count.toLocaleString()} / {novel.target_words.toLocaleString()} 字
+                  </div>
+                </div>
+                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/45 p-3.5">
+                  <div className="text-[11px] font-semibold text-[var(--text-muted)]">基调文风</div>
+                  <div className="mt-1 text-sm font-medium text-[var(--text-primary)]">
+                    {novel.tone?.trim() || "未设置"}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/45 p-3.5">
+                  <div className="text-[11px] font-semibold text-[var(--text-muted)]">叙事视角</div>
+                  <div className="mt-1 text-sm font-medium text-[var(--text-primary)]">
+                    {novel.narrative_pov?.trim() || "未设置"}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/45 p-3.5 tabular-nums">
+                  <div className="text-[11px] font-semibold text-[var(--text-muted)]">目标读者 · 完本</div>
+                  <div className="mt-1 text-sm font-medium text-[var(--text-primary)] truncate">
+                    {(novel.target_audience?.trim() || "未设置") +
+                      (novel.target_completion_date ? ` · ${novel.target_completion_date}` : "")}
+                  </div>
+                </div>
+              </div>
+
+              <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/55 p-4 sm:p-5 space-y-2">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-muted)]">
+                  <Sparkles className="w-3.5 h-3.5 text-[var(--action-primary)]" />
+                  <span>核心卖点</span>
+                </div>
+                <p className="text-sm text-[var(--text-primary)] leading-relaxed">
+                  {novel.logline?.trim() || "暂未填写一句话核心卖点，点击右上角「编辑」补充。"}
+                </p>
+              </section>
+
+              <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/55 p-4 sm:p-5 space-y-2">
+                <h3 className="text-xs font-semibold text-[var(--text-muted)]">书籍简介与大纲导读</h3>
+                <p className="text-sm text-[var(--text-primary)] leading-relaxed whitespace-pre-wrap">
+                  {novel.summary?.trim() || "暂未填写书籍简介。"}
+                </p>
+              </section>
+
+              {(novel.tags?.length || 0) > 0 && (
+                <div className="flex flex-wrap gap-2">
+                  {(novel.tags || []).map((tag) => (
+                    <Badge key={tag} size="sm" variant="outline">
+                      {tag}
+                    </Badge>
+                  ))}
+                </div>
+              )}
+            </div>
+          )
+        )}
+
+        {mode === "lore" && loreItem && (
+          editing ? (
+            <div className="max-w-4xl space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="sm:col-span-2 space-y-1">
+                  <label className="text-xs font-medium text-[var(--text-secondary)]">词条标题 *</label>
+                  <Input value={loreTitle} onChange={(e) => setLoreTitle(e.target.value)} />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-[var(--text-secondary)]">设定分类</label>
+                  <select
+                    value={loreCategory}
+                    onChange={(e) => setLoreCategory(e.target.value as LoreCategory)}
+                    className="h-9 w-full rounded-lg border border-[var(--border-control)] bg-[var(--bg-surface)] px-2.5 text-sm text-[var(--text-primary)]"
+                  >
+                    {LORE_CATEGORY_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-[var(--text-secondary)]">词条状态</label>
+                <select
+                  value={loreStatus}
+                  onChange={(e) => setLoreStatus(e.target.value === "archived" ? "archived" : "active")}
+                  className="h-9 w-full sm:w-48 rounded-lg border border-[var(--border-control)] bg-[var(--bg-surface)] px-2.5 text-sm text-[var(--text-primary)]"
+                >
+                  <option value="active">活跃</option>
+                  <option value="archived">已归档</option>
+                </select>
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-[var(--text-secondary)]">设定详述</label>
+                <Textarea rows={8} value={loreDesc} onChange={(e) => setLoreDesc(e.target.value)} />
+              </div>
+            </div>
+          ) : (
+            <div className="max-w-5xl space-y-6 select-text">
+              <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/55 p-4 sm:p-5 space-y-2">
+                <h3 className="text-xs font-semibold text-[var(--text-muted)]">世界观词条内容</h3>
+                <p className="text-sm text-[var(--text-primary)] leading-relaxed whitespace-pre-wrap">
+                  {loreItem.description || loreItem.content || "暂无详细设定描述。"}
+                </p>
+              </section>
+
+              {loreProfileEntries.length > 0 && (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {loreProfileEntries.map(([key, val]) => (
+                    <div
+                      key={key}
+                      className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/45 p-3.5 space-y-1"
+                    >
+                      <div className="text-[11px] font-semibold text-[var(--text-muted)]">{key}</div>
+                      <div className="text-sm text-[var(--text-primary)] whitespace-pre-wrap">
+                        {String(val)}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {loreRelations.length > 0 && (
+                <section className="space-y-2.5">
+                  <h3 className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--text-muted)]">
+                    <GitFork className="w-3.5 h-3.5" />
+                    <span>关联图谱 ({loreRelations.length})</span>
+                  </h3>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                    {loreRelations.map((rel) => (
+                      <div
+                        key={rel.id}
+                        className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/45 p-3 space-y-1.5"
+                      >
+                        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                          {renderEntityButton(rel.subject_id)}
+                          <ArrowRight className="w-3 h-3 text-[var(--text-muted)]" />
+                          <button
+                            type="button"
+                            onClick={() => onSelectCenter({ kind: "relation", id: rel.id })}
+                            className="cursor-pointer"
+                          >
+                            <Badge size="sm" variant="default">
+                              {rel.predicate}
+                            </Badge>
+                          </button>
+                          <ArrowRight className="w-3 h-3 text-[var(--text-muted)]" />
+                          {renderEntityButton(rel.object_id)}
+                        </div>
+                        {rel.description && (
+                          <p className="text-xs text-[var(--text-secondary)]">{rel.description}</p>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              )}
+            </div>
+          )
+        )}
+
+        {mode === "relation" && relationItem && (
+          editing ? (
+            <div className="max-w-4xl space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-[var(--text-secondary)]">主体</label>
+                  <select
+                    value={relSubjectId}
+                    onChange={(e) => setRelSubjectId(e.target.value)}
+                    className="h-9 w-full rounded-lg border border-[var(--border-control)] bg-[var(--bg-surface)] px-2.5 text-sm text-[var(--text-primary)]"
+                  >
+                    {entityOptions.map((opt) => (
+                      <option key={opt.id} value={opt.id}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-[var(--text-secondary)]">关系谓词 *</label>
+                  <Input value={relPredicate} onChange={(e) => setRelPredicate(e.target.value)} />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-[var(--text-secondary)]">客体</label>
+                  <select
+                    value={relObjectId}
+                    onChange={(e) => setRelObjectId(e.target.value)}
+                    className="h-9 w-full rounded-lg border border-[var(--border-control)] bg-[var(--bg-surface)] px-2.5 text-sm text-[var(--text-primary)]"
+                  >
+                    {entityOptions.map((opt) => (
+                      <option key={opt.id} value={opt.id}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-[var(--text-secondary)]">羁绊强度 (0-100)</label>
+                  <Input
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={relWeight}
+                    onChange={(e) => setRelWeight(e.target.value)}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-[var(--text-secondary)]">关系状态</label>
+                  <select
+                    value={relStatus}
+                    onChange={(e) => setRelStatus(e.target.value === "retired" ? "retired" : "active")}
+                    className="h-9 w-full rounded-lg border border-[var(--border-control)] bg-[var(--bg-surface)] px-2.5 text-sm text-[var(--text-primary)]"
+                  >
+                    <option value="active">活跃</option>
+                    <option value="retired">已停用</option>
+                  </select>
+                </div>
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-[var(--text-secondary)]">关系说明</label>
+                <Textarea rows={4} value={relDesc} onChange={(e) => setRelDesc(e.target.value)} />
+              </div>
+            </div>
+          ) : (
+            <div className="max-w-4xl space-y-6 select-text">
+              <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/55 p-5 flex flex-wrap items-center justify-between gap-4">
+                <div className="flex flex-wrap items-center gap-2.5 text-base">
+                  {renderEntityButton(relationItem.subject_id)}
+                  <ArrowRight className="w-4 h-4 text-[var(--text-muted)]" />
+                  <Badge size="md" variant="info">
+                    {relationItem.predicate}
+                  </Badge>
+                  <ArrowRight className="w-4 h-4 text-[var(--text-muted)]" />
+                  {renderEntityButton(relationItem.object_id)}
+                </div>
+                <div className="flex items-center gap-2 text-xs font-mono tabular-nums text-[var(--text-muted)]">
+                  <span>羁绊强度</span>
+                  <span className="font-bold text-[var(--text-primary)]">{relationItem.weight}/100</span>
+                </div>
+              </section>
+
+              <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/55 p-5 space-y-2">
+                <h3 className="text-xs font-semibold text-[var(--text-muted)]">关系脉络与背景说明</h3>
+                <p className="text-sm text-[var(--text-primary)] leading-relaxed whitespace-pre-wrap">
+                  {relationItem.description || "暂无关系说明，点击右上角「编辑」补充。"}
+                </p>
+              </section>
+            </div>
+          )
+        )}
+      </div>
+    </div>
+  );
+}

@@ -15,6 +15,7 @@ import { getApiSDK, reportSafeDiagnostic, safeErrorText } from "@inklore/transpo
 import { useTranslation } from "@inklore/i18n";
 import { useWorkspaceSync } from "../../context/WorkspaceSyncContext";
 import { KnowledgeCategory, KnowledgeDoc, MediaAsset } from "@inklore/contracts";
+import { isCenterSelectionActive, type CenterWorkspaceSelection } from "./workspaceSelection";
 
 export type DocsSubTab = "knowledge" | "media";
 
@@ -24,6 +25,8 @@ export interface SidebarDocsTabProps {
   mediaAssets: MediaAsset[];
   loading: boolean;
   searchQuery: string;
+  centerSelection?: CenterWorkspaceSelection;
+  onSelectCenter?: (selection: CenterWorkspaceSelection) => void;
   onDocsChange: React.Dispatch<React.SetStateAction<KnowledgeDoc[]>>;
   onMediaChange: React.Dispatch<React.SetStateAction<MediaAsset[]>>;
 }
@@ -86,6 +89,8 @@ export function SidebarDocsTab({
   mediaAssets,
   loading,
   searchQuery,
+  centerSelection,
+  onSelectCenter,
   onDocsChange,
   onMediaChange,
 }: SidebarDocsTabProps) {
@@ -230,8 +235,12 @@ export function SidebarDocsTab({
     if (!deletingDoc) return;
     setDocDeleting(true);
     try {
-      await api.content.deleteKnowledgeDoc(deletingDoc.id, deletingDoc.revision);
-      onDocsChange((prev) => prev.filter((d) => d.id !== deletingDoc.id));
+      const removedId = deletingDoc.id;
+      await api.content.deleteKnowledgeDoc(removedId, deletingDoc.revision);
+      onDocsChange((prev) => prev.filter((d) => d.id !== removedId));
+      if (isCenterSelectionActive(centerSelection, "knowledge_doc", removedId)) {
+        onSelectCenter?.({ kind: "chapter" });
+      }
       setDeletingDoc(null);
       toast.success("知识文档已删除");
     } catch (err) {
@@ -246,8 +255,12 @@ export function SidebarDocsTab({
     if (!deletingMedia) return;
     setMediaDeleting(true);
     try {
-      await api.content.deleteMedia(effectiveNovelId, deletingMedia.id);
-      onMediaChange((prev) => prev.filter((m) => m.id !== deletingMedia.id));
+      const removedId = deletingMedia.id;
+      await api.content.deleteMedia(effectiveNovelId, removedId);
+      onMediaChange((prev) => prev.filter((m) => m.id !== removedId));
+      if (isCenterSelectionActive(centerSelection, "media_asset", removedId)) {
+        onSelectCenter?.({ kind: "chapter" });
+      }
       if (previewMedia?.id === deletingMedia.id) setPreviewMedia(null);
       setDeletingMedia(null);
       toast.success("视觉素材已删除");
@@ -292,10 +305,27 @@ export function SidebarDocsTab({
             </div>
           ) : (
             <div className="space-y-1.5">
-              {filteredDocs.map((doc) => (
+              {filteredDocs.map((doc) => {
+                const isSelected = isCenterSelectionActive(centerSelection, "knowledge_doc", doc.id);
+                return (
                 <div
                   key={doc.id}
-                  className="p-2 rounded-xl bg-[var(--bg-subtle)]/45 border border-[var(--border-decorative)] space-y-1"
+                  role="button"
+                  tabIndex={0}
+                  aria-pressed={isSelected}
+                  onClick={() => onSelectCenter?.({ kind: "knowledge_doc", id: doc.id })}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      onSelectCenter?.({ kind: "knowledge_doc", id: doc.id });
+                    }
+                  }}
+                  className={cn(
+                    "p-2 rounded-xl border space-y-1 transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]/40",
+                    isSelected
+                      ? "border-[var(--action-primary)] bg-[var(--action-primary)]/8 ring-1 ring-[var(--action-primary)]/25"
+                      : "bg-[var(--bg-subtle)]/45 border-[var(--border-decorative)] hover:bg-[var(--bg-subtle)]/80 hover:border-[var(--border-control)]"
+                  )}
                 >
                   <div className="flex items-start justify-between gap-1.5">
                     <div className="min-w-0 flex-1 space-y-0.5">
@@ -327,7 +357,10 @@ export function SidebarDocsTab({
                       <button
                         type="button"
                         disabled={togglingPinId === doc.id}
-                        onClick={() => handleTogglePin(doc)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleTogglePin(doc);
+                        }}
                         title={doc.pinned ? "取消置顶" : "置顶注入上下文"}
                         aria-label={`${doc.pinned ? "取消置顶" : "置顶"} ${doc.title}`}
                         className={cn(
@@ -341,7 +374,10 @@ export function SidebarDocsTab({
                       </button>
                       <button
                         type="button"
-                        onClick={() => openEditDoc(doc)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openEditDoc(doc);
+                        }}
                         aria-label={`编辑文档 ${doc.title}`}
                         className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
                       >
@@ -349,7 +385,10 @@ export function SidebarDocsTab({
                       </button>
                       <button
                         type="button"
-                        onClick={() => setDeletingDoc(doc)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setDeletingDoc(doc);
+                        }}
                         aria-label={`删除文档 ${doc.title}`}
                         className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--status-danger)] cursor-pointer"
                       >
@@ -362,10 +401,10 @@ export function SidebarDocsTab({
                   </p>
                   <div className="flex items-center justify-between text-[10px] text-[var(--text-muted)] font-mono tabular-nums">
                     <span>{doc.content.length.toLocaleString()} 字</span>
-                    <span>rev.{doc.revision}</span>
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
@@ -388,14 +427,26 @@ export function SidebarDocsTab({
               {filteredMedia.map((asset) => {
                 const imgUrl = `/v1/platform/files/${encodeURIComponent(asset.file_id)}/download`;
                 const failed = Boolean(failedMediaIds[asset.id]);
+                const isSelected = isCenterSelectionActive(centerSelection, "media_asset", asset.id);
                 return (
                   <div
                     key={asset.id}
-                    className="group relative rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-subtle)]/40 overflow-hidden"
+                    className={cn(
+                      "group relative rounded-xl border overflow-hidden transition-colors",
+                      isSelected
+                        ? "border-[var(--action-primary)] bg-[var(--action-primary)]/8 ring-1 ring-[var(--action-primary)]/25"
+                        : "border-[var(--border-decorative)] bg-[var(--bg-subtle)]/40 hover:border-[var(--border-control)]"
+                    )}
                   >
                     <button
                       type="button"
-                      onClick={() => setPreviewMedia(asset)}
+                      onClick={() => {
+                        if (onSelectCenter) {
+                          onSelectCenter({ kind: "media_asset", id: asset.id });
+                        } else {
+                          setPreviewMedia(asset);
+                        }
+                      }}
                       className="block w-full aspect-[4/3] bg-[var(--bg-paper)] overflow-hidden cursor-pointer"
                     >
                       {failed ? (
@@ -417,7 +468,10 @@ export function SidebarDocsTab({
                       </Badge>
                       <button
                         type="button"
-                        onClick={() => setDeletingMedia(asset)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setDeletingMedia(asset);
+                        }}
                         aria-label={`删除素材 ${asset.caption || asset.id}`}
                         className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--status-danger)] cursor-pointer"
                       >

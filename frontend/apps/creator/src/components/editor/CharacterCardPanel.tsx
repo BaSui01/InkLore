@@ -12,17 +12,18 @@ import {
 import { Badge, Button, Input, Textarea, cn, useToast } from "@inklore/ui";
 import { getApiSDK, reportSafeDiagnostic, safeErrorText } from "@inklore/transport";
 import { useTranslation } from "@inklore/i18n";
-import { Character, CharacterProfile, WorldRelation } from "@inklore/contracts";
+import { Character, CharacterProfile, LoreEntry, WorldRelation } from "@inklore/contracts";
+import type { CenterWorkspaceSelection } from "./workspaceSelection";
 
 export interface CharacterCardPanelProps {
-  novelId: string;
   character: Character;
   allCharacters: Character[];
+  allLore?: LoreEntry[];
+  relations: WorldRelation[];
   activeChapterTitle?: string;
-  refreshKey?: number;
   onBackToEditor: () => void;
   onCharacterUpdated: (updated: Character) => void;
-  onSelectCharacter?: (character: Character) => void;
+  onSelectCenter?: (selection: CenterWorkspaceSelection) => void;
 }
 
 type BackendRoleType = "protagonist" | "supporting" | "antagonist" | "other";
@@ -107,14 +108,14 @@ function parseAliases(raw: string): string[] {
 }
 
 export function CharacterCardPanel({
-  novelId,
   character,
   allCharacters,
+  allLore = [],
+  relations,
   activeChapterTitle,
-  refreshKey = 0,
   onBackToEditor,
   onCharacterUpdated,
-  onSelectCharacter,
+  onSelectCenter,
 }: CharacterCardPanelProps) {
   const { t } = useTranslation();
   const toast = useToast();
@@ -122,10 +123,7 @@ export function CharacterCardPanel({
 
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [relations, setRelations] = useState<WorldRelation[]>([]);
-  const [relationsLoading, setRelationsLoading] = useState(false);
 
-  // Edit form fields
   const [name, setName] = useState(character.name);
   const [roleType, setRoleType] = useState<BackendRoleType>(normalizeRoleForBackend(character.role_type));
   const [status, setStatus] = useState<"active" | "archived">(
@@ -138,7 +136,6 @@ export function CharacterCardPanel({
   const [abilities, setAbilities] = useState(profileStr(character.profile, "abilities"));
   const [motivation, setMotivation] = useState(profileStr(character.profile, "motivation"));
 
-  // Sync form state whenever selected character switches or revision updates
   useEffect(() => {
     setEditing(false);
     setName(character.name);
@@ -152,34 +149,17 @@ export function CharacterCardPanel({
     setMotivation(profileStr(character.profile, "motivation"));
   }, [character.id, character.revision]);
 
-  useEffect(() => {
-    if (!novelId) {
-      setRelations([]);
-      return;
-    }
-    let alive = true;
-    setRelationsLoading(true);
-    api.worldview
-      .listRelations(novelId, 100)
-      .then((list) => {
-        if (alive) setRelations(list);
-      })
-      .catch((err) => {
-        if (alive) reportSafeDiagnostic("creator.character_card_relations_failed", err);
-      })
-      .finally(() => {
-        if (alive) setRelationsLoading(false);
-      });
-    return () => {
-      alive = false;
-    };
-  }, [api, novelId, refreshKey]);
-
   const charById = useMemo(() => {
     const map = new Map<string, Character>();
     for (const c of allCharacters) map.set(c.id, c);
     return map;
   }, [allCharacters]);
+
+  const loreById = useMemo(() => {
+    const map = new Map<string, LoreEntry>();
+    for (const l of allLore) map.set(l.id, l);
+    return map;
+  }, [allLore]);
 
   const relatedLinks = useMemo(() => {
     return relations.filter((r) => r.subject_id === character.id || r.object_id === character.id);
@@ -244,7 +224,6 @@ export function CharacterCardPanel({
 
   return (
     <div className="flex-1 min-h-0 flex flex-col w-full bg-[var(--bg-paper)] overflow-hidden">
-      {/* Top Action & Identity Header */}
       <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)]/80 bg-[var(--bg-surface)]/45 px-5 sm:px-7 py-2.5">
         <div className="flex items-center gap-2.5 min-w-0">
           <Button
@@ -274,12 +253,11 @@ export function CharacterCardPanel({
             >
               {roleLabel(character.role_type)}
             </Badge>
-            <Badge size="sm" variant={character.status === "archived" ? "warning" : "default"}>
-              {character.status === "archived" ? "已归档" : "活跃"}
-            </Badge>
-            <span className="hidden sm:inline font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
-              rev.{character.revision}
-            </span>
+            {character.status === "archived" && (
+              <Badge size="sm" variant="warning">
+                已归档
+              </Badge>
+            )}
           </div>
         </div>
 
@@ -333,7 +311,6 @@ export function CharacterCardPanel({
         </div>
       </div>
 
-      {/* Main Scrollable Dossier Body */}
       <div className="flex-1 min-h-0 overflow-y-auto px-5 sm:px-8 py-6">
         {editing ? (
           <div className="max-w-4xl space-y-4">
@@ -367,8 +344,8 @@ export function CharacterCardPanel({
                   onChange={(e) => setStatus(e.target.value === "archived" ? "archived" : "active")}
                   className="h-9 w-full rounded-lg border border-[var(--border-control)] bg-[var(--bg-surface)] px-2.5 text-sm text-[var(--text-primary)] outline-none focus:border-[var(--action-primary)]"
                 >
-                  <option value="active">活跃 (active)</option>
-                  <option value="archived">已归档 (archived)</option>
+                  <option value="active">活跃</option>
+                  <option value="archived">已归档</option>
                 </select>
               </div>
             </div>
@@ -429,7 +406,6 @@ export function CharacterCardPanel({
           </div>
         ) : (
           <div className="max-w-5xl space-y-6 select-text">
-            {/* Aliases & Meta */}
             {((character.aliases?.length || 0) > 0 || character.gender || character.life_status) && (
               <div className="flex flex-wrap items-center gap-2">
                 {character.gender && (
@@ -454,7 +430,6 @@ export function CharacterCardPanel({
               </div>
             )}
 
-            {/* Core Description */}
             <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/55 p-4 sm:p-5 space-y-2">
               <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-muted)]">
                 <Sparkles className="w-3.5 h-3.5 text-[var(--action-primary)]" />
@@ -465,7 +440,6 @@ export function CharacterCardPanel({
               </p>
             </section>
 
-            {/* Goals (if present) */}
             {(character.goals?.length || 0) > 0 && (
               <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/45 p-4 space-y-2">
                 <h3 className="text-xs font-semibold text-[var(--text-muted)]">角色阶段目标</h3>
@@ -480,7 +454,6 @@ export function CharacterCardPanel({
               </section>
             )}
 
-            {/* Structured Profile Attributes */}
             {extraProfileFields.length > 0 && (
               <section className="space-y-2.5">
                 <h3 className="text-xs font-semibold text-[var(--text-muted)]">角色档案维度</h3>
@@ -502,17 +475,11 @@ export function CharacterCardPanel({
               </section>
             )}
 
-            {/* Character Relationships */}
             <section className="space-y-2.5">
-              <div className="flex items-center justify-between">
-                <h3 className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--text-muted)]">
-                  <GitFork className="w-3.5 h-3.5" />
-                  <span>关联人物关系 ({relatedLinks.length})</span>
-                </h3>
-                {relationsLoading && (
-                  <span className="text-[11px] text-[var(--text-muted)]">{t("common.loading")}</span>
-                )}
-              </div>
+              <h3 className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--text-muted)]">
+                <GitFork className="w-3.5 h-3.5" />
+                <span>关联人物关系 ({relatedLinks.length})</span>
+              </h3>
               {relatedLinks.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-[var(--border-subtle)] px-4 py-3 text-xs text-[var(--text-muted)]">
                   暂无关联人物关系，可在左侧「设定 → 关系」中添加或由智能体自动抽取。
@@ -523,8 +490,14 @@ export function CharacterCardPanel({
                     const isSubject = rel.subject_id === character.id;
                     const otherId = isSubject ? rel.object_id : rel.subject_id;
                     const otherChar = charById.get(otherId);
-                    const subjectName = isSubject ? character.name : otherChar?.name || rel.subject_id.slice(0, 8);
-                    const objectName = isSubject ? otherChar?.name || rel.object_id.slice(0, 8) : character.name;
+                    const otherLore = loreById.get(otherId);
+                    const otherName = otherChar?.name || otherLore?.title || otherId.slice(0, 8);
+                    const handleJumpOther = otherChar
+                      ? () => onSelectCenter?.({ kind: "character", id: otherChar.id })
+                      : otherLore
+                        ? () => onSelectCenter?.({ kind: "lore", id: otherLore.id })
+                        : undefined;
+
                     return (
                       <div
                         key={rel.id}
@@ -537,26 +510,34 @@ export function CharacterCardPanel({
                               isSubject ? "text-[var(--action-primary)]" : "text-[var(--text-primary)]"
                             )}
                           >
-                            {subjectName}
+                            {isSubject ? character.name : otherName}
                           </span>
                           <ArrowRight className="w-3 h-3 text-[var(--text-muted)]" />
-                          <Badge size="sm" variant="default">
-                            {rel.predicate}
-                          </Badge>
+                          <button
+                            type="button"
+                            onClick={() => onSelectCenter?.({ kind: "relation", id: rel.id })}
+                            className="cursor-pointer"
+                            title="查看或编辑该关系"
+                          >
+                            <Badge size="sm" variant="default">
+                              {rel.predicate}
+                            </Badge>
+                          </button>
                           <ArrowRight className="w-3 h-3 text-[var(--text-muted)]" />
-                          {otherChar && onSelectCharacter ? (
+                          {isSubject && handleJumpOther && onSelectCenter ? (
                             <button
                               type="button"
-                              onClick={() => onSelectCharacter(otherChar)}
-                              className={cn(
-                                "font-semibold hover:underline cursor-pointer",
-                                !isSubject ? "text-[var(--action-primary)]" : "text-[var(--text-primary)]"
-                              )}
+                              onClick={handleJumpOther}
+                              className="font-semibold text-[var(--text-primary)] hover:text-[var(--action-primary)] hover:underline cursor-pointer"
                             >
-                              {isSubject ? otherChar.name : objectName}
+                              {otherName}
                             </button>
+                          ) : !isSubject ? (
+                            <span className="font-semibold text-[var(--action-primary)]">
+                              {character.name}
+                            </span>
                           ) : (
-                            <span className="font-semibold text-[var(--text-primary)]">{objectName}</span>
+                            <span className="font-semibold text-[var(--text-primary)]">{otherName}</span>
                           )}
                         </div>
                         {rel.description && (

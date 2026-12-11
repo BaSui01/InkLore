@@ -37,6 +37,7 @@ import {
   Scene,
   Volume,
 } from "@inklore/contracts";
+import { isCenterSelectionActive, type CenterWorkspaceSelection } from "./workspaceSelection";
 
 export type OutlineSubTab = "nodes" | "beats" | "scenes" | "clues";
 
@@ -53,6 +54,8 @@ export interface SidebarOutlineTabProps {
   clues: OutlineClue[];
   loading: boolean;
   searchQuery: string;
+  centerSelection?: CenterWorkspaceSelection;
+  onSelectCenter?: (selection: CenterWorkspaceSelection) => void;
   onNodesChange: React.Dispatch<React.SetStateAction<OutlineNode[]>>;
   onBeatsChange: React.Dispatch<React.SetStateAction<OutlineBeat[]>>;
   onScenesChange: React.Dispatch<React.SetStateAction<Scene[]>>;
@@ -131,6 +134,8 @@ export function SidebarOutlineTab({
   clues,
   loading,
   searchQuery,
+  centerSelection,
+  onSelectCenter,
   onNodesChange,
   onBeatsChange,
   onScenesChange,
@@ -438,6 +443,9 @@ export function SidebarOutlineTab({
       onNodesChange((prev) => prev.filter((n) => n.id !== removedId));
       onBeatsChange((prev) => prev.filter((b) => b.node_id !== removedId));
       onScenesChange((prev) => prev.filter((s) => s.node_id !== removedId));
+      if (isCenterSelectionActive(centerSelection, "outline_node", removedId)) {
+        onSelectCenter?.({ kind: "chapter" });
+      }
       setDeletingNode(null);
       toast.success("大纲节点已删除");
     } catch (err) {
@@ -525,8 +533,12 @@ export function SidebarOutlineTab({
     if (!deletingBeat) return;
     setBeatDeleting(true);
     try {
-      await api.outline.deleteBeat(deletingBeat.id, deletingBeat.revision);
-      onBeatsChange((prev) => prev.filter((b) => b.id !== deletingBeat.id));
+      const removedId = deletingBeat.id;
+      await api.outline.deleteBeat(removedId, deletingBeat.revision);
+      onBeatsChange((prev) => prev.filter((b) => b.id !== removedId));
+      if (isCenterSelectionActive(centerSelection, "outline_beat", removedId)) {
+        onSelectCenter?.({ kind: "chapter" });
+      }
       setDeletingBeat(null);
       toast.success("节拍已删除");
     } catch (err) {
@@ -616,8 +628,12 @@ export function SidebarOutlineTab({
     if (!deletingScene) return;
     setSceneDeleting(true);
     try {
-      await api.outline.deleteScene(deletingScene.id, deletingScene.revision ?? 1);
-      onScenesChange((prev) => prev.filter((s) => s.id !== deletingScene.id));
+      const removedId = deletingScene.id;
+      await api.outline.deleteScene(removedId, deletingScene.revision ?? 1);
+      onScenesChange((prev) => prev.filter((s) => s.id !== removedId));
+      if (isCenterSelectionActive(centerSelection, "scene", removedId)) {
+        onSelectCenter?.({ kind: "chapter" });
+      }
       setDeletingScene(null);
       toast.success("场景已删除");
     } catch (err) {
@@ -727,8 +743,12 @@ export function SidebarOutlineTab({
     if (!deletingClue) return;
     setClueDeleting(true);
     try {
-      await api.outline.deleteClue(deletingClue.id, deletingClue.revision);
-      onCluesChange((prev) => prev.filter((c) => c.id !== deletingClue.id));
+      const removedId = deletingClue.id;
+      await api.outline.deleteClue(removedId, deletingClue.revision);
+      onCluesChange((prev) => prev.filter((c) => c.id !== removedId));
+      if (isCenterSelectionActive(centerSelection, "clue", removedId)) {
+        onSelectCenter?.({ kind: "chapter" });
+      }
       setDeletingClue(null);
       toast.success("伏笔已删除");
     } catch (err) {
@@ -782,13 +802,28 @@ export function SidebarOutlineTab({
             </div>
           ) : (
             <div className="space-y-1.5">
-              {filteredNodes.map((node) => (
+              {filteredNodes.map((node) => {
+                const isSelected = isCenterSelectionActive(centerSelection, "outline_node", node.id);
+                return (
                 <div
                   key={node.id}
+                  role="button"
+                  tabIndex={0}
+                  aria-pressed={isSelected}
+                  onClick={() => onSelectCenter?.({ kind: "outline_node", id: node.id })}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      onSelectCenter?.({ kind: "outline_node", id: node.id });
+                    }
+                  }}
                   className={cn(
-                    "group p-2 rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-subtle)]/40 space-y-1",
+                    "group p-2 rounded-xl border space-y-1 transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]/40",
                     node.level === "volume" && "ml-2",
-                    node.level === "chapter" && "ml-4"
+                    node.level === "chapter" && "ml-4",
+                    isSelected
+                      ? "border-[var(--action-primary)] bg-[var(--action-primary)]/8 ring-1 ring-[var(--action-primary)]/25"
+                      : "border-[var(--border-decorative)] bg-[var(--bg-subtle)]/40 hover:bg-[var(--bg-subtle)]/75 hover:border-[var(--border-control)]"
                   )}
                 >
                   <div className="flex items-center justify-between gap-1.5">
@@ -808,7 +843,10 @@ export function SidebarOutlineTab({
                     <div className="flex items-center gap-0.5 shrink-0">
                       <button
                         type="button"
-                        onClick={() => openEditNode(node)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openEditNode(node);
+                        }}
                         aria-label={`编辑节点 ${node.title}`}
                         className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
                       >
@@ -816,7 +854,10 @@ export function SidebarOutlineTab({
                       </button>
                       <button
                         type="button"
-                        onClick={() => setDeletingNode(node)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setDeletingNode(node);
+                        }}
                         aria-label={`删除节点 ${node.title}`}
                         className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--status-danger)] cursor-pointer"
                       >
@@ -829,12 +870,9 @@ export function SidebarOutlineTab({
                       {node.summary || node.synopsis}
                     </p>
                   )}
-                  <div className="flex items-center justify-between text-[10px] text-[var(--text-muted)] font-mono tabular-nums">
-                    <span>状态: {node.status || "draft"}</span>
-                    <span>rev.{node.revision}</span>
-                  </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
@@ -858,10 +896,27 @@ export function SidebarOutlineTab({
             </div>
           ) : (
             <div className="space-y-1.5">
-              {filteredBeats.map((beat) => (
+              {filteredBeats.map((beat) => {
+                const isSelected = isCenterSelectionActive(centerSelection, "outline_beat", beat.id);
+                return (
                 <div
                   key={beat.id}
-                  className="p-2 rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-subtle)]/40 space-y-1.5"
+                  role="button"
+                  tabIndex={0}
+                  aria-pressed={isSelected}
+                  onClick={() => onSelectCenter?.({ kind: "outline_beat", id: beat.id })}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      onSelectCenter?.({ kind: "outline_beat", id: beat.id });
+                    }
+                  }}
+                  className={cn(
+                    "p-2 rounded-xl border space-y-1.5 transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]/40",
+                    isSelected
+                      ? "border-[var(--action-primary)] bg-[var(--action-primary)]/8 ring-1 ring-[var(--action-primary)]/25"
+                      : "border-[var(--border-decorative)] bg-[var(--bg-subtle)]/40 hover:bg-[var(--bg-subtle)]/75 hover:border-[var(--border-control)]"
+                  )}
                 >
                   <div className="flex items-start justify-between gap-1.5">
                     <div className="min-w-0 flex-1 space-y-0.5">
@@ -885,7 +940,10 @@ export function SidebarOutlineTab({
                     <div className="flex items-center gap-0.5 shrink-0">
                       <button
                         type="button"
-                        onClick={() => openEditBeat(beat)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openEditBeat(beat);
+                        }}
                         aria-label={`编辑节拍 ${beat.title}`}
                         className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
                       >
@@ -893,7 +951,10 @@ export function SidebarOutlineTab({
                       </button>
                       <button
                         type="button"
-                        onClick={() => setDeletingBeat(beat)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setDeletingBeat(beat);
+                        }}
                         aria-label={`删除节拍 ${beat.title}`}
                         className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--status-danger)] cursor-pointer"
                       >
@@ -908,10 +969,11 @@ export function SidebarOutlineTab({
                   )}
                   <div className="flex items-center justify-between text-[10px] text-[var(--text-muted)] font-mono tabular-nums">
                     <span>张力 {beat.tension}/100 · {beat.expected_words}字</span>
-                    <span>{beat.status}</span>
+                    {beat.status === "written" && <span>已成文</span>}
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
@@ -935,10 +997,27 @@ export function SidebarOutlineTab({
             </div>
           ) : (
             <div className="space-y-1.5">
-              {filteredScenes.map((scene) => (
+              {filteredScenes.map((scene) => {
+                const isSelected = isCenterSelectionActive(centerSelection, "scene", scene.id);
+                return (
                 <div
                   key={scene.id}
-                  className="p-2 rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-subtle)]/40 space-y-1"
+                  role="button"
+                  tabIndex={0}
+                  aria-pressed={isSelected}
+                  onClick={() => onSelectCenter?.({ kind: "scene", id: scene.id })}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      onSelectCenter?.({ kind: "scene", id: scene.id });
+                    }
+                  }}
+                  className={cn(
+                    "p-2 rounded-xl border space-y-1 transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]/40",
+                    isSelected
+                      ? "border-[var(--action-primary)] bg-[var(--action-primary)]/8 ring-1 ring-[var(--action-primary)]/25"
+                      : "border-[var(--border-decorative)] bg-[var(--bg-subtle)]/40 hover:bg-[var(--bg-subtle)]/75 hover:border-[var(--border-control)]"
+                  )}
                 >
                   <div className="flex items-start justify-between gap-1.5">
                     <div className="min-w-0 flex-1 space-y-0.5">
@@ -964,7 +1043,10 @@ export function SidebarOutlineTab({
                     <div className="flex items-center gap-0.5 shrink-0">
                       <button
                         type="button"
-                        onClick={() => openEditScene(scene)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openEditScene(scene);
+                        }}
                         aria-label={`编辑场景 ${scene.title}`}
                         className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
                       >
@@ -972,7 +1054,10 @@ export function SidebarOutlineTab({
                       </button>
                       <button
                         type="button"
-                        onClick={() => setDeletingScene(scene)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setDeletingScene(scene);
+                        }}
                         aria-label={`删除场景 ${scene.title}`}
                         className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--status-danger)] cursor-pointer"
                       >
@@ -985,12 +1070,9 @@ export function SidebarOutlineTab({
                       {scene.summary}
                     </p>
                   )}
-                  <div className="flex items-center justify-between text-[10px] text-[var(--text-muted)] font-mono tabular-nums">
-                    <span>状态: {scene.status || "planned"}</span>
-                    <span>rev.{scene.revision ?? 1}</span>
-                  </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
@@ -1016,10 +1098,26 @@ export function SidebarOutlineTab({
             <div className="space-y-1.5">
               {filteredClues.map((clue) => {
                 const canTransition = Boolean(CLUE_TRANSITIONS[clue.status]?.length);
+                const isSelected = isCenterSelectionActive(centerSelection, "clue", clue.id);
                 return (
                   <div
                     key={clue.id}
-                    className="p-2 rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-subtle)]/40 space-y-1.5"
+                    role="button"
+                    tabIndex={0}
+                    aria-pressed={isSelected}
+                    onClick={() => onSelectCenter?.({ kind: "clue", id: clue.id })}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        onSelectCenter?.({ kind: "clue", id: clue.id });
+                      }
+                    }}
+                    className={cn(
+                      "p-2 rounded-xl border space-y-1.5 transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]/40",
+                      isSelected
+                        ? "border-[var(--action-primary)] bg-[var(--action-primary)]/8 ring-1 ring-[var(--action-primary)]/25"
+                        : "border-[var(--border-decorative)] bg-[var(--bg-subtle)]/40 hover:bg-[var(--bg-subtle)]/75 hover:border-[var(--border-control)]"
+                    )}
                   >
                     <div className="flex items-start justify-between gap-1.5">
                       <div className="min-w-0 flex-1 space-y-0.5">
@@ -1052,7 +1150,10 @@ export function SidebarOutlineTab({
                             type="button"
                             title="推进伏笔状态"
                             aria-label={`推进伏笔 ${clue.title}`}
-                            onClick={() => openTransitionClue(clue)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openTransitionClue(clue);
+                            }}
                             className="p-1 rounded text-[var(--action-primary)] hover:bg-[var(--bg-paper)] cursor-pointer"
                           >
                             <GitCommitHorizontal className="w-3 h-3" />
@@ -1060,7 +1161,10 @@ export function SidebarOutlineTab({
                         )}
                         <button
                           type="button"
-                          onClick={() => openEditClue(clue)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openEditClue(clue);
+                          }}
                           aria-label={`编辑伏笔 ${clue.title}`}
                           className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
                         >
@@ -1068,7 +1172,10 @@ export function SidebarOutlineTab({
                         </button>
                         <button
                           type="button"
-                          onClick={() => setDeletingClue(clue)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setDeletingClue(clue);
+                          }}
                           aria-label={`删除伏笔 ${clue.title}`}
                           className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--status-danger)] cursor-pointer"
                         >
@@ -1087,7 +1194,6 @@ export function SidebarOutlineTab({
                           ? `埋设: ${resolveChapterNameFromNodeId(clue.planted_node_id)}`
                           : "待埋设"}
                       </span>
-                      <span>rev.{clue.revision}</span>
                     </div>
                   </div>
                 );

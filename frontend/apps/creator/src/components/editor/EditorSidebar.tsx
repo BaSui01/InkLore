@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { BookPlus, RefreshCw, Search, X } from "lucide-react";
 import { Button, ErrorPresenter, Input, Modal, Textarea, cn, useToast } from "@inklore/ui";
 import { getApiSDK, reportSafeDiagnostic, safeErrorText } from "@inklore/transport";
@@ -21,6 +21,7 @@ import { SidebarCatalogTab } from "./SidebarCatalogTab";
 import { SidebarOutlineTab } from "./SidebarOutlineTab";
 import { SidebarWorldviewTab } from "./SidebarWorldviewTab";
 import { SidebarDocsTab } from "./SidebarDocsTab";
+import type { CenterWorkspaceSelection } from "./workspaceSelection";
 
 export type EditorSidebarTab = "settings" | "outline" | "catalog" | "docs";
 
@@ -33,6 +34,16 @@ export interface EditorSidebarProps {
   characters: Character[];
   charactersLoaded: boolean;
   lore: LoreEntry[];
+  outlineNodes: OutlineNode[];
+  beats: OutlineBeat[];
+  scenes: Scene[];
+  clues: OutlineClue[];
+  relations: WorldRelation[];
+  knowledgeDocs: KnowledgeDoc[];
+  mediaAssets: MediaAsset[];
+  extraLoading: boolean;
+  extraError: unknown;
+  onReloadExtraDomains: () => void;
   loadError: unknown;
   activeChapter: Chapter | null;
   activeTab: EditorSidebarTab;
@@ -48,10 +59,16 @@ export interface EditorSidebarProps {
   onActiveChapterDeleted: (remainingChapters: Chapter[]) => void;
   onCharactersChange: React.Dispatch<React.SetStateAction<Character[]>>;
   onLoreChange: React.Dispatch<React.SetStateAction<LoreEntry[]>>;
-  selectedCharacterId?: string | null;
-  onSelectCharacter?: (character: Character | null) => void;
+  onNodesChange: React.Dispatch<React.SetStateAction<OutlineNode[]>>;
+  onBeatsChange: React.Dispatch<React.SetStateAction<OutlineBeat[]>>;
+  onScenesChange: React.Dispatch<React.SetStateAction<Scene[]>>;
+  onCluesChange: React.Dispatch<React.SetStateAction<OutlineClue[]>>;
+  onRelationsChange: React.Dispatch<React.SetStateAction<WorldRelation[]>>;
+  onDocsChange: React.Dispatch<React.SetStateAction<KnowledgeDoc[]>>;
+  onMediaChange: React.Dispatch<React.SetStateAction<MediaAsset[]>>;
+  centerSelection: CenterWorkspaceSelection;
+  onSelectCenter: (selection: CenterWorkspaceSelection) => void;
   onRequestRefreshAll: () => void;
-  refreshSeq: number;
 }
 
 export function EditorSidebar({
@@ -63,6 +80,16 @@ export function EditorSidebar({
   characters,
   charactersLoaded,
   lore,
+  outlineNodes,
+  beats,
+  scenes,
+  clues,
+  relations,
+  knowledgeDocs,
+  mediaAssets,
+  extraLoading,
+  extraError,
+  onReloadExtraDomains,
   loadError,
   activeChapter,
   activeTab,
@@ -78,10 +105,16 @@ export function EditorSidebar({
   onActiveChapterDeleted,
   onCharactersChange,
   onLoreChange,
-  selectedCharacterId,
-  onSelectCharacter,
+  onNodesChange,
+  onBeatsChange,
+  onScenesChange,
+  onCluesChange,
+  onRelationsChange,
+  onDocsChange,
+  onMediaChange,
+  centerSelection,
+  onSelectCenter,
   onRequestRefreshAll,
-  refreshSeq,
 }: EditorSidebarProps) {
   const { t } = useTranslation();
   const toast = useToast();
@@ -95,97 +128,12 @@ export function EditorSidebar({
     return () => window.clearTimeout(timer);
   }, [searchInput]);
 
-  // Extra domain states owned by Sidebar (Outline, Relations, KnowledgeDocs, MediaAssets)
-  const [outlineNodes, setOutlineNodes] = useState<OutlineNode[]>([]);
-  const [beats, setBeats] = useState<OutlineBeat[]>([]);
-  const [scenes, setScenes] = useState<Scene[]>([]);
-  const [clues, setClues] = useState<OutlineClue[]>([]);
-  const [relations, setRelations] = useState<WorldRelation[]>([]);
-  const [knowledgeDocs, setKnowledgeDocs] = useState<KnowledgeDoc[]>([]);
-  const [mediaAssets, setMediaAssets] = useState<MediaAsset[]>([]);
-  const [extraLoading, setExtraLoading] = useState(false);
-  const [extraError, setExtraError] = useState<unknown>(null);
-
   // Create Novel Modal (for empty workspace mode when !effectiveNovelId)
   const [createNovelOpen, setCreateNovelOpen] = useState(false);
   const [newNovelTitle, setNewNovelTitle] = useState("");
   const [newNovelCategory, setNewNovelCategory] = useState("玄幻");
   const [newNovelSummary, setNewNovelSummary] = useState("");
   const [creatingNovel, setCreatingNovel] = useState(false);
-
-  const loadExtraDomains = useCallback(async () => {
-    if (!effectiveNovelId) {
-      setOutlineNodes([]);
-      setBeats([]);
-      setScenes([]);
-      setClues([]);
-      setRelations([]);
-      setKnowledgeDocs([]);
-      setMediaAssets([]);
-      setExtraError(null);
-      return;
-    }
-    setExtraLoading(true);
-    setExtraError(null);
-    try {
-      const [nodesRes, cluesRes, relRes, docsRes, mediaRes] = await Promise.allSettled([
-        api.outline.listNodes(effectiveNovelId, 100),
-        api.outline.listClues(effectiveNovelId, 100),
-        api.worldview.listRelations(effectiveNovelId, 100),
-        api.content.listKnowledgeDocs({ novelId: effectiveNovelId, scope: "all", limit: 100 }),
-        api.content.listMedia(effectiveNovelId, { limit: 100 }),
-      ]);
-
-      let loadedChapterNodes: OutlineNode[] = [];
-      if (nodesRes.status === "fulfilled") {
-        setOutlineNodes(nodesRes.value);
-        loadedChapterNodes = nodesRes.value.filter((n) => n.level === "chapter");
-      }
-      if (cluesRes.status === "fulfilled") setClues(cluesRes.value);
-      if (relRes.status === "fulfilled") setRelations(relRes.value);
-      if (docsRes.status === "fulfilled") setKnowledgeDocs(docsRes.value);
-      if (mediaRes.status === "fulfilled") setMediaAssets(mediaRes.value);
-
-      // Load beats & scenes per chapter node (backend requires ?node_id=...)
-      if (loadedChapterNodes.length > 0) {
-        const beatPromises = loadedChapterNodes.map((n) => api.outline.listBeats(effectiveNovelId, n.id, 100));
-        const scenePromises = loadedChapterNodes.map((n) => api.outline.listScenes(effectiveNovelId, n.id, 100));
-        const [beatResults, sceneResults] = await Promise.all([
-          Promise.allSettled(beatPromises),
-          Promise.allSettled(scenePromises),
-        ]);
-        const nextBeats: OutlineBeat[] = [];
-        for (const r of beatResults) {
-          if (r.status === "fulfilled") nextBeats.push(...r.value);
-        }
-        const nextScenes: Scene[] = [];
-        for (const r of sceneResults) {
-          if (r.status === "fulfilled") nextScenes.push(...r.value);
-        }
-        setBeats(nextBeats);
-        setScenes(nextScenes);
-      } else if (nodesRes.status === "fulfilled") {
-        setBeats([]);
-        setScenes([]);
-      }
-
-      const firstFail = [nodesRes, cluesRes, relRes, docsRes, mediaRes].find(
-        (r): r is PromiseRejectedResult => r.status === "rejected"
-      );
-      if (firstFail) {
-        setExtraError(firstFail.reason);
-      }
-    } catch (err) {
-      reportSafeDiagnostic("creator.sidebar_load_extra_failed", err);
-      setExtraError(err);
-    } finally {
-      setExtraLoading(false);
-    }
-  }, [api, effectiveNovelId]);
-
-  useEffect(() => {
-    void loadExtraDomains();
-  }, [loadExtraDomains, refreshSeq]);
 
   const handleCreateNovel = async () => {
     if (!newNovelTitle.trim()) return;
@@ -277,7 +225,7 @@ export function EditorSidebar({
             type="button"
             onClick={() => {
               onRequestRefreshAll();
-              void loadExtraDomains();
+              onReloadExtraDomains();
             }}
             title="刷新全部侧栏数据"
             aria-label="刷新全部侧栏数据"
@@ -312,7 +260,7 @@ export function EditorSidebar({
           <>
             {extraError != null && (
               <div className="mb-2">
-                <ErrorPresenter error={extraError} variant="inline" onRetry={() => void loadExtraDomains()} />
+                <ErrorPresenter error={extraError} variant="inline" onRetry={onReloadExtraDomains} />
               </div>
             )}
 
@@ -350,10 +298,12 @@ export function EditorSidebar({
                 clues={clues}
                 loading={extraLoading}
                 searchQuery={debouncedSearch}
-                onNodesChange={setOutlineNodes}
-                onBeatsChange={setBeats}
-                onScenesChange={setScenes}
-                onCluesChange={setClues}
+                centerSelection={centerSelection}
+                onSelectCenter={onSelectCenter}
+                onNodesChange={onNodesChange}
+                onBeatsChange={onBeatsChange}
+                onScenesChange={onScenesChange}
+                onCluesChange={onCluesChange}
               />
             )}
 
@@ -367,12 +317,12 @@ export function EditorSidebar({
                 relations={relations}
                 loadingExtra={extraLoading}
                 searchQuery={debouncedSearch}
-                selectedCharacterId={selectedCharacterId}
-                onSelectCharacter={onSelectCharacter}
+                centerSelection={centerSelection}
+                onSelectCenter={onSelectCenter}
                 onNovelUpdated={onNovelUpdated}
                 onCharactersChange={onCharactersChange}
                 onLoreChange={onLoreChange}
-                onRelationsChange={setRelations}
+                onRelationsChange={onRelationsChange}
               />
             )}
 
@@ -383,8 +333,10 @@ export function EditorSidebar({
                 mediaAssets={mediaAssets}
                 loading={extraLoading}
                 searchQuery={debouncedSearch}
-                onDocsChange={setKnowledgeDocs}
-                onMediaChange={setMediaAssets}
+                centerSelection={centerSelection}
+                onSelectCenter={onSelectCenter}
+                onDocsChange={onDocsChange}
+                onMediaChange={onMediaChange}
               />
             )}
           </>
