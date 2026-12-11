@@ -59,6 +59,7 @@ import { AgentWorkbench } from "./AgentWorkbench";
 import { EditorSidebar } from "../components/editor/EditorSidebar";
 import { CharacterCardPanel } from "../components/editor/CharacterCardPanel";
 import { WorldviewDetailPanel } from "../components/editor/WorldviewDetailPanel";
+import { WorldviewGraphPanel } from "../components/editor/WorldviewGraphPanel";
 import { OutlineDetailPanel } from "../components/editor/OutlineDetailPanel";
 import { DocsDetailPanel } from "../components/editor/DocsDetailPanel";
 import { ChapterVersionPanel } from "../components/editor/ChapterVersionDrawer";
@@ -265,6 +266,7 @@ export function EditorRoute({
   const [inlineTitleEditing, setInlineTitleEditing] = useState(false);
   const [inlineTitleValue, setInlineTitleValue] = useState("");
   const [selectionPrompt, setSelectionPrompt] = useState<string | null>(null);
+  const [selectionTaskKind, setSelectionTaskKind] = useState<string | null>(null);
   const { versions: syncVersions, subscribeChange } = useWorkspaceSync();
   const { prefs: workbenchPrefs, updatePrefs: updateWorkbenchPrefs } = useWorkbenchPrefs();
 
@@ -1231,6 +1233,7 @@ export function EditorRoute({
 
   const handleOpenWorkbench = (_selectedText: string, startUtf16: number, endUtf16: number) => {
     setSelectionPrompt(null);
+    setSelectionTaskKind(null);
     const source = normalizeLf(bodyTextRef.current);
     const start = countCodePoints(source.slice(0, startUtf16));
     const end = countCodePoints(source.slice(0, endUtf16));
@@ -1244,13 +1247,21 @@ export function EditorRoute({
     endUtf16: number
   ) => {
     const promptByAction: Record<SelectionAIAction, string> = {
-      expand: "请对选中段落进行细化扩写，补足动作细节、感官描写与情绪张力，保持文风连贯：",
-      polish: "请润色优化选中段落的文字表达、句式节奏与用词感染力，不改变核心剧情：",
-      rewrite: "请保留核心事件与人设不变，对选中段落进行更具戏剧张力的改写：",
-      check_consistency: "请对照本书已确认的世界观设定与事实账本，核查选中段落是否存在设定或人设矛盾：",
-      extract_card: "请从选中段落中提炼关键角色状态、新伏笔或世界观设定，并整理建议卡片：",
+      expand: "请对选中段落进行细化扩写，补足动作细节、感官描写与情绪张力，保持文风连贯。",
+      polish: "请润色优化选中段落的文字表达、句式节奏与用词感染力，不改变核心剧情。",
+      rewrite: "请保留核心事件与人设不变，对选中段落进行更具戏剧张力的改写。",
+      check_consistency: "请对照本书已确认的世界观设定与事实账本，核查选中段落是否存在设定或人设矛盾。",
+      extract_card: "请从选中段落中提炼关键角色状态、新伏笔或世界观设定，并整理建议卡片。",
+    };
+    const taskKindByAction: Record<SelectionAIAction, string> = {
+      expand: "chapter_rewrite",
+      polish: "chapter_rewrite",
+      rewrite: "chapter_rewrite",
+      check_consistency: "compliance_audit",
+      extract_card: "chapter_rewrite",
     };
     setSelectionPrompt(promptByAction[action]);
+    setSelectionTaskKind(taskKindByAction[action]);
     const source = normalizeLf(bodyTextRef.current);
     const start = countCodePoints(source.slice(0, startUtf16));
     const end = countCodePoints(source.slice(0, endUtf16));
@@ -2144,6 +2155,17 @@ export function EditorRoute({
                   onRollbackVersion={(versionId) => void handleRollbackVersion(versionId)}
                   onBackToEditor={() => setCenterSelection({ kind: "chapter" })}
                 />
+              ) : centerSelection.kind === "worldview_graph" && effectiveNovelId ? (
+                <WorldviewGraphPanel
+                  novelId={effectiveNovelId}
+                  novelTitle={novel?.title}
+                  characters={characters}
+                  lore={lore}
+                  relations={relations}
+                  activeChapterTitle={activeChapter?.title}
+                  onBackToEditor={() => setCenterSelection({ kind: "chapter" })}
+                  onSelectCenter={setCenterSelection}
+                />
               ) : centerSelection.kind === "character" && selectedCharacter && effectiveNovelId ? (
                 <CharacterCardPanel
                   novelId={effectiveNovelId}
@@ -2384,10 +2406,12 @@ export function EditorRoute({
           initialDefinitionId={initialAgentLaunch?.definitionId}
           initialWorkflowId={initialAgentLaunch?.workflowId}
           initialInstruction={selectionPrompt ?? initialAgentLaunch?.instruction}
+          initialTaskKind={selectionTaskKind ?? undefined}
           autoStart={initialAgentLaunch?.autoStart}
           initialSelection={workbenchSelection}
           onConsumeLaunch={() => {
             setSelectionPrompt(null);
+            setSelectionTaskKind(null);
             onConsumeAgentLaunch?.();
           }}
           onNovelBound={handleNovelBound}
@@ -2832,6 +2856,13 @@ export function EditorRoute({
               setSidebarOpen(true);
               setActiveTab("settings");
             },
+          },
+          {
+            id: "cmd-worldview-graph",
+            group: "图谱",
+            label: "打开全书关系图谱",
+            icon: <Sparkles className="w-3.5 h-3.5" />,
+            onSelect: () => setCenterSelection({ kind: "worldview_graph" }),
           },
           {
             id: "cmd-tab-docs",

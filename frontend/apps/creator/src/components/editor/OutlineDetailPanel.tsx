@@ -8,10 +8,10 @@ import {
   Clapperboard,
   GitCommitHorizontal,
   Layers,
-  Pencil,
+  SlidersHorizontal,
   X,
 } from "lucide-react";
-import { Badge, Button, Input, Textarea, cn, useToast } from "@inklore/ui";
+import { Badge, Button, Input, useToast } from "@inklore/ui";
 import { getApiSDK, reportSafeDiagnostic, safeErrorText } from "@inklore/transport";
 import { useTranslation } from "@inklore/i18n";
 import type {
@@ -27,7 +27,7 @@ import type {
   Scene,
 } from "@inklore/contracts";
 import type { CenterWorkspaceSelection } from "./workspaceSelection";
-import { InlineEditableBlock } from "./InlineEditableBlock";
+import { RichMarkdownEditor } from "./RichMarkdownEditor";
 
 export interface OutlineDetailPanelProps {
   mode: "outline_node" | "outline_beat" | "scene" | "clue";
@@ -135,37 +135,33 @@ export function OutlineDetailPanel({
   const toast = useToast();
   const api = getApiSDK();
 
-  const [editing, setEditing] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [transitionOpen, setTransitionOpen] = useState(false);
   const [transitionStatus, setTransitionStatus] = useState<Exclude<OutlineClueStatus, "planned">>("planted");
   const [transitionNodeId, setTransitionNodeId] = useState("");
   const [transitionReason, setTransitionReason] = useState("");
 
-  // Node edit form
+  // Node metadata form
   const [nodeTitle, setNodeTitle] = useState("");
-  const [nodeSummary, setNodeSummary] = useState("");
   const [nodeStatus, setNodeStatus] = useState<"draft" | "ready" | "archived">("draft");
 
-  // Beat edit form
+  // Beat metadata form
   const [beatTitle, setBeatTitle] = useState("");
-  const [beatDesc, setBeatDesc] = useState("");
   const [beatType, setBeatType] = useState<OutlineBeatType>("setup");
   const [hookType, setHookType] = useState<OutlineHookType>("none");
   const [beatTension, setBeatTension] = useState("50");
   const [beatWords, setBeatWords] = useState("800");
   const [beatStatus, setBeatStatus] = useState<"planned" | "written">("planned");
 
-  // Scene edit form
+  // Scene metadata form
   const [sceneTitle, setSceneTitle] = useState("");
-  const [sceneSummary, setSceneSummary] = useState("");
   const [scenePovId, setScenePovId] = useState("");
   const [sceneLocId, setSceneLocId] = useState("");
   const [sceneStatus, setSceneStatus] = useState<"planned" | "written">("planned");
 
-  // Clue edit form
+  // Clue metadata form
   const [clueTitle, setClueTitle] = useState("");
-  const [clueDesc, setClueDesc] = useState("");
   const [clueRevealNodeId, setClueRevealNodeId] = useState("");
 
   const activeId =
@@ -215,15 +211,13 @@ export function OutlineDetailPanel({
   );
 
   useEffect(() => {
-    setEditing(false);
+    setSettingsOpen(false);
     setTransitionOpen(false);
     if (mode === "outline_node" && node) {
       setNodeTitle(node.title);
-      setNodeSummary(node.summary ?? node.synopsis ?? "");
       setNodeStatus((node.status as "draft" | "ready" | "archived") || "draft");
     } else if (mode === "outline_beat" && beat) {
       setBeatTitle(beat.title);
-      setBeatDesc(beat.description);
       setBeatType((beat.beat_type as OutlineBeatType) || "setup");
       setHookType((beat.hook_type as OutlineHookType) || "none");
       setBeatTension(String(beat.tension));
@@ -231,13 +225,11 @@ export function OutlineDetailPanel({
       setBeatStatus(beat.status === "written" ? "written" : "planned");
     } else if (mode === "scene" && scene) {
       setSceneTitle(scene.title);
-      setSceneSummary(scene.summary || "");
       setScenePovId(scene.pov_entity_id || "");
       setSceneLocId(scene.location_entity_id || "");
       setSceneStatus(scene.status === "written" ? "written" : "planned");
     } else if (mode === "clue" && clue) {
       setClueTitle(clue.title);
-      setClueDesc(clue.description);
       setClueRevealNodeId(clue.planned_reveal_node_id || "");
       const opts = CLUE_TRANSITIONS[clue.status] || [];
       if (opts[0]) setTransitionStatus(opts[0].value);
@@ -253,7 +245,7 @@ export function OutlineDetailPanel({
     return chapterById.get(n.target_id);
   };
 
-  const handleSave = async () => {
+  const handleSaveSettings = async () => {
     setSaving(true);
     try {
       if (mode === "outline_node" && node) {
@@ -261,11 +253,11 @@ export function OutlineDetailPanel({
         const updated = await api.outline.updateNode(node.id, {
           expected_revision: node.revision,
           title: nodeTitle.trim(),
-          summary: nodeSummary.trim(),
+          summary: (node.summary ?? node.synopsis ?? "").trim(),
           status: nodeStatus,
         });
         onNodeUpdated(updated as OutlineNode);
-        toast.success(`已更新节点：${updated.title}`);
+        toast.success(`已更新节点属性：${updated.title}`);
       } else if (mode === "outline_beat" && beat) {
         if (!beatTitle.trim()) return;
         const tension = Math.max(0, Math.min(100, Math.round(Number(beatTension) || 0)));
@@ -274,7 +266,7 @@ export function OutlineDetailPanel({
           expected_revision: beat.revision,
           node_id: beat.node_id,
           title: beatTitle.trim(),
-          description: beatDesc.trim(),
+          description: (beat.description || "").trim(),
           beat_type: beatType,
           hook_type: hookType,
           tension,
@@ -282,14 +274,14 @@ export function OutlineDetailPanel({
           status: beatStatus,
         });
         onBeatUpdated(updated);
-        toast.success(`已更新节拍：${updated.title}`);
+        toast.success(`已更新节拍属性：${updated.title}`);
       } else if (mode === "scene" && scene) {
         if (!sceneTitle.trim() || !scene.node_id) return;
         const updated = await api.outline.updateScene(scene.id, {
           expected_revision: scene.revision ?? 1,
           node_id: scene.node_id,
           title: sceneTitle.trim(),
-          summary: sceneSummary.trim(),
+          summary: (scene.summary || "").trim(),
           pov_entity_id: scenePovId || null,
           location_entity_id: sceneLocId || null,
           source_revision: scene.source_revision ?? null,
@@ -299,19 +291,19 @@ export function OutlineDetailPanel({
           status: sceneStatus,
         });
         onSceneUpdated({ ...scene, ...updated });
-        toast.success(`已更新场景：${updated.title}`);
+        toast.success(`已更新场景属性：${updated.title}`);
       } else if (mode === "clue" && clue) {
         if (!clueTitle.trim()) return;
         const updated = await api.outline.updateClue(clue.id, {
           expected_revision: clue.revision,
           title: clueTitle.trim(),
-          description: clueDesc.trim(),
+          description: (clue.description || "").trim(),
           planned_reveal_node_id: clueRevealNodeId || null,
         });
         onClueUpdated(updated);
-        toast.success(`已更新伏笔：${updated.title}`);
+        toast.success(`已更新伏笔属性：${updated.title}`);
       }
-      setEditing(false);
+      setSettingsOpen(false);
     } catch (err) {
       reportSafeDiagnostic("creator.outline_panel_save_failed", err);
       toast.error(safeErrorText(err, t));
@@ -435,51 +427,26 @@ export function OutlineDetailPanel({
               跳转章节正文
             </Button>
           )}
-          {canTransitionClue && !editing && (
+          {canTransitionClue && (
             <Button
               type="button"
               size="sm"
-              variant="outline"
+              variant={transitionOpen ? "primary" : "outline"}
               icon={<GitCommitHorizontal className="w-3.5 h-3.5" />}
               onClick={() => setTransitionOpen((prev) => !prev)}
             >
               推进状态
             </Button>
           )}
-          {editing ? (
-            <>
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                icon={<X className="w-3.5 h-3.5" />}
-                disabled={saving}
-                onClick={() => setEditing(false)}
-              >
-                取消
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="primary"
-                icon={<Check className="w-3.5 h-3.5" />}
-                loading={saving}
-                onClick={() => void handleSave()}
-              >
-                保存修改
-              </Button>
-            </>
-          ) : (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              icon={<Pencil className="w-3.5 h-3.5" />}
-              onClick={() => setEditing(true)}
-            >
-              编辑
-            </Button>
-          )}
+          <Button
+            type="button"
+            size="sm"
+            variant={settingsOpen ? "primary" : "outline"}
+            icon={<SlidersHorizontal className="w-3.5 h-3.5" />}
+            onClick={() => setSettingsOpen((prev) => !prev)}
+          >
+            属性设置
+          </Button>
         </div>
       </div>
 
@@ -487,55 +454,75 @@ export function OutlineDetailPanel({
       <div className="flex-1 min-h-0 overflow-y-auto px-5 sm:px-8 py-6">
         {/* Outline Node */}
         {mode === "outline_node" && node && (
-          editing ? (
-            <div className="w-full space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div className="sm:col-span-2 space-y-1">
-                  <label className="text-xs font-medium text-[var(--text-secondary)]">节点标题 *</label>
-                  <Input value={nodeTitle} onChange={(e) => setNodeTitle(e.target.value)} />
+          <div className="w-full space-y-6 select-text">
+            {settingsOpen && (
+              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/75 p-4 space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="sm:col-span-2 space-y-1">
+                    <label className="text-xs font-medium text-[var(--text-secondary)]">节点标题 *</label>
+                    <Input value={nodeTitle} onChange={(e) => setNodeTitle(e.target.value)} />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium text-[var(--text-secondary)]">规划状态</label>
+                    <select
+                      value={nodeStatus}
+                      onChange={(e) => setNodeStatus(e.target.value as "draft" | "ready" | "archived")}
+                      className="h-9 w-full rounded-lg border border-[var(--border-control)] bg-[var(--bg-surface)] px-2.5 text-sm text-[var(--text-primary)]"
+                    >
+                      <option value="draft">草稿</option>
+                      <option value="ready">就绪</option>
+                      <option value="archived">归档</option>
+                    </select>
+                  </div>
                 </div>
-                <div className="space-y-1">
-                  <label className="text-xs font-medium text-[var(--text-secondary)]">规划状态</label>
-                  <select
-                    value={nodeStatus}
-                    onChange={(e) => setNodeStatus(e.target.value as "draft" | "ready" | "archived")}
-                    className="h-9 w-full rounded-lg border border-[var(--border-control)] bg-[var(--bg-surface)] px-2.5 text-sm text-[var(--text-primary)]"
+                <div className="flex justify-end gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    icon={<X className="w-3.5 h-3.5" />}
+                    disabled={saving}
+                    onClick={() => setSettingsOpen(false)}
                   >
-                    <option value="draft">草稿</option>
-                    <option value="ready">就绪</option>
-                    <option value="archived">归档</option>
-                  </select>
+                    取消
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="primary"
+                    icon={<Check className="w-3.5 h-3.5" />}
+                    loading={saving}
+                    onClick={() => void handleSaveSettings()}
+                  >
+                    保存属性
+                  </Button>
                 </div>
               </div>
-              <div className="space-y-1">
-                <label className="text-xs font-medium text-[var(--text-secondary)]">节点概要与剧情主线</label>
-                <Textarea rows={7} value={nodeSummary} onChange={(e) => setNodeSummary(e.target.value)} />
-              </div>
-            </div>
-          ) : (
-            <div className="w-full space-y-6 select-text">
-              <InlineEditableBlock
-                label="大纲概要"
-                value={node.summary || node.synopsis || ""}
-                emptyText="暂无大纲概要描述，点击此处直接填写..."
-                minRows={5}
-                onSave={async (nextSummary) => {
-                  try {
-                    const updated = await api.outline.updateNode(node.id, {
-                      expected_revision: node.revision,
-                      title: node.title,
-                      summary: nextSummary.trim(),
-                      status: (node.status as "draft" | "ready" | "archived") || "draft",
-                    });
-                    onNodeUpdated(updated as OutlineNode);
-                    toast.success("已更新大纲概要");
-                  } catch (err) {
-                    reportSafeDiagnostic("creator.outline_node_inline_save_failed", err);
-                    toast.error(safeErrorText(err, t));
-                    throw err;
-                  }
-                }}
-              />
+            )}
+
+            <RichMarkdownEditor
+              label="大纲概要"
+              value={node.summary || node.synopsis || ""}
+              emptyText="暂无大纲概要描述，点击下方编辑区或切换「编辑 / 分屏」开始撰写..."
+              minRows={9}
+              defaultMode="preview"
+              onSave={async (nextSummary) => {
+                try {
+                  const updated = await api.outline.updateNode(node.id, {
+                    expected_revision: node.revision,
+                    title: node.title,
+                    summary: nextSummary.trim(),
+                    status: (node.status as "draft" | "ready" | "archived") || "draft",
+                  });
+                  onNodeUpdated(updated as OutlineNode);
+                  toast.success("已更新大纲概要");
+                } catch (err) {
+                  reportSafeDiagnostic("creator.outline_node_inline_save_failed", err);
+                  toast.error(safeErrorText(err, t));
+                  throw err;
+                }
+              }}
+            />
 
               {childNodes.length > 0 && (
                 <section className="space-y-2.5">
@@ -626,273 +613,355 @@ export function OutlineDetailPanel({
                 </section>
               )}
             </div>
-          )
         )}
 
         {/* Outline Beat */}
         {mode === "outline_beat" && beat && (
-          editing ? (
-            <div className="w-full space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <label className="text-xs font-medium text-[var(--text-secondary)]">节拍标题 *</label>
-                  <Input value={beatTitle} onChange={(e) => setBeatTitle(e.target.value)} />
+          <div className="w-full space-y-6 select-text">
+            {settingsOpen && (
+              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/75 p-4 space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium text-[var(--text-secondary)]">节拍标题 *</label>
+                    <Input value={beatTitle} onChange={(e) => setBeatTitle(e.target.value)} />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium text-[var(--text-secondary)]">节拍类型</label>
+                    <select
+                      value={beatType}
+                      onChange={(e) => setBeatType(e.target.value as OutlineBeatType)}
+                      className="h-9 w-full rounded-lg border border-[var(--border-control)] bg-[var(--bg-surface)] px-2.5 text-sm text-[var(--text-primary)]"
+                    >
+                      {BEAT_TYPE_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
-                <div className="space-y-1">
-                  <label className="text-xs font-medium text-[var(--text-secondary)]">节拍类型</label>
-                  <select
-                    value={beatType}
-                    onChange={(e) => setBeatType(e.target.value as OutlineBeatType)}
-                    className="h-9 w-full rounded-lg border border-[var(--border-control)] bg-[var(--bg-surface)] px-2.5 text-sm text-[var(--text-primary)]"
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium text-[var(--text-secondary)]">悬念钩子</label>
+                    <select
+                      value={hookType}
+                      onChange={(e) => setHookType(e.target.value as OutlineHookType)}
+                      className="h-9 w-full rounded-lg border border-[var(--border-control)] bg-[var(--bg-surface)] px-2.5 text-sm text-[var(--text-primary)]"
+                    >
+                      {HOOK_TYPE_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium text-[var(--text-secondary)]">情绪张力 (0-100)</label>
+                    <Input
+                      type="number"
+                      min={0}
+                      max={100}
+                      value={beatTension}
+                      onChange={(e) => setBeatTension(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium text-[var(--text-secondary)]">预计字数</label>
+                    <Input
+                      type="number"
+                      min={0}
+                      value={beatWords}
+                      onChange={(e) => setBeatWords(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium text-[var(--text-secondary)]">完成状态</label>
+                    <select
+                      value={beatStatus}
+                      onChange={(e) => setBeatStatus(e.target.value === "written" ? "written" : "planned")}
+                      className="h-9 w-full rounded-lg border border-[var(--border-control)] bg-[var(--bg-surface)] px-2.5 text-sm text-[var(--text-primary)]"
+                    >
+                      <option value="planned">规划中</option>
+                      <option value="written">已成文</option>
+                    </select>
+                  </div>
+                </div>
+                <div className="flex justify-end gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    icon={<X className="w-3.5 h-3.5" />}
+                    disabled={saving}
+                    onClick={() => setSettingsOpen(false)}
                   >
-                    {BEAT_TYPE_OPTIONS.map((opt) => (
-                      <option key={opt.value} value={opt.value}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div className="space-y-1">
-                  <label className="text-xs font-medium text-[var(--text-secondary)]">悬念钩子</label>
-                  <select
-                    value={hookType}
-                    onChange={(e) => setHookType(e.target.value as OutlineHookType)}
-                    className="h-9 w-full rounded-lg border border-[var(--border-control)] bg-[var(--bg-surface)] px-2.5 text-sm text-[var(--text-primary)]"
+                    取消
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="primary"
+                    icon={<Check className="w-3.5 h-3.5" />}
+                    loading={saving}
+                    onClick={() => void handleSaveSettings()}
                   >
-                    {HOOK_TYPE_OPTIONS.map((opt) => (
-                      <option key={opt.value} value={opt.value}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div className="space-y-1">
-                  <label className="text-xs font-medium text-[var(--text-secondary)]">情绪张力 (0-100)</label>
-                  <Input
-                    type="number"
-                    min={0}
-                    max={100}
-                    value={beatTension}
-                    onChange={(e) => setBeatTension(e.target.value)}
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="text-xs font-medium text-[var(--text-secondary)]">预计字数</label>
-                  <Input
-                    type="number"
-                    min={0}
-                    value={beatWords}
-                    onChange={(e) => setBeatWords(e.target.value)}
-                  />
+                    保存属性
+                  </Button>
                 </div>
               </div>
-              <div className="space-y-1">
-                <label className="text-xs font-medium text-[var(--text-secondary)]">完成状态</label>
-                <select
-                  value={beatStatus}
-                  onChange={(e) => setBeatStatus(e.target.value === "written" ? "written" : "planned")}
-                  className="h-9 w-full sm:w-48 rounded-lg border border-[var(--border-control)] bg-[var(--bg-surface)] px-2.5 text-sm text-[var(--text-primary)]"
-                >
-                  <option value="planned">规划中</option>
-                  <option value="written">已成文</option>
-                </select>
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-medium text-[var(--text-secondary)]">剧情细节</label>
-                <Textarea rows={6} value={beatDesc} onChange={(e) => setBeatDesc(e.target.value)} />
-              </div>
-            </div>
-          ) : (
-            <div className="w-full space-y-6 select-text">
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/45 p-3.5">
-                  <div className="text-[11px] font-semibold text-[var(--text-muted)]">节拍类型</div>
-                  <div className="mt-1 text-sm font-medium text-[var(--text-primary)]">{beat.beat_type}</div>
-                </div>
-                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/45 p-3.5">
-                  <div className="text-[11px] font-semibold text-[var(--text-muted)]">情绪张力</div>
-                  <div className="mt-1 text-sm font-mono font-bold text-[var(--text-primary)] tabular-nums">
-                    {beat.tension} / 100
-                  </div>
-                </div>
-                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/45 p-3.5">
-                  <div className="text-[11px] font-semibold text-[var(--text-muted)]">预计篇幅</div>
-                  <div className="mt-1 text-sm font-mono font-bold text-[var(--text-primary)] tabular-nums">
-                    {beat.expected_words.toLocaleString()} 字
-                  </div>
-                </div>
-                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/45 p-3.5">
-                  <div className="text-[11px] font-semibold text-[var(--text-muted)]">完成状态</div>
-                  <div className="mt-1 text-sm font-medium text-[var(--text-primary)]">
-                    {beat.status === "written" ? "已成文" : "规划中"}
-                  </div>
-                </div>
-              </div>
+            )}
 
-              <InlineEditableBlock
-                label="节拍细纲内容"
-                value={beat.description || ""}
-                emptyText="暂无节拍细节说明，点击此处直接填写..."
-                minRows={5}
-                onSave={async (nextDesc) => {
-                  try {
-                    const updated = await api.outline.updateBeat(beat.id, {
-                      expected_revision: beat.revision,
-                      node_id: beat.node_id,
-                      title: beat.title,
-                      description: nextDesc.trim(),
-                      beat_type: (beat.beat_type as OutlineBeatType) || "setup",
-                      hook_type: (beat.hook_type as OutlineHookType) || "none",
-                      tension: beat.tension,
-                      expected_words: beat.expected_words,
-                      status: beat.status === "written" ? "written" : "planned",
-                    });
-                    onBeatUpdated(updated);
-                    toast.success("已更新节拍内容");
-                  } catch (err) {
-                    reportSafeDiagnostic("creator.outline_beat_inline_save_failed", err);
-                    toast.error(safeErrorText(err, t));
-                    throw err;
-                  }
-                }}
-              />
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/45 p-3.5">
+                <div className="text-[11px] font-semibold text-[var(--text-muted)]">节拍类型</div>
+                <div className="mt-1 text-sm font-medium text-[var(--text-primary)]">{beat.beat_type}</div>
+              </div>
+              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/45 p-3.5">
+                <div className="text-[11px] font-semibold text-[var(--text-muted)]">情绪张力</div>
+                <div className="mt-1 text-sm font-mono font-bold text-[var(--text-primary)] tabular-nums">
+                  {beat.tension} / 100
+                </div>
+              </div>
+              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/45 p-3.5">
+                <div className="text-[11px] font-semibold text-[var(--text-muted)]">预计篇幅</div>
+                <div className="mt-1 text-sm font-mono font-bold text-[var(--text-primary)] tabular-nums">
+                  {beat.expected_words.toLocaleString()} 字
+                </div>
+              </div>
+              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/45 p-3.5">
+                <div className="text-[11px] font-semibold text-[var(--text-muted)]">完成状态</div>
+                <div className="mt-1 text-sm font-medium text-[var(--text-primary)]">
+                  {beat.status === "written" ? "已成文" : "规划中"}
+                </div>
+              </div>
             </div>
-          )
+
+            <RichMarkdownEditor
+              label="节拍细纲内容"
+              value={beat.description || ""}
+              emptyText="暂无节拍细节说明，点击下方编辑区或切换「编辑 / 分屏」开始撰写..."
+              minRows={9}
+              defaultMode="preview"
+              onSave={async (nextDesc) => {
+                try {
+                  const updated = await api.outline.updateBeat(beat.id, {
+                    expected_revision: beat.revision,
+                    node_id: beat.node_id,
+                    title: beat.title,
+                    description: nextDesc.trim(),
+                    beat_type: (beat.beat_type as OutlineBeatType) || "setup",
+                    hook_type: (beat.hook_type as OutlineHookType) || "none",
+                    tension: beat.tension,
+                    expected_words: beat.expected_words,
+                    status: beat.status === "written" ? "written" : "planned",
+                  });
+                  onBeatUpdated(updated);
+                  toast.success("已更新节拍内容");
+                } catch (err) {
+                  reportSafeDiagnostic("creator.outline_beat_inline_save_failed", err);
+                  toast.error(safeErrorText(err, t));
+                  throw err;
+                }
+              }}
+            />
+          </div>
         )}
 
         {/* Scene */}
         {mode === "scene" && scene && (
-          editing ? (
-            <div className="w-full space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <label className="text-xs font-medium text-[var(--text-secondary)]">场景标题 *</label>
-                  <Input value={sceneTitle} onChange={(e) => setSceneTitle(e.target.value)} />
+          <div className="w-full space-y-6 select-text">
+            {settingsOpen && (
+              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/75 p-4 space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium text-[var(--text-secondary)]">场景标题 *</label>
+                    <Input value={sceneTitle} onChange={(e) => setSceneTitle(e.target.value)} />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium text-[var(--text-secondary)]">场次状态</label>
+                    <select
+                      value={sceneStatus}
+                      onChange={(e) => setSceneStatus(e.target.value === "written" ? "written" : "planned")}
+                      className="h-9 w-full rounded-lg border border-[var(--border-control)] bg-[var(--bg-surface)] px-2.5 text-sm text-[var(--text-primary)]"
+                    >
+                      <option value="planned">规划中</option>
+                      <option value="written">已成文</option>
+                    </select>
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium text-[var(--text-secondary)]">POV 主视角角色</label>
+                    <select
+                      value={scenePovId}
+                      onChange={(e) => setScenePovId(e.target.value)}
+                      className="h-9 w-full rounded-lg border border-[var(--border-control)] bg-[var(--bg-surface)] px-2.5 text-sm text-[var(--text-primary)]"
+                    >
+                      <option value="">不限定</option>
+                      {characters.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium text-[var(--text-secondary)]">发生地点</label>
+                    <select
+                      value={sceneLocId}
+                      onChange={(e) => setSceneLocId(e.target.value)}
+                      className="h-9 w-full rounded-lg border border-[var(--border-control)] bg-[var(--bg-surface)] px-2.5 text-sm text-[var(--text-primary)]"
+                    >
+                      <option value="">不限定</option>
+                      {lore.map((l) => (
+                        <option key={l.id} value={l.id}>
+                          {l.title}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
-                <div className="space-y-1">
-                  <label className="text-xs font-medium text-[var(--text-secondary)]">场次状态</label>
-                  <select
-                    value={sceneStatus}
-                    onChange={(e) => setSceneStatus(e.target.value === "written" ? "written" : "planned")}
-                    className="h-9 w-full rounded-lg border border-[var(--border-control)] bg-[var(--bg-surface)] px-2.5 text-sm text-[var(--text-primary)]"
-                  >
-                    <option value="planned">规划中</option>
-                    <option value="written">已成文</option>
-                  </select>
-                </div>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <label className="text-xs font-medium text-[var(--text-secondary)]">POV 主视角角色</label>
-                  <select
-                    value={scenePovId}
-                    onChange={(e) => setScenePovId(e.target.value)}
-                    className="h-9 w-full rounded-lg border border-[var(--border-control)] bg-[var(--bg-surface)] px-2.5 text-sm text-[var(--text-primary)]"
-                  >
-                    <option value="">不限定</option>
-                    {characters.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div className="space-y-1">
-                  <label className="text-xs font-medium text-[var(--text-secondary)]">发生地点</label>
-                  <select
-                    value={sceneLocId}
-                    onChange={(e) => setSceneLocId(e.target.value)}
-                    className="h-9 w-full rounded-lg border border-[var(--border-control)] bg-[var(--bg-surface)] px-2.5 text-sm text-[var(--text-primary)]"
-                  >
-                    <option value="">不限定</option>
-                    {lore.map((l) => (
-                      <option key={l.id} value={l.id}>
-                        {l.title}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-medium text-[var(--text-secondary)]">场景剧情概要</label>
-                <Textarea rows={6} value={sceneSummary} onChange={(e) => setSceneSummary(e.target.value)} />
-              </div>
-            </div>
-          ) : (
-            <div className="w-full space-y-6 select-text">
-              <div className="flex flex-wrap items-center gap-2">
-                {scene.pov_entity_id && charById.get(scene.pov_entity_id) && (
-                  <button
+                <div className="flex justify-end gap-2">
+                  <Button
                     type="button"
-                    onClick={() =>
-                      onSelectCenter({ kind: "character", id: scene.pov_entity_id! })
-                    }
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--action-primary)] cursor-pointer"
+                    size="sm"
+                    variant="ghost"
+                    icon={<X className="w-3.5 h-3.5" />}
+                    disabled={saving}
+                    onClick={() => setSettingsOpen(false)}
                   >
-                    <span>POV 角色：</span>
-                    <span className="text-[var(--action-primary)]">
-                      {charById.get(scene.pov_entity_id)!.name}
-                    </span>
-                  </button>
-                )}
-                {scene.location_entity_id && loreById.get(scene.location_entity_id) && (
-                  <button
+                    取消
+                  </Button>
+                  <Button
                     type="button"
-                    onClick={() =>
-                      onSelectCenter({ kind: "lore", id: scene.location_entity_id! })
-                    }
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--action-primary)] cursor-pointer"
+                    size="sm"
+                    variant="primary"
+                    icon={<Check className="w-3.5 h-3.5" />}
+                    loading={saving}
+                    onClick={() => void handleSaveSettings()}
                   >
-                    <span>场景地点：</span>
-                    <span className="text-[var(--action-primary)]">
-                      {loreById.get(scene.location_entity_id)!.title}
-                    </span>
-                  </button>
-                )}
-                <Badge size="sm" variant={scene.status === "written" ? "success" : "secondary"}>
-                  {scene.status === "written" ? "已成文" : "规划中"}
-                </Badge>
+                    保存属性
+                  </Button>
+                </div>
               </div>
+            )}
 
-              <InlineEditableBlock
-                label="场景演出安排"
-                value={scene.summary || ""}
-                emptyText="暂无场景描述，点击此处直接填写..."
-                minRows={5}
-                onSave={async (nextSummary) => {
-                  if (!scene.node_id) return;
-                  try {
-                    const updated = await api.outline.updateScene(scene.id, {
-                      expected_revision: scene.revision ?? 1,
-                      node_id: scene.node_id,
-                      title: scene.title,
-                      summary: nextSummary.trim(),
-                      pov_entity_id: scene.pov_entity_id ?? null,
-                      location_entity_id: scene.location_entity_id ?? null,
-                      source_revision: scene.source_revision ?? null,
-                      source_hash: scene.source_hash ?? null,
-                      start_offset: scene.start_offset ?? null,
-                      end_offset: scene.end_offset ?? null,
-                      status: scene.status === "written" ? "written" : "planned",
-                    });
-                    onSceneUpdated({ ...scene, ...updated });
-                    toast.success("已更新场景演出安排");
-                  } catch (err) {
-                    reportSafeDiagnostic("creator.outline_scene_inline_save_failed", err);
-                    toast.error(safeErrorText(err, t));
-                    throw err;
+            <div className="flex flex-wrap items-center gap-2">
+              {scene.pov_entity_id && charById.get(scene.pov_entity_id) && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onSelectCenter({ kind: "character", id: scene.pov_entity_id! })
                   }
-                }}
-              />
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--action-primary)] cursor-pointer"
+                >
+                  <span>POV 角色：</span>
+                  <span className="text-[var(--action-primary)]">
+                    {charById.get(scene.pov_entity_id)!.name}
+                  </span>
+                </button>
+              )}
+              {scene.location_entity_id && loreById.get(scene.location_entity_id) && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onSelectCenter({ kind: "lore", id: scene.location_entity_id! })
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--action-primary)] cursor-pointer"
+                >
+                  <span>场景地点：</span>
+                  <span className="text-[var(--action-primary)]">
+                    {loreById.get(scene.location_entity_id)!.title}
+                  </span>
+                </button>
+              )}
+              <Badge size="sm" variant={scene.status === "written" ? "success" : "secondary"}>
+                {scene.status === "written" ? "已成文" : "规划中"}
+              </Badge>
             </div>
-          )
+
+            <RichMarkdownEditor
+              label="场景演出安排"
+              value={scene.summary || ""}
+              emptyText="暂无场景描述，点击下方编辑区或切换「编辑 / 分屏」开始撰写..."
+              minRows={9}
+              defaultMode="preview"
+              onSave={async (nextSummary) => {
+                if (!scene.node_id) return;
+                try {
+                  const updated = await api.outline.updateScene(scene.id, {
+                    expected_revision: scene.revision ?? 1,
+                    node_id: scene.node_id,
+                    title: scene.title,
+                    summary: nextSummary.trim(),
+                    pov_entity_id: scene.pov_entity_id ?? null,
+                    location_entity_id: scene.location_entity_id ?? null,
+                    source_revision: scene.source_revision ?? null,
+                    source_hash: scene.source_hash ?? null,
+                    start_offset: scene.start_offset ?? null,
+                    end_offset: scene.end_offset ?? null,
+                    status: scene.status === "written" ? "written" : "planned",
+                  });
+                  onSceneUpdated({ ...scene, ...updated });
+                  toast.success("已更新场景演出安排");
+                } catch (err) {
+                  reportSafeDiagnostic("creator.outline_scene_inline_save_failed", err);
+                  toast.error(safeErrorText(err, t));
+                  throw err;
+                }
+              }}
+            />
+          </div>
         )}
 
         {/* Clue */}
         {mode === "clue" && clue && (
-          <div className="max-w-5xl space-y-6 select-text">
+          <div className="w-full space-y-6 select-text">
+            {settingsOpen && (
+              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/75 p-4 space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium text-[var(--text-secondary)]">伏笔标题 *</label>
+                    <Input value={clueTitle} onChange={(e) => setClueTitle(e.target.value)} />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium text-[var(--text-secondary)]">预计揭示节点</label>
+                    <select
+                      value={clueRevealNodeId}
+                      onChange={(e) => setClueRevealNodeId(e.target.value)}
+                      className="h-9 w-full rounded-lg border border-[var(--border-control)] bg-[var(--bg-surface)] px-2.5 text-sm text-[var(--text-primary)]"
+                    >
+                      <option value="">暂未指定</option>
+                      {chapterNodes.map((n) => (
+                        <option key={n.id} value={n.id}>
+                          {n.title}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+                <div className="flex justify-end gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    icon={<X className="w-3.5 h-3.5" />}
+                    disabled={saving}
+                    onClick={() => setSettingsOpen(false)}
+                  >
+                    取消
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="primary"
+                    icon={<Check className="w-3.5 h-3.5" />}
+                    loading={saving}
+                    onClick={() => void handleSaveSettings()}
+                  >
+                    保存属性
+                  </Button>
+                </div>
+              </div>
+            )}
             {transitionOpen && canTransitionClue && (
               <div className="rounded-xl border border-[var(--action-primary)]/40 bg-[var(--action-primary)]/5 p-4 space-y-3">
                 <div className="text-xs font-semibold text-[var(--text-primary)]">推进伏笔状态</div>
@@ -954,58 +1023,29 @@ export function OutlineDetailPanel({
               </div>
             )}
 
-            {editing ? (
-              <div className="w-full space-y-4">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div className="space-y-1">
-                    <label className="text-xs font-medium text-[var(--text-secondary)]">伏笔标题 *</label>
-                    <Input value={clueTitle} onChange={(e) => setClueTitle(e.target.value)} />
-                  </div>
-                  <div className="space-y-1">
-                    <label className="text-xs font-medium text-[var(--text-secondary)]">预计揭示节点</label>
-                    <select
-                      value={clueRevealNodeId}
-                      onChange={(e) => setClueRevealNodeId(e.target.value)}
-                      className="h-9 w-full rounded-lg border border-[var(--border-control)] bg-[var(--bg-surface)] px-2.5 text-sm text-[var(--text-primary)]"
-                    >
-                      <option value="">暂未指定</option>
-                      {chapterNodes.map((n) => (
-                        <option key={n.id} value={n.id}>
-                          {n.title}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-                <div className="space-y-1">
-                  <label className="text-xs font-medium text-[var(--text-secondary)]">伏笔详情与回收设计</label>
-                  <Textarea rows={6} value={clueDesc} onChange={(e) => setClueDesc(e.target.value)} />
-                </div>
-              </div>
-            ) : (
-              <InlineEditableBlock
-                label="伏笔详情"
-                value={clue.description || ""}
-                emptyText="暂无伏笔详情描述，点击此处直接填写..."
-                minRows={5}
-                onSave={async (nextDesc) => {
-                  try {
-                    const updated = await api.outline.updateClue(clue.id, {
-                      expected_revision: clue.revision,
-                      title: clue.title,
-                      description: nextDesc.trim(),
-                      planned_reveal_node_id: clue.planned_reveal_node_id ?? null,
-                    });
-                    onClueUpdated(updated);
-                    toast.success("已更新伏笔详情");
-                  } catch (err) {
-                    reportSafeDiagnostic("creator.outline_clue_inline_save_failed", err);
-                    toast.error(safeErrorText(err, t));
-                    throw err;
-                  }
-                }}
-              />
-            )}
+            <RichMarkdownEditor
+              label="伏笔详情"
+              value={clue.description || ""}
+              emptyText="暂无伏笔详情描述，点击下方编辑区或切换「编辑 / 分屏」开始撰写..."
+              minRows={9}
+              defaultMode="preview"
+              onSave={async (nextDesc) => {
+                try {
+                  const updated = await api.outline.updateClue(clue.id, {
+                    expected_revision: clue.revision,
+                    title: clue.title,
+                    description: nextDesc.trim(),
+                    planned_reveal_node_id: clue.planned_reveal_node_id ?? null,
+                  });
+                  onClueUpdated(updated);
+                  toast.success("已更新伏笔详情");
+                } catch (err) {
+                  reportSafeDiagnostic("creator.outline_clue_inline_save_failed", err);
+                  toast.error(safeErrorText(err, t));
+                  throw err;
+                }
+              }}
+            />
           </div>
         )}
       </div>

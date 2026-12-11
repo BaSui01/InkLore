@@ -2,6 +2,7 @@ export type CenterWorkspaceSelection =
   | { kind: "chapter" }
   | { kind: "versions" }
   | { kind: "book" }
+  | { kind: "worldview_graph" }
   | { kind: "character"; id: string }
   | { kind: "lore"; id: string }
   | { kind: "relation"; id: string }

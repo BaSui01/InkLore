@@ -4,17 +4,18 @@ import {
   ArrowRight,
   Check,
   GitFork,
-  Pencil,
-  Sparkles,
+  Share2,
+  SlidersHorizontal,
   User,
   X,
 } from "lucide-react";
-import { Badge, Button, Input, Textarea, cn, useToast } from "@inklore/ui";
+import { Badge, Button, Input, cn, useToast } from "@inklore/ui";
 import { getApiSDK, reportSafeDiagnostic, safeErrorText } from "@inklore/transport";
 import { useTranslation } from "@inklore/i18n";
 import { Character, CharacterProfile, LoreEntry, MediaAsset, WorldRelation } from "@inklore/contracts";
 import type { CenterWorkspaceSelection } from "./workspaceSelection";
 import { InlineEditableBlock } from "./InlineEditableBlock";
+import { RichMarkdownEditor } from "./RichMarkdownEditor";
 import { VisualAssetFrame } from "./VisualAssetFrame";
 
 export interface CharacterCardPanelProps {
@@ -129,7 +130,7 @@ export function CharacterCardPanel({
   const toast = useToast();
   const api = getApiSDK();
 
-  const [editing, setEditing] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [saving, setSaving] = useState(false);
 
   const [name, setName] = useState(character.name);
@@ -138,19 +139,17 @@ export function CharacterCardPanel({
     character.status === "archived" ? "archived" : "active"
   );
   const [aliasesRaw, setAliasesRaw] = useState((character.aliases || []).join(", "));
-  const [description, setDescription] = useState(character.description || character.summary || "");
   const [faction, setFaction] = useState(profileStr(character.profile, "faction"));
   const [personality, setPersonality] = useState(profileStr(character.profile, "personality"));
   const [abilities, setAbilities] = useState(profileStr(character.profile, "abilities"));
   const [motivation, setMotivation] = useState(profileStr(character.profile, "motivation"));
 
   useEffect(() => {
-    setEditing(false);
+    setSettingsOpen(false);
     setName(character.name);
     setRoleType(normalizeRoleForBackend(character.role_type));
     setStatus(character.status === "archived" ? "archived" : "active");
     setAliasesRaw((character.aliases || []).join(", "));
-    setDescription(character.description || character.summary || "");
     setFaction(profileStr(character.profile, "faction"));
     setPersonality(profileStr(character.profile, "personality"));
     setAbilities(profileStr(character.profile, "abilities"));
@@ -190,7 +189,7 @@ export function CharacterCardPanel({
     return items;
   }, [character.profile]);
 
-  const handleSave = async () => {
+  const handleSaveSettings = async () => {
     if (!name.trim()) {
       toast.warning("请填写角色名称");
       return;
@@ -210,7 +209,7 @@ export function CharacterCardPanel({
       const updated = await api.worldview.updateCharacter(character.id, {
         expected_revision: character.revision,
         name: name.trim().slice(0, 60),
-        description: description.trim(),
+        description: (character.description || character.summary || "").trim(),
         aliases: parseAliases(aliasesRaw),
         role_type: roleType,
         status,
@@ -218,8 +217,8 @@ export function CharacterCardPanel({
         profile: nextProfile,
       });
       onCharacterUpdated(updated);
-      setEditing(false);
-      toast.success(`已更新角色卡：${updated.name}`);
+      setSettingsOpen(false);
+      toast.success(`已更新角色属性：${updated.name}`);
     } catch (err) {
       reportSafeDiagnostic("creator.character_card_update_failed", err);
       toast.error(safeErrorText(err, t));
@@ -270,151 +269,150 @@ export function CharacterCardPanel({
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          {editing ? (
-            <>
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                icon={<X className="w-3.5 h-3.5" />}
-                disabled={saving}
-                onClick={() => {
-                  setEditing(false);
-                  setName(character.name);
-                  setRoleType(normalizeRoleForBackend(character.role_type));
-                  setStatus(character.status === "archived" ? "archived" : "active");
-                  setAliasesRaw((character.aliases || []).join(", "));
-                  setDescription(character.description || character.summary || "");
-                  setFaction(profileStr(character.profile, "faction"));
-                  setPersonality(profileStr(character.profile, "personality"));
-                  setAbilities(profileStr(character.profile, "abilities"));
-                  setMotivation(profileStr(character.profile, "motivation"));
-                }}
-              >
-                取消
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="primary"
-                icon={<Check className="w-3.5 h-3.5" />}
-                loading={saving}
-                disabled={!name.trim()}
-                onClick={() => void handleSave()}
-              >
-                保存角色卡
-              </Button>
-            </>
-          ) : (
+          {onSelectCenter && (
             <Button
               type="button"
               size="sm"
-              variant="outline"
-              icon={<Pencil className="w-3.5 h-3.5" />}
-              onClick={() => setEditing(true)}
+              variant="ghost"
+              icon={<Share2 className="w-3.5 h-3.5" />}
+              onClick={() => onSelectCenter({ kind: "worldview_graph" })}
             >
-              编辑角色
+              全书关系图谱
             </Button>
           )}
+          <Button
+            type="button"
+            size="sm"
+            variant={settingsOpen ? "primary" : "outline"}
+            icon={<SlidersHorizontal className="w-3.5 h-3.5" />}
+            onClick={() => setSettingsOpen((prev) => !prev)}
+          >
+            属性设置
+          </Button>
         </div>
       </div>
 
       <div className="flex-1 min-h-0 overflow-y-auto px-5 sm:px-8 py-6">
-        {editing ? (
-          <div className="w-full space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="w-full space-y-6 select-text">
+          {settingsOpen && (
+            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/75 p-4 space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-[var(--text-secondary)]">角色名称 *</label>
+                  <Input
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="角色姓名"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-[var(--text-secondary)]">角色定位</label>
+                  <select
+                    value={roleType}
+                    onChange={(e) => setRoleType(e.target.value as BackendRoleType)}
+                    className="h-9 w-full rounded-lg border border-[var(--border-control)] bg-[var(--bg-surface)] px-2.5 text-sm text-[var(--text-primary)] outline-none focus:border-[var(--action-primary)]"
+                  >
+                    {ROLE_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-[var(--text-secondary)]">角色状态</label>
+                  <select
+                    value={status}
+                    onChange={(e) => setStatus(e.target.value === "archived" ? "archived" : "active")}
+                    className="h-9 w-full rounded-lg border border-[var(--border-control)] bg-[var(--bg-surface)] px-2.5 text-sm text-[var(--text-primary)] outline-none focus:border-[var(--action-primary)]"
+                  >
+                    <option value="active">活跃</option>
+                    <option value="archived">已归档</option>
+                  </select>
+                </div>
+              </div>
+
               <div className="space-y-1">
-                <label className="text-xs font-medium text-[var(--text-secondary)]">角色名称 *</label>
+                <label className="text-xs font-medium text-[var(--text-secondary)]">别名 / 称号（逗号分隔）</label>
                 <Input
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="角色姓名"
+                  value={aliasesRaw}
+                  onChange={(e) => setAliasesRaw(e.target.value)}
+                  placeholder="例如：沈七，七师弟"
                 />
               </div>
-              <div className="space-y-1">
-                <label className="text-xs font-medium text-[var(--text-secondary)]">角色定位</label>
-                <select
-                  value={roleType}
-                  onChange={(e) => setRoleType(e.target.value as BackendRoleType)}
-                  className="h-9 w-full rounded-lg border border-[var(--border-control)] bg-[var(--bg-surface)] px-2.5 text-sm text-[var(--text-primary)] outline-none focus:border-[var(--action-primary)]"
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-[var(--text-secondary)]">所属势力 / 阵营</label>
+                  <Input
+                    value={faction}
+                    onChange={(e) => setFaction(e.target.value)}
+                    placeholder="例如：青云门大竹峰"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-[var(--text-secondary)]">性格特质</label>
+                  <Input
+                    value={personality}
+                    onChange={(e) => setPersonality(e.target.value)}
+                    placeholder="例如：冷静理智、重情守诺"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-[var(--text-secondary)]">能力 / 技能 / 法宝</label>
+                  <Input
+                    value={abilities}
+                    onChange={(e) => setAbilities(e.target.value)}
+                    placeholder="例如：灵气测绘、法宝改造"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-[var(--text-secondary)]">核心动机</label>
+                  <Input
+                    value={motivation}
+                    onChange={(e) => setMotivation(e.target.value)}
+                    placeholder="角色驱使行动的核心诉求"
+                  />
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  icon={<X className="w-3.5 h-3.5" />}
+                  disabled={saving}
+                  onClick={() => {
+                    setSettingsOpen(false);
+                    setName(character.name);
+                    setRoleType(normalizeRoleForBackend(character.role_type));
+                    setStatus(character.status === "archived" ? "archived" : "active");
+                    setAliasesRaw((character.aliases || []).join(", "));
+                    setFaction(profileStr(character.profile, "faction"));
+                    setPersonality(profileStr(character.profile, "personality"));
+                    setAbilities(profileStr(character.profile, "abilities"));
+                    setMotivation(profileStr(character.profile, "motivation"));
+                  }}
                 >
-                  {ROLE_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-medium text-[var(--text-secondary)]">角色状态</label>
-                <select
-                  value={status}
-                  onChange={(e) => setStatus(e.target.value === "archived" ? "archived" : "active")}
-                  className="h-9 w-full rounded-lg border border-[var(--border-control)] bg-[var(--bg-surface)] px-2.5 text-sm text-[var(--text-primary)] outline-none focus:border-[var(--action-primary)]"
+                  取消
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="primary"
+                  icon={<Check className="w-3.5 h-3.5" />}
+                  loading={saving}
+                  disabled={!name.trim()}
+                  onClick={() => void handleSaveSettings()}
                 >
-                  <option value="active">活跃</option>
-                  <option value="archived">已归档</option>
-                </select>
+                  保存属性
+                </Button>
               </div>
             </div>
+          )}
 
-            <div className="space-y-1">
-              <label className="text-xs font-medium text-[var(--text-secondary)]">别名 / 称号（逗号分隔）</label>
-              <Input
-                value={aliasesRaw}
-                onChange={(e) => setAliasesRaw(e.target.value)}
-                placeholder="例如：沈七，七师弟"
-              />
-            </div>
-
-            <div className="space-y-1">
-              <label className="text-xs font-medium text-[var(--text-secondary)]">人物小传与核心设定</label>
-              <Textarea
-                rows={5}
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                placeholder="角色出身、性格弧光、核心矛盾与关键剧情定位..."
-              />
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <label className="text-xs font-medium text-[var(--text-secondary)]">所属势力 / 阵营</label>
-                <Input
-                  value={faction}
-                  onChange={(e) => setFaction(e.target.value)}
-                  placeholder="例如：青云门大竹峰"
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-medium text-[var(--text-secondary)]">性格特质</label>
-                <Input
-                  value={personality}
-                  onChange={(e) => setPersonality(e.target.value)}
-                  placeholder="例如：冷静理智、重情守诺"
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-medium text-[var(--text-secondary)]">能力 / 技能 / 法宝</label>
-                <Input
-                  value={abilities}
-                  onChange={(e) => setAbilities(e.target.value)}
-                  placeholder="例如：灵气测绘、法宝改造"
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-medium text-[var(--text-secondary)]">核心动机</label>
-                <Input
-                  value={motivation}
-                  onChange={(e) => setMotivation(e.target.value)}
-                  placeholder="角色驱使行动的核心诉求"
-                />
-              </div>
-            </div>
-          </div>
-        ) : (
-          <div className="w-full space-y-6 select-text">
-            <div className="flex flex-col sm:flex-row gap-5 items-start">
+          <div className="flex flex-col sm:flex-row gap-5 items-start">
               <VisualAssetFrame
                 novelId={novelId}
                 fileId={character.portrait_file_id}
@@ -484,12 +482,12 @@ export function CharacterCardPanel({
                   </div>
                 )}
 
-                <InlineEditableBlock
+                <RichMarkdownEditor
                   label="人物小传与核心设定"
-                  icon={<Sparkles className="w-3.5 h-3.5 text-[var(--action-primary)]" />}
                   value={character.description || character.summary || ""}
-                  emptyText="暂无人物描述，点击此处直接填写..."
-                  minRows={5}
+                  emptyText="暂无人物描述，点击下方编辑区或切换「编辑 / 分屏」开始撰写..."
+                  minRows={7}
+                  defaultMode="preview"
                   onSave={async (nextDesc) => {
                     try {
                       const updated = await api.worldview.updateCharacter(character.id, {
@@ -569,10 +567,22 @@ export function CharacterCardPanel({
             )}
 
             <section className="space-y-2.5">
-              <h3 className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--text-muted)]">
-                <GitFork className="w-3.5 h-3.5" />
-                <span>关联人物关系 ({relatedLinks.length})</span>
-              </h3>
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--text-muted)]">
+                  <GitFork className="w-3.5 h-3.5" />
+                  <span>关联人物关系 ({relatedLinks.length})</span>
+                </h3>
+                {onSelectCenter && (
+                  <button
+                    type="button"
+                    onClick={() => onSelectCenter({ kind: "worldview_graph" })}
+                    className="inline-flex items-center gap-1 text-xs font-medium text-[var(--action-primary)] hover:underline cursor-pointer"
+                  >
+                    <Share2 className="w-3.5 h-3.5" />
+                    <span>查看全书关系图谱</span>
+                  </button>
+                )}
+              </div>
               {relatedLinks.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-[var(--border-subtle)] px-4 py-3 text-xs text-[var(--text-muted)]">
                   暂无关联人物关系，可在左侧「设定 → 关系」中添加或由智能体自动抽取。
@@ -645,7 +655,6 @@ export function CharacterCardPanel({
               )}
             </section>
           </div>
-        )}
       </div>
     </div>
   );

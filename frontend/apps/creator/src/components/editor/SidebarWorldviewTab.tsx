@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from "react";
-import { ArrowRight, BookMarked, BookOpen, GitFork, Pencil, Plus, Trash2, Users } from "lucide-react";
+import { ArrowRight, BookMarked, BookOpen, GitFork, Pencil, Plus, Share2, Trash2, Users } from "lucide-react";
 import {
   Badge,
   Button,
@@ -868,14 +868,34 @@ export function SidebarWorldviewTab({
       {/* 3. Relations */}
       {subTab === "relations" && (
         <div className="space-y-2">
-          <div className="flex items-center justify-between px-1">
-            <span className="text-[11px] font-semibold text-[var(--text-muted)] tabular-nums">
+          <div className="flex items-center justify-between gap-2 px-1">
+            <span className="text-[11px] font-semibold text-[var(--text-muted)] tabular-nums whitespace-nowrap">
               关系网络 ({filteredRelations.length})
             </span>
-            <Button size="sm" variant="ghost" icon={<Plus className="w-3 h-3" />} onClick={openCreateRel} className="h-6 px-2 text-[11px] text-[var(--action-primary)]">
+            <Button size="sm" variant="ghost" icon={<Plus className="w-3 h-3" />} onClick={openCreateRel} className="h-6 px-2 text-[11px] text-[var(--action-primary)] whitespace-nowrap shrink-0">
               新增关系
             </Button>
           </div>
+          {(characters.length > 0 || lore.length > 0) && (
+            <button
+              type="button"
+              onClick={() => onSelectCenter?.({ kind: "worldview_graph" })}
+              className={cn(
+                "w-full flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left text-xs transition-colors cursor-pointer",
+                isCenterSelectionActive(centerSelection, "worldview_graph")
+                  ? "border-[var(--action-primary)] bg-[var(--action-primary)]/10 text-[var(--action-primary)] font-semibold"
+                  : "border-[var(--border-subtle)] bg-[var(--bg-paper)]/60 text-[var(--text-secondary)] hover:border-[var(--action-primary)]/50 hover:text-[var(--text-primary)]"
+              )}
+            >
+              <span className="inline-flex items-center gap-1.5 truncate">
+                <Share2 className="w-3.5 h-3.5 text-[var(--action-primary)] shrink-0" />
+                <span className="truncate">全书关系图谱</span>
+              </span>
+              <span className="font-mono text-[10px] text-[var(--text-muted)] shrink-0 tabular-nums">
+                {characters.length + lore.length} 节点 · {relations.length} 边
+              </span>
+            </button>
+          )}
           {loadingExtra && relations.length === 0 ? (
             <div className="p-4 text-center text-xs text-[var(--text-muted)]">{t("common.loading")}</div>
           ) : filteredRelations.length === 0 ? (

@@ -6,11 +6,12 @@ import {
   BookOpen,
   Check,
   GitFork,
-  Pencil,
+  Share2,
+  SlidersHorizontal,
   Sparkles,
   X,
 } from "lucide-react";
-import { Badge, Button, Input, Textarea, cn, useToast } from "@inklore/ui";
+import { Badge, Button, Input, useToast } from "@inklore/ui";
 import { getApiSDK, reportSafeDiagnostic, safeErrorText } from "@inklore/transport";
 import { useTranslation } from "@inklore/i18n";
 import type {
@@ -23,6 +24,7 @@ import type {
 } from "@inklore/contracts";
 import type { CenterWorkspaceSelection } from "./workspaceSelection";
 import { InlineEditableBlock } from "./InlineEditableBlock";
+import { RichMarkdownEditor } from "./RichMarkdownEditor";
 import { VisualAssetFrame } from "./VisualAssetFrame";
 
 export interface WorldviewDetailPanelProps {
@@ -110,14 +112,12 @@ export function WorldviewDetailPanel({
   const toast = useToast();
   const api = getApiSDK();
 
-  const [editing, setEditing] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  // Book form state
+  // Book metadata form state
   const [novelTitle, setNovelTitle] = useState("");
   const [novelCategory, setNovelCategory] = useState("");
-  const [novelSummary, setNovelSummary] = useState("");
-  const [novelLogline, setNovelLogline] = useState("");
   const [novelTone, setNovelTone] = useState("");
   const [novelPov, setNovelPov] = useState("");
   const [novelAudience, setNovelAudience] = useState("");
@@ -125,18 +125,16 @@ export function WorldviewDetailPanel({
   const [novelTargetDate, setNovelTargetDate] = useState("");
   const [novelTags, setNovelTags] = useState("");
 
-  // Lore form state
+  // Lore metadata form state
   const [loreTitle, setLoreTitle] = useState("");
   const [loreCategory, setLoreCategory] = useState<LoreCategory>("system");
-  const [loreDesc, setLoreDesc] = useState("");
   const [loreStatus, setLoreStatus] = useState<"active" | "archived">("active");
 
-  // Relation form state
+  // Relation metadata form state
   const [relSubjectId, setRelSubjectId] = useState("");
   const [relObjectId, setRelObjectId] = useState("");
   const [relPredicate, setRelPredicate] = useState("");
   const [relWeight, setRelWeight] = useState("60");
-  const [relDesc, setRelDesc] = useState("");
   const [relStatus, setRelStatus] = useState<"active" | "retired">("active");
 
   const activeId =
@@ -149,12 +147,10 @@ export function WorldviewDetailPanel({
         : relationItem?.revision ?? 0;
 
   useEffect(() => {
-    setEditing(false);
+    setSettingsOpen(false);
     if (mode === "book" && novel) {
       setNovelTitle(novel.title);
       setNovelCategory(novel.category || "");
-      setNovelSummary(novel.summary || "");
-      setNovelLogline(novel.logline || "");
       setNovelTone(novel.tone || "");
       setNovelPov(novel.narrative_pov || "");
       setNovelAudience(novel.target_audience || "");
@@ -164,14 +160,12 @@ export function WorldviewDetailPanel({
     } else if (mode === "lore" && loreItem) {
       setLoreTitle(loreItem.title);
       setLoreCategory(normalizeLoreCategory(loreItem.category));
-      setLoreDesc(loreItem.description || loreItem.content || "");
       setLoreStatus(loreItem.status === "archived" ? "archived" : "active");
     } else if (mode === "relation" && relationItem) {
       setRelSubjectId(relationItem.subject_id);
       setRelObjectId(relationItem.object_id);
       setRelPredicate(relationItem.predicate);
       setRelWeight(String(relationItem.weight));
-      setRelDesc(relationItem.description || "");
       setRelStatus(relationItem.status === "retired" ? "retired" : "active");
     }
   }, [mode, activeId, activeRevision]);
@@ -188,7 +182,7 @@ export function WorldviewDetailPanel({
     return map;
   }, [entityOptions]);
 
-  const handleSave = async () => {
+  const handleSaveSettings = async () => {
     setSaving(true);
     try {
       if (mode === "book" && novel) {
@@ -201,11 +195,11 @@ export function WorldviewDetailPanel({
         const updated = await api.content.updateNovel(novel.id, {
           expected_revision: novel.revision,
           title: novelTitle.trim(),
-          summary: novelSummary.trim(),
+          summary: (novel.summary || "").trim(),
           category: novelCategory.trim() || "未分类",
           target_words: targetWords,
           target_completion_date: novelTargetDate.trim() || null,
-          logline: novelLogline.trim(),
+          logline: (novel.logline || "").trim(),
           tags: parsedTags,
           tone: novelTone.trim(),
           narrative_pov: novelPov.trim(),
@@ -214,20 +208,20 @@ export function WorldviewDetailPanel({
           cover_prompt: novel.cover_prompt ?? "",
         });
         onNovelUpdated(updated);
-        toast.success("已更新书籍简介与档案");
+        toast.success("已更新书籍档案属性");
       } else if (mode === "lore" && loreItem) {
         if (!loreTitle.trim()) return;
         const updated = await api.worldview.updateLore(loreItem.id, {
           expected_revision: loreItem.revision,
           title: loreTitle.trim().slice(0, 120),
-          description: loreDesc.trim(),
+          description: (loreItem.description || loreItem.content || "").trim(),
           category: loreCategory,
           status: loreStatus,
           portrait_file_id: loreItem.portrait_file_id ?? null,
           profile: loreItem.profile || {},
         });
         onLoreUpdated(updated);
-        toast.success(`已更新词条：${updated.title}`);
+        toast.success(`已更新词条属性：${updated.title}`);
       } else if (mode === "relation" && relationItem) {
         if (!relSubjectId || !relObjectId || !relPredicate.trim()) return;
         const weight = Math.max(0, Math.min(100, Math.round(Number(relWeight) || 0)));
@@ -236,14 +230,14 @@ export function WorldviewDetailPanel({
           subject_id: relSubjectId,
           predicate: relPredicate.trim().slice(0, 60),
           object_id: relObjectId,
-          description: relDesc.trim().slice(0, 2000),
+          description: (relationItem.description || "").trim().slice(0, 2000),
           weight,
           status: relStatus,
         });
         onRelationUpdated(updated);
-        toast.success("已更新人物与设定关系");
+        toast.success("已更新关系属性");
       }
-      setEditing(false);
+      setSettingsOpen(false);
     } catch (err) {
       reportSafeDiagnostic("creator.worldview_panel_save_failed", err);
       toast.error(safeErrorText(err, t));
@@ -342,115 +336,111 @@ export function WorldviewDetailPanel({
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          {editing ? (
-            <>
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                icon={<X className="w-3.5 h-3.5" />}
-                disabled={saving}
-                onClick={() => setEditing(false)}
-              >
-                取消
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="primary"
-                icon={<Check className="w-3.5 h-3.5" />}
-                loading={saving}
-                onClick={() => void handleSave()}
-              >
-                保存修改
-              </Button>
-            </>
-          ) : (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              icon={<Pencil className="w-3.5 h-3.5" />}
-              onClick={() => setEditing(true)}
-            >
-              编辑
-            </Button>
-          )}
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            icon={<Share2 className="w-3.5 h-3.5" />}
+            onClick={() => onSelectCenter({ kind: "worldview_graph" })}
+          >
+            全书关系图谱
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant={settingsOpen ? "primary" : "outline"}
+            icon={<SlidersHorizontal className="w-3.5 h-3.5" />}
+            onClick={() => setSettingsOpen((prev) => !prev)}
+          >
+            属性设置
+          </Button>
         </div>
       </div>
 
       {/* Scrollable Body */}
       <div className="flex-1 min-h-0 overflow-y-auto px-5 sm:px-8 py-6">
         {mode === "book" && novel && (
-          editing ? (
-            <div className="w-full space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <label className="text-xs font-medium text-[var(--text-secondary)]">作品书名 *</label>
-                  <Input value={novelTitle} onChange={(e) => setNovelTitle(e.target.value)} />
+          <div className="w-full space-y-6 select-text">
+            {settingsOpen && (
+              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/75 p-4 space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium text-[var(--text-secondary)]">作品书名 *</label>
+                    <Input value={novelTitle} onChange={(e) => setNovelTitle(e.target.value)} />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium text-[var(--text-secondary)]">题材分类</label>
+                    <Input
+                      value={novelCategory}
+                      onChange={(e) => setNovelCategory(e.target.value)}
+                      list="center-novel-cat-opts"
+                    />
+                    <datalist id="center-novel-cat-opts">
+                      {NOVEL_CATEGORY_SUGGESTIONS.map((item) => (
+                        <option key={item} value={item} />
+                      ))}
+                    </datalist>
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium text-[var(--text-secondary)]">目标字数</label>
+                    <Input
+                      type="number"
+                      min={0}
+                      value={novelTargetWords}
+                      onChange={(e) => setNovelTargetWords(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium text-[var(--text-secondary)]">预计完本日期</label>
+                    <Input
+                      type="date"
+                      value={novelTargetDate}
+                      onChange={(e) => setNovelTargetDate(e.target.value)}
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium text-[var(--text-secondary)]">基调文风</label>
+                    <Input value={novelTone} onChange={(e) => setNovelTone(e.target.value)} />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium text-[var(--text-secondary)]">叙事视角</label>
+                    <Input value={novelPov} onChange={(e) => setNovelPov(e.target.value)} />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium text-[var(--text-secondary)]">目标读者</label>
+                    <Input value={novelAudience} onChange={(e) => setNovelAudience(e.target.value)} />
+                  </div>
                 </div>
                 <div className="space-y-1">
-                  <label className="text-xs font-medium text-[var(--text-secondary)]">题材分类</label>
-                  <Input
-                    value={novelCategory}
-                    onChange={(e) => setNovelCategory(e.target.value)}
-                    list="center-novel-cat-opts"
-                  />
-                  <datalist id="center-novel-cat-opts">
-                    {NOVEL_CATEGORY_SUGGESTIONS.map((item) => (
-                      <option key={item} value={item} />
-                    ))}
-                  </datalist>
+                  <label className="text-xs font-medium text-[var(--text-secondary)]">作品标签（逗号分隔）</label>
+                  <Input value={novelTags} onChange={(e) => setNovelTags(e.target.value)} />
+                </div>
+                <div className="flex justify-end gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    icon={<X className="w-3.5 h-3.5" />}
+                    disabled={saving}
+                    onClick={() => setSettingsOpen(false)}
+                  >
+                    取消
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="primary"
+                    icon={<Check className="w-3.5 h-3.5" />}
+                    loading={saving}
+                    onClick={() => void handleSaveSettings()}
+                  >
+                    保存属性
+                  </Button>
                 </div>
               </div>
-              <div className="space-y-1">
-                <label className="text-xs font-medium text-[var(--text-secondary)]">一句话核心卖点</label>
-                <Input value={novelLogline} onChange={(e) => setNovelLogline(e.target.value)} />
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-medium text-[var(--text-secondary)]">书籍简介</label>
-                <Textarea rows={5} value={novelSummary} onChange={(e) => setNovelSummary(e.target.value)} />
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div className="space-y-1">
-                  <label className="text-xs font-medium text-[var(--text-secondary)]">基调文风</label>
-                  <Input value={novelTone} onChange={(e) => setNovelTone(e.target.value)} />
-                </div>
-                <div className="space-y-1">
-                  <label className="text-xs font-medium text-[var(--text-secondary)]">叙事视角</label>
-                  <Input value={novelPov} onChange={(e) => setNovelPov(e.target.value)} />
-                </div>
-                <div className="space-y-1">
-                  <label className="text-xs font-medium text-[var(--text-secondary)]">目标读者</label>
-                  <Input value={novelAudience} onChange={(e) => setNovelAudience(e.target.value)} />
-                </div>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <label className="text-xs font-medium text-[var(--text-secondary)]">目标字数</label>
-                  <Input
-                    type="number"
-                    min={0}
-                    value={novelTargetWords}
-                    onChange={(e) => setNovelTargetWords(e.target.value)}
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="text-xs font-medium text-[var(--text-secondary)]">预计完本日期</label>
-                  <Input
-                    type="date"
-                    value={novelTargetDate}
-                    onChange={(e) => setNovelTargetDate(e.target.value)}
-                  />
-                </div>
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-medium text-[var(--text-secondary)]">作品标签（逗号分隔）</label>
-                <Input value={novelTags} onChange={(e) => setNovelTags(e.target.value)} />
-              </div>
-            </div>
-          ) : (
-            <div className="w-full space-y-6 select-text">
+            )}
               <div className="flex flex-col sm:flex-row gap-5 items-start">
                 <VisualAssetFrame
                   novelId={novelId}
@@ -555,11 +545,12 @@ export function WorldviewDetailPanel({
                 </div>
               </div>
 
-              <InlineEditableBlock
+              <RichMarkdownEditor
                 label="书籍简介与大纲导读"
                 value={novel.summary || ""}
-                emptyText="暂未填写书籍简介，点击此处直接填写..."
-                minRows={5}
+                emptyText="暂未填写书籍简介，点击下方编辑区或切换「编辑 / 分屏」开始撰写..."
+                minRows={8}
+                defaultMode="preview"
                 onSave={async (nextSummary) => {
                   try {
                     const updated = await api.content.updateNovel(novel.id, {
@@ -597,108 +588,127 @@ export function WorldviewDetailPanel({
                 </div>
               )}
             </div>
-          )
         )}
 
         {mode === "lore" && loreItem && (
-          editing ? (
-            <div className="w-full space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div className="sm:col-span-2 space-y-1">
-                  <label className="text-xs font-medium text-[var(--text-secondary)]">词条标题 *</label>
-                  <Input value={loreTitle} onChange={(e) => setLoreTitle(e.target.value)} />
+          <div className="w-full space-y-6 select-text">
+            {settingsOpen && (
+              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/75 p-4 space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium text-[var(--text-secondary)]">词条标题 *</label>
+                    <Input value={loreTitle} onChange={(e) => setLoreTitle(e.target.value)} />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium text-[var(--text-secondary)]">设定分类</label>
+                    <select
+                      value={loreCategory}
+                      onChange={(e) => setLoreCategory(e.target.value as LoreCategory)}
+                      className="h-9 w-full rounded-lg border border-[var(--border-control)] bg-[var(--bg-surface)] px-2.5 text-sm text-[var(--text-primary)]"
+                    >
+                      {LORE_CATEGORY_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium text-[var(--text-secondary)]">词条状态</label>
+                    <select
+                      value={loreStatus}
+                      onChange={(e) => setLoreStatus(e.target.value === "archived" ? "archived" : "active")}
+                      className="h-9 w-full rounded-lg border border-[var(--border-control)] bg-[var(--bg-surface)] px-2.5 text-sm text-[var(--text-primary)]"
+                    >
+                      <option value="active">活跃</option>
+                      <option value="archived">已归档</option>
+                    </select>
+                  </div>
                 </div>
-                <div className="space-y-1">
-                  <label className="text-xs font-medium text-[var(--text-secondary)]">设定分类</label>
-                  <select
-                    value={loreCategory}
-                    onChange={(e) => setLoreCategory(e.target.value as LoreCategory)}
-                    className="h-9 w-full rounded-lg border border-[var(--border-control)] bg-[var(--bg-surface)] px-2.5 text-sm text-[var(--text-primary)]"
+                <div className="flex justify-end gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    icon={<X className="w-3.5 h-3.5" />}
+                    disabled={saving}
+                    onClick={() => setSettingsOpen(false)}
                   >
-                    {LORE_CATEGORY_OPTIONS.map((opt) => (
-                      <option key={opt.value} value={opt.value}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
+                    取消
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="primary"
+                    icon={<Check className="w-3.5 h-3.5" />}
+                    loading={saving}
+                    onClick={() => void handleSaveSettings()}
+                  >
+                    保存属性
+                  </Button>
                 </div>
               </div>
-              <div className="space-y-1">
-                <label className="text-xs font-medium text-[var(--text-secondary)]">词条状态</label>
-                <select
-                  value={loreStatus}
-                  onChange={(e) => setLoreStatus(e.target.value === "archived" ? "archived" : "active")}
-                  className="h-9 w-full sm:w-48 rounded-lg border border-[var(--border-control)] bg-[var(--bg-surface)] px-2.5 text-sm text-[var(--text-primary)]"
-                >
-                  <option value="active">活跃</option>
-                  <option value="archived">已归档</option>
-                </select>
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-medium text-[var(--text-secondary)]">设定详述</label>
-                <Textarea rows={8} value={loreDesc} onChange={(e) => setLoreDesc(e.target.value)} />
-              </div>
-            </div>
-          ) : (
-            <div className="w-full space-y-6 select-text">
-              <div className="flex flex-col sm:flex-row gap-5 items-start">
-                <VisualAssetFrame
-                  novelId={novelId}
-                  fileId={loreItem.portrait_file_id}
-                  title={loreItem.title}
-                  generateLabel="AI 生成设定图"
-                  emptyLabel="暂无设定配图"
-                  mediaAssets={mediaAssets}
-                  onMediaGenerated={onMediaGenerated}
-                  buildDefaultPrompt={() =>
-                    [
-                      `世界观概念设定图：${loreItem.title}`,
-                      loreCategoryLabel(loreItem.category),
-                      loreItem.description || loreItem.content || "",
-                    ]
-                      .filter(Boolean)
-                      .join("，")
-                  }
-                  onBoundFileId={async (nextFileId) => {
+            )}
+
+            <div className="flex flex-col sm:flex-row gap-5 items-start">
+              <VisualAssetFrame
+                novelId={novelId}
+                fileId={loreItem.portrait_file_id}
+                title={loreItem.title}
+                generateLabel="AI 生成设定图"
+                emptyLabel="暂无设定配图"
+                mediaAssets={mediaAssets}
+                onMediaGenerated={onMediaGenerated}
+                buildDefaultPrompt={() =>
+                  [
+                    `世界观概念设定图：${loreItem.title}`,
+                    loreCategoryLabel(loreItem.category),
+                    loreItem.description || loreItem.content || "",
+                  ]
+                    .filter(Boolean)
+                    .join("，")
+                }
+                onBoundFileId={async (nextFileId) => {
+                  const updated = await api.worldview.updateLore(loreItem.id, {
+                    expected_revision: loreItem.revision,
+                    title: loreItem.title,
+                    description: loreItem.description || loreItem.content || "",
+                    category: normalizeLoreCategory(loreItem.category),
+                    status: loreItem.status === "archived" ? "archived" : "active",
+                    portrait_file_id: nextFileId,
+                    profile: loreItem.profile || {},
+                  });
+                  onLoreUpdated(updated);
+                }}
+              />
+              <RichMarkdownEditor
+                label="世界观词条内容"
+                value={loreItem.description || loreItem.content || ""}
+                emptyText="暂无详细设定描述，点击下方编辑区或切换「编辑 / 分屏」开始撰写..."
+                minRows={8}
+                defaultMode="preview"
+                className="flex-1 min-w-0 w-full"
+                onSave={async (nextDesc) => {
+                  try {
                     const updated = await api.worldview.updateLore(loreItem.id, {
                       expected_revision: loreItem.revision,
                       title: loreItem.title,
-                      description: loreItem.description || loreItem.content || "",
+                      description: nextDesc.trim(),
                       category: normalizeLoreCategory(loreItem.category),
                       status: loreItem.status === "archived" ? "archived" : "active",
-                      portrait_file_id: nextFileId,
+                      portrait_file_id: loreItem.portrait_file_id ?? null,
                       profile: loreItem.profile || {},
                     });
                     onLoreUpdated(updated);
-                  }}
-                />
-                <InlineEditableBlock
-                  label="世界观词条内容"
-                  value={loreItem.description || loreItem.content || ""}
-                  emptyText="暂无详细设定描述，点击此处直接填写..."
-                  minRows={6}
-                  className="flex-1 min-w-0"
-                  onSave={async (nextDesc) => {
-                    try {
-                      const updated = await api.worldview.updateLore(loreItem.id, {
-                        expected_revision: loreItem.revision,
-                        title: loreItem.title,
-                        description: nextDesc.trim(),
-                        category: normalizeLoreCategory(loreItem.category),
-                        status: loreItem.status === "archived" ? "archived" : "active",
-                        portrait_file_id: loreItem.portrait_file_id ?? null,
-                        profile: loreItem.profile || {},
-                      });
-                      onLoreUpdated(updated);
-                      toast.success("已更新词条内容");
-                    } catch (err) {
-                      reportSafeDiagnostic("creator.lore_inline_save_failed", err);
-                      toast.error(safeErrorText(err, t));
-                      throw err;
-                    }
-                  }}
-                />
-              </div>
+                    toast.success("已更新词条内容");
+                  } catch (err) {
+                    reportSafeDiagnostic("creator.lore_inline_save_failed", err);
+                    toast.error(safeErrorText(err, t));
+                    throw err;
+                  }
+                }}
+              />
+            </div>
 
               {loreProfileEntries.length > 0 && (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -752,119 +762,135 @@ export function WorldviewDetailPanel({
                 </section>
               )}
             </div>
-          )
         )}
 
         {mode === "relation" && relationItem && (
-          editing ? (
-            <div className="w-full space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div className="space-y-1">
-                  <label className="text-xs font-medium text-[var(--text-secondary)]">主体</label>
-                  <select
-                    value={relSubjectId}
-                    onChange={(e) => setRelSubjectId(e.target.value)}
-                    className="h-9 w-full rounded-lg border border-[var(--border-control)] bg-[var(--bg-surface)] px-2.5 text-sm text-[var(--text-primary)]"
-                  >
-                    {entityOptions.map((opt) => (
-                      <option key={opt.id} value={opt.id}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
+          <div className="w-full space-y-6 select-text">
+            {settingsOpen && (
+              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/75 p-4 space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium text-[var(--text-secondary)]">主体</label>
+                    <select
+                      value={relSubjectId}
+                      onChange={(e) => setRelSubjectId(e.target.value)}
+                      className="h-9 w-full rounded-lg border border-[var(--border-control)] bg-[var(--bg-surface)] px-2.5 text-sm text-[var(--text-primary)]"
+                    >
+                      {entityOptions.map((opt) => (
+                        <option key={opt.id} value={opt.id}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium text-[var(--text-secondary)]">关系谓词 *</label>
+                    <Input value={relPredicate} onChange={(e) => setRelPredicate(e.target.value)} />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium text-[var(--text-secondary)]">客体</label>
+                    <select
+                      value={relObjectId}
+                      onChange={(e) => setRelObjectId(e.target.value)}
+                      className="h-9 w-full rounded-lg border border-[var(--border-control)] bg-[var(--bg-surface)] px-2.5 text-sm text-[var(--text-primary)]"
+                    >
+                      {entityOptions.map((opt) => (
+                        <option key={opt.id} value={opt.id}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium text-[var(--text-secondary)]">羁绊强度 (0-100)</label>
+                    <Input
+                      type="number"
+                      min={0}
+                      max={100}
+                      value={relWeight}
+                      onChange={(e) => setRelWeight(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium text-[var(--text-secondary)]">关系状态</label>
+                    <select
+                      value={relStatus}
+                      onChange={(e) => setRelStatus(e.target.value === "retired" ? "retired" : "active")}
+                      className="h-9 w-full rounded-lg border border-[var(--border-control)] bg-[var(--bg-surface)] px-2.5 text-sm text-[var(--text-primary)]"
+                    >
+                      <option value="active">活跃</option>
+                      <option value="retired">已停用</option>
+                    </select>
+                  </div>
                 </div>
-                <div className="space-y-1">
-                  <label className="text-xs font-medium text-[var(--text-secondary)]">关系谓词 *</label>
-                  <Input value={relPredicate} onChange={(e) => setRelPredicate(e.target.value)} />
-                </div>
-                <div className="space-y-1">
-                  <label className="text-xs font-medium text-[var(--text-secondary)]">客体</label>
-                  <select
-                    value={relObjectId}
-                    onChange={(e) => setRelObjectId(e.target.value)}
-                    className="h-9 w-full rounded-lg border border-[var(--border-control)] bg-[var(--bg-surface)] px-2.5 text-sm text-[var(--text-primary)]"
+                <div className="flex justify-end gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    icon={<X className="w-3.5 h-3.5" />}
+                    disabled={saving}
+                    onClick={() => setSettingsOpen(false)}
                   >
-                    {entityOptions.map((opt) => (
-                      <option key={opt.id} value={opt.id}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
+                    取消
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="primary"
+                    icon={<Check className="w-3.5 h-3.5" />}
+                    loading={saving}
+                    onClick={() => void handleSaveSettings()}
+                  >
+                    保存属性
+                  </Button>
                 </div>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <label className="text-xs font-medium text-[var(--text-secondary)]">羁绊强度 (0-100)</label>
-                  <Input
-                    type="number"
-                    min={0}
-                    max={100}
-                    value={relWeight}
-                    onChange={(e) => setRelWeight(e.target.value)}
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="text-xs font-medium text-[var(--text-secondary)]">关系状态</label>
-                  <select
-                    value={relStatus}
-                    onChange={(e) => setRelStatus(e.target.value === "retired" ? "retired" : "active")}
-                    className="h-9 w-full rounded-lg border border-[var(--border-control)] bg-[var(--bg-surface)] px-2.5 text-sm text-[var(--text-primary)]"
-                  >
-                    <option value="active">活跃</option>
-                    <option value="retired">已停用</option>
-                  </select>
-                </div>
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-medium text-[var(--text-secondary)]">关系说明</label>
-                <Textarea rows={4} value={relDesc} onChange={(e) => setRelDesc(e.target.value)} />
-              </div>
-            </div>
-          ) : (
-            <div className="w-full space-y-6 select-text">
-              <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/55 p-5 flex flex-wrap items-center justify-between gap-4">
-                <div className="flex flex-wrap items-center gap-2.5 text-base">
-                  {renderEntityButton(relationItem.subject_id)}
-                  <ArrowRight className="w-4 h-4 text-[var(--text-muted)]" />
-                  <Badge size="md" variant="info">
-                    {relationItem.predicate}
-                  </Badge>
-                  <ArrowRight className="w-4 h-4 text-[var(--text-muted)]" />
-                  {renderEntityButton(relationItem.object_id)}
-                </div>
-                <div className="flex items-center gap-2 text-xs font-mono tabular-nums text-[var(--text-muted)]">
-                  <span>羁绊强度</span>
-                  <span className="font-bold text-[var(--text-primary)]">{relationItem.weight}/100</span>
-                </div>
-              </section>
+            )}
 
-              <InlineEditableBlock
-                label="关系脉络与背景说明"
-                value={relationItem.description || ""}
-                emptyText="暂无关系说明，点击此处直接填写..."
-                minRows={4}
-                onSave={async (nextDesc) => {
-                  try {
-                    const updated = await api.worldview.updateRelation(relationItem.id, {
-                      expected_revision: relationItem.revision,
-                      subject_id: relationItem.subject_id,
-                      predicate: relationItem.predicate,
-                      object_id: relationItem.object_id,
-                      description: nextDesc.trim().slice(0, 2000),
-                      weight: relationItem.weight,
-                      status: relationItem.status === "retired" ? "retired" : "active",
-                    });
-                    onRelationUpdated(updated);
-                    toast.success("已更新关系说明");
-                  } catch (err) {
-                    reportSafeDiagnostic("creator.relation_inline_save_failed", err);
-                    toast.error(safeErrorText(err, t));
-                    throw err;
-                  }
-                }}
-              />
-            </div>
-          )
+            <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/55 p-5 flex flex-wrap items-center justify-between gap-4">
+              <div className="flex flex-wrap items-center gap-2.5 text-base">
+                {renderEntityButton(relationItem.subject_id)}
+                <ArrowRight className="w-4 h-4 text-[var(--text-muted)]" />
+                <Badge size="md" variant="info">
+                  {relationItem.predicate}
+                </Badge>
+                <ArrowRight className="w-4 h-4 text-[var(--text-muted)]" />
+                {renderEntityButton(relationItem.object_id)}
+              </div>
+              <div className="flex items-center gap-2 text-xs font-mono tabular-nums text-[var(--text-muted)]">
+                <span>羁绊强度</span>
+                <span className="font-bold text-[var(--text-primary)]">{relationItem.weight}/100</span>
+              </div>
+            </section>
+
+            <RichMarkdownEditor
+              label="关系脉络与背景说明"
+              value={relationItem.description || ""}
+              emptyText="暂无关系说明，点击下方编辑区或切换「编辑 / 分屏」开始撰写..."
+              minRows={7}
+              defaultMode="preview"
+              onSave={async (nextDesc) => {
+                try {
+                  const updated = await api.worldview.updateRelation(relationItem.id, {
+                    expected_revision: relationItem.revision,
+                    subject_id: relationItem.subject_id,
+                    predicate: relationItem.predicate,
+                    object_id: relationItem.object_id,
+                    description: nextDesc.trim().slice(0, 2000),
+                    weight: relationItem.weight,
+                    status: relationItem.status === "retired" ? "retired" : "active",
+                  });
+                  onRelationUpdated(updated);
+                  toast.success("已更新关系说明");
+                } catch (err) {
+                  reportSafeDiagnostic("creator.relation_inline_save_failed", err);
+                  toast.error(safeErrorText(err, t));
+                  throw err;
+                }
+              }}
+            />
+          </div>
         )}
       </div>
     </div>

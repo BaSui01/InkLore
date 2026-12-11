@@ -6,16 +6,15 @@ import {
   ExternalLink,
   FileCode2,
   Image as ImageIcon,
-  Pencil,
   Pin,
+  SlidersHorizontal,
   X,
 } from "lucide-react";
-import { Badge, Button, Input, Textarea, cn, useToast } from "@inklore/ui";
+import { Badge, Button, Input, useToast } from "@inklore/ui";
 import { getApiSDK, reportSafeDiagnostic, safeErrorText } from "@inklore/transport";
 import { useTranslation } from "@inklore/i18n";
 import type { KnowledgeCategory, KnowledgeDoc, MediaAsset } from "@inklore/contracts";
-import { InlineEditableBlock } from "./InlineEditableBlock";
-import { MarkdownPreview } from "./MarkdownPreview";
+import { RichMarkdownEditor } from "./RichMarkdownEditor";
 
 export interface DocsDetailPanelProps {
   mode: "knowledge_doc" | "media_asset";
@@ -90,8 +89,8 @@ export function DocsDetailPanel({
   const toast = useToast();
   const api = getApiSDK();
 
-  const [editing, setEditing] = useState(false);
-  const [saving, setSaving] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [savingMeta, setSavingMeta] = useState(false);
   const [togglingPin, setTogglingPin] = useState(false);
 
   const [title, setTitle] = useState("");
@@ -99,41 +98,39 @@ export function DocsDetailPanel({
   const [pinned, setPinned] = useState(false);
   const [tagsRaw, setTagsRaw] = useState("");
   const [sourceUrl, setSourceUrl] = useState("");
-  const [content, setContent] = useState("");
 
   useEffect(() => {
-    setEditing(false);
+    setSettingsOpen(false);
     if (mode === "knowledge_doc" && doc) {
       setTitle(doc.title);
       setCategory(doc.category || "world_doc");
       setPinned(Boolean(doc.pinned));
       setTagsRaw((doc.tags || []).join(", "));
       setSourceUrl(doc.source_url || "");
-      setContent(doc.content || "");
     }
   }, [mode, doc?.id, doc?.revision]);
 
-  const handleSaveDoc = async () => {
-    if (!doc || !title.trim() || !content.trim()) return;
-    setSaving(true);
+  const handleSaveMeta = async () => {
+    if (!doc || !title.trim()) return;
+    setSavingMeta(true);
     try {
       const updated = await api.content.updateKnowledgeDoc(doc.id, {
         expected_revision: doc.revision,
         category,
         title: title.trim(),
-        content,
+        content: doc.content,
         source_url: sourceUrl.trim(),
         tags: parseTags(tagsRaw),
         pinned,
       });
       onDocUpdated(updated);
-      setEditing(false);
-      toast.success(`已更新文档：${updated.title}`);
+      setSettingsOpen(false);
+      toast.success(`已更新文档属性：${updated.title}`);
     } catch (err) {
-      reportSafeDiagnostic("creator.docs_panel_update_failed", err);
+      reportSafeDiagnostic("creator.docs_panel_update_meta_failed", err);
       toast.error(safeErrorText(err, t));
     } finally {
-      setSaving(false);
+      setSavingMeta(false);
     }
   };
 
@@ -215,7 +212,7 @@ export function DocsDetailPanel({
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          {mode === "knowledge_doc" && doc && !editing && (
+          {mode === "knowledge_doc" && doc && (
             <>
               <Button
                 type="button"
@@ -230,36 +227,11 @@ export function DocsDetailPanel({
               <Button
                 type="button"
                 size="sm"
-                variant="outline"
-                icon={<Pencil className="w-3.5 h-3.5" />}
-                onClick={() => setEditing(true)}
+                variant={settingsOpen ? "secondary" : "outline"}
+                icon={<SlidersHorizontal className="w-3.5 h-3.5" />}
+                onClick={() => setSettingsOpen((prev) => !prev)}
               >
-                编辑文档
-              </Button>
-            </>
-          )}
-          {mode === "knowledge_doc" && editing && (
-            <>
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                icon={<X className="w-3.5 h-3.5" />}
-                disabled={saving}
-                onClick={() => setEditing(false)}
-              >
-                取消
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="primary"
-                icon={<Check className="w-3.5 h-3.5" />}
-                loading={saving}
-                disabled={!title.trim() || !content.trim()}
-                onClick={() => void handleSaveDoc()}
-              >
-                保存文档
+                属性设置
               </Button>
             </>
           )}
@@ -278,117 +250,132 @@ export function DocsDetailPanel({
 
       {/* Main Content */}
       {mode === "knowledge_doc" && doc && (
-        editing ? (
-          <div className="flex-1 min-h-0 flex flex-col p-5 sm:px-8 py-5 gap-4 overflow-y-auto">
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 shrink-0">
-              <div className="sm:col-span-2 space-y-1">
-                <label className="text-xs font-medium text-[var(--text-secondary)]">文档标题 *</label>
-                <Input value={title} onChange={(e) => setTitle(e.target.value)} />
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-medium text-[var(--text-secondary)]">文档分类</label>
-                <select
-                  value={category}
-                  onChange={(e) => setCategory(e.target.value)}
-                  className="h-9 w-full rounded-lg border border-[var(--border-control)] bg-[var(--bg-surface)] px-2.5 text-sm text-[var(--text-primary)]"
-                >
-                  {DOC_CATEGORIES.map((c) => (
-                    <option key={c.value} value={c.value}>
-                      {c.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 shrink-0">
-              <div className="space-y-1">
-                <label className="text-xs font-medium text-[var(--text-secondary)]">标签（逗号分隔）</label>
-                <Input value={tagsRaw} onChange={(e) => setTagsRaw(e.target.value)} />
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-medium text-[var(--text-secondary)]">参考来源链接</label>
-                <Input value={sourceUrl} onChange={(e) => setSourceUrl(e.target.value)} />
-              </div>
-            </div>
-            <label className="inline-flex items-center gap-2 text-xs text-[var(--text-primary)] cursor-pointer shrink-0">
-              <input
-                type="checkbox"
-                checked={pinned}
-                onChange={(e) => setPinned(e.target.checked)}
-              />
-              <span>置顶常驻上下文（智能体创作时优先注入）</span>
-            </label>
-            <div className="flex-1 min-h-[260px] flex flex-col space-y-1">
-              <label className="text-xs font-medium text-[var(--text-secondary)]">文档正文 *</label>
-              <Textarea
-                rows={12}
-                value={content}
-                onChange={(e) => setContent(e.target.value)}
-                className="flex-1 min-h-[240px] font-mono text-sm leading-relaxed"
-              />
-            </div>
-          </div>
-        ) : (
-          <div className="flex-1 min-h-0 flex flex-col w-full bg-[var(--bg-paper)] overflow-hidden select-text">
-            {((doc.tags?.length || 0) > 0 || doc.source_url) && (
-              <div className="shrink-0 flex flex-wrap items-center gap-2 border-b border-[var(--border-subtle)]/60 px-5 sm:px-7 py-2 bg-[var(--bg-surface)]/25">
-                {(doc.tags || []).map((tag) => (
-                  <Badge key={tag} size="sm" variant="outline">
-                    {tag}
-                  </Badge>
-                ))}
-                {doc.source_url && (
-                  <a
-                    href={doc.source_url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 text-xs text-[var(--action-primary)] hover:underline"
+        <div className="flex-1 min-h-0 flex flex-col w-full bg-[var(--bg-paper)] overflow-hidden select-text">
+          {settingsOpen && (
+            <div className="shrink-0 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/70 px-5 sm:px-7 py-3.5 space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="sm:col-span-2 space-y-1">
+                  <label className="text-xs font-medium text-[var(--text-secondary)]">文档标题 *</label>
+                  <Input value={title} onChange={(e) => setTitle(e.target.value)} />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-[var(--text-secondary)]">文档分类</label>
+                  <select
+                    value={category}
+                    onChange={(e) => setCategory(e.target.value)}
+                    className="h-9 w-full rounded-lg border border-[var(--border-control)] bg-[var(--bg-paper)] px-2.5 text-sm text-[var(--text-primary)]"
                   >
-                    <ExternalLink className="w-3 h-3" />
-                    <span>{doc.source_url}</span>
-                  </a>
-                )}
+                    {DOC_CATEGORIES.map((c) => (
+                      <option key={c.value} value={c.value}>
+                        {c.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
-            )}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-[var(--text-secondary)]">标签（逗号分隔）</label>
+                  <Input value={tagsRaw} onChange={(e) => setTagsRaw(e.target.value)} />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-[var(--text-secondary)]">参考来源链接</label>
+                  <Input value={sourceUrl} onChange={(e) => setSourceUrl(e.target.value)} />
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="inline-flex items-center gap-2 text-xs text-[var(--text-primary)] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={pinned}
+                    onChange={(e) => setPinned(e.target.checked)}
+                  />
+                  <span>置顶常驻上下文（智能体创作时优先注入）</span>
+                </label>
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    icon={<X className="w-3.5 h-3.5" />}
+                    disabled={savingMeta}
+                    onClick={() => setSettingsOpen(false)}
+                  >
+                    收起
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="primary"
+                    icon={<Check className="w-3.5 h-3.5" />}
+                    loading={savingMeta}
+                    disabled={!title.trim()}
+                    onClick={() => void handleSaveMeta()}
+                  >
+                    保存属性
+                  </Button>
+                </div>
+              </div>
+            </div>
+          )}
 
-            <InlineEditableBlock
-              fullBleed
-              label="文档内容（支持 Markdown · 点击正文直接编辑）"
-              headerExtra={
-                <span className="font-mono text-[11px] text-[var(--text-muted)] tabular-nums">
-                  {doc.content.length.toLocaleString()} 字
-                </span>
+          {((doc.tags?.length || 0) > 0 || doc.source_url) && (
+            <div className="shrink-0 flex flex-wrap items-center gap-2 border-b border-[var(--border-subtle)]/60 px-5 sm:px-7 py-2 bg-[var(--bg-surface)]/25">
+              {(doc.tags || []).map((tag) => (
+                <Badge key={tag} size="sm" variant="outline">
+                  {tag}
+                </Badge>
+              ))}
+              {doc.source_url && (
+                <a
+                  href={doc.source_url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 text-xs text-[var(--action-primary)] hover:underline"
+                >
+                  <ExternalLink className="w-3 h-3" />
+                  <span>{doc.source_url}</span>
+                </a>
+              )}
+            </div>
+          )}
+
+          <RichMarkdownEditor
+            fullBleed
+            defaultMode="preview"
+            label="文档正文"
+            headerExtra={
+              <span className="font-mono text-[11px] text-[var(--text-muted)] tabular-nums">
+                {doc.content.length.toLocaleString()} 字
+              </span>
+            }
+            value={doc.content}
+            minRows={16}
+            onSave={async (nextContent) => {
+              if (!nextContent.trim()) {
+                toast.warning("文档正文不能为空");
+                throw new Error("empty doc content");
               }
-              value={doc.content}
-              placeholder="支持 Markdown 标题、加粗、列表与代码块..."
-              minRows={16}
-              renderPreview={(val) => <MarkdownPreview content={val} />}
-              onSave={async (nextContent) => {
-                if (!nextContent.trim()) {
-                  toast.warning("文档正文不能为空");
-                  throw new Error("empty doc content");
-                }
-                try {
-                  const updated = await api.content.updateKnowledgeDoc(doc.id, {
-                    expected_revision: doc.revision,
-                    category: doc.category,
-                    title: doc.title,
-                    content: nextContent,
-                    source_url: doc.source_url,
-                    tags: doc.tags,
-                    pinned: doc.pinned,
-                  });
-                  onDocUpdated(updated);
-                  toast.success("文档内容已保存");
-                } catch (err) {
-                  reportSafeDiagnostic("creator.docs_panel_inline_save_failed", err);
-                  toast.error(safeErrorText(err, t));
-                  throw err;
-                }
-              }}
-            />
-          </div>
-        )
+              try {
+                const updated = await api.content.updateKnowledgeDoc(doc.id, {
+                  expected_revision: doc.revision,
+                  category: doc.category,
+                  title: doc.title,
+                  content: nextContent,
+                  source_url: doc.source_url,
+                  tags: doc.tags,
+                  pinned: doc.pinned,
+                });
+                onDocUpdated(updated);
+                toast.success("文档内容已保存");
+              } catch (err) {
+                reportSafeDiagnostic("creator.docs_panel_inline_save_failed", err);
+                toast.error(safeErrorText(err, t));
+                throw err;
+              }
+            }}
+          />
+        </div>
       )}
 
       {mode === "media_asset" && media && (
