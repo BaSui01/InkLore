@@ -62,7 +62,7 @@ export function AgentMcpServersPanel({
     try {
       const [srvList, toolList] = await Promise.all([
         fetchMcpServers(),
-        fetchAgentTools().catch(() => [] as AgentToolView[]),
+        fetchAgentTools(),
       ]);
       setServers(srvList);
       setTenantTools(toolList);

@@ -158,7 +158,7 @@ export function AgentGovernanceRoute() {
         try {
           const [builtinTools, boundTools] = await Promise.all([
             fetchAgentBuiltinTools(),
-            fetchAgentTools().catch(() => [] as AgentToolView[]),
+            fetchAgentTools(),
           ]);
           setTools(builtinTools);
           setTenantTools(boundTools);

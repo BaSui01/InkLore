@@ -8,14 +8,10 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  AlertTriangle,
   ArrowUpRight,
   CreditCard,
-  Edit3,
   History,
   Lock,
-  Plus,
-  RefreshCw,
   Search,
   ShieldAlert,
   Sparkles,
@@ -29,9 +25,7 @@ import {
   Button,
   ConfirmDialog,
   CopyButton,
-  Input,
   isImeComposing,
-  Modal,
   SegmentedControl,
   SkeletonTableRows,
   UnifiedPagination,
@@ -53,6 +47,9 @@ import { StatusBadge } from "../components/StatusBadge";
 import { EmptyState } from "../components/EmptyState";
 import { WalletLedgerDrawer } from "./WalletLedgerDrawer";
 import { WalletBatchModal, type BatchTargetItem } from "./WalletBatchModal";
+import { WalletsBillingGroupsSection } from "./WalletsBillingGroupsSection";
+import { WalletsBillingGroupModal } from "./WalletsBillingGroupModal";
+import { WalletsAdjustModal } from "./WalletsAdjustModal";
 import {
   BILLING_GROUP_CODE_REGEX,
   LOW_BALANCE_THRESHOLD_NANO_USD,
@@ -116,11 +113,6 @@ const VALID_SORTS: WalletSortKey[] = [
   "name_asc",
 ];
 
-const RECHARGE_PRESETS = [5, 10, 25, 50, 100];
-const ADMIN_DEDUCT_PRESETS = [-5, -10];
-
-const SELECT_CONTROL_CLASS =
-  "w-full h-9 px-3 rounded-xl border border-[var(--border-decorative)] bg-[var(--input-bg,var(--bg-canvas))] text-xs text-[var(--text-primary)] hover:border-[var(--border-control)] focus:outline-none focus:border-[var(--action-primary)] focus:ring-2 focus:ring-[var(--focus-ring)]/25 disabled:opacity-50 transition-all cursor-pointer";
 const TOOLBAR_SELECT_CLASS =
   "h-9 px-3 rounded-xl border border-[var(--border-decorative)] bg-[var(--input-bg,var(--bg-canvas))] text-xs text-[var(--text-primary)] hover:border-[var(--border-control)] focus:outline-none focus:border-[var(--action-primary)] focus:ring-2 focus:ring-[var(--focus-ring)]/25 transition-all cursor-pointer";
 
@@ -800,159 +792,22 @@ export function WalletsAndGroupsPanel({
 
   // 计费分组区（卡片网格）
   const billingGroupsSection = (
-    <div className="admin-glass-surface rounded-2xl overflow-hidden">
-      <div className="px-5 py-3.5 border-b border-[var(--border-subtle)] bg-[var(--table-head-bg)] flex flex-wrap items-center justify-between gap-2">
-        <div className="font-semibold text-sm text-[var(--text-primary)] flex items-center gap-2">
-          <Users className="w-4 h-4 text-[var(--action-primary)]" />
-          <span>{t("admin.billing.groups_title")}</span>
-          <Badge variant="secondary" size="sm" className="font-mono tabular-nums">
-            {groups.length}
-          </Badge>
-        </div>
-        <div className="flex items-center gap-2">
-          {!usesExternalData && (
-            <Button
-              size="sm"
-              variant="outline"
-              icon={
-                <RefreshCw
-                  className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`}
-                />
-              }
-              onClick={() => void loadBillingData()}
-            >
-              {t("common.refresh")}
-            </Button>
-          )}
-          <Button
-            size="sm"
-            variant="primary"
-            icon={<Plus className="w-3.5 h-3.5" />}
-            onClick={openCreateGroupModal}
-          >
-            {t("admin.billing.add_group_btn")}
-          </Button>
-        </div>
-      </div>
-
-      <div className="p-4 sm:p-5">
-        {groups.length === 0 ? (
-          <div className="py-8 text-center text-xs text-[var(--text-muted)] space-y-3">
-            <p>{loading ? t("common.loading") : t("admin.billing.groups_empty")}</p>
-            {!loading && (
-              <div className="flex items-center justify-center gap-2 flex-wrap">
-                <Button
-                  size="sm"
-                  variant="primary"
-                  icon={<Sparkles className="w-3.5 h-3.5" />}
-                  loading={creatingDefaultGroup}
-                  onClick={() => void handleQuickCreateDefaultGroup()}
-                >
-                  {t("admin.billing.quick_create_default_group")}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  icon={<Plus className="w-3.5 h-3.5" />}
-                  onClick={openCreateGroupModal}
-                >
-                  {t("admin.billing.add_group_btn")}
-                </Button>
-              </div>
-            )}
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5 tabular-nums">
-            {groups.map((g) => {
-              const isSelected = groupFilter === g.code;
-              const memberCount = groupMemberCounts.get(g.code) || 0;
-              return (
-                <div
-                  key={g.id}
-                  onClick={() => {
-                    setGroupFilter((prev) => (prev === g.code ? "all" : g.code));
-                    setPage(1);
-                  }}
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      setGroupFilter((prev) => (prev === g.code ? "all" : g.code));
-                      setPage(1);
-                    }
-                  }}
-                  className={`p-4 rounded-xl border text-left transition-all duration-150 cursor-pointer flex flex-col justify-between gap-3 ${
-                    isSelected
-                      ? "bg-[var(--action-primary)]/10 border-[var(--action-primary)]/45 shadow-[var(--accent-glow)]"
-                      : "bg-[var(--bg-paper)] border-[var(--border-decorative)] hover:border-[var(--border-control)] hover:bg-[var(--bg-subtle)]/60"
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="font-mono text-xs font-bold text-[var(--text-primary)]">
-                          {g.code}
-                        </span>
-                        {g.is_default && (
-                          <Badge variant="success" size="sm">
-                            {t("admin.billing.default_badge")}
-                          </Badge>
-                        )}
-                      </div>
-                      <div className="text-xs text-[var(--text-secondary)] truncate mt-0.5">
-                        {g.name}
-                      </div>
-                    </div>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="ghost"
-                      className="h-7 px-2 shrink-0"
-                      icon={<Edit3 className="w-3.5 h-3.5" />}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        openEditGroupModal(g);
-                      }}
-                    >
-                      {t("common.edit")}
-                    </Button>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-2 pt-2 border-t border-[var(--border-subtle)] text-[11px]">
-                    <div>
-                      <span className="text-[var(--text-muted)] block">
-                        {t("admin.billing.group_ratio")}
-                      </span>
-                      <span className="font-mono font-semibold text-[var(--text-primary)]">
-                        {g.group_ratio.toFixed(4)}x
-                      </span>
-                    </div>
-                    <div>
-                      <span className="text-[var(--text-muted)] block">
-                        {t("admin.billing.pre_consume_multiplier")}
-                      </span>
-                      <span className="font-mono font-semibold text-[var(--text-primary)]">
-                        {g.pre_consume_multiplier.toFixed(2)}x
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)] font-mono">
-                    <span>{t("admin.billing.group_members_count", memberCount)}</span>
-                    {isSelected && (
-                      <span className="text-[var(--action-primary)] font-sans font-medium">
-                        {t("admin.components.reset_filters")}
-                      </span>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
-    </div>
+    <WalletsBillingGroupsSection
+      groups={groups}
+      groupMemberCounts={groupMemberCounts}
+      groupFilter={groupFilter}
+      loading={loading}
+      usesExternalData={usesExternalData}
+      creatingDefaultGroup={creatingDefaultGroup}
+      onRefresh={() => void loadBillingData()}
+      onCreateGroup={openCreateGroupModal}
+      onEditGroup={openEditGroupModal}
+      onQuickCreateDefaultGroup={() => void handleQuickCreateDefaultGroup()}
+      onToggleGroupFilter={(code) => {
+        setGroupFilter((prev) => (prev === code ? "all" : code));
+        setPage(1);
+      }}
+    />
   );
 
   // 用户钱包配额列表区
@@ -1601,478 +1456,59 @@ export function WalletsAndGroupsPanel({
       )}
 
       {/* Billing Group Create/Edit Modal (严格保留 CI 定位器) */}
-      <Modal
+      <WalletsBillingGroupModal
         open={groupModalOpen}
-        onClose={() => !groupSaving && setGroupModalOpen(false)}
-        title={
-          editingGroup
-            ? t("admin.billing.edit_group_title")
-            : t("admin.billing.create_group_title")
-        }
-        maxWidth="md"
-      >
-        <form onSubmit={handleSaveGroup} className="space-y-3.5 text-xs">
-          {groupError && (
-            <div
-              role="alert"
-              className="p-3 rounded-xl bg-[var(--status-danger)]/10 border border-[var(--status-danger)]/30 text-[var(--status-danger)] font-medium"
-            >
-              {groupError}
-            </div>
-          )}
-          <label className="space-y-1 block">
-            <span className="font-semibold text-[var(--text-secondary)]">
-              {t("admin.billing.group_code")}
-            </span>
-            <Input
-              value={groupCode}
-              onChange={(e) => setGroupCode(e.target.value)}
-              placeholder={t("admin.billing.group_code_ph")}
-              disabled={groupCodeLocked || groupSaving}
-              className="font-mono"
-            />
-            {groupCodeLocked && (
-              <span className="text-[11px] text-[var(--text-muted)] block pt-0.5">
-                {t("admin.billing.group_code_locked_hint")}
-              </span>
-            )}
-          </label>
-          <label className="space-y-1 block">
-            <span className="font-semibold text-[var(--text-secondary)]">
-              {t("admin.billing.group_name")}
-            </span>
-            <Input
-              value={groupName}
-              onChange={(e) => setGroupName(e.target.value)}
-              placeholder={t("admin.billing.group_name_ph")}
-              disabled={groupSaving}
-            />
-          </label>
-          <div className="grid grid-cols-2 gap-3">
-            <label className="space-y-1 block">
-              <span className="font-semibold text-[var(--text-secondary)]">
-                {t("admin.billing.group_ratio")}
-              </span>
-              <Input
-                type="number"
-                step="0.01"
-                min="0"
-                max="1000"
-                value={groupRatio}
-                onChange={(e) => setGroupRatio(e.target.value)}
-                disabled={groupSaving}
-                className="font-mono"
-              />
-            </label>
-            <label className="space-y-1 block">
-              <span className="font-semibold text-[var(--text-secondary)]">
-                {t("admin.billing.pre_consume_multiplier")}
-              </span>
-              <Input
-                type="number"
-                step="0.05"
-                min="1"
-                max="100"
-                value={groupPreConsume}
-                onChange={(e) => setGroupPreConsume(e.target.value)}
-                disabled={groupSaving}
-                className="font-mono"
-              />
-            </label>
-          </div>
-          {groupFormulaValid && (
-            <div className="p-2.5 rounded-xl bg-[var(--bg-paper)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-secondary)] space-y-0.5">
-              <div className="font-mono">
-                {t(
-                  "admin.billing.group_ratio_formula",
-                  `$${parsedGroupRatioPreview.toFixed(2)}`,
-                  `$${(parsedGroupRatioPreview * parsedPreConsumePreview).toFixed(2)}`
-                )}
-              </div>
-              <div className="text-[var(--text-muted)]">
-                {t("admin.billing.pre_consume_hint")}
-              </div>
-            </div>
-          )}
-          <label className="flex items-center gap-2 cursor-pointer pt-1">
-            <input
-              type="checkbox"
-              checked={groupIsDefault}
-              onChange={(e) => setGroupIsDefault(e.target.checked)}
-              disabled={groupSaving}
-              className="rounded accent-[var(--action-primary)] h-3.5 w-3.5"
-            />
-            <span>{t("admin.billing.group_default")}</span>
-          </label>
-          <div className="flex justify-end gap-2 pt-3 border-t border-[var(--border-decorative)]">
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={() => setGroupModalOpen(false)}
-              disabled={groupSaving}
-            >
-              {t("common.cancel")}
-            </Button>
-            <Button type="submit" size="sm" variant="primary" loading={groupSaving}>
-              {t("common.save")}
-            </Button>
-          </div>
-        </form>
-      </Modal>
+        onClose={() => setGroupModalOpen(false)}
+        editingGroup={editingGroup}
+        groupCode={groupCode}
+        setGroupCode={setGroupCode}
+        groupName={groupName}
+        setGroupName={setGroupName}
+        groupRatio={groupRatio}
+        setGroupRatio={setGroupRatio}
+        groupPreConsume={groupPreConsume}
+        setGroupPreConsume={setGroupPreConsume}
+        groupIsDefault={groupIsDefault}
+        setGroupIsDefault={setGroupIsDefault}
+        groupSaving={groupSaving}
+        groupError={groupError}
+        groupCodeLocked={groupCodeLocked}
+        groupFormulaValid={groupFormulaValid}
+        parsedGroupRatioPreview={parsedGroupRatioPreview}
+        parsedPreConsumePreview={parsedPreConsumePreview}
+        onSubmit={handleSaveGroup}
+      />
 
       {/* Wallet Adjust Modal (严格保留 select 顺序 & 唯一 number input 以兼容 CI) */}
-      <Modal
+      <WalletsAdjustModal
         open={adjustModalOpen}
-        onClose={() => !adjustSaving && setAdjustModalOpen(false)}
-        title={t("admin.billing.wallet_adjust_title")}
-        maxWidth="md"
-      >
-        <form onSubmit={handleSubmitAdjust} className="space-y-3.5 text-xs">
-          {adjustError && (
-            <div
-              role="alert"
-              className="p-3 rounded-xl bg-[var(--status-danger)]/10 border border-[var(--status-danger)]/30 text-[var(--status-danger)] font-medium"
-            >
-              {adjustError}
-            </div>
-          )}
-
-          {!adjustTargetWallet && groups.length === 0 && !adjustGroupCode && (
-            <div className="p-3 rounded-xl bg-[var(--action-primary)]/8 border border-[var(--action-primary)]/25 text-[var(--text-secondary)] space-y-2">
-              <div className="flex items-start gap-2">
-                <Sparkles className="w-4 h-4 text-[var(--action-primary)] shrink-0 mt-0.5" />
-                <span className="leading-relaxed">
-                  {t("admin.billing.info_no_groups_auto_create")}
-                </span>
-              </div>
-              <div>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  icon={<Plus className="w-3.5 h-3.5" />}
-                  loading={creatingDefaultGroup}
-                  disabled={adjustSaving}
-                  onClick={() => void handleQuickCreateDefaultGroup()}
-                >
-                  {t("admin.billing.quick_create_default_group")}
-                </Button>
-              </div>
-            </div>
-          )}
-
-          {!adjustTargetWallet && groups.length > 0 && !groups.some((g) => g.is_default) && !adjustGroupCode && (
-            <div className="p-3 rounded-xl bg-[var(--status-warning)]/10 border border-[var(--status-warning)]/30 text-[var(--status-warning)] flex items-start gap-2">
-              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-              <span>{t("admin.billing.warn_no_default_group")}</span>
-            </div>
-          )}
-
-          {/* 目标用户下拉框 (select nth 0) */}
-          <label className="space-y-1.5 block">
-            <span className="font-semibold text-[var(--text-secondary)]">
-              {t("admin.users.col_user")}
-            </span>
-            <select
-              value={adjustUserId}
-              disabled={adjustSaving}
-              onChange={(e) => applyTargetUserToModal(e.target.value)}
-              className={SELECT_CONTROL_CLASS}
-            >
-              <option value="">{t("common.select")}</option>
-              {members.map((m) => (
-                <option key={m.user_id} value={m.user_id}>
-                  {m.display_name} ({m.email})
-                </option>
-              ))}
-              {adjustTargetWallet &&
-                !memberByUserId.has(adjustTargetWallet.user_id) && (
-                  <option value={adjustTargetWallet.user_id}>
-                    {adjustTargetWallet.user_id}
-                  </option>
-                )}
-            </select>
-          </label>
-
-          {/* 当前用户钱包快照 */}
-          {adjustUserId && (
-            <div className="p-3.5 rounded-xl bg-[var(--bg-paper)] border border-[var(--border-decorative)]/80 flex flex-wrap items-center justify-between gap-2.5 tabular-nums">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-8 h-8 rounded-full bg-[var(--action-primary)]/14 border border-[var(--action-primary)]/25 text-[var(--action-primary)] font-bold text-xs flex items-center justify-center shrink-0">
-                  {(selectedMemberPreview?.display_name || adjustUserId).slice(0, 1).toUpperCase()}
-                </div>
-                <div className="min-w-0">
-                  <div className="font-semibold text-[var(--text-primary)] truncate">
-                    {selectedMemberPreview?.display_name || adjustUserId}
-                  </div>
-                  <div className="text-[11px] font-mono text-[var(--text-muted)] truncate">
-                    {adjustTargetWallet ? (
-                      <>
-                        {t("admin.billing.preview_current_balance")}:{" "}
-                        <strong className="text-[var(--text-primary)]">
-                          {formatNanoUsd(adjustTargetWallet.balance_nano_usd)}
-                        </strong>
-                        {adjustCurrentCny ? ` (${adjustCurrentCny})` : ""}
-                      </>
-                    ) : (
-                      selectedMemberPreview?.email || t("admin.billing.status_uninitialized")
-                    )}
-                  </div>
-                </div>
-              </div>
-              {adjustTargetWallet ? (
-                <StatusBadge
-                  status={
-                    adjustTargetWallet.status === "active" ? "active" : "open"
-                  }
-                  label={
-                    adjustTargetWallet.status === "active"
-                      ? t("admin.billing.status_active")
-                      : t("admin.billing.status_frozen")
-                  }
-                />
-              ) : (
-                <Badge variant="secondary" size="sm">
-                  {t("admin.billing.status_uninitialized")}
-                </Badge>
-              )}
-            </div>
-          )}
-
-          {/* 流水类型 (select nth 1) & 唯一金额输入框 (number input nth 0) */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <label className="space-y-1.5 block">
-              <span className="font-semibold text-[var(--text-secondary)]">
-                {t("admin.billing.wallet_tx_kind")}
-              </span>
-              <select
-                value={adjustTxKind}
-                disabled={adjustSaving}
-                onChange={(e) => {
-                  const nextKind = e.target.value as "recharge" | "admin_adjust";
-                  setAdjustTxKind(nextKind);
-                }}
-                className={SELECT_CONTROL_CLASS}
-              >
-                <option value="recharge">{t("admin.billing.tx_kind_recharge")}</option>
-                <option value="admin_adjust">{t("admin.billing.tx_kind_admin_adjust")}</option>
-              </select>
-            </label>
-            <label className="space-y-1.5 block">
-              <span className="font-semibold text-[var(--text-secondary)]">
-                {t("admin.billing.wallet_delta_usd")}
-              </span>
-              <Input
-                type="number"
-                step="0.0001"
-                value={adjustUsdInput}
-                disabled={adjustSaving}
-                onChange={(e) => setAdjustUsdInput(e.target.value)}
-                placeholder="10.00"
-                className="font-mono"
-              />
-            </label>
-          </div>
-
-          {/* 快捷金额预设 */}
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-[11px] text-[var(--text-muted)] mr-0.5">
-              {t("admin.billing.quick_amounts_label")}:
-            </span>
-            {RECHARGE_PRESETS.map((amt) => {
-              const active = Number(adjustUsdInput) === amt;
-              return (
-                <button
-                  key={amt}
-                  type="button"
-                  disabled={adjustSaving}
-                  onClick={() => setAdjustUsdInput(String(amt))}
-                  className={`px-2.5 py-1 rounded-lg border font-mono text-[11px] transition-all cursor-pointer ${
-                    active
-                      ? "border-[var(--action-primary)] bg-[var(--action-primary)]/14 text-[var(--action-primary)] font-semibold"
-                      : "border-[var(--border-decorative)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:border-[var(--action-primary)] hover:text-[var(--action-primary)]"
-                  }`}
-                >
-                  +${amt}
-                </button>
-              );
-            })}
-            {adjustTxKind === "admin_adjust" && (
-              <>
-                {ADMIN_DEDUCT_PRESETS.map((amt) => {
-                  const active = Number(adjustUsdInput) === amt;
-                  return (
-                    <button
-                      key={amt}
-                      type="button"
-                      disabled={adjustSaving}
-                      onClick={() => setAdjustUsdInput(String(amt))}
-                      className={`px-2.5 py-1 rounded-lg border font-mono text-[11px] transition-all cursor-pointer ${
-                        active
-                          ? "border-[var(--status-warning)] bg-[var(--status-warning)]/14 text-[var(--status-warning)] font-semibold"
-                          : "border-[var(--border-decorative)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:border-[var(--status-warning)] hover:text-[var(--status-warning)]"
-                      }`}
-                    >
-                      -${Math.abs(amt)}
-                    </button>
-                  );
-                })}
-                <button
-                  type="button"
-                  disabled={adjustSaving}
-                  onClick={() => setAdjustUsdInput("0")}
-                  className={`px-2.5 py-1 rounded-lg border text-[11px] transition-all cursor-pointer ${
-                    adjustUsdInput.trim() === "0"
-                      ? "border-[var(--action-primary)] bg-[var(--action-primary)]/14 text-[var(--action-primary)] font-semibold"
-                      : "border-[var(--border-decorative)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:border-[var(--action-primary)] hover:text-[var(--action-primary)]"
-                  }`}
-                >
-                  {t("admin.billing.quick_zero_out")}
-                </button>
-              </>
-            )}
-          </div>
-
-          {/* 分组 (select nth 2) & 状态 (select nth 3) */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <label className="space-y-1.5 block">
-              <span className="font-semibold text-[var(--text-secondary)]">
-                {t("admin.billing.group_code")}
-              </span>
-              <select
-                value={adjustGroupCode}
-                disabled={adjustSaving}
-                onChange={(e) => setAdjustGroupCode(e.target.value)}
-                className={SELECT_CONTROL_CLASS}
-              >
-                <option value="">
-                  {groups.length === 0
-                    ? t("admin.billing.auto_default_group_option")
-                    : t("admin.billing.group_option_default")}
-                </option>
-                {groups.map((g) => (
-                  <option key={g.id} value={g.code}>
-                    {g.name} ({g.code} · {g.group_ratio}x)
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="space-y-1.5 block">
-              <span className="font-semibold text-[var(--text-secondary)]">
-                {t("admin.users.col_status")}
-              </span>
-              <select
-                value={adjustStatus}
-                disabled={adjustSaving}
-                onChange={(e) =>
-                  setAdjustStatus(e.target.value as "active" | "frozen")
-                }
-                className={SELECT_CONTROL_CLASS}
-              >
-                <option value="active">{t("admin.billing.status_active")}</option>
-                <option value="frozen">{t("admin.billing.status_frozen")}</option>
-              </select>
-            </label>
-          </div>
-
-          {/* 实时余额变动预览 */}
-          {adjustUserId && (
-            <div
-              className={`p-3.5 rounded-xl border grid grid-cols-3 divide-x divide-[var(--border-subtle)] tabular-nums ${
-                adjustPreview.validNumber && adjustPreview.afterNano < 0
-                  ? "bg-[var(--status-danger)]/8 border-[var(--status-danger)]/40"
-                  : "bg-[var(--bg-paper)] border-[var(--border-decorative)]/80"
-              }`}
-            >
-              <div className="pr-2.5">
-                <span className="text-[10px] text-[var(--text-muted)] block mb-0.5">
-                  {t("admin.billing.preview_current_balance")}
-                </span>
-                <span className="font-mono font-semibold text-sm text-[var(--text-primary)]">
-                  {formatNanoUsd(adjustPreview.currentNano)}
-                </span>
-              </div>
-              <div className="px-2.5">
-                <span className="text-[10px] text-[var(--text-muted)] block mb-0.5">
-                  {t("admin.billing.preview_delta")}
-                </span>
-                <span
-                  className={`font-mono font-semibold text-sm ${
-                    adjustPreview.deltaNano > 0
-                      ? "text-[var(--status-success)]"
-                      : adjustPreview.deltaNano < 0
-                      ? "text-[var(--status-danger)]"
-                      : "text-[var(--text-secondary)]"
-                  }`}
-                >
-                  {adjustPreview.validNumber
-                    ? formatNanoUsd(adjustPreview.deltaNano, { signed: true })
-                    : "-"}
-                </span>
-              </div>
-              <div className="pl-2.5">
-                <span className="text-[10px] text-[var(--text-muted)] block mb-0.5">
-                  {t("admin.billing.preview_balance_after")}
-                </span>
-                <span
-                  className={`font-mono font-bold text-sm ${
-                    adjustPreview.validNumber && adjustPreview.afterNano < 0
-                      ? "text-[var(--status-danger)]"
-                      : "text-[var(--action-primary)]"
-                  }`}
-                >
-                  {adjustPreview.validNumber
-                    ? formatNanoUsd(adjustPreview.afterNano)
-                    : "-"}
-                </span>
-                {adjustAfterCny && (
-                  <span className="block text-[10px] font-mono text-[var(--text-muted)] mt-0.5">
-                    {adjustAfterCny}
-                  </span>
-                )}
-              </div>
-            </div>
-          )}
-
-          {/* 备注说明 (最后一个非 number input) */}
-          <label className="space-y-1 block">
-            <span className="font-semibold text-[var(--text-secondary)]">
-              {t("admin.billing.wallet_note")}
-            </span>
-            <Input
-              value={adjustNote}
-              maxLength={MAX_WALLET_NOTE_LEN}
-              disabled={adjustSaving}
-              onChange={(e) => setAdjustNote(e.target.value)}
-              placeholder={t("admin.billing.wallet_note_ph")}
-            />
-          </label>
-
-          <div className="flex justify-end gap-2 pt-3 border-t border-[var(--border-decorative)]">
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={() => setAdjustModalOpen(false)}
-              disabled={adjustSaving}
-            >
-              {t("common.cancel")}
-            </Button>
-            <Button
-              type="submit"
-              size="sm"
-              variant="primary"
-              loading={adjustSaving}
-              disabled={
-                adjustPreview.validNumber && adjustPreview.afterNano < 0
-              }
-            >
-              {t("common.save")}
-            </Button>
-          </div>
-        </form>
-      </Modal>
+        onClose={() => setAdjustModalOpen(false)}
+        adjustSaving={adjustSaving}
+        adjustError={adjustError}
+        adjustTargetWallet={adjustTargetWallet}
+        groups={groups}
+        adjustGroupCode={adjustGroupCode}
+        setAdjustGroupCode={setAdjustGroupCode}
+        creatingDefaultGroup={creatingDefaultGroup}
+        onQuickCreateDefaultGroup={() => void handleQuickCreateDefaultGroup()}
+        adjustUserId={adjustUserId}
+        onSelectTargetUser={applyTargetUserToModal}
+        members={members}
+        memberByUserId={memberByUserId}
+        selectedMemberPreview={selectedMemberPreview}
+        adjustCurrentCny={adjustCurrentCny}
+        adjustAfterCny={adjustAfterCny}
+        adjustTxKind={adjustTxKind}
+        setAdjustTxKind={setAdjustTxKind}
+        adjustUsdInput={adjustUsdInput}
+        setAdjustUsdInput={setAdjustUsdInput}
+        adjustStatus={adjustStatus}
+        setAdjustStatus={setAdjustStatus}
+        adjustPreview={adjustPreview}
+        adjustNote={adjustNote}
+        setAdjustNote={setAdjustNote}
+        onSubmit={handleSubmitAdjust}
+      />
 
       {/* 快捷冻结 / 解冻确认对话框 */}
       {freezeConfirmRow && (

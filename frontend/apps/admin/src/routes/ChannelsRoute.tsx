@@ -30,7 +30,7 @@ import {
   UnifiedPagination,
   useToast,
 } from "@inklore/ui";
-import { safeErrorText } from "@inklore/transport";
+import { reportSafeDiagnostic, safeErrorText } from "@inklore/transport";
 import { useTranslation } from "@inklore/i18n";
 import { AdminNotice } from "../components/AdminNotice";
 import { AdminHeader } from "../components/AdminHeader";
@@ -272,20 +272,31 @@ export function ChannelsRoute() {
     const run = (async () => {
       setLoading(true);
       try {
-        const [c, k, p, m, pr, br] = await Promise.all([
-          fetchLlmChannels(),
-          fetchLlmKeys(),
-          fetchLlmProviders(),
-          fetchLlmModels(),
-          fetchLlmPricings(100),
-          fetchLlmRouteBreakers().catch(() => [] as ChannelBreakerSnapshot[]),
+        const [[c, k, p, m, pr], breakerOutcome] = await Promise.all([
+          Promise.all([
+            fetchLlmChannels(),
+            fetchLlmKeys(),
+            fetchLlmProviders(),
+            fetchLlmModels(),
+            fetchLlmPricings(100),
+          ]),
+          fetchLlmRouteBreakers().then(
+            (items) => ({ ok: true as const, items }),
+            (err: unknown) => ({ ok: false as const, err })
+          ),
         ]);
         setChannels(c);
         setKeys(k);
         setProviders(p);
         setModels(m);
         setPricings(pr);
-        setLiveBreakers(br);
+        if (breakerOutcome.ok) {
+          setLiveBreakers(breakerOutcome.items);
+          setActionError(null);
+        } else {
+          reportSafeDiagnostic("admin.channels_load_breakers_failed", breakerOutcome.err);
+          setActionError(breakerOutcome.err);
+        }
         setLoadedOnce(true);
         setLoadError(null);
       } catch (err) {

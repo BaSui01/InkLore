@@ -171,7 +171,7 @@ const PROTOCOL_OPTIONS: Record<ChannelProtocol, ProtocolOption> = {
   },
   responses: {
     id: "responses",
-    labelKey: "admin.protocols.openai_responses",
+    labelKey: "admin.protocols.responses",
     providerCode: "openai",
     endpointPath: "/v1/responses",
     isDecisionEndpoint: false,

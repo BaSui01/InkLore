@@ -7,26 +7,15 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
-  ArrowRight,
-  Check,
   CheckCircle2,
-  ChevronDown,
-  CloudDownload,
   Cpu,
-  Eye,
-  EyeOff,
   KeyRound,
   Layers,
-  Lock,
-  Pencil,
-  Plus,
-  Search,
-  SlidersHorizontal,
   Wrench,
   X,
 } from "lucide-react";
-import { Button, Input, Modal, ModelBrandIcon, isImeComposing, useToast } from "@inklore/ui";
-import { safeErrorText } from "@inklore/transport";
+import { Button, Modal, ModelBrandIcon, useToast } from "@inklore/ui";
+import { safeErrorText, reportSafeDiagnostic } from "@inklore/transport";
 import { useTranslation } from "@inklore/i18n";
 import {
   ChannelProtocol,
@@ -43,58 +32,28 @@ import {
   testLlmChannel,
   updateLlmChannel,
 } from "../api/adminApi";
-import { UpstreamModelPicker } from "./UpstreamModelPicker";
-import { BatchModelImportTable } from "./BatchModelImportTable";
-import { ChannelBindingSpecEditor } from "./ChannelBindingSpecEditor";
-import { ChannelKeysSection, type ChannelKeysSectionHandle } from "./ChannelKeysSection";
+import { type ChannelKeysSectionHandle } from "./ChannelKeysSection";
 import { ChannelProbeResultCard } from "./ChannelProbeResultCard";
 import { IconSelect } from "../components/IconSelect";
+import { ChannelEndpointSection } from "./ChannelEndpointSection";
+import { ChannelCredentialsSection } from "./ChannelCredentialsSection";
+import { ChannelModelsRoutingSection } from "./ChannelModelsRoutingSection";
 import {
-  MODEL_TYPE_OPTIONS,
-  formatTokenShort,
-  hasCapability,
+  type ChannelFormSnapshot,
+  type CreateCredentialMode,
+  type SelectedBinding,
+  bindingKey,
+} from "./channelModalTypes";
+import {
   hasVisionCapability,
   parseExplicitModelType,
-  resolveChannelRoutePricing,
 } from "../utils/modelCapabilities";
 import { useLlmProtocols } from "../hooks/useLlmProtocols";
 import {
   ensureProviderForProtocol,
-  findProviderForProtocol,
   normalizeProtocolId,
   providerProtocolForChannel,
 } from "../utils/protocolPresets";
-
-type CreateCredentialMode = "api_key" | "skip";
-
-interface SelectedBinding {
-  modelId: string;
-  canonicalName: string;
-  protocol: ChannelProtocol;
-  title: string;
-  vendor: string;
-  upstreamAlias: string;
-  priority: string;
-  weight: string;
-  enabled: boolean;
-}
-
-const bindingKey = (modelId: string, protocol: ChannelProtocol) =>
-  `${modelId}::${protocol}`;
-
-interface ChannelFormSnapshot {
-  protocol: ChannelProtocol;
-  title: string;
-  baseUrl: string;
-  priority: string;
-  weight: string;
-  rpm: string;
-  concurrency: string;
-  enabled: boolean;
-  credentialMode: CreateCredentialMode;
-  credentialTitle: string;
-  bindingsKey: string;
-}
 
 interface ChannelModalProps {
   open: boolean;
@@ -978,7 +937,12 @@ export function ChannelModal({
       await onSuccess();
     } catch (err: unknown) {
       if (channelUpdated) {
-        await onSuccess().catch(() => undefined);
+        try {
+          await onSuccess();
+        } catch (refreshErr) {
+          reportSafeDiagnostic("admin.channel_modal_partial_refresh_failed", refreshErr);
+          toast.error(safeErrorText(refreshErr, t));
+        }
       }
       setFormError(safeErrorText(err, t));
     } finally {
@@ -1241,859 +1205,118 @@ export function ChannelModal({
         )}
 
         {/* 模块 1：协议、供应商与网关端点 */}
-        <div
-          className={`space-y-4 p-4 sm:p-5 rounded-2xl bg-[var(--bg-paper)] border border-[var(--border-decorative)] shadow-xs ${
-            activeEditingChannel && editTab !== "general" ? "hidden" : ""
-          }`}
-        >
-          <div className="flex items-center justify-between gap-2 pb-3 border-b border-[var(--border-decorative)] flex-wrap">
-            <div className="flex items-center gap-2 flex-wrap">
-              <ModelBrandIcon
-                provider={getProviderCode(formProtocol) || undefined}
-                protocol={formProtocol}
-                size={15}
-                withTile
-                tileClassName="w-6 h-6 rounded-lg"
-              />
-              <span className="font-semibold text-xs text-[var(--text-primary)]">
-                {t("admin.channels.section_gw_config")}
-              </span>
-              <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-[var(--action-primary)]/10 text-[var(--action-primary)] tabular-nums">
-                {t("admin.channels.active_protocols_count", String(activeChannelProtocols.length))}
-              </span>
-            </div>
-
-            <button
-              type="button"
-              role="switch"
-              aria-checked={formEnabled}
-              disabled={submitting}
-              onClick={() => setFormEnabled((prev) => !prev)}
-              className={`inline-flex items-center gap-2 h-7 pl-1.5 pr-2.5 rounded-full border text-xs font-medium transition-colors cursor-pointer select-none disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
-                formEnabled
-                  ? "bg-[var(--status-success)]/12 text-[var(--status-success)] border-[var(--status-success)]/30 hover:bg-[var(--status-success)]/18"
-                  : "bg-[var(--bg-subtle)] text-[var(--text-muted)] border-[var(--border-decorative)] hover:border-[var(--border-control)] hover:text-[var(--text-primary)]"
-              }`}
-            >
-              <span
-                aria-hidden="true"
-                className={`relative inline-flex items-center w-6 h-3.5 rounded-full transition-colors shrink-0 ${
-                  formEnabled ? "bg-[var(--status-success)]" : "bg-[var(--border-control)]"
-                }`}
-              >
-                <span
-                  className={`inline-block w-2.5 h-2.5 rounded-full bg-white shadow-xs transition-transform ${
-                    formEnabled ? "translate-x-3" : "translate-x-0.5"
-                  }`}
-                />
-              </span>
-              <span>{t("admin.channels.modal_enabled")}</span>
-            </button>
-          </div>
-
-          {activeChannelProtocols.length > 0 && (
-            <div className="flex items-center gap-1.5 flex-wrap">
-              {activeChannelProtocols.map((ap) => (
-                <span
-                  key={ap}
-                  className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-decorative)] font-mono text-[11px] text-[var(--text-primary)]"
-                >
-                  <ModelBrandIcon
-                    protocol={ap}
-                    provider={getProviderCode(ap) || undefined}
-                    size={12}
-                  />
-                  <span>{formatProtocolLabel(ap, t)}</span>
-                </span>
-              ))}
-            </div>
-          )}
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="space-y-1.5">
-              <label className="font-medium text-xs text-[var(--text-secondary)] block">
-                {t("admin.channels.default_protocol_label")}
-              </label>
-              <IconSelect
-                value={formProtocol}
-                options={channelProtocolOptions}
-                onChange={handleProtocolChange}
-                disabled={submitting || (protocolsLoading && channelProtocols.length === 0)}
-                ariaLabel={t("admin.channels.protocol_label")}
-                size="md"
-                className="w-full"
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <label className="font-medium text-xs text-[var(--text-secondary)] block">
-                {t("admin.channels.col_title")}
-              </label>
-              <Input
-                value={formTitle}
-                onChange={(e) => {
-                  setFormTitle(e.target.value);
-                  setTestResult(null);
-                }}
-                placeholder={t("admin.channels.modal_title_ph")}
-              />
-            </div>
-          </div>
-
-          <div className="space-y-1.5">
-            <label className="font-medium text-xs text-[var(--text-secondary)] block">
-              {currentProtocolOption?.is_decision_endpoint
-                ? t("admin.channels.endpoint_label")
-                : t("admin.channels.modal_base_url")}
-            </label>
-            <Input
-              value={formBaseUrl}
-              onChange={(e) => {
-                setFormBaseUrl(e.target.value);
-                setTestResult(null);
-              }}
-              placeholder={
-                currentProtocolOption?.is_decision_endpoint
-                  ? t("admin.channels.endpoint_ph")
-                  : t("admin.channels.modal_base_url_ph")
-              }
-            />
-            <div className="space-y-0.5">
-              {resolvedEndpointRoutes.map((route) => (
-                <p
-                  key={route.key}
-                  className="text-[11px] font-mono text-[var(--text-muted)] truncate"
-                  title={route.url}
-                >
-                  {t("admin.channels.endpoint_preview", `${route.protocol} · POST ${route.url}`)}
-                </p>
-              ))}
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
-            <label className="space-y-1 text-[11px] text-[var(--text-secondary)]">
-              <span>{t("admin.channels.modal_priority")}</span>
-              <Input
-                type="number"
-                min="0"
-                max="100"
-                value={formPriority}
-                onChange={(e) => setFormPriority(e.target.value)}
-                className="font-mono h-8"
-              />
-            </label>
-            <label className="space-y-1 text-[11px] text-[var(--text-secondary)]">
-              <span>{t("admin.channels.modal_weight")}</span>
-              <Input
-                type="number"
-                min="1"
-                max="1000"
-                value={formWeight}
-                onChange={(e) => setFormWeight(e.target.value)}
-                className="font-mono h-8"
-              />
-            </label>
-            <label className="space-y-1 text-[11px] text-[var(--text-secondary)]">
-              <span>{t("admin.channels.modal_rpm")}</span>
-              <Input
-                type="number"
-                min="1"
-                max="100000"
-                value={formRpm}
-                onChange={(e) => setFormRpm(e.target.value)}
-                className="font-mono h-8"
-              />
-            </label>
-            <label className="space-y-1 text-[11px] text-[var(--text-secondary)]">
-              <span>{t("admin.channels.modal_concurrency")}</span>
-              <Input
-                type="number"
-                min="1"
-                max="1000"
-                value={formConcurrency}
-                onChange={(e) => setFormConcurrency(e.target.value)}
-                className="font-mono h-8"
-              />
-            </label>
-          </div>
-        </div>
+        <ChannelEndpointSection
+          hidden={Boolean(activeEditingChannel && editTab !== "general")}
+          submitting={submitting}
+          formProtocol={formProtocol}
+          channelProtocolOptions={channelProtocolOptions}
+          channelProtocolsLength={channelProtocols.length}
+          protocolsLoading={protocolsLoading}
+          onProtocolChange={handleProtocolChange}
+          activeChannelProtocols={activeChannelProtocols}
+          formatProtocolLabel={formatProtocolLabel}
+          getProviderCode={getProviderCode}
+          currentProtocolOption={currentProtocolOption}
+          formTitle={formTitle}
+          setFormTitle={setFormTitle}
+          formBaseUrl={formBaseUrl}
+          setFormBaseUrl={setFormBaseUrl}
+          resolvedEndpointRoutes={resolvedEndpointRoutes}
+          formPriority={formPriority}
+          setFormPriority={setFormPriority}
+          formWeight={formWeight}
+          setFormWeight={setFormWeight}
+          formRpm={formRpm}
+          setFormRpm={setFormRpm}
+          formConcurrency={formConcurrency}
+          setFormConcurrency={setFormConcurrency}
+          formEnabled={formEnabled}
+          setFormEnabled={setFormEnabled}
+          onClearTestResult={() => setTestResult(null)}
+        />
 
         {/* 模块 2：密钥凭据与探测认证 */}
-        <div
-          className={`space-y-3 p-4 sm:p-5 rounded-2xl bg-[var(--bg-paper)] border border-[var(--border-decorative)] shadow-xs ${
-            activeEditingChannel && editTab !== "keys" ? "hidden" : ""
-          }`}
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-[var(--border-decorative)]">
-            <div className="flex items-center gap-2">
-              <div className="w-6 h-6 rounded-lg bg-[var(--action-primary)]/10 flex items-center justify-center text-[var(--action-primary)]">
-                <KeyRound className="w-3.5 h-3.5" />
-              </div>
-              <span className="font-semibold text-xs text-[var(--text-primary)]">
-                {t("admin.channels.section_secret")}
-              </span>
-            </div>
-
-            {activeEditingChannel && (
-              <span
-                className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${
-                  channelKeysCount > 0
-                    ? "bg-[var(--status-success)]/12 text-[var(--status-success)]"
-                    : "bg-[var(--status-warning)]/12 text-[var(--status-warning)]"
-                }`}
-              >
-                {channelKeysCount > 0
-                  ? t("admin.channels.edit_keys_count", String(channelKeysCount))
-                  : t("admin.channels.no_keys_short")}
-              </span>
-            )}
-          </div>
-
-          {activeEditingChannel ? (
-            <div className="space-y-4">
-              <ChannelKeysSection
-                ref={keySectionRef}
-                channel={activeEditingChannel}
-                keys={keys}
-                models={localModels}
-                liveBoundBindings={selectedBindings}
-                onDraftDirtyChange={setKeyDraftDirty}
-                onSaved={onSuccess}
-              />
-
-              <div className="pt-3 border-t border-[var(--border-subtle)] space-y-2.5 text-xs">
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  <label className="space-y-1 text-xs">
-                    <span className="text-[var(--text-secondary)] font-medium">
-                      {t("admin.channel_keys.name")}
-                    </span>
-                    <Input
-                      value={credentialTitle}
-                      onChange={(e) => setCredentialTitle(e.target.value)}
-                      placeholder={t("admin.channels.secret_label_ph")}
-                    />
-                  </label>
-
-                  <div className="space-y-1 text-xs">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[var(--text-secondary)] font-medium">
-                        {t("admin.channels.secret_api_key_save_label")}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setShowApiKey((prev) => !prev)}
-                        className="text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)] flex items-center gap-1 cursor-pointer"
-                      >
-                        {showApiKey ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
-                        <span>{showApiKey ? t("admin.channels.hide_key") : t("admin.channels.show_key")}</span>
-                      </button>
-                    </div>
-                    <Input
-                      type={showApiKey ? "text" : "password"}
-                      value={formApiKey}
-                      onChange={(e) => {
-                        setFormApiKey(e.target.value);
-                        setTestResult(null);
-                        setUpstreamNotice(null);
-                      }}
-                      placeholder={t("admin.channels.secret_api_key_save_ph")}
-                      autoComplete="off"
-                      className="font-mono"
-                    />
-                  </div>
-                </div>
-              </div>
-            </div>
-          ) : (
-            <>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setCredentialMode("api_key")}
-                  className={`flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition-colors cursor-pointer ${
-                    credentialMode === "api_key"
-                      ? "border-[var(--action-primary)] bg-[var(--action-primary)]/10 text-[var(--action-primary)]"
-                      : "border-[var(--border-decorative)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]"
-                  }`}
-                >
-                  <Lock className="w-3.5 h-3.5" />
-                  <span className="truncate">{t("admin.channels.secret_mode_api_key")}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setCredentialMode("skip")}
-                  className={`flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition-colors cursor-pointer ${
-                    credentialMode === "skip"
-                      ? "border-[var(--action-primary)] bg-[var(--action-primary)]/10 text-[var(--action-primary)]"
-                      : "border-[var(--border-decorative)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]"
-                  }`}
-                >
-                  <span className="truncate">{t("admin.channels.secret_mode_skip")}</span>
-                </button>
-              </div>
-
-              {credentialMode === "api_key" && (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  <label className="space-y-1 text-xs">
-                    <span className="text-[var(--text-secondary)] font-medium">
-                      {t("admin.channel_keys.name")}
-                    </span>
-                    <Input
-                      value={credentialTitle}
-                      onChange={(e) => setCredentialTitle(e.target.value)}
-                      placeholder={t("admin.channels.secret_label_ph")}
-                    />
-                  </label>
-
-                  <div className="space-y-1 text-xs">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[var(--text-secondary)] font-medium">
-                        {t("admin.channels.secret_api_key_save_label")}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setShowApiKey((prev) => !prev)}
-                        className="text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)] flex items-center gap-1 cursor-pointer"
-                      >
-                        {showApiKey ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
-                        <span>{showApiKey ? t("admin.channels.hide_key") : t("admin.channels.show_key")}</span>
-                      </button>
-                    </div>
-                    <Input
-                      type={showApiKey ? "text" : "password"}
-                      value={formApiKey}
-                      onChange={(e) => {
-                        setFormApiKey(e.target.value);
-                        setTestResult(null);
-                        setUpstreamNotice(null);
-                      }}
-                      placeholder={t("admin.channels.secret_api_key_save_ph")}
-                      autoComplete="off"
-                      className="font-mono"
-                    />
-                  </div>
-                </div>
-              )}
-            </>
-          )}
-        </div>
+        <ChannelCredentialsSection
+          hidden={Boolean(activeEditingChannel && editTab !== "keys")}
+          activeEditingChannel={activeEditingChannel}
+          channelKeysCount={channelKeysCount}
+          keySectionRef={keySectionRef}
+          keys={keys}
+          localModels={localModels}
+          selectedBindings={selectedBindings}
+          onDraftDirtyChange={setKeyDraftDirty}
+          onSuccess={onSuccess}
+          credentialMode={credentialMode}
+          setCredentialMode={setCredentialMode}
+          credentialTitle={credentialTitle}
+          setCredentialTitle={setCredentialTitle}
+          formApiKey={formApiKey}
+          setFormApiKey={setFormApiKey}
+          showApiKey={showApiKey}
+          setShowApiKey={setShowApiKey}
+          onCredentialInputChanged={() => {
+            setTestResult(null);
+            setUpstreamNotice(null);
+          }}
+        />
 
         {/* 模块 3：模型绑定、上游模型拉取与显式批量导入 */}
-        <div
-          className={`space-y-4 p-4 sm:p-5 rounded-2xl bg-[var(--bg-paper)] border border-[var(--border-decorative)] shadow-xs ${
-            activeEditingChannel && editTab !== "models" ? "hidden" : ""
-          }`}
-        >
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-3 border-b border-[var(--border-decorative)] gap-2">
-            <div className="flex items-center gap-2">
-              <div className="w-6 h-6 rounded-lg bg-[var(--action-primary)]/10 flex items-center justify-center text-[var(--action-primary)]">
-                <Cpu className="w-3.5 h-3.5" />
-              </div>
-              <span className="font-semibold text-xs text-[var(--text-primary)]">
-                {t("admin.channels.section_models")}
-              </span>
-              <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-[var(--action-primary)]/10 text-[var(--action-primary)] tabular-nums">
-                {t("admin.channels.models_selected", String(selectedBindings.length))}
-              </span>
-            </div>
-
-            {currentProtocolOption?.supports_upstream_models && (
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                loading={fetchingUpstream}
-                icon={<CloudDownload className="w-3.5 h-3.5 text-[var(--action-primary)]" />}
-                onClick={handleFetchUpstreamModels}
-                className="shrink-0 whitespace-nowrap"
-              >
-                {t("admin.channels.fetch_upstream_models_btn")}
-              </Button>
-            )}
-          </div>
-
-          {/* 已在册上游模型快捷绑定面板 */}
-          <UpstreamModelPicker
-            open={showUpstreamPanel}
-            upstreamModels={upstreamModels}
-            selectedIds={selectedUpstreamIds}
-            onToggleSelect={(id) => {
-              if (selectedUpstreamIds.includes(id)) {
-                setSelectedUpstreamIds(selectedUpstreamIds.filter((item) => item !== id));
-              } else {
-                setSelectedUpstreamIds([...selectedUpstreamIds, id]);
-              }
-            }}
-            onSelectAll={() => setSelectedUpstreamIds(upstreamModels.map((m) => m.id))}
-            onClearAll={() => setSelectedUpstreamIds([])}
-            onImport={handleImportSelectedUpstream}
-            onClose={() => setShowUpstreamPanel(false)}
-          />
-
-          {/* 未注册上游模型显式批量导入确认表 */}
-          <BatchModelImportTable
-            open={showBatchImportTable}
-            items={unregisteredUpstreamModels}
-            providers={providers}
-            defaultProtocol={providerProtocolForChannel(formProtocol)}
-            defaultProviderId={
-              findProviderForProtocol(
-                providers,
-                providerProtocolForChannel(formProtocol),
-                activeEditingChannel?.provider_id
-              )?.id || ""
-            }
-            onImported={handleBatchModelsImported}
-            onClose={() => setShowBatchImportTable(false)}
-          />
-
-          {/* 合并工具栏：输入模型名 + 弹出式在册模型目录选择器 */}
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="flex-1 min-w-[200px]">
-              <Input
-                value={customModelInput}
-                onChange={(e) => setCustomModelInput(e.target.value)}
-                onPressEnter={(e) => {
-                  e.preventDefault();
-                  handleAddCustomModel();
-                }}
-                onKeyDown={(e) => {
-                  if (isImeComposing(e)) return;
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    handleAddCustomModel();
-                  }
-                }}
-                placeholder={t("admin.channels.models_custom_input_ph")}
-              />
-            </div>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              icon={<Plus className="w-3.5 h-3.5" />}
-              onClick={handleAddCustomModel}
-              className="h-9 px-3 shrink-0 whitespace-nowrap"
-            >
-              {t("admin.channels.models_add_btn")}
-            </Button>
-
-            {localModels.length > 0 && (
-              <div ref={catalogPickerRef} className="relative">
-                <button
-                  type="button"
-                  onClick={() => setCatalogPickerOpen((prev) => !prev)}
-                  aria-expanded={catalogPickerOpen}
-                  aria-haspopup="listbox"
-                  className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-[var(--border-decorative)] bg-[var(--bg-canvas)] text-xs font-medium text-[var(--text-primary)] hover:border-[var(--border-control)] hover:bg-[var(--bg-subtle)] transition-all active:scale-[0.97] cursor-pointer whitespace-nowrap"
-                >
-                  <Search className="w-3.5 h-3.5 text-[var(--action-primary)]" />
-                  <span>{t("admin.models.tab_models")}</span>
-                  <span className="px-1.5 py-0.2 rounded-full bg-[var(--action-primary)]/12 text-[var(--action-primary)] font-mono text-[10px] tabular-nums">
-                    {localModels.length}
-                  </span>
-                  <ChevronDown
-                    className={`w-3.5 h-3.5 text-[var(--text-muted)] transition-transform duration-150 ${
-                      catalogPickerOpen ? "rotate-180" : ""
-                    }`}
-                  />
-                </button>
-
-                {catalogPickerOpen && (
-                  <div
-                    role="dialog"
-                    aria-label={t("admin.models.tab_models")}
-                    className="inklore-glass-popover inklore-sheet-enter absolute right-0 mt-2 w-[340px] sm:w-[400px] max-w-[90vw] rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-decorative)] shadow-[0_24px_56px_-12px_rgba(15,22,18,0.28)] p-3 space-y-2.5 z-50"
-                  >
-                    <div className="flex items-center gap-2">
-                      <div className="relative flex-1 min-w-0">
-                        <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)]" />
-                        <input
-                          type="text"
-                          value={modelSearchQuery}
-                          onChange={(e) => setModelSearchQuery(e.target.value)}
-                          placeholder={t("admin.components.search_ph")}
-                          autoFocus
-                          className="w-full h-8 pl-8 pr-2.5 text-xs rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-decorative)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--action-primary)]"
-                        />
-                      </div>
-                      <select
-                        value={modelCapabilityFilter}
-                        onChange={(e) => setModelCapabilityFilter(e.target.value)}
-                        aria-label={t("admin.models.filter_type")}
-                        className="h-8 px-2 text-[11px] rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-decorative)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--action-primary)] cursor-pointer shrink-0"
-                      >
-                        <option value="all">{t("admin.models.filter_type")}</option>
-                        <option value="llm">{t("admin.models.type_text")}</option>
-                        <option value="llm_vision">
-                          {t("admin.models.type_text")} - {t("admin.models.vision_supported")}
-                        </option>
-                        <option value="llm_no_vision">
-                          {t("admin.models.type_text")} - {t("admin.models.vision_unsupported")}
-                        </option>
-                        <option value="image">{t("admin.models.type_image")}</option>
-                        <option value="embedding">{t("admin.models.type_embedding")}</option>
-                        <option value="rerank">{t("admin.models.type_rerank")}</option>
-                        <option value="decision">{t("admin.models.type_decision")}</option>
-                      </select>
-                    </div>
-
-                    <div className="flex items-center justify-between text-[11px] px-0.5">
-                      <span className="text-[var(--text-muted)] tabular-nums">
-                        {t("admin.models.tab_models")} ({filteredCatalogModels.length})
-                      </span>
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={handleSelectAllRegistered}
-                          className="text-[var(--action-primary)] hover:underline cursor-pointer"
-                        >
-                          {t("admin.channels.models_select_all")}
-                        </button>
-                        <span className="text-[var(--border-decorative)]">|</span>
-                        <button
-                          type="button"
-                          onClick={handleClearSelected}
-                          className="text-[var(--text-muted)] hover:text-[var(--status-danger)] cursor-pointer"
-                        >
-                          {t("admin.channels.models_clear_all")}
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="max-h-56 overflow-y-auto space-y-1 pr-0.5">
-                      {filteredCatalogModels.length === 0 ? (
-                        <div className="py-6 text-center text-[11px] text-[var(--text-muted)]">
-                          {t("admin.channels.models_empty_warning")}
-                        </div>
-                      ) : (
-                        filteredCatalogModels.map((m) => {
-                          const isChecked = selectedBindings.some(
-                            (b) => b.modelId === m.id
-                          );
-                          const modelType = parseExplicitModelType(m.model_type);
-                          const typeOpt = MODEL_TYPE_OPTIONS.find((tp) => tp.id === modelType);
-                          const vendorCode = m.vendor || providerMap.get(m.provider_id)?.code;
-
-                          return (
-                            <button
-                              key={m.id}
-                              type="button"
-                              onClick={() => handleToggleRegisteredModel(m)}
-                              className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-left text-xs transition-colors cursor-pointer gap-2 ${
-                                isChecked
-                                  ? "bg-[var(--action-primary)]/10 text-[var(--text-primary)]"
-                                  : "hover:bg-[var(--bg-subtle)] text-[var(--text-primary)]"
-                              }`}
-                            >
-                              <div className="flex items-center gap-2 min-w-0">
-                                <span
-                                  className={`w-4 h-4 rounded flex items-center justify-center border shrink-0 transition-colors ${
-                                    isChecked
-                                      ? "bg-[var(--action-primary)] border-[var(--action-primary)] text-[var(--action-on-primary)]"
-                                      : "border-[var(--border-control)] bg-[var(--bg-paper)]"
-                                  }`}
-                                >
-                                  {isChecked && <Check className="w-3 h-3" strokeWidth={2.5} />}
-                                </span>
-                                <ModelBrandIcon
-                                  name={m.upstream_name}
-                                  provider={vendorCode}
-                                  size={14}
-                                />
-                                <div className="min-w-0">
-                                  <div className="font-medium truncate leading-tight">{m.title}</div>
-                                  <div className="font-mono text-[10px] text-[var(--text-muted)] truncate">
-                                    {m.upstream_name}
-                                  </div>
-                                </div>
-                              </div>
-                              <div className="flex items-center gap-1 shrink-0">
-                                <span className="px-1.5 py-0.2 rounded text-[9px] font-mono bg-[var(--bg-subtle)] text-[var(--text-secondary)]">
-                                  {formatTokenShort(m.context_window)}/{formatTokenShort(m.max_output_tokens)}
-                                </span>
-                                {!m.latest_pricing && (
-                                  <span className="px-1.5 py-0.2 rounded text-[9px] font-medium bg-[var(--status-warning)]/12 text-[var(--status-warning)]">
-                                    {t("admin.models.pricing_unset")}
-                                  </span>
-                                )}
-                                <span className="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-[var(--action-primary)]/10 text-[var(--action-primary)] whitespace-nowrap">
-                                  {typeOpt ? t(typeOpt.labelKey) : m.model_type}
-                                </span>
-                              </div>
-                            </button>
-                          );
-                        })
-                      )}
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-
-          {/* 单一已绑定模型路由表（按需内联编辑上游别名） */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] text-[var(--text-secondary)] font-medium tabular-nums">
-                {t("admin.channels.modal_model")} ({selectedBindings.length}) · {t("admin.channels.upstream_alias_label")}
-              </span>
-              {selectedBindings.length > 0 && (
-                <button
-                  type="button"
-                  onClick={handleClearSelected}
-                  className="text-[11px] text-[var(--text-muted)] hover:text-[var(--status-danger)] cursor-pointer transition-colors"
-                >
-                  {t("admin.channels.models_clear_all")}
-                </button>
-              )}
-            </div>
-
-            <div className="min-h-[48px] max-h-[340px] overflow-y-auto p-2 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-decorative)] space-y-2">
-              {selectedBindings.length === 0 ? (
-                <span className="text-[var(--text-muted)] text-[11px] px-1 py-2 block">
-                  {t("admin.channels.models_empty_warning")}
-                </span>
-              ) : (
-                selectedBindings.map((b) => {
-                  const bKey = bindingKey(b.modelId, b.protocol);
-                  const regModel = modelById.get(b.modelId) || modelByUpstream.get(b.canonicalName);
-                  const regModelType = parseExplicitModelType(regModel?.model_type);
-                  const typeOpt = MODEL_TYPE_OPTIONS.find((tp) => tp.id === regModelType);
-                  const compatProtocols = regModelType
-                    ? getCompatibleChannelProtocols(regModelType)
-                    : channelProtocols.map((opt) => opt.id);
-                  const remainingProtos = compatProtocols.filter(
-                    (p) => !selectedBindings.some((other) => other.modelId === b.modelId && other.protocol === p)
-                  );
-                  const endpointTitle = resolveChannelEndpoint(formBaseUrl, b.protocol, regModelType);
-                  const showAliasInput = editingAliasKey === bKey || b.upstreamAlias.trim() !== "";
-                  const routePricing =
-                    activeEditingChannel && regModel
-                      ? resolveChannelRoutePricing(pricings, regModel.id, activeEditingChannel.id, b.protocol)
-                      : null;
-                  const effectivePrice = routePricing || regModel?.latest_pricing || null;
-                  const isExpanded = expandedBindingKey === bKey;
-                  const matchedKeyCount = activeEditingChannel
-                    ? countBindingMatchedKeys(b.modelId, b.protocol)
-                    : 0;
-
-                  return (
-                    <div
-                      key={bKey}
-                      className="px-2.5 py-2 rounded-lg bg-[var(--bg-paper)] border border-[var(--border-decorative)] space-y-1.5"
-                    >
-                      <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <ModelBrandIcon
-                            name={b.canonicalName}
-                            provider={b.vendor}
-                            protocol={b.protocol}
-                            size={15}
-                          />
-                          <div className="min-w-0 flex items-center gap-1.5">
-                            <span
-                              className="font-mono font-medium text-xs text-[var(--text-primary)] truncate"
-                              title={regModel?.title && regModel.title !== b.canonicalName ? `${regModel.title} (${b.canonicalName})` : b.canonicalName}
-                            >
-                              {b.canonicalName}
-                            </span>
-                            {typeOpt && (
-                              <span className="hidden md:inline-block px-1.5 py-0.5 rounded text-[9px] font-semibold bg-[var(--bg-subtle)] text-[var(--text-muted)] whitespace-nowrap shrink-0">
-                                {t(typeOpt.labelKey)}
-                              </span>
-                            )}
-                            {!b.enabled && (
-                              <span className="px-1.5 py-0.2 rounded text-[9px] font-medium bg-[var(--bg-subtle)] text-[var(--text-muted)] border border-[var(--border-decorative)]">
-                                {t("admin.components.status_disabled")}
-                              </span>
-                            )}
-                          </div>
-                        </div>
-
-                        <div className="flex items-center gap-1.5 flex-1 sm:flex-initial justify-end flex-wrap">
-                          <div title={endpointTitle}>
-                            <IconSelect
-                              value={b.protocol}
-                              ariaLabel={t("admin.channels.binding_protocol")}
-                              size="xs"
-                              onChange={(val) => {
-                                const next = normalizeProtocolId(val);
-                                if (next) handleUpdateBindingProtocol(b.modelId, b.protocol, next);
-                              }}
-                              options={compatProtocols.map((p) => ({
-                                value: p,
-                                label: p,
-                                icon: <ModelBrandIcon protocol={p} size={12} />,
-                                disabled:
-                                  p !== b.protocol &&
-                                  selectedBindings.some(
-                                    (other) =>
-                                      other.modelId === b.modelId && other.protocol === p
-                                  ),
-                              }))}
-                              className="min-w-[112px]"
-                            />
-                          </div>
-
-                          {regModel && remainingProtos.length > 0 && (
-                            <button
-                              type="button"
-                              onClick={() => addRegisteredBinding(regModel, remainingProtos[0])}
-                              title={t("admin.channels.add_protocol_variant")}
-                              className="h-7 px-2 rounded-md border border-dashed border-[var(--border-decorative)] text-[10px] font-mono text-[var(--action-primary)] hover:bg-[var(--action-primary)]/10 hover:border-[var(--action-primary)]/40 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
-                            >
-                              +{remainingProtos[0]}
-                            </button>
-                          )}
-
-                          {showAliasInput ? (
-                            <input
-                              type="text"
-                              autoFocus={editingAliasKey === bKey}
-                              value={b.upstreamAlias}
-                              onChange={(e) =>
-                                handleUpdateUpstreamAlias(b.modelId, b.protocol, e.target.value)
-                              }
-                              onBlur={() => {
-                                if (editingAliasKey === bKey && b.upstreamAlias.trim() === "") {
-                                  setEditingAliasKey(null);
-                                }
-                              }}
-                              placeholder={b.canonicalName}
-                              title={t("admin.channels.upstream_alias_hint")}
-                              className="h-7 w-28 sm:w-36 px-2 rounded-md bg-[var(--bg-canvas)] border border-[var(--border-decorative)] font-mono text-[11px] text-[var(--text-primary)] focus:outline-none focus:border-[var(--action-primary)] focus:ring-1 focus:ring-[var(--focus-ring)]/25"
-                            />
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => setEditingAliasKey(bKey)}
-                              title={t("admin.channels.upstream_alias_hint")}
-                              className="h-7 px-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:border-[var(--border-decorative)] inline-flex items-center gap-1 cursor-pointer transition-colors shrink-0"
-                            >
-                              <Pencil className="w-3 h-3" />
-                              <span>{t("admin.channels.upstream_alias_label")}</span>
-                            </button>
-                          )}
-
-                          {regModel && (
-                            <button
-                              type="button"
-                              onClick={() => setExpandedBindingKey(isExpanded ? null : bKey)}
-                              title={t("admin.channels.binding_specs_title")}
-                              className={`inline-flex items-center gap-1 h-7 px-2 rounded-md border text-[10px] font-medium cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
-                                isExpanded
-                                  ? "border-[var(--action-primary)] bg-[var(--action-primary)]/12 text-[var(--action-primary)]"
-                                  : "border-[var(--border-decorative)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:border-[var(--action-primary)]/40 hover:text-[var(--text-primary)]"
-                              }`}
-                            >
-                              <SlidersHorizontal className="w-3 h-3" />
-                              <span>{t("admin.channels.binding_specs_btn")}</span>
-                            </button>
-                          )}
-
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveBinding(b.modelId, b.protocol)}
-                            aria-label={t("common.delete")}
-                            className="p-1.5 rounded-md text-[var(--text-muted)] hover:text-[var(--status-danger)] hover:bg-[var(--status-danger)]/10 cursor-pointer shrink-0 transition-colors"
-                          >
-                            <X className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </div>
-
-                      {regModel && (
-                        <div className="flex flex-wrap items-center gap-1.5 text-[10px] pl-5">
-                          <span className="px-1.5 py-0.2 rounded bg-[var(--bg-subtle)] text-[var(--text-secondary)] font-mono">
-                            {formatTokenShort(regModel.context_window)} / {formatTokenShort(regModel.max_output_tokens)}
-                          </span>
-                          {hasVisionCapability(regModel.capabilities) && (
-                            <span className="px-1.5 py-0.2 rounded bg-[var(--status-success)]/12 text-[var(--status-success)] font-medium">
-                              {t("admin.models.cap_vision")}
-                            </span>
-                          )}
-                          {regModelType === "llm" && hasCapability(regModel.capabilities, "tools") && (
-                            <span className="px-1.5 py-0.2 rounded bg-[var(--action-primary)]/10 text-[var(--action-primary)]">
-                              {t("admin.models.cap_tools")}
-                            </span>
-                          )}
-                          {regModelType === "llm" && hasCapability(regModel.capabilities, "structured") && (
-                            <span className="px-1.5 py-0.2 rounded bg-[var(--action-primary)]/10 text-[var(--action-primary)]">
-                              {t("admin.models.cap_structured")}
-                            </span>
-                          )}
-                          {regModelType === "llm" && hasCapability(regModel.capabilities, "reasoning") && (
-                            <span className="px-1.5 py-0.2 rounded bg-[var(--action-primary)]/10 text-[var(--action-primary)]">
-                              {t("admin.models.cap_reasoning")}
-                            </span>
-                          )}
-                          {activeEditingChannel && (
-                            <button
-                              type="button"
-                              onClick={() => setEditTab("keys")}
-                              className={`inline-flex items-center gap-1 px-1.5 py-0.2 rounded text-[10px] font-medium cursor-pointer transition-opacity hover:opacity-85 ${
-                                matchedKeyCount > 0
-                                  ? "bg-[var(--status-success)]/12 text-[var(--status-success)]"
-                                  : "bg-[var(--status-warning)]/12 text-[var(--status-warning)]"
-                              }`}
-                            >
-                              <KeyRound className="w-2.5 h-2.5" />
-                              <span className="tabular-nums">
-                                {matchedKeyCount > 0
-                                  ? t("admin.models.channels_matched_keys", String(matchedKeyCount))
-                                  : t("admin.models.channels_no_matched_keys")}
-                              </span>
-                            </button>
-                          )}
-                          {effectivePrice ? (
-                            <span
-                              className="px-1.5 py-0.2 rounded font-mono bg-[var(--bg-canvas)] border border-[var(--border-decorative)] text-[var(--text-secondary)] max-w-[260px] truncate"
-                              title={effectivePrice.expr_source}
-                            >
-                              {routePricing ? "★ " : ""}
-                              {effectivePrice.currency} v{effectivePrice.version} · {effectivePrice.expr_source}
-                            </span>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => setExpandedBindingKey(bKey)}
-                              className="px-1.5 py-0.2 rounded bg-[var(--status-warning)]/12 text-[var(--status-warning)] font-medium hover:underline cursor-pointer"
-                            >
-                              {t("admin.models.pricing_unset")}
-                            </button>
-                          )}
-                        </div>
-                      )}
-
-                      {isExpanded && regModel && (
-                        <ChannelBindingSpecEditor
-                          model={regModel}
-                          channelId={activeEditingChannel?.id}
-                          routeProtocol={b.protocol}
-                          routePricing={routePricing}
-                          priority={b.priority}
-                          weight={b.weight}
-                          enabled={b.enabled}
-                          onChangeRoute={(patch) =>
-                            handleUpdateBindingRoute(b.modelId, b.protocol, patch)
-                          }
-                          onModelUpdated={(updated) => {
-                            setLocalModels((prev) =>
-                              prev.map((item) => (item.id === updated.id ? updated : item))
-                            );
-                          }}
-                          onPricingSaved={onSuccess}
-                        />
-                      )}
-                    </div>
-                  );
-                })
-              )}
-            </div>
-          </div>
-        </div>
+        <ChannelModelsRoutingSection
+          hidden={Boolean(activeEditingChannel && editTab !== "models")}
+          selectedBindings={selectedBindings}
+          currentProtocolOption={currentProtocolOption}
+          fetchingUpstream={fetchingUpstream}
+          onFetchUpstreamModels={() => void handleFetchUpstreamModels()}
+          showUpstreamPanel={showUpstreamPanel}
+          setShowUpstreamPanel={setShowUpstreamPanel}
+          upstreamModels={upstreamModels}
+          selectedUpstreamIds={selectedUpstreamIds}
+          setSelectedUpstreamIds={setSelectedUpstreamIds}
+          onImportSelectedUpstream={handleImportSelectedUpstream}
+          showBatchImportTable={showBatchImportTable}
+          setShowBatchImportTable={setShowBatchImportTable}
+          unregisteredUpstreamModels={unregisteredUpstreamModels}
+          providers={providers}
+          formProtocol={formProtocol}
+          activeEditingChannel={activeEditingChannel}
+          onBatchModelsImported={handleBatchModelsImported}
+          customModelInput={customModelInput}
+          setCustomModelInput={setCustomModelInput}
+          onAddCustomModel={handleAddCustomModel}
+          localModels={localModels}
+          setLocalModels={setLocalModels}
+          catalogPickerRef={catalogPickerRef}
+          catalogPickerOpen={catalogPickerOpen}
+          setCatalogPickerOpen={setCatalogPickerOpen}
+          modelSearchQuery={modelSearchQuery}
+          setModelSearchQuery={setModelSearchQuery}
+          modelCapabilityFilter={modelCapabilityFilter}
+          setModelCapabilityFilter={setModelCapabilityFilter}
+          filteredCatalogModels={filteredCatalogModels}
+          providerMap={providerMap}
+          onSelectAllRegistered={handleSelectAllRegistered}
+          onClearSelected={handleClearSelected}
+          onToggleRegisteredModel={handleToggleRegisteredModel}
+          modelById={modelById}
+          modelByUpstream={modelByUpstream}
+          channelProtocols={channelProtocols}
+          getCompatibleChannelProtocols={getCompatibleChannelProtocols}
+          formBaseUrl={formBaseUrl}
+          resolveChannelEndpoint={resolveChannelEndpoint}
+          editingAliasKey={editingAliasKey}
+          setEditingAliasKey={setEditingAliasKey}
+          pricings={pricings}
+          expandedBindingKey={expandedBindingKey}
+          setExpandedBindingKey={setExpandedBindingKey}
+          countBindingMatchedKeys={countBindingMatchedKeys}
+          onUpdateBindingProtocol={handleUpdateBindingProtocol}
+          onAddRegisteredBinding={addRegisteredBinding}
+          onUpdateUpstreamAlias={handleUpdateUpstreamAlias}
+          onRemoveBinding={handleRemoveBinding}
+          onSwitchToKeysTab={() => setEditTab("keys")}
+          onUpdateBindingRoute={handleUpdateBindingRoute}
+          onSuccess={onSuccess}
+        />
       </div>
     </Modal>
   );

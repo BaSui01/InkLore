@@ -19,13 +19,68 @@ export const adminClient: ApiClient =
     return client;
   })();
 
-export async function fetchAdminTenants(): Promise<PlatformTenantSummary[]> {
-  const result = await adminClient.request<undefined, PlatformTenantSummary[]>({
-    operationId: "platform_listTenants",
+async function reqGet<TRes>(
+  operationId: string,
+  path: string,
+  query?: Record<string, string | number | boolean | undefined>
+): Promise<TRes> {
+  const res = await adminClient.request<undefined, TRes>({
+    operationId,
     method: "GET",
-    path: "/v1/platform/tenants",
+    path,
+    query,
   });
-  return result.data;
+  return res.data;
+}
+
+async function reqPost<TReq, TRes>(
+  operationId: string,
+  path: string,
+  body?: TReq,
+  idempotencyKey?: string
+): Promise<TRes> {
+  const res = await adminClient.request<TReq, TRes>({
+    operationId,
+    method: "POST",
+    path,
+    body,
+    idempotencyKey,
+  });
+  return res.data;
+}
+
+async function reqPut<TReq, TRes>(
+  operationId: string,
+  path: string,
+  body: TReq,
+  idempotencyKey?: string
+): Promise<TRes> {
+  const res = await adminClient.request<TReq, TRes>({
+    operationId,
+    method: "PUT",
+    path,
+    body,
+    idempotencyKey,
+  });
+  return res.data;
+}
+
+async function reqDel<TRes = { id: string; deleted: boolean }>(
+  operationId: string,
+  path: string,
+  expectedRevision?: number
+): Promise<TRes> {
+  const res = await adminClient.request<undefined, TRes>({
+    operationId,
+    method: "DELETE",
+    path,
+    ...(expectedRevision !== undefined ? { query: { expected_revision: expectedRevision } } : {}),
+  });
+  return res.data;
+}
+
+export async function fetchAdminTenants(): Promise<PlatformTenantSummary[]> {
+  return reqGet("platform_listTenants", "/v1/platform/tenants");
 }
 
 // --- 类型契约定义 ---
@@ -510,61 +565,42 @@ async function collectAllCursorPages<T>(
   return items;
 }
 
+async function collectPagedEndpoint<T>(
+  operationId: string,
+  path: string,
+  extraQuery?: Record<string, string | number | boolean | undefined>,
+  limit = 100,
+  maxPages = 50
+): Promise<T[]> {
+  return collectAllCursorPages(
+    (cursor) =>
+      reqGet<PagedItems<T>>(operationId, path, {
+        limit,
+        ...extraQuery,
+        ...(cursor ? { cursor } : {}),
+      }),
+    maxPages
+  );
+}
+
 export async function fetchLlmBudget(): Promise<LlmBudget | null> {
-  const res = await adminClient.request<undefined, LlmBudget>({
-    operationId: "admin.llm.getBudget",
-    method: "GET",
-    path: "/v1/llm/budget",
-  });
-  return res.data;
+  return reqGet("admin.llm.getBudget", "/v1/llm/budget");
 }
 
 export async function fetchLlmProviders(): Promise<LlmProvider[]> {
-  return collectAllCursorPages(async (cursor) => {
-    const res = await adminClient.request<undefined, PagedItems<LlmProvider>>({
-      operationId: "admin.llm.listProviders",
-      method: "GET",
-      path: "/v1/llm/providers",
-      query: { limit: 100, ...(cursor ? { cursor } : {}) },
-    });
-    return res.data;
-  });
+  return collectPagedEndpoint("admin.llm.listProviders", "/v1/llm/providers");
 }
 
 export async function fetchLlmModels(): Promise<LlmModel[]> {
-  return collectAllCursorPages(async (cursor) => {
-    const res = await adminClient.request<undefined, PagedItems<LlmModel>>({
-      operationId: "admin.llm.listModels",
-      method: "GET",
-      path: "/v1/llm/models",
-      query: { limit: 100, ...(cursor ? { cursor } : {}) },
-    });
-    return res.data;
-  });
+  return collectPagedEndpoint("admin.llm.listModels", "/v1/llm/models");
 }
 
 export async function fetchLlmChannels(): Promise<LlmChannel[]> {
-  return collectAllCursorPages(async (cursor) => {
-    const res = await adminClient.request<undefined, PagedItems<LlmChannel>>({
-      operationId: "admin.llm.listChannels",
-      method: "GET",
-      path: "/v1/llm/channels",
-      query: { limit: 100, ...(cursor ? { cursor } : {}) },
-    });
-    return res.data;
-  });
+  return collectPagedEndpoint("admin.llm.listChannels", "/v1/llm/channels");
 }
 
 export async function fetchLlmKeys(): Promise<LlmKey[]> {
-  return collectAllCursorPages(async (cursor) => {
-    const res = await adminClient.request<undefined, PagedItems<LlmKey>>({
-      operationId: "admin.llm.listKeys",
-      method: "GET",
-      path: "/v1/llm/keys",
-      query: { limit: 100, ...(cursor ? { cursor } : {}) },
-    });
-    return res.data;
-  });
+  return collectPagedEndpoint("admin.llm.listKeys", "/v1/llm/keys");
 }
 
 export interface FetchLlmUsageOptions {
@@ -618,32 +654,15 @@ export interface UpdateChannelPayload extends CreateChannelPayload {
 }
 
 export async function createLlmChannel(payload: CreateChannelPayload): Promise<LlmChannel> {
-  const res = await adminClient.request<CreateChannelPayload, LlmChannel>({
-    operationId: "admin.llm.createChannel",
-    method: "POST",
-    path: "/v1/llm/channels",
-    body: payload,
-  });
-  return res.data;
+  return reqPost("admin.llm.createChannel", "/v1/llm/channels", payload);
 }
 
 export async function updateLlmChannel(channelId: string, payload: UpdateChannelPayload): Promise<LlmChannel> {
-  const res = await adminClient.request<UpdateChannelPayload, LlmChannel>({
-    operationId: "admin.llm.updateChannel",
-    method: "PUT",
-    path: `/v1/llm/channels/${channelId}`,
-    body: payload,
-  });
-  return res.data;
+  return reqPut("admin.llm.updateChannel", `/v1/llm/channels/${channelId}`, payload);
 }
 
 export async function deleteLlmChannel(channelId: string, expectedRevision: number): Promise<void> {
-  await adminClient.request<undefined, { id: string; deleted: boolean }>({
-    operationId: "admin.llm.deleteChannel",
-    method: "DELETE",
-    path: `/v1/llm/channels/${channelId}`,
-    query: { expected_revision: expectedRevision },
-  });
+  await reqDel("admin.llm.deleteChannel", `/v1/llm/channels/${channelId}`, expectedRevision);
 }
 
 export interface UpstreamModelItem {
@@ -742,32 +761,15 @@ export interface UpdateKeyPayload extends CreateKeyPayload {
 }
 
 export async function createLlmKey(payload: CreateKeyPayload): Promise<LlmKey> {
-  const res = await adminClient.request<CreateKeyPayload, LlmKey>({
-    operationId: "admin.llm.createKey",
-    method: "POST",
-    path: "/v1/llm/keys",
-    body: payload,
-  });
-  return res.data;
+  return reqPost("admin.llm.createKey", "/v1/llm/keys", payload);
 }
 
 export async function updateLlmKey(keyId: string, payload: UpdateKeyPayload): Promise<LlmKey> {
-  const res = await adminClient.request<UpdateKeyPayload, LlmKey>({
-    operationId: "admin.llm.updateKey",
-    method: "PUT",
-    path: `/v1/llm/keys/${keyId}`,
-    body: payload,
-  });
-  return res.data;
+  return reqPut("admin.llm.updateKey", `/v1/llm/keys/${keyId}`, payload);
 }
 
 export async function deleteLlmKey(keyId: string, expectedRevision: number): Promise<void> {
-  await adminClient.request<undefined, { id: string; deleted: boolean }>({
-    operationId: "admin.llm.deleteKey",
-    method: "DELETE",
-    path: `/v1/llm/keys/${keyId}`,
-    query: { expected_revision: expectedRevision },
-  });
+  await reqDel("admin.llm.deleteKey", `/v1/llm/keys/${keyId}`, expectedRevision);
 }
 
 // --- Provider & Model CRUD ---
@@ -784,32 +786,15 @@ export interface UpdateProviderPayload extends CreateProviderPayload {
 }
 
 export async function createLlmProvider(payload: CreateProviderPayload): Promise<LlmProvider> {
-  const res = await adminClient.request<CreateProviderPayload, LlmProvider>({
-    operationId: "admin.llm.createProvider",
-    method: "POST",
-    path: "/v1/llm/providers",
-    body: payload,
-  });
-  return res.data;
+  return reqPost("admin.llm.createProvider", "/v1/llm/providers", payload);
 }
 
 export async function updateLlmProvider(providerId: string, payload: UpdateProviderPayload): Promise<LlmProvider> {
-  const res = await adminClient.request<UpdateProviderPayload, LlmProvider>({
-    operationId: "admin.llm.updateProvider",
-    method: "PUT",
-    path: `/v1/llm/providers/${providerId}`,
-    body: payload,
-  });
-  return res.data;
+  return reqPut("admin.llm.updateProvider", `/v1/llm/providers/${providerId}`, payload);
 }
 
 export async function deleteLlmProvider(providerId: string, expectedRevision: number): Promise<void> {
-  await adminClient.request<undefined, { id: string; deleted: boolean }>({
-    operationId: "admin.llm.deleteProvider",
-    method: "DELETE",
-    path: `/v1/llm/providers/${providerId}`,
-    query: { expected_revision: expectedRevision },
-  });
+  await reqDel("admin.llm.deleteProvider", `/v1/llm/providers/${providerId}`, expectedRevision);
 }
 
 export interface CreateModelPayload {
@@ -837,33 +822,15 @@ export interface UpdateModelPayload extends CreateModelPayload {
 }
 
 export async function createLlmModel(payload: CreateModelPayload): Promise<LlmModel> {
-  const res = await adminClient.request<CreateModelPayload, LlmModel>({
-    operationId: "admin.llm.createModel",
-    method: "POST",
-    path: "/v1/llm/models",
-    body: payload,
-  });
-  return res.data;
+  return reqPost("admin.llm.createModel", "/v1/llm/models", payload);
 }
 
 export async function batchCreateLlmModels(payload: ModelBatchInput): Promise<ModelBatchResult> {
-  const res = await adminClient.request<ModelBatchInput, ModelBatchResult>({
-    operationId: "admin.llm.batchCreateModels",
-    method: "POST",
-    path: "/v1/llm/models/batch",
-    body: payload,
-  });
-  return res.data;
+  return reqPost("admin.llm.batchCreateModels", "/v1/llm/models/batch", payload);
 }
 
 export async function updateLlmModel(modelId: string, payload: UpdateModelPayload): Promise<LlmModel> {
-  const res = await adminClient.request<UpdateModelPayload, LlmModel>({
-    operationId: "admin.llm.updateModel",
-    method: "PUT",
-    path: `/v1/llm/models/${modelId}`,
-    body: payload,
-  });
-  return res.data;
+  return reqPut("admin.llm.updateModel", `/v1/llm/models/${modelId}`, payload);
 }
 
 export interface CreatePricingPayload {
@@ -909,63 +876,22 @@ export interface PricingPreviewResponse {
 }
 
 export async function createLlmPricing(payload: CreatePricingPayload): Promise<LlmPricing> {
-  const res = await adminClient.request<CreatePricingPayload, LlmPricing>({
-    operationId: "admin.llm.createPricing",
-    method: "POST",
-    path: "/v1/llm/pricing",
-    body: payload,
-  });
-  return res.data;
+  return reqPost("admin.llm.createPricing", "/v1/llm/pricing", payload);
 }
 
 export async function previewLlmPricing(payload: PricingPreviewRequest): Promise<PricingPreviewResponse> {
-  const res = await adminClient.request<PricingPreviewRequest, PricingPreviewResponse>({
-    operationId: "admin.llm.previewPricing",
-    method: "POST",
-    path: "/v1/llm/pricing/preview",
-    body: payload,
-  });
-  return res.data;
+  return reqPost("admin.llm.previewPricing", "/v1/llm/pricing/preview", payload);
 }
 export async function deleteLlmModel(modelId: string, expectedRevision: number): Promise<void> {
-  await adminClient.request<undefined, { id: string; deleted: boolean }>({
-    operationId: "admin.llm.deleteModel",
-    method: "DELETE",
-    path: `/v1/llm/models/${modelId}`,
-    query: { expected_revision: expectedRevision },
-  });
+  await reqDel("admin.llm.deleteModel", `/v1/llm/models/${modelId}`, expectedRevision);
 }
 
 export async function fetchAgentDefinitions(): Promise<AgentDefinitionView[]> {
-  const items: AgentDefinitionView[] = [];
-  let cursor: string | undefined;
-  for (;;) {
-    const res = await adminClient.request<undefined, PagedItems<AgentDefinitionView>>({
-      operationId: "admin.agent.listDefinitions",
-      method: "GET",
-      path: "/v1/agents/definitions",
-      query: { limit: 100, ...(cursor ? { cursor } : {}) },
-    });
-    items.push(...res.data.items);
-    if (!res.data.has_more || !res.data.next_cursor) return items;
-    cursor = res.data.next_cursor;
-  }
+  return collectPagedEndpoint("admin.agent.listDefinitions", "/v1/agents/definitions");
 }
 
 export async function fetchAgentWorkflows(): Promise<AgentWorkflowView[]> {
-  const items: AgentWorkflowView[] = [];
-  let cursor: string | undefined;
-  for (;;) {
-    const res = await adminClient.request<undefined, PagedItems<AgentWorkflowView>>({
-      operationId: "admin.agent.listWorkflows",
-      method: "GET",
-      path: "/v1/agents/workflows",
-      query: { limit: 100, ...(cursor ? { cursor } : {}) },
-    });
-    items.push(...res.data.items);
-    if (!res.data.has_more || !res.data.next_cursor) return items;
-    cursor = res.data.next_cursor;
-  }
+  return collectPagedEndpoint("admin.agent.listWorkflows", "/v1/agents/workflows");
 }
 
 
@@ -987,32 +913,15 @@ export interface UpdateAgentDefinitionPayload extends CreateAgentDefinitionPaylo
 }
 
 export async function createAgentDefinition(payload: CreateAgentDefinitionPayload): Promise<AgentDefinitionView> {
-  const res = await adminClient.request<CreateAgentDefinitionPayload, AgentDefinitionView>({
-    operationId: "admin.agent.createDefinition",
-    method: "POST",
-    path: "/v1/agents/definitions",
-    body: payload,
-  });
-  return res.data;
+  return reqPost("admin.agent.createDefinition", "/v1/agents/definitions", payload);
 }
 
 export async function updateAgentDefinition(id: string, payload: UpdateAgentDefinitionPayload): Promise<AgentDefinitionView> {
-  const res = await adminClient.request<UpdateAgentDefinitionPayload, AgentDefinitionView>({
-    operationId: "admin.agent.updateDefinition",
-    method: "PUT",
-    path: `/v1/agents/definitions/${id}`,
-    body: payload,
-  });
-  return res.data;
+  return reqPut("admin.agent.updateDefinition", `/v1/agents/definitions/${id}`, payload);
 }
 
 export async function deleteAgentDefinition(id: string, expectedRevision: number): Promise<void> {
-  await adminClient.request<undefined, { id: string; deleted: boolean }>({
-    operationId: "admin.agent.deleteDefinition",
-    method: "DELETE",
-    path: `/v1/agents/definitions/${id}`,
-    query: { expected_revision: expectedRevision },
-  });
+  await reqDel("admin.agent.deleteDefinition", `/v1/agents/definitions/${id}`, expectedRevision);
 }
 
 export interface CreateAgentWorkflowPayload {
@@ -1029,193 +938,79 @@ export interface UpdateAgentWorkflowPayload extends CreateAgentWorkflowPayload {
 }
 
 export async function createAgentWorkflow(payload: CreateAgentWorkflowPayload): Promise<AgentWorkflowView> {
-  const res = await adminClient.request<CreateAgentWorkflowPayload, AgentWorkflowView>({
-    operationId: "admin.agent.createWorkflow",
-    method: "POST",
-    path: "/v1/agents/workflows",
-    body: payload,
-  });
-  return res.data;
+  return reqPost("admin.agent.createWorkflow", "/v1/agents/workflows", payload);
 }
 
 export async function updateAgentWorkflow(id: string, payload: UpdateAgentWorkflowPayload): Promise<AgentWorkflowView> {
-  const res = await adminClient.request<UpdateAgentWorkflowPayload, AgentWorkflowView>({
-    operationId: "admin.agent.updateWorkflow",
-    method: "PUT",
-    path: `/v1/agents/workflows/${id}`,
-    body: payload,
-  });
-  return res.data;
+  return reqPut("admin.agent.updateWorkflow", `/v1/agents/workflows/${id}`, payload);
 }
 
 export async function deleteAgentWorkflow(id: string, expectedRevision: number): Promise<void> {
-  await adminClient.request<undefined, { id: string; deleted: boolean }>({
-    operationId: "admin.agent.deleteWorkflow",
-    method: "DELETE",
-    path: `/v1/agents/workflows/${id}`,
-    query: { expected_revision: expectedRevision },
-  });
+  await reqDel("admin.agent.deleteWorkflow", `/v1/agents/workflows/${id}`, expectedRevision);
 }
 
 // Only the server's registered handlers are shown here; this catalog is not tool configuration.
 export async function fetchAgentBuiltinTools(): Promise<AgentBuiltinToolView[]> {
-  const items: AgentBuiltinToolView[] = [];
-  let cursor: string | undefined;
-  for (;;) {
-    const res = await adminClient.request<undefined, PagedItems<AgentBuiltinToolView>>({
-      operationId: "agent_list_builtin_tools",
-      method: "GET",
-      path: "/v1/agents/builtin-tools",
-      query: { limit: 100, ...(cursor ? { cursor } : {}) },
-    });
-    items.push(...res.data.items);
-    if (!res.data.has_more || !res.data.next_cursor) return items;
-    cursor = res.data.next_cursor;
-  }
+  return collectPagedEndpoint("agent_list_builtin_tools", "/v1/agents/builtin-tools");
 }
 
 export async function fetchAgentTools(): Promise<AgentToolView[]> {
-  const items: AgentToolView[] = [];
-  let cursor: string | undefined;
-  for (;;) {
-    const res = await adminClient.request<undefined, PagedItems<AgentToolView>>({
-      operationId: "agent_list_tools",
-      method: "GET",
-      path: "/v1/agents/tools",
-      query: { limit: 100, ...(cursor ? { cursor } : {}) },
-    });
-    items.push(...res.data.items);
-    if (!res.data.has_more || !res.data.next_cursor) return items;
-    cursor = res.data.next_cursor;
-  }
+  return collectPagedEndpoint("agent_list_tools", "/v1/agents/tools");
 }
 
 export async function createAgentTool(payload: CreateAgentToolPayload): Promise<AgentToolView> {
-  const res = await adminClient.request<CreateAgentToolPayload, AgentToolView>({
-    operationId: "agent_create_tool",
-    method: "POST",
-    path: "/v1/agents/tools",
-    body: payload,
-  });
-  return res.data;
+  return reqPost("agent_create_tool", "/v1/agents/tools", payload);
 }
 
 export async function fetchAgentSearchProviders(): Promise<AgentSearchProviderView[]> {
-  const res = await adminClient.request<undefined, { items: AgentSearchProviderView[] }>({
-    operationId: "agent_list_search_providers",
-    method: "GET",
-    path: "/v1/agents/search-providers",
-  });
-  return res.data.items ?? [];
+  const data = await reqGet<{ items: AgentSearchProviderView[] }>("agent_list_search_providers", "/v1/agents/search-providers");
+  return data.items ?? [];
 }
 
 export async function createAgentSearchProvider(
   payload: CreateAgentSearchProviderPayload,
 ): Promise<AgentSearchProviderView> {
-  const res = await adminClient.request<CreateAgentSearchProviderPayload, AgentSearchProviderView>({
-    operationId: "agent_create_search_provider",
-    method: "POST",
-    path: "/v1/agents/search-providers",
-    body: payload,
-  });
-  return res.data;
+  return reqPost("agent_create_search_provider", "/v1/agents/search-providers", payload);
 }
 
 export async function updateAgentSearchProvider(
   id: string,
   payload: UpdateAgentSearchProviderPayload,
 ): Promise<AgentSearchProviderView> {
-  const res = await adminClient.request<UpdateAgentSearchProviderPayload, AgentSearchProviderView>({
-    operationId: "agent_update_search_provider",
-    method: "PUT",
-    path: `/v1/agents/search-providers/${id}`,
-    body: payload,
-  });
-  return res.data;
+  return reqPut("agent_update_search_provider", `/v1/agents/search-providers/${id}`, payload);
 }
 
 export async function deleteAgentSearchProvider(id: string, expectedRevision: number): Promise<void> {
-  await adminClient.request<undefined, { id: string; deleted: boolean }>({
-    operationId: "agent_delete_search_provider",
-    method: "DELETE",
-    path: `/v1/agents/search-providers/${id}`,
-    query: { expected_revision: expectedRevision },
-  });
+  await reqDel("agent_delete_search_provider", `/v1/agents/search-providers/${id}`, expectedRevision);
 }
 
 export async function testAgentSearchProvider(
   payload: TestAgentSearchProviderPayload,
 ): Promise<AgentSearchTestResult> {
-  const res = await adminClient.request<TestAgentSearchProviderPayload, AgentSearchTestResult>({
-    operationId: "agent_test_search_provider",
-    method: "POST",
-    path: "/v1/agents/search-providers/test",
-    body: payload,
-  });
-  return res.data;
+  return reqPost("agent_test_search_provider", "/v1/agents/search-providers/test", payload);
 }
 export async function fetchMcpServers(): Promise<MCPServerView[]> {
-  const items: MCPServerView[] = [];
-  let cursor: string | undefined;
-  for (;;) {
-    const res = await adminClient.request<undefined, PagedItems<MCPServerView>>({
-      operationId: "agent_list_mcp_servers",
-      method: "GET",
-      path: "/v1/agents/mcp-servers",
-      query: { limit: 100, ...(cursor ? { cursor } : {}) },
-    });
-    items.push(...res.data.items);
-    if (!res.data.has_more || !res.data.next_cursor) return items;
-    cursor = res.data.next_cursor;
-  }
+  return collectPagedEndpoint("agent_list_mcp_servers", "/v1/agents/mcp-servers");
 }
 
 export async function createMcpServer(payload: CreateMCPServerPayload): Promise<MCPServerView> {
-  const res = await adminClient.request<CreateMCPServerPayload, MCPServerView>({
-    operationId: "agent_create_mcp_server",
-    method: "POST",
-    path: "/v1/agents/mcp-servers",
-    body: payload,
-  });
-  return res.data;
+  return reqPost("agent_create_mcp_server", "/v1/agents/mcp-servers", payload);
 }
 
 export async function updateMcpServer(id: string, payload: UpdateMCPServerPayload): Promise<MCPServerView> {
-  const res = await adminClient.request<UpdateMCPServerPayload, MCPServerView>({
-    operationId: "agent_update_mcp_server",
-    method: "PUT",
-    path: `/v1/agents/mcp-servers/${id}`,
-    body: payload,
-  });
-  return res.data;
+  return reqPut("agent_update_mcp_server", `/v1/agents/mcp-servers/${id}`, payload);
 }
 
 export async function deleteMcpServer(id: string, expectedRevision: number): Promise<void> {
-  await adminClient.request<undefined, { id: string; deleted: boolean }>({
-    operationId: "agent_delete_mcp_server",
-    method: "DELETE",
-    path: `/v1/agents/mcp-servers/${id}`,
-    query: { expected_revision: expectedRevision },
-  });
+  await reqDel("agent_delete_mcp_server", `/v1/agents/mcp-servers/${id}`, expectedRevision);
 }
 
 export async function discoverMcpServer(id: string): Promise<MCPDiscoveryResult> {
-  const res = await adminClient.request<undefined, MCPDiscoveryResult>({
-    operationId: "agent_discover_mcp_server",
-    method: "POST",
-    path: `/v1/agents/mcp-servers/${id}/discover`,
-  });
-  return res.data;
+  return reqPost("agent_discover_mcp_server", `/v1/agents/mcp-servers/${id}/discover`);
 }
 
 export async function syncMcpServerTools(id: string, payload: MCPSyncToolsPayload): Promise<MCPSyncToolsResult> {
-  const res = await adminClient.request<MCPSyncToolsPayload, MCPSyncToolsResult>({
-    operationId: "agent_sync_mcp_server_tools",
-    method: "POST",
-    path: `/v1/agents/mcp-servers/${id}/sync-tools`,
-    body: payload,
-  });
-  return res.data;
+  return reqPost("agent_sync_mcp_server_tools", `/v1/agents/mcp-servers/${id}/sync-tools`, payload);
 }
 
 export interface PlatformMcpToolSummary {
@@ -1643,64 +1438,30 @@ export async function fetchAllPlatformMembers(): Promise<PlatformMember[]> {
 }
 
 export async function fetchPlatformMember(memberId: string): Promise<PlatformMember> {
-  const res = await adminClient.request<undefined, PlatformMember>({
-    operationId: "admin.platform.getMember",
-    method: "GET",
-    path: `/v1/platform/members/${memberId}`,
-  });
-  return res.data;
+  return reqGet("admin.platform.getMember", `/v1/platform/members/${memberId}`);
 }
 
 export async function createPlatformMember(payload: CreateMemberPayload): Promise<PlatformMember> {
-  const res = await adminClient.request<CreateMemberPayload, PlatformMember>({
-    operationId: "admin.platform.createMember",
-    method: "POST",
-    path: "/v1/platform/members",
-    body: payload,
-  });
-  return res.data;
+  return reqPost("admin.platform.createMember", "/v1/platform/members", payload);
 }
 
 export async function updatePlatformMember(memberId: string, payload: UpdateMemberPayload): Promise<PlatformMember> {
-  const res = await adminClient.request<UpdateMemberPayload, PlatformMember>({
-    operationId: "admin.platform.updateMember",
-    method: "PUT",
-    path: `/v1/platform/members/${memberId}`,
-    body: payload,
-  });
-  return res.data;
+  return reqPut("admin.platform.updateMember", `/v1/platform/members/${memberId}`, payload);
 }
 
 export async function resetMemberPassword(memberId: string, payload: ResetPasswordPayload): Promise<PlatformMember> {
-  const res = await adminClient.request<ResetPasswordPayload, PlatformMember>({
-    operationId: "admin.platform.resetPassword",
-    method: "POST",
-    path: `/v1/platform/members/${memberId}/reset-password`,
-    body: payload,
-  });
-  return res.data;
+  return reqPost("admin.platform.resetPassword", `/v1/platform/members/${memberId}/reset-password`, payload);
 }
 
 export async function revokeMemberSessions(
   memberId: string,
   payload: RevisionCommandPayload
 ): Promise<{ revoked_count: number; revision: number }> {
-  const res = await adminClient.request<RevisionCommandPayload, { revoked_count: number; revision: number }>({
-    operationId: "admin.platform.revokeSessions",
-    method: "POST",
-    path: `/v1/platform/members/${memberId}/revoke-sessions`,
-    body: payload,
-  });
-  return res.data;
+  return reqPost("admin.platform.revokeSessions", `/v1/platform/members/${memberId}/revoke-sessions`, payload);
 }
 
 export async function deletePlatformMember(memberId: string): Promise<{ deleted: boolean }> {
-  const res = await adminClient.request<undefined, { deleted: boolean }>({
-    operationId: "admin.platform.deleteMember",
-    method: "DELETE",
-    path: `/v1/platform/members/${memberId}`,
-  });
-  return res.data;
+  return reqDel("admin.platform.deleteMember", `/v1/platform/members/${memberId}`);
 }
 
 export async function updateLlmBudget(payload: {
@@ -1708,16 +1469,7 @@ export async function updateLlmBudget(payload: {
   usd_to_cny_rate?: number;
   expected_revision: number;
 }): Promise<LlmBudget> {
-  const res = await adminClient.request<
-    { daily_limit_micros: number; usd_to_cny_rate?: number; expected_revision: number },
-    LlmBudget
-  >({
-    operationId: "admin.llm.updateBudget",
-    method: "PUT",
-    path: "/v1/llm/budget",
-    body: payload,
-  });
-  return res.data;
+  return reqPut("admin.llm.updateBudget", "/v1/llm/budget", payload);
 }
 
 export async function fetchLlmPricings(
@@ -1726,25 +1478,15 @@ export async function fetchLlmPricings(
   channelId?: string
 ): Promise<LlmPricing[]> {
   const safeLimit = Math.min(100, Math.max(1, Math.trunc(limit) || 100));
-  const items: LlmPricing[] = [];
-  let cursor: string | undefined;
-
-  do {
-    const query: Record<string, string | number> = { limit: safeLimit };
-    if (modelId) query.model_id = modelId;
-    if (channelId) query.channel_id = channelId;
-    if (cursor) query.cursor = cursor;
-    const res = await adminClient.request<undefined, PagedItems<LlmPricing>>({
-      operationId: "admin.llm.listPricings",
-      method: "GET",
-      path: "/v1/llm/pricing",
-      query,
-    });
-    items.push(...res.data.items);
-    cursor = res.data.has_more && res.data.next_cursor ? res.data.next_cursor : undefined;
-  } while (cursor);
-
-  return items;
+  return collectPagedEndpoint(
+    "admin.llm.listPricings",
+    "/v1/llm/pricing",
+    {
+      ...(modelId ? { model_id: modelId } : {}),
+      ...(channelId ? { channel_id: channelId } : {}),
+    },
+    safeLimit
+  );
 }
 
 export interface ProtocolMeta {
@@ -1797,27 +1539,15 @@ export async function listBillingGroups(limit = 100, cursor?: string): Promise<P
 }
 
 export async function listAllBillingGroups(): Promise<BillingGroup[]> {
-  return collectAllCursorPages((cursor) => listBillingGroups(100, cursor));
+  return collectPagedEndpoint("admin.llm.listBillingGroups", "/v1/llm/billing-groups");
 }
 
 export async function createBillingGroup(payload: BillingGroupInput): Promise<BillingGroup> {
-  const res = await adminClient.request<BillingGroupInput, BillingGroup>({
-    operationId: "admin.llm.createBillingGroup",
-    method: "POST",
-    path: "/v1/llm/billing-groups",
-    body: payload,
-  });
-  return res.data;
+  return reqPost("admin.llm.createBillingGroup", "/v1/llm/billing-groups", payload);
 }
 
 export async function updateBillingGroup(groupId: string, payload: BillingGroupUpdate): Promise<BillingGroup> {
-  const res = await adminClient.request<BillingGroupUpdate, BillingGroup>({
-    operationId: "admin.llm.updateBillingGroup",
-    method: "PUT",
-    path: `/v1/llm/billing-groups/${groupId}`,
-    body: payload,
-  });
-  return res.data;
+  return reqPut("admin.llm.updateBillingGroup", `/v1/llm/billing-groups/${groupId}`, payload);
 }
 
 export async function listWallets(
@@ -1825,20 +1555,15 @@ export async function listWallets(
   cursor?: string,
   userId?: string
 ): Promise<PagedItems<UserWallet>> {
-  const query: Record<string, string | number> = { limit };
-  if (cursor) query.cursor = cursor;
-  if (userId) query.user_id = userId;
-  const res = await adminClient.request<undefined, PagedItems<UserWallet>>({
-    operationId: "admin.llm.listWallets",
-    method: "GET",
-    path: "/v1/llm/wallets",
-    query,
+  return reqGet("admin.llm.listWallets", "/v1/llm/wallets", {
+    limit,
+    ...(cursor ? { cursor } : {}),
+    ...(userId ? { user_id: userId } : {}),
   });
-  return res.data;
 }
 
 export async function listAllWallets(userId?: string): Promise<UserWallet[]> {
-  return collectAllCursorPages((cursor) => listWallets(100, cursor, userId));
+  return collectPagedEndpoint("admin.llm.listWallets", "/v1/llm/wallets", userId ? { user_id: userId } : undefined);
 }
 
 export async function listWalletTransactions(
@@ -1846,25 +1571,14 @@ export async function listWalletTransactions(
   limit = 50,
   cursor?: string
 ): Promise<PagedItems<WalletTransaction>> {
-  const query: Record<string, string | number> = { limit };
-  if (cursor) query.cursor = cursor;
-  const res = await adminClient.request<undefined, PagedItems<WalletTransaction>>({
-    operationId: "admin.llm.listWalletTransactions",
-    method: "GET",
-    path: `/v1/llm/wallets/${userId}/transactions`,
-    query,
+  return reqGet("admin.llm.listWalletTransactions", `/v1/llm/wallets/${userId}/transactions`, {
+    limit,
+    ...(cursor ? { cursor } : {}),
   });
-  return res.data;
 }
 
 export async function adjustWallet(userId: string, payload: WalletAdjustInput): Promise<UserWallet> {
-  const res = await adminClient.request<WalletAdjustInput, UserWallet>({
-    operationId: "admin.llm.adjustWallet",
-    method: "POST",
-    path: `/v1/llm/wallets/${userId}/adjust`,
-    body: payload,
-  });
-  return res.data;
+  return reqPost("admin.llm.adjustWallet", `/v1/llm/wallets/${userId}/adjust`, payload);
 }
 
 export interface RouteSimulateInput {
@@ -1920,20 +1634,10 @@ export interface ChannelBreakerSnapshot {
 }
 
 export async function simulateLlmRoute(payload: RouteSimulateInput): Promise<RouteSimulateResult> {
-  const res = await adminClient.request<RouteSimulateInput, RouteSimulateResult>({
-    operationId: "admin.llm.simulateRoute",
-    method: "POST",
-    path: "/v1/llm/routes/simulate",
-    body: payload,
-  });
-  return res.data;
+  return reqPost("admin.llm.simulateRoute", "/v1/llm/routes/simulate", payload);
 }
 
 export async function fetchLlmRouteBreakers(): Promise<ChannelBreakerSnapshot[]> {
-  const res = await adminClient.request<undefined, { items?: ChannelBreakerSnapshot[] }>({
-    operationId: "admin.llm.routeBreakers",
-    method: "GET",
-    path: "/v1/llm/routes/breakers",
-  });
-  return Array.isArray(res.data?.items) ? res.data.items : [];
+  const data = await reqGet<{ items?: ChannelBreakerSnapshot[] }>("admin.llm.routeBreakers", "/v1/llm/routes/breakers");
+  return Array.isArray(data?.items) ? data.items : [];
 }

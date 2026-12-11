@@ -57,7 +57,7 @@ export function getProtocolLabelKey(protocol: string): string {
     case "openai":
       return "admin.protocols.openai_chat";
     case "responses":
-      return "admin.protocols.openai_responses";
+      return "admin.protocols.responses";
     case "anthropic":
       return "admin.protocols.anthropic";
     case "gemini":
