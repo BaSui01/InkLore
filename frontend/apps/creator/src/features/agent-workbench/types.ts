@@ -48,7 +48,15 @@ export type ArtifactKind =
 
 export type ThinkingEffort = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 export type ServiceTier = "standard" | "fast" | "ultrafast";
-export type AgentMotionPack = "ink_flow" | "minimal_pulse" | "orbital_radar" | "reduced";
+export type AgentMotionPack =
+  | "ink_flow"
+  | "minimal_pulse"
+  | "orbital_radar"
+  | "brush_stroke"
+  | "prism_wave"
+  | "clockwork_astrolabe"
+  | "zen_ripple"
+  | "reduced";
 export type ToolPermissionPolicy = "read_only" | "ask_risk" | "auto";
 
 export interface ModelCapabilitySpec {

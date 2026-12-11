@@ -9,6 +9,7 @@ import {
   EyeOff,
   Flame,
   Gauge,
+  RotateCcw,
   Zap,
 } from "lucide-react";
 import { useTranslation } from "@inklore/i18n";
@@ -29,6 +30,10 @@ export interface ModelCapabilityCascadeProps {
   loading?: boolean;
   disabled?: boolean;
   preferredPlacement?: "down" | "up";
+  triggerClassName?: string;
+  badgeText?: string;
+  onResetToDefault?: () => void;
+  resetLabel?: string;
   onSelect: (next: { modelId: string; thinkingEffort: ThinkingEffort; serviceTier: ServiceTier }) => void;
 }
 
@@ -54,6 +59,10 @@ export const ModelCapabilityCascade: React.FC<ModelCapabilityCascadeProps> = ({
   loading = false,
   disabled = false,
   preferredPlacement = "down",
+  triggerClassName,
+  badgeText,
+  onResetToDefault,
+  resetLabel,
   onSelect,
 }) => {
   const { t } = useTranslation();
@@ -109,18 +118,20 @@ export const ModelCapabilityCascade: React.FC<ModelCapabilityCascadeProps> = ({
     };
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
         setOpen(false);
       }
     };
     window.addEventListener("resize", updatePosition);
     window.addEventListener("scroll", handleScroll, true);
     window.addEventListener("mousedown", handleOutside);
-    window.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("keydown", handleKeyDown, true);
     return () => {
       window.removeEventListener("resize", updatePosition);
       window.removeEventListener("scroll", handleScroll, true);
       window.removeEventListener("mousedown", handleOutside);
-      window.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("keydown", handleKeyDown, true);
     };
   }, [open, preferredPlacement]);
 
@@ -207,22 +218,29 @@ export const ModelCapabilityCascade: React.FC<ModelCapabilityCascadeProps> = ({
             : selectionInvalid
               ? "border-[var(--status-danger)]/50 bg-[var(--status-danger-bg)] text-[var(--status-danger)]"
               : "border-[var(--status-warning)]/50 bg-[var(--status-warning-bg)] text-[var(--status-warning)]"
-        }`}
+        } ${triggerClassName ?? ""}`}
         onClick={() => {
           setHoverModelId(currentModel?.id ?? models[0]!.id);
           setOpen((v) => !v);
         }}
       >
-        {currentModel ? (
-          <ModelBrandIcon
-            name={currentModel.upstreamName || currentModel.label}
-            provider={currentModel.provider}
-            size={14}
-          />
-        ) : (
-          <AlertTriangle size={12} aria-hidden="true" />
-        )}
-        <span className="max-w-[230px] truncate">{triggerLabel}</span>
+        <span className="flex min-w-0 items-center gap-1.5">
+          {currentModel ? (
+            <ModelBrandIcon
+              name={currentModel.upstreamName || currentModel.label}
+              provider={currentModel.provider}
+              size={14}
+            />
+          ) : (
+            <AlertTriangle size={12} aria-hidden="true" />
+          )}
+          <span className="max-w-[230px] truncate">{triggerLabel}</span>
+          {badgeText ? (
+            <span className="shrink-0 rounded-full bg-[var(--bg-canvas)] px-1.5 py-0.5 text-[9.5px] font-semibold text-[var(--text-muted)]">
+              {badgeText}
+            </span>
+          ) : null}
+        </span>
         <ChevronDown
           size={12}
           aria-hidden="true"
@@ -433,6 +451,19 @@ export const ModelCapabilityCascade: React.FC<ModelCapabilityCascadeProps> = ({
                   <div className="text-[10px] font-medium text-[var(--status-warning)]">
                     {t("agentWorkbench.tokenSpecsInvalid")}
                   </div>
+                ) : null}
+                {onResetToDefault ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onResetToDefault();
+                      setOpen(false);
+                    }}
+                    className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] py-1.5 text-[11px] font-semibold text-[var(--text-secondary)] transition-colors hover:border-[var(--action-primary)]/40 hover:text-[var(--action-primary)] cursor-pointer"
+                  >
+                    <RotateCcw size={11} aria-hidden="true" />
+                    <span>{resetLabel || "恢复全局默认"}</span>
+                  </button>
                 ) : null}
               </div>
             </div>

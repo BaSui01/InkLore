@@ -3,7 +3,7 @@ import { useInfiniteQuery } from "@tanstack/react-query";
 import { ApiClient, getApiSDK } from "@inklore/transport";
 import { ApiError, type Novel, type PagedList } from "@inklore/contracts";
 
-export type ShelfStatus = "active" | "archived";
+export type ShelfStatus = "active" | "archived" | "deleted";
 
 export function useHomeBookshelf(enabled: boolean) {
   const session = getApiSDK().getSession()!;

@@ -8,6 +8,18 @@ export interface AgentModelOverridePref {
   serviceTier: ServiceTier | "";
 }
 
+export type EditorFontFamily = "serif" | "sans" | "kai" | "mono";
+export type EditorLetterSpacing = "0em" | "0.02em" | "0.04em" | "0.06em";
+export type EditorMaxWidth = "680px" | "760px" | "900px" | "100%";
+export type EditorAutoSaveSeconds = 0 | 3 | 8 | 15;
+
+export const EDITOR_FONT_STACKS: Record<EditorFontFamily, string> = {
+  serif: '"Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", Georgia, serif',
+  sans: '"Inter", "PingFang SC", "Microsoft YaHei", "Hiragino Sans GB", sans-serif',
+  kai: '"LXGW WenKai", "Kaiti SC", "STKaiti", "KaiTi", "FangSong", serif',
+  mono: '"JetBrains Mono", "Fira Code", "SFMono-Regular", Consolas, monospace',
+};
+
 export interface WorkbenchPrefs {
   navWidth: number;
   sideWidth: number;
@@ -16,9 +28,15 @@ export interface WorkbenchPrefs {
   assistantOpen: boolean;
   agentFirst: boolean;
   agentFullWidth: boolean;
-  editorSize: "14.5px" | "16px" | "18px";
-  editorLineHeight: "1.85" | "2.1" | "2.35";
+  editorFontFamily: EditorFontFamily;
+  editorSize: string;
+  editorLineHeight: string;
+  editorLetterSpacing: EditorLetterSpacing;
+  editorMaxWidth: EditorMaxWidth;
   editorIndent: boolean;
+  editorTypewriterMode: boolean;
+  editorShowSelectionBar: boolean;
+  editorAutoSaveSeconds: EditorAutoSaveSeconds;
   animPack: AgentMotionPack;
   permissionPolicy: ToolPermissionPolicy;
   modelId: string;
@@ -35,6 +53,22 @@ export interface WorkbenchPrefs {
 
 const STORAGE_KEY = "inklore.workbench.prefs.v1";
 const PREFS_SYNC_EVENT = "inklore:workbench-prefs-updated";
+
+const VALID_MOTION_PACKS = new Set<AgentMotionPack>([
+  "ink_flow",
+  "minimal_pulse",
+  "orbital_radar",
+  "brush_stroke",
+  "prism_wave",
+  "clockwork_astrolabe",
+  "zen_ripple",
+  "reduced",
+]);
+
+const VALID_FONT_FAMILIES = new Set<EditorFontFamily>(["serif", "sans", "kai", "mono"]);
+const VALID_LETTER_SPACINGS = new Set<EditorLetterSpacing>(["0em", "0.02em", "0.04em", "0.06em"]);
+const VALID_MAX_WIDTHS = new Set<EditorMaxWidth>(["680px", "760px", "900px", "100%"]);
+const VALID_AUTOSAVE_SECONDS = new Set<EditorAutoSaveSeconds>([0, 3, 8, 15]);
 
 const VALID_THINKING_EFFORTS = new Set<ThinkingEffort>([
   "off",
@@ -54,9 +88,15 @@ export const DEFAULT_WORKBENCH_PREFS: WorkbenchPrefs = {
   assistantOpen: true,
   agentFirst: false,
   agentFullWidth: false,
+  editorFontFamily: "serif",
   editorSize: "16px",
   editorLineHeight: "2.1",
+  editorLetterSpacing: "0.02em",
+  editorMaxWidth: "100%",
   editorIndent: true,
+  editorTypewriterMode: false,
+  editorShowSelectionBar: true,
+  editorAutoSaveSeconds: 3,
   animPack: "ink_flow",
   permissionPolicy: "ask_risk",
   modelId: "",
@@ -70,6 +110,20 @@ export const DEFAULT_WORKBENCH_PREFS: WorkbenchPrefs = {
   dark: false,
   lang: "zh",
 };
+
+function sanitizeEditorSize(raw: unknown): string {
+  const n = typeof raw === "string" ? parseFloat(raw) : typeof raw === "number" ? raw : NaN;
+  if (!Number.isFinite(n)) return DEFAULT_WORKBENCH_PREFS.editorSize;
+  const clamped = Math.max(13, Math.min(24, Math.round(n * 2) / 2));
+  return `${clamped}px`;
+}
+
+function sanitizeLineHeight(raw: unknown): string {
+  const n = typeof raw === "string" ? parseFloat(raw) : typeof raw === "number" ? raw : NaN;
+  if (!Number.isFinite(n)) return DEFAULT_WORKBENCH_PREFS.editorLineHeight;
+  const clamped = Math.max(1.5, Math.min(2.6, Math.round(n * 20) / 20));
+  return clamped.toFixed(2).replace(/0$/, "");
+}
 
 function clampWidth(val: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, Math.round(val)));
@@ -186,6 +240,32 @@ function readInitialPrefs(): WorkbenchPrefs {
         : DEFAULT_WORKBENCH_PREFS.thinkingEffort,
       agentModelPrefs: sanitizeAgentModelPrefs(parsed.agentModelPrefs),
       agentFullWidth: Boolean(parsed.agentFullWidth),
+      editorFontFamily: VALID_FONT_FAMILIES.has(parsed.editorFontFamily as EditorFontFamily)
+        ? (parsed.editorFontFamily as EditorFontFamily)
+        : DEFAULT_WORKBENCH_PREFS.editorFontFamily,
+      editorSize: sanitizeEditorSize(parsed.editorSize),
+      editorLineHeight: sanitizeLineHeight(parsed.editorLineHeight),
+      editorLetterSpacing: VALID_LETTER_SPACINGS.has(parsed.editorLetterSpacing as EditorLetterSpacing)
+        ? (parsed.editorLetterSpacing as EditorLetterSpacing)
+        : DEFAULT_WORKBENCH_PREFS.editorLetterSpacing,
+      editorMaxWidth: VALID_MAX_WIDTHS.has(parsed.editorMaxWidth as EditorMaxWidth)
+        ? (parsed.editorMaxWidth as EditorMaxWidth)
+        : DEFAULT_WORKBENCH_PREFS.editorMaxWidth,
+      editorIndent:
+        typeof parsed.editorIndent === "boolean"
+          ? parsed.editorIndent
+          : DEFAULT_WORKBENCH_PREFS.editorIndent,
+      editorTypewriterMode: Boolean(parsed.editorTypewriterMode),
+      editorShowSelectionBar:
+        typeof parsed.editorShowSelectionBar === "boolean"
+          ? parsed.editorShowSelectionBar
+          : DEFAULT_WORKBENCH_PREFS.editorShowSelectionBar,
+      editorAutoSaveSeconds: VALID_AUTOSAVE_SECONDS.has(parsed.editorAutoSaveSeconds as EditorAutoSaveSeconds)
+        ? (parsed.editorAutoSaveSeconds as EditorAutoSaveSeconds)
+        : DEFAULT_WORKBENCH_PREFS.editorAutoSaveSeconds,
+      animPack: VALID_MOTION_PACKS.has(parsed.animPack as AgentMotionPack)
+        ? (parsed.animPack as AgentMotionPack)
+        : DEFAULT_WORKBENCH_PREFS.animPack,
       chapterMinWords:
         typeof parsed.chapterMinWords === "number" && parsed.chapterMinWords >= 200
           ? Math.round(parsed.chapterMinWords)
@@ -212,6 +292,9 @@ function applyPrefsSideEffects(prefs: WorkbenchPrefs) {
   document.documentElement.style.setProperty("--editor-size", prefs.editorSize);
   document.documentElement.style.setProperty("--editor-lh", prefs.editorLineHeight);
   document.documentElement.style.setProperty("--editor-indent", prefs.editorIndent ? "2em" : "0");
+  document.documentElement.style.setProperty("--editor-font", EDITOR_FONT_STACKS[prefs.editorFontFamily]);
+  document.documentElement.style.setProperty("--editor-tracking", prefs.editorLetterSpacing);
+  document.documentElement.style.setProperty("--editor-measure", prefs.editorMaxWidth);
 }
 
 export function useWorkbenchPrefs() {

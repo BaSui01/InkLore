@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AlertCircle, BookOpen, Copy, FileUp, ImagePlus, Sparkles, Trash2 } from "lucide-react";
+import { AlertCircle, Archive, BookOpen, Copy, FileUp, ImagePlus, RotateCcw, Sparkles, Trash2 } from "lucide-react";
 import { ApiError, type Novel, type UpdateNovelInput } from "@inklore/contracts";
 import { getApiSDK } from "@inklore/transport";
 import { Button, ErrorPresenter, Input, Modal, Textarea, useToast } from "@inklore/ui";
@@ -13,6 +13,9 @@ export interface NovelSettingsModalProps {
   onClose: () => void;
   onSaved: (updated: Novel) => void;
   onCopied?: (newNovelId?: string) => void;
+  onArchived?: () => void;
+  onRestored?: () => void;
+  onDeleted?: () => void;
 }
 
 function parseTagList(raw: string): string[] {
@@ -39,6 +42,9 @@ export function NovelSettingsModal({
   onClose,
   onSaved,
   onCopied,
+  onArchived,
+  onRestored,
+  onDeleted,
 }: NovelSettingsModalProps) {
   const { t } = useI18n();
   const toast = useToast();
@@ -68,6 +74,8 @@ export function NovelSettingsModal({
   const [error, setError] = useState<unknown>(null);
   const [copyOpen, setCopyOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  const [stateBusy, setStateBusy] = useState<"archive" | "restore" | "delete" | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
   useEffect(() => {
     if (!open || !novel) return;
@@ -88,6 +96,8 @@ export function NovelSettingsModal({
     setNoImageModelNotice(false);
     setValidationError(false);
     setError(null);
+    setConfirmDelete(false);
+    setStateBusy(null);
     const raf = window.requestAnimationFrame(() => titleInputRef.current?.focus());
     return () => window.cancelAnimationFrame(raf);
   }, [open, novel?.id]);
@@ -187,6 +197,8 @@ export function NovelSettingsModal({
 
     setValidationError(false);
     setError(null);
+    setConfirmDelete(false);
+    setStateBusy(null);
     saveLockRef.current = true;
     setSaving(true);
     try {
@@ -273,15 +285,45 @@ export function NovelSettingsModal({
     }
   };
 
+  const handleStateAction = async (action: "archive" | "restore" | "delete") => {
+    if (!novel || stateBusy || saving || generatingCover) return;
+    setStateBusy(action);
+    setError(null);
+    try {
+      const key = crypto.randomUUID();
+      if (action === "archive") {
+        await api.content.archiveNovel(novel.id, currentRevision, key);
+        toast.success(`已归档《${novel.title}》`);
+        onArchived?.();
+        onClose();
+      } else if (action === "restore") {
+        await api.content.restoreNovel(novel.id, currentRevision, key);
+        toast.success(`已恢复《${novel.title}》`);
+        onRestored?.();
+        onClose();
+      } else {
+        await api.content.deleteNovel(novel.id, currentRevision, key);
+        toast.success(`已将《${novel.title}》移至回收站（30 天内可恢复）`);
+        onDeleted?.();
+        onClose();
+      }
+    } catch (cause) {
+      setError(cause);
+    } finally {
+      setStateBusy(null);
+    }
+  };
+
   if (!novel) return null;
 
   const coverUrl = coverFileId ? `/v1/platform/files/${coverFileId}/download` : "";
+  const anyBusy = saving || generatingCover || stateBusy !== null;
 
   return (
     <Modal
       open={open}
       onClose={() => {
-        if (!saving && !generatingCover) onClose();
+        if (!anyBusy) onClose();
       }}
       dirty={isDirty}
       maxWidth="2xl"
@@ -289,14 +331,14 @@ export function NovelSettingsModal({
       subtitle={novel.title}
       footer={
         <div className="flex w-full flex-wrap items-center justify-between gap-2.5">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button
               type="button"
               size="sm"
               variant="outline"
               icon={<Copy className="w-3.5 h-3.5" />}
               onClick={() => setCopyOpen(true)}
-              disabled={offline || saving || generatingCover}
+              disabled={offline || anyBusy}
             >
               复制为新书
             </Button>
@@ -306,17 +348,80 @@ export function NovelSettingsModal({
               variant="outline"
               icon={<FileUp className="w-3.5 h-3.5" />}
               onClick={() => setImportOpen(true)}
-              disabled={offline || saving || generatingCover}
+              disabled={offline || anyBusy}
             >
               导入章节
             </Button>
+            {novel.status === "active" && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                icon={<Archive className="w-3.5 h-3.5" />}
+                loading={stateBusy === "archive"}
+                onClick={() => void handleStateAction("archive")}
+                disabled={offline || anyBusy}
+              >
+                归档
+              </Button>
+            )}
+            {(novel.status === "archived" || novel.status === "deleted") && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                icon={<RotateCcw className="w-3.5 h-3.5" />}
+                loading={stateBusy === "restore"}
+                onClick={() => void handleStateAction("restore")}
+                disabled={offline || anyBusy}
+              >
+                恢复创作
+              </Button>
+            )}
+            {novel.status !== "deleted" &&
+              (confirmDelete ? (
+                <div className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--status-danger)]/35 bg-[var(--status-danger-bg)] px-2 py-1">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="danger"
+                    icon={<Trash2 className="w-3.5 h-3.5" />}
+                    loading={stateBusy === "delete"}
+                    onClick={() => void handleStateAction("delete")}
+                    disabled={offline || anyBusy}
+                  >
+                    确认移至回收站
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setConfirmDelete(false)}
+                    disabled={anyBusy}
+                  >
+                    取消
+                  </Button>
+                </div>
+              ) : (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  icon={<Trash2 className="w-3.5 h-3.5 text-[var(--status-danger)]" />}
+                  onClick={() => setConfirmDelete(true)}
+                  disabled={offline || anyBusy}
+                  className="text-[var(--status-danger)]"
+                >
+                  删除
+                </Button>
+              ))}
           </div>
           <div className="flex items-center gap-2.5">
             <Button
               type="button"
               variant="outline"
               onClick={onClose}
-              disabled={saving || generatingCover}
+              disabled={anyBusy}
             >
               {t("home.cancel")}
             </Button>
@@ -325,7 +430,7 @@ export function NovelSettingsModal({
               form="novel-settings-form"
               variant="primary"
               loading={saving}
-              disabled={offline || generatingCover}
+              disabled={offline || anyBusy}
             >
               {t("knowledge.saveDoc")}
             </Button>

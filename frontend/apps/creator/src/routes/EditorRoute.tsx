@@ -53,7 +53,7 @@ import {
 import { useWorkspaceSync } from "../context/WorkspaceSyncContext";
 import { useCreatorSession } from "../context/CreatorSessionContext";
 import { countCodePoints, normalizeLf, downloadEditorDraft } from "./editorText";
-import { useWorkbenchPrefs } from "../features/agent-workbench";
+import { EDITOR_FONT_STACKS, useWorkbenchPrefs } from "../features/agent-workbench";
 import { AgentWorkbench } from "./AgentWorkbench";
 import { EditorSidebar } from "../components/editor/EditorSidebar";
 import { CharacterCardPanel } from "../components/editor/CharacterCardPanel";
@@ -278,6 +278,10 @@ export function EditorRoute({
   const [selectionTaskKind, setSelectionTaskKind] = useState<string | null>(null);
   const { versions: syncVersions, subscribeChange } = useWorkspaceSync();
   const { prefs: workbenchPrefs, updatePrefs: updateWorkbenchPrefs } = useWorkbenchPrefs();
+  const autoSaveDelayMsRef = useRef<number>((workbenchPrefs.editorAutoSaveSeconds ?? 3) * 1000);
+  useEffect(() => {
+    autoSaveDelayMsRef.current = (workbenchPrefs.editorAutoSaveSeconds ?? 3) * 1000;
+  }, [workbenchPrefs.editorAutoSaveSeconds]);
   const sidebarWidth = workbenchPrefs.navWidth;
 
   // 纯文本正文内容（遵循 00基线§2 与 03分册§2）
@@ -640,9 +644,12 @@ export function EditorRoute({
 
     if (saveErrorRef.current) return;
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
-    saveTimerRef.current = setTimeout(() => {
-      if (!isComposingRef.current) void handleAutoSave(newText);
-    }, 1200);
+    const delayMs = autoSaveDelayMsRef.current;
+    if (delayMs > 0) {
+      saveTimerRef.current = setTimeout(() => {
+        if (!isComposingRef.current) void handleAutoSave(newText);
+      }, delayMs);
+    }
   };
 
   // 只读资源独立落位；失败只保留旧快照，绝不将错误转换成业务空列表。
@@ -979,9 +986,12 @@ export function EditorRoute({
       } else {
         setSaveStatus("unsaved");
         if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
-        saveTimerRef.current = setTimeout(() => {
-          if (!isComposingRef.current) void handleAutoSave(bodyTextRef.current);
-        }, 1200);
+        const delayMs = autoSaveDelayMsRef.current;
+        if (delayMs > 0) {
+          saveTimerRef.current = setTimeout(() => {
+            if (!isComposingRef.current) void handleAutoSave(bodyTextRef.current);
+          }, delayMs);
+        }
       }
       const d = new Date();
       setLastSaveTime(
@@ -2560,7 +2570,12 @@ export function EditorRoute({
                     onSelectionAction={handleSelectionAIAction}
                     fontSize={parseFloat(workbenchPrefs.editorSize) || fontSize}
                     lineHeight={parseFloat(workbenchPrefs.editorLineHeight) || 1.9}
+                    fontFamily={EDITOR_FONT_STACKS[workbenchPrefs.editorFontFamily]}
+                    letterSpacing={workbenchPrefs.editorLetterSpacing}
+                    maxWidth={workbenchPrefs.editorMaxWidth}
                     textIndent={workbenchPrefs.editorIndent}
+                    typewriterMode={workbenchPrefs.editorTypewriterMode}
+                    showSelectionBar={workbenchPrefs.editorShowSelectionBar}
                     disabled={bodyLoading}
                   />
                 </>

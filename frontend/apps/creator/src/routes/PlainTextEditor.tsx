@@ -23,7 +23,12 @@ export interface PlainTextEditorProps {
   ) => void;
   fontSize: number;
   lineHeight?: number;
+  fontFamily?: string;
+  letterSpacing?: string;
+  maxWidth?: string;
   textIndent?: boolean;
+  typewriterMode?: boolean;
+  showSelectionBar?: boolean;
   disabled?: boolean;
   placeholder?: string;
 }
@@ -48,7 +53,12 @@ export function PlainTextEditor({
   onSelectionAction,
   fontSize,
   lineHeight = 1.9,
+  fontFamily,
+  letterSpacing,
+  maxWidth,
   textIndent = false,
+  typewriterMode = false,
+  showSelectionBar = true,
   disabled = false,
   placeholder,
 }: PlainTextEditorProps) {
@@ -58,6 +68,10 @@ export function PlainTextEditor({
   const [selection, setSelection] = useState<{ text: string; start: number; end: number } | null>(null);
 
   const handleSelect = () => {
+    if (!showSelectionBar) {
+      if (selection) setSelection(null);
+      return;
+    }
     const element = textareaRef.current;
     if (!element || element.selectionStart === element.selectionEnd) {
       setSelection(null);
@@ -91,6 +105,11 @@ export function PlainTextEditor({
     }
   };
 
+  const measurePadding =
+    maxWidth && maxWidth !== "100%"
+      ? `max(1.75rem, calc((100% - ${maxWidth}) / 2))`
+      : undefined;
+
   return (
     <div className="relative flex flex-1 min-h-0 w-full flex-col">
       <textarea
@@ -111,11 +130,17 @@ export function PlainTextEditor({
         style={{
           fontSize: `${fontSize}px`,
           lineHeight,
+          fontFamily,
+          letterSpacing,
           textIndent: textIndent ? "2em" : undefined,
+          paddingLeft: measurePadding,
+          paddingRight: measurePadding,
         }}
-        className="novel-reading-font h-full min-h-0 w-full flex-1 resize-none overflow-y-auto border-none bg-transparent px-5 pt-4 pb-16 sm:px-8 sm:pt-6 sm:pb-16 tracking-wide text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)]/75 focus:outline-none selection:bg-[var(--action-primary)]/20 caret-[var(--action-primary)]"
+        className={`novel-reading-font h-full min-h-0 w-full flex-1 resize-none overflow-y-auto border-none bg-transparent px-5 pt-4 sm:px-8 sm:pt-6 text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)]/75 focus:outline-none selection:bg-[var(--action-primary)]/20 caret-[var(--action-primary)] ${
+          typewriterMode ? "pb-[42vh]" : "pb-16"
+        }`}
       />
-      {selection && (
+      {showSelectionBar && selection && (
         <div className="pointer-events-none absolute inset-x-3 bottom-4 z-30 flex justify-center">
           <div
             role="toolbar"

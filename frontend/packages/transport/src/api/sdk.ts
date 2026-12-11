@@ -356,6 +356,47 @@ export class ApiSDK {
       return requireNovel(res.data, novelId);
     },
 
+    /** 软删除作品 (DELETE /v1/content/novels/:novel_id?expected_revision=...) */
+    deleteNovel: async (novelId: string, expectedRevision: number, idempotencyKey?: string): Promise<Novel> => {
+      const res = await this.client.request<never, Novel>({
+        operationId: "content_deleteNovel",
+        method: "DELETE",
+        path: "/v1/content/novels/:novel_id",
+        pathParams: { novel_id: novelId },
+        expectedRevision,
+        idempotencyKey,
+      });
+      return requireNovel(res.data, novelId);
+    },
+
+    /** 归档作品 (POST /v1/content/novels/:novel_id/archive) */
+    archiveNovel: async (novelId: string, expectedRevision: number, idempotencyKey?: string): Promise<Novel> => {
+      const res = await this.client.request<{ expected_revision: number }, Novel>({
+        operationId: "content_archiveNovel",
+        method: "POST",
+        path: "/v1/content/novels/:novel_id/archive",
+        pathParams: { novel_id: novelId },
+        body: { expected_revision: expectedRevision },
+        expectedRevision,
+        idempotencyKey,
+      });
+      return requireNovel(res.data, novelId);
+    },
+
+    /** 恢复已归档或回收站中的作品 (POST /v1/content/novels/:novel_id/restore) */
+    restoreNovel: async (novelId: string, expectedRevision: number, idempotencyKey?: string): Promise<Novel> => {
+      const res = await this.client.request<{ expected_revision: number }, Novel>({
+        operationId: "content_restoreNovel",
+        method: "POST",
+        path: "/v1/content/novels/:novel_id/restore",
+        pathParams: { novel_id: novelId },
+        body: { expected_revision: expectedRevision },
+        expectedRevision,
+        idempotencyKey,
+      });
+      return requireNovel(res.data, novelId);
+    },
+
     writingStatistics: async (novelId: string, from: string, to: string, signal?: AbortSignal): Promise<WritingStatistics> => {
       const res = await this.client.request<unknown, WritingStatistics>({
         operationId: "content_statistics", method: "GET",

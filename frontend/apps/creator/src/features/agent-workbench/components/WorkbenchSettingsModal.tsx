@@ -1,28 +1,33 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
-  Bot,
   Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  FileText,
+  Columns3,
+  Cpu,
+  CreditCard,
   Globe,
   Languages,
-  LayoutPanelLeft,
+  LogOut,
+  Mail,
   Moon,
+  PenLine,
   RefreshCw,
   RotateCcw,
+  Shield,
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   Sun,
-  Wallet,
+  Upload,
+  UserRound,
   Wrench,
   X,
 } from "lucide-react";
 import { useI18n } from "@inklore/i18n";
-import { ErrorPresenter, ModelBrandIcon, useTheme } from "@inklore/ui";
+import { ErrorPresenter, ModelBrandIcon, useTheme, useToast } from "@inklore/ui";
 import type {
   AgentApprovalMode,
   CatalogDefinition,
@@ -36,11 +41,18 @@ import {
   type CreatorWalletRange,
   type CreatorWalletSummary,
 } from "../../../api/llm";
+import { useCreatorSession } from "../../../context/CreatorSessionContext";
 import type { AgentMotionPack, ModelCapabilitySpec } from "../types";
 import type { PreferenceScopeMode } from "../store/useAgentModelPreferences";
 import {
+  DEFAULT_WORKBENCH_PREFS,
+  EDITOR_FONT_STACKS,
   resolveEffectiveAgentModel,
   type AgentModelOverridePref,
+  type EditorAutoSaveSeconds,
+  type EditorFontFamily,
+  type EditorLetterSpacing,
+  type EditorMaxWidth,
   type WorkbenchPrefs,
 } from "../store/useWorkbenchPrefs";
 import {
@@ -53,7 +65,13 @@ import { AgentMotionIcon } from "./AgentMotionIcons";
 import { AgentPreferenceCard } from "./AgentPreferenceCard";
 import { BillingAnalyticsCharts } from "./BillingAnalyticsCharts";
 
-export type WorkbenchSettingsTab = "layout" | "editor" | "agent" | "billing" | "appearance";
+export type WorkbenchSettingsTab =
+  | "account"
+  | "layout"
+  | "editor"
+  | "agent"
+  | "billing"
+  | "appearance";
 
 export interface WorkbenchSettingsModalProps {
   open: boolean;
@@ -117,6 +135,34 @@ const MOTION_PACKS: Array<{
     tagEn: "Multi-Agent Telemetry",
   },
   {
+    id: "brush_stroke",
+    nameZh: "狼毫落纸",
+    nameEn: "Brush Stroke",
+    tagZh: "宣纸笔锋律动",
+    tagEn: "Calligraphy Nib",
+  },
+  {
+    id: "prism_wave",
+    nameZh: "凌波律动",
+    nameEn: "Prism Wave",
+    tagZh: "三频声谱共振",
+    tagEn: "Harmonic Spectrum",
+  },
+  {
+    id: "clockwork_astrolabe",
+    nameZh: "天工仪轨",
+    nameEn: "Celestial Astrolabe",
+    tagZh: "机械天文刻度",
+    tagEn: "Precision Clockwork",
+  },
+  {
+    id: "zen_ripple",
+    nameZh: "止水涟漪",
+    nameEn: "Zen Ripple",
+    tagZh: "同心静谧扩散",
+    tagEn: "Tranquil Ripple",
+  },
+  {
     id: "reduced",
     nameZh: "静默无障碍",
     nameEn: "Reduced Motion",
@@ -124,6 +170,64 @@ const MOTION_PACKS: Array<{
     tagEn: "Accessibility Safe",
   },
 ];
+
+async function uploadCreatorAvatarChunked(
+  file: File,
+  onProgress: (pct: number) => void
+): Promise<string> {
+  const chunkSize = 1024 * 1024;
+  const jsonFetch = async <T,>(url: string, init?: RequestInit): Promise<T> => {
+    const res = await fetch(url, {
+      credentials: "include",
+      ...init,
+      headers: {
+        "Content-Type": "application/json",
+        ...(init?.headers ?? {}),
+      },
+    });
+    const payload = (await res.json().catch(() => null)) as {
+      data?: T;
+      error?: { message?: string };
+    } | null;
+    if (!res.ok || !payload?.data) {
+      throw new Error(payload?.error?.message || `HTTP ${res.status}`);
+    }
+    return payload.data;
+  };
+
+  const init = await jsonFetch<{ upload_id: string }>("/v1/platform/files/uploads", {
+    method: "POST",
+    body: JSON.stringify({
+      filename: file.name,
+      media_type: file.type || "image/png",
+      purpose: "avatar",
+      total_bytes: file.size,
+      chunk_size: chunkSize,
+    }),
+  });
+  const totalParts = Math.max(1, Math.ceil(file.size / chunkSize));
+  for (let partNumber = 1; partNumber <= totalParts; partNumber++) {
+    const start = (partNumber - 1) * chunkSize;
+    const end = Math.min(file.size, start + chunkSize);
+    const res = await fetch(
+      `/v1/platform/files/uploads/${encodeURIComponent(init.upload_id)}/parts/${partNumber}`,
+      {
+        method: "PUT",
+        credentials: "include",
+        body: file.slice(start, end),
+      }
+    );
+    if (!res.ok) {
+      throw new Error(`Upload part ${partNumber} failed (${res.status})`);
+    }
+    onProgress(Math.round((partNumber / totalParts) * 100));
+  }
+  const completed = await jsonFetch<{ id: string }>(
+    `/v1/platform/files/uploads/${encodeURIComponent(init.upload_id)}/complete`,
+    { method: "POST", body: "{}" }
+  );
+  return `/v1/platform/files/${completed.id}/download`;
+}
 
 const APPROVAL_OPTIONS: Array<{
   value: AgentApprovalMode;
@@ -253,6 +357,8 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
 }) => {
   const { t, locale, setLocale } = useI18n();
   const { mode: themeMode, setMode: setThemeMode } = useTheme();
+  const toast = useToast();
+  const { principal, profile, refreshProfile, updateProfile, logout } = useCreatorSession();
 
   const [tab, setTab] = useState<WorkbenchSettingsTab>(initialTab);
   const [draftAgentPrefs, setDraftAgentPrefs] = useState<Record<string, AgentModelOverridePref>>(
@@ -262,6 +368,18 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
     () => workspacePrefs ?? {}
   );
   const [agentDirty, setAgentDirty] = useState(false);
+
+  // Account ("我的") state
+  const [accountName, setAccountName] = useState("");
+  const [accountAvatar, setAccountAvatar] = useState("");
+  const [accountAvatarBroken, setAccountAvatarBroken] = useState(false);
+  const [accountDirty, setAccountDirty] = useState(false);
+  const [accountUploading, setAccountUploading] = useState(false);
+  const [accountUploadPct, setAccountUploadPct] = useState(0);
+  const [accountSaving, setAccountSaving] = useState(false);
+  const [accountError, setAccountError] = useState<unknown>(null);
+  const [loggingOut, setLoggingOut] = useState(false);
+  const avatarInputRef = useRef<HTMLInputElement | null>(null);
 
   // Billing pagination & analytics query state
   const [receiptsPage, setReceiptsPage] = useState(1);
@@ -287,8 +405,25 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
       setReceiptsPage(1);
       setPageSizeDropdownOpen(false);
       setDecisionDropdownOpen(false);
+      setAccountDirty(false);
+      setAccountError(null);
+      setAccountAvatarBroken(false);
+      setAccountName(profile?.display_name ?? principal?.display_name ?? "");
+      setAccountAvatar(profile?.avatar_url ?? principal?.avatar_url ?? "");
+      if (!profile) {
+        void refreshProfile().catch(() => {
+          // Non-fatal fallback to principal metadata
+        });
+      }
     }
   }, [open, initialTab]);
+
+  useEffect(() => {
+    if (open && !accountDirty) {
+      setAccountName(profile?.display_name ?? principal?.display_name ?? "");
+      setAccountAvatar(profile?.avatar_url ?? principal?.avatar_url ?? "");
+    }
+  }, [open, accountDirty, profile, principal]);
 
   useEffect(() => {
     if (open && !agentDirty) {
@@ -298,7 +433,7 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
   }, [open, agentDirty, prefs.agentModelPrefs, workspacePrefs]);
 
   useEffect(() => {
-    if (!open || tab !== "billing") return;
+    if (!open || (tab !== "billing" && tab !== "account")) return;
     const controller = new AbortController();
     setPagedLoading(true);
     setPagedError(null);
@@ -457,24 +592,29 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
     icon: React.ReactNode;
   }> = [
     {
+      id: "account",
+      label: zh ? "我的" : "Account",
+      icon: <UserRound size={14} aria-hidden="true" />,
+    },
+    {
       id: "layout",
       label: zh ? "布局与分栏" : "Layout & Panes",
-      icon: <LayoutPanelLeft size={14} aria-hidden="true" />,
+      icon: <Columns3 size={14} aria-hidden="true" />,
     },
     {
       id: "editor",
       label: zh ? "写作与排版" : "Writing & Typography",
-      icon: <FileText size={14} aria-hidden="true" />,
+      icon: <PenLine size={14} aria-hidden="true" />,
     },
     {
       id: "agent",
       label: zh ? "模型与代理" : "Models & Agent",
-      icon: <Bot size={14} aria-hidden="true" />,
+      icon: <Cpu size={14} aria-hidden="true" />,
     },
     {
       id: "billing",
       label: t("agentWorkbench.settingsBillingTab"),
-      icon: <Wallet size={14} aria-hidden="true" />,
+      icon: <CreditCard size={14} aria-hidden="true" />,
     },
     {
       id: "appearance",
@@ -533,12 +673,62 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                 : "Target words cannot exceed max words"
               : null;
 
+  const handleAvatarUpload = async (file: File) => {
+    if (!file || accountUploading) return;
+    setAccountUploading(true);
+    setAccountUploadPct(0);
+    setAccountError(null);
+    try {
+      const nextUrl = await uploadCreatorAvatarChunked(file, setAccountUploadPct);
+      setAccountAvatar(nextUrl);
+      setAccountAvatarBroken(false);
+      setAccountDirty(true);
+      toast.success(t("home.profile.avatarUploadDone"));
+    } catch (err) {
+      setAccountError(err);
+    } finally {
+      setAccountUploading(false);
+    }
+  };
+
+  const handleSaveAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (accountSaving) return;
+    const trimmedName = accountName.trim();
+    const trimmedAvatar = accountAvatar.trim();
+    const nameLen = [...trimmedName].length;
+    const validAvatar =
+      !trimmedAvatar ||
+      (trimmedAvatar.startsWith("/") && !trimmedAvatar.startsWith("//")) ||
+      /^https?:\/\/\S+$/i.test(trimmedAvatar);
+    if (nameLen < 1 || nameLen > 60 || [...trimmedAvatar].length > 500 || !validAvatar) {
+      setAccountError(new Error(t("home.profile.validation")));
+      return;
+    }
+    setAccountSaving(true);
+    setAccountError(null);
+    try {
+      const expectedRevision = profile?.revision ?? principal?.user_revision ?? 1;
+      await updateProfile({
+        display_name: trimmedName,
+        avatar_url: trimmedAvatar,
+        expected_revision: expectedRevision,
+      });
+      setAccountDirty(false);
+      toast.success(t("home.profile.saved"));
+    } catch (err) {
+      setAccountError(err);
+    } finally {
+      setAccountSaving(false);
+    }
+  };
+
   const modalContent = (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--overlay-backdrop)] p-4 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
-      aria-label={zh ? "工作台全局设置" : "Workspace Settings"}
+      aria-label={zh ? "设置" : "Settings"}
       onClick={onClose}
     >
       <div
@@ -550,7 +740,7 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
           <div className="flex items-center gap-2">
             <SlidersHorizontal size={14} className="text-[var(--action-primary)]" aria-hidden="true" />
             <span className="text-[13.5px] font-bold text-[var(--text-primary)]">
-              {zh ? "工作台全局设置" : "Workspace Settings"}
+              {zh ? "设置" : "Settings"}
             </span>
           </div>
           <button
@@ -566,10 +756,10 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
         {/* Left Nav + Right Content */}
         <div className="grid min-h-0 flex-1 grid-cols-[184px_1fr] md:grid-cols-[216px_1fr]">
           {/* Sidebar Navigation */}
-          <aside className="flex min-h-0 flex-col justify-between border-r border-[var(--border-subtle)] bg-[var(--bg-canvas)]/75 p-3">
+          <aside className="flex min-h-0 flex-col border-r border-[var(--border-subtle)] bg-[var(--bg-canvas)]/75 p-3">
             <div className="space-y-1">
               <div className="px-2.5 pb-1.5 text-[10px] font-semibold tracking-wider text-[var(--text-muted)] uppercase">
-                {zh ? "控制台偏好" : "Preferences"}
+                {zh ? "偏好与账号" : "Preferences"}
               </div>
               {tabs.map((item) => {
                 const active = tab === item.id;
@@ -602,42 +792,238 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                 );
               })}
             </div>
-
-            {/* Bottom Live Summary Pill */}
-            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] p-3 text-[11px] space-y-1.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[var(--text-muted)]">{zh ? "当前主题" : "Theme"}</span>
-                <span className="font-semibold text-[var(--text-primary)]">
-                  {themeMode === "dark"
-                    ? zh
-                      ? "深邃墨夜"
-                      : "Dark"
-                    : zh
-                      ? "浅色宣纸"
-                      : "Light"}
-                </span>
-              </div>
-              {effectiveWallet ? (
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[var(--text-muted)]">{zh ? "可用余额" : "Balance"}</span>
-                  <span className="font-mono font-bold tabular-nums text-[var(--action-primary)]">
-                    {formatUsdFromNano(effectiveWallet.wallet.balance_nano_usd)}
-                  </span>
-                </div>
-              ) : null}
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[var(--text-muted)]">{zh ? "运行动效" : "Motion"}</span>
-                <span className="truncate font-medium text-[var(--text-secondary)]">
-                  {MOTION_PACKS.find((p) => p.id === prefs.animPack)?.[
-                    zh ? "nameZh" : "nameEn"
-                  ] ?? prefs.animPack}
-                </span>
-              </div>
-            </div>
           </aside>
 
           {/* Right Pane Content */}
           <div className="flex min-h-0 flex-col gap-4 overflow-y-auto p-5">
+            {/* TAB 0: ACCOUNT ("我的") */}
+            {tab === "account" ? (() => {
+              const displayLabel = accountName.trim() || profile?.display_name || principal?.display_name || (zh ? "作者" : "Author");
+              const initialChar = Array.from(displayLabel)[0] || "A";
+              const isOperator =
+                Boolean(principal?.global_roles?.includes("super_admin")) ||
+                Boolean(principal?.roles?.includes("operator"));
+              const billingGroup = effectiveWallet
+                ? formatBillingGroupName(
+                    effectiveWallet.group_name,
+                    effectiveWallet.wallet.group_code,
+                    zh
+                  )
+                : zh
+                  ? "默认套餐"
+                  : "Standard Plan";
+              const billingRatio = effectiveWallet?.group_ratio ?? 1;
+
+              return (
+                <div className="flex flex-col gap-4">
+                  {/* Profile Card */}
+                  <form
+                    onSubmit={(e) => void handleSaveAccount(e)}
+                    className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] p-4 space-y-4"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] pb-3.5">
+                      <div className="flex items-center gap-3.5 min-w-0">
+                        <div className="relative h-14 w-14 shrink-0 overflow-hidden rounded-2xl border border-[var(--border-decorative)] bg-[var(--bg-surface)] flex items-center justify-center text-lg font-bold text-[var(--action-primary)]">
+                          {accountAvatar && !accountAvatarBroken ? (
+                            <img
+                              src={accountAvatar}
+                              alt={displayLabel}
+                              className="h-full w-full object-cover"
+                              onError={() => setAccountAvatarBroken(true)}
+                            />
+                          ) : (
+                            <span>{initialChar}</span>
+                          )}
+                        </div>
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="truncate text-sm font-bold text-[var(--text-primary)]">
+                              {displayLabel}
+                            </span>
+                            <span className="inline-flex items-center gap-1 rounded-full bg-[var(--action-primary)]/12 px-2 py-0.5 text-[10px] font-semibold text-[var(--action-primary)]">
+                              <Shield size={10} aria-hidden="true" />
+                              <span>{isOperator ? (zh ? "管理员 · 创作者" : "Operator · Author") : zh ? "创作者" : "Author"}</span>
+                            </span>
+                          </div>
+                          {profile?.email ? (
+                            <div className="flex items-center gap-1.5 text-[11.5px] text-[var(--text-muted)]">
+                              <Mail size={11} aria-hidden="true" />
+                              <span className="truncate">{profile.email}</span>
+                            </div>
+                          ) : null}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <input
+                          ref={avatarInputRef}
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp"
+                          className="hidden"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            if (f) void handleAvatarUpload(f);
+                            e.target.value = "";
+                          }}
+                        />
+                        <button
+                          type="button"
+                          disabled={accountUploading || accountSaving}
+                          onClick={() => avatarInputRef.current?.click()}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-decorative)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--text-primary)] transition-colors hover:border-[var(--action-primary)] hover:text-[var(--action-primary)] disabled:opacity-50 cursor-pointer"
+                        >
+                          <Upload size={12} aria-hidden="true" />
+                          <span>
+                            {accountUploading
+                              ? `${accountUploadPct}%`
+                              : zh
+                                ? "更换头像"
+                                : "Upload Avatar"}
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {accountError != null ? (
+                      <ErrorPresenter error={accountError} variant="inline" />
+                    ) : null}
+
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <label className="flex flex-col gap-1">
+                        <span className="text-[11px] font-semibold text-[var(--text-secondary)]">
+                          {zh ? "笔名 / 展示昵称" : "Pen Name"}
+                        </span>
+                        <input
+                          type="text"
+                          value={accountName}
+                          maxLength={60}
+                          onChange={(e) => {
+                            setAccountName(e.target.value);
+                            setAccountDirty(true);
+                          }}
+                          className="h-9 rounded-lg border border-[var(--border-decorative)] bg-[var(--bg-surface)] px-3 text-xs text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--focus-ring)]"
+                        />
+                      </label>
+
+                      <label className="flex flex-col gap-1">
+                        <span className="text-[11px] font-semibold text-[var(--text-secondary)]">
+                          {zh ? "头像地址" : "Avatar URL"}
+                        </span>
+                        <input
+                          type="text"
+                          value={accountAvatar}
+                          maxLength={500}
+                          placeholder="/v1/platform/files/..."
+                          onChange={(e) => {
+                            setAccountAvatar(e.target.value);
+                            setAccountAvatarBroken(false);
+                            setAccountDirty(true);
+                          }}
+                          className="h-9 rounded-lg border border-[var(--border-decorative)] bg-[var(--bg-surface)] px-3 font-mono text-[11px] text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--focus-ring)]"
+                        />
+                      </label>
+                    </div>
+
+                    <div className="flex items-center justify-end gap-2">
+                      <button
+                        type="submit"
+                        disabled={!accountDirty || accountSaving || accountUploading}
+                        className="rounded-lg bg-[var(--action-primary)] px-3.5 py-1.5 text-xs font-semibold text-[var(--action-on-primary)] transition-opacity hover:opacity-90 disabled:opacity-45 cursor-pointer"
+                      >
+                        {accountSaving ? (zh ? "保存中…" : "Saving...") : zh ? "保存个人资料" : "Save Profile"}
+                      </button>
+                    </div>
+                  </form>
+
+                  {/* Plan & Quota Overview Card */}
+                  <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-xs font-bold text-[var(--text-primary)]">
+                        <CreditCard size={14} className="text-[var(--action-primary)]" aria-hidden="true" />
+                        <span>{zh ? "当前计费套餐与额度" : "Active Plan & Quota"}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setTab("billing")}
+                        className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-decorative)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] font-semibold text-[var(--action-primary)] transition-colors hover:bg-[var(--bg-subtle)] cursor-pointer"
+                      >
+                        <span>{zh ? "账单与用量分析" : "Billing & Analytics"}</span>
+                        <ChevronRight size={12} aria-hidden="true" />
+                      </button>
+                    </div>
+
+                    {effectiveWallet ? (
+                      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3">
+                          <div className="text-[10.5px] text-[var(--text-muted)]">
+                            {zh ? "所属套餐分组" : "Billing Plan"}
+                          </div>
+                          <div className="mt-1 flex items-center gap-1.5 text-xs font-bold text-[var(--text-primary)]">
+                            <span>{billingGroup}</span>
+                            <span className="rounded-full bg-[var(--bg-canvas)] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--text-muted)]">
+                              {billingRatio}×
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3">
+                          <div className="text-[10.5px] text-[var(--text-muted)]">
+                            {zh ? "当前可用余额" : "Available Balance"}
+                          </div>
+                          <div className="mt-1 font-mono text-sm font-bold tabular-nums text-[var(--action-primary)]">
+                            {formatUsdFromNano(effectiveWallet.wallet.balance_nano_usd)}
+                          </div>
+                        </div>
+
+                        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3">
+                          <div className="text-[10.5px] text-[var(--text-muted)]">
+                            {zh ? "累计已消耗 / 状态" : "Spent / Status"}
+                          </div>
+                          <div className="mt-1 flex items-center gap-2 font-mono text-xs font-semibold tabular-nums text-[var(--text-primary)]">
+                            <span>{formatUsdFromNano(effectiveWallet.wallet.total_consumed_nano_usd)}</span>
+                            <span className="rounded-full bg-[var(--status-success-bg)] px-1.5 py-0.5 text-[10px] text-[var(--status-success)]">
+                              {formatWalletStatus(effectiveWallet.wallet.status, zh)}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="text-xs text-[var(--text-muted)]">
+                        {effectiveWalletLoading
+                          ? zh
+                            ? "正在加载账户额度…"
+                            : "Loading account balance..."
+                          : zh
+                            ? "暂未获取到钱包快照"
+                            : "Wallet summary unavailable"}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Quick Session Actions */}
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] px-4 py-3">
+                    <div className="text-xs font-semibold text-[var(--text-secondary)]">
+                      {zh ? "切换账号或退出当前登录会话" : "Session & Sign Out"}
+                    </div>
+                    <button
+                      type="button"
+                      disabled={loggingOut}
+                      onClick={() => {
+                        setLoggingOut(true);
+                        void logout()
+                          .then(() => onClose())
+                          .finally(() => setLoggingOut(false));
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--status-danger)]/35 bg-[var(--status-danger-bg)] px-3 py-1.5 text-xs font-semibold text-[var(--status-danger)] transition-opacity hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                    >
+                      <LogOut size={12} aria-hidden="true" />
+                      <span>{loggingOut ? (zh ? "退出中…" : "Signing out...") : zh ? "退出登录" : "Sign Out"}</span>
+                    </button>
+                  </div>
+                </div>
+              );
+            })() : null}
+
             {/* TAB 1: LAYOUT */}
             {tab === "layout" ? (
               <div className="flex flex-col gap-4">
@@ -870,164 +1256,422 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
             ) : null}
 
             {/* TAB 2: WRITING & TYPOGRAPHY */}
-            {tab === "editor" ? (
-              <div className="flex flex-col gap-4">
-                <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
-                  {/* Font Size */}
+            {tab === "editor" ? (() => {
+              const numericSize = parseFloat(prefs.editorSize) || 16;
+              const numericLh = parseFloat(prefs.editorLineHeight) || 2.1;
+              return (
+                <div className="flex flex-col gap-4">
+                  {/* Font Family Specimen Grid */}
                   <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] p-3.5 space-y-2.5">
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-bold text-[var(--text-primary)]">
-                        {zh ? "正文字号" : "Body Font Size"}
+                        {zh ? "正文字体风貌" : "Manuscript Typeface"}
                       </span>
-                      <span className="font-mono text-[11px] font-semibold text-[var(--action-primary)]">
-                        {prefs.editorSize}
-                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdate({
+                            editorFontFamily: DEFAULT_WORKBENCH_PREFS.editorFontFamily,
+                            editorSize: DEFAULT_WORKBENCH_PREFS.editorSize,
+                            editorLineHeight: DEFAULT_WORKBENCH_PREFS.editorLineHeight,
+                            editorLetterSpacing: DEFAULT_WORKBENCH_PREFS.editorLetterSpacing,
+                            editorMaxWidth: DEFAULT_WORKBENCH_PREFS.editorMaxWidth,
+                            editorIndent: DEFAULT_WORKBENCH_PREFS.editorIndent,
+                            editorTypewriterMode: DEFAULT_WORKBENCH_PREFS.editorTypewriterMode,
+                            editorShowSelectionBar: DEFAULT_WORKBENCH_PREFS.editorShowSelectionBar,
+                            editorAutoSaveSeconds: DEFAULT_WORKBENCH_PREFS.editorAutoSaveSeconds,
+                          })
+                        }
+                        className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-0.5 text-[10.5px] font-semibold text-[var(--text-muted)] transition-colors hover:border-[var(--action-primary)]/40 hover:text-[var(--action-primary)] cursor-pointer"
+                      >
+                        <RotateCcw size={10} aria-hidden="true" />
+                        <span>{zh ? "恢复默认排版" : "Reset Typography"}</span>
+                      </button>
                     </div>
-                    <div className="grid grid-cols-3 gap-2">
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                       {(
                         [
-                          { value: "14.5px", title: zh ? "紧凑" : "Compact", sub: "14.5px" },
-                          { value: "16px", title: zh ? "标准" : "Standard", sub: "16px" },
-                          { value: "18px", title: zh ? "舒朗" : "Large", sub: "18px" },
-                        ] as const
-                      ).map((opt) => (
-                        <button
-                          key={opt.value}
-                          type="button"
-                          onClick={() => onUpdate({ editorSize: opt.value })}
-                          className={`rounded-lg border px-2.5 py-2 text-left transition-colors cursor-pointer ${
-                            prefs.editorSize === opt.value
-                              ? "border-[var(--action-primary)] bg-[var(--action-primary)]/10 text-[var(--action-primary)]"
-                              : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]/50"
-                          }`}
-                        >
-                          <div className="text-xs font-bold">{opt.title}</div>
-                          <div className="mt-0.5 font-mono text-[10.5px] opacity-80">{opt.sub}</div>
-                        </button>
-                      ))}
+                          { id: "serif", labelZh: "书卷宋体", labelEn: "Literary Serif" },
+                          { id: "sans", labelZh: "现代黑体", labelEn: "Clean Sans" },
+                          { id: "kai", labelZh: "雅韵楷体", labelEn: "Editorial Kai" },
+                          { id: "mono", labelZh: "审校等宽", labelEn: "Proof Mono" },
+                        ] as Array<{ id: EditorFontFamily; labelZh: string; labelEn: string }>
+                      ).map((fontOpt) => {
+                        const active = prefs.editorFontFamily === fontOpt.id;
+                        return (
+                          <button
+                            key={fontOpt.id}
+                            type="button"
+                            onClick={() => onUpdate({ editorFontFamily: fontOpt.id })}
+                            className={`flex items-center gap-2.5 rounded-xl border px-3 py-2 text-left transition-colors cursor-pointer ${
+                              active
+                                ? "border-[var(--action-primary)] bg-[var(--action-primary)]/10 text-[var(--action-primary)]"
+                                : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]/50"
+                            }`}
+                          >
+                            <span
+                              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-sm font-bold text-[var(--text-primary)]"
+                              style={{ fontFamily: EDITOR_FONT_STACKS[fontOpt.id] }}
+                            >
+                              墨
+                            </span>
+                            <span className="truncate text-xs font-bold">
+                              {zh ? fontOpt.labelZh : fontOpt.labelEn}
+                            </span>
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
 
-                  {/* Line Height */}
-                  <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] p-3.5 space-y-2.5">
-                    <div className="flex items-center justify-between">
+                  {/* Font Size + Line Height Sliders & Presets */}
+                  <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
+                    <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] p-3.5 space-y-2.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-bold text-[var(--text-primary)]">
+                          {zh ? "正文字号" : "Body Font Size"}
+                        </span>
+                        <span className="font-mono text-[11px] font-semibold tabular-nums text-[var(--action-primary)]">
+                          {prefs.editorSize}
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={13}
+                        max={24}
+                        step={0.5}
+                        value={numericSize}
+                        onChange={(e) => onUpdate({ editorSize: `${e.target.value}px` })}
+                        aria-label={zh ? "正文字号滑块" : "Font size slider"}
+                        className="w-full accent-[var(--action-primary)] cursor-pointer"
+                      />
+                      <div className="grid grid-cols-4 gap-1.5">
+                        {(["14.5px", "16px", "18px", "20px"] as const).map((sz) => (
+                          <button
+                            key={sz}
+                            type="button"
+                            onClick={() => onUpdate({ editorSize: sz })}
+                            className={`rounded-lg border py-1 font-mono text-[10.5px] font-semibold transition-colors cursor-pointer ${
+                              prefs.editorSize === sz
+                                ? "border-[var(--action-primary)] bg-[var(--action-primary)]/10 text-[var(--action-primary)]"
+                                : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]/50"
+                            }`}
+                          >
+                            {sz}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] p-3.5 space-y-2.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-bold text-[var(--text-primary)]">
+                          {zh ? "段落行距" : "Line Height"}
+                        </span>
+                        <span className="font-mono text-[11px] font-semibold tabular-nums text-[var(--action-primary)]">
+                          {prefs.editorLineHeight}×
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={1.5}
+                        max={2.6}
+                        step={0.05}
+                        value={numericLh}
+                        onChange={(e) => onUpdate({ editorLineHeight: e.target.value })}
+                        aria-label={zh ? "段落行距滑块" : "Line height slider"}
+                        className="w-full accent-[var(--action-primary)] cursor-pointer"
+                      />
+                      <div className="grid grid-cols-3 gap-1.5">
+                        {(
+                          [
+                            { value: "1.85", title: zh ? "紧致 1.85×" : "Tight 1.85×" },
+                            { value: "2.1", title: zh ? "均衡 2.10×" : "Balanced 2.1×" },
+                            { value: "2.35", title: zh ? "宽松 2.35×" : "Airy 2.35×" },
+                          ] as const
+                        ).map((opt) => (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            onClick={() => onUpdate({ editorLineHeight: opt.value })}
+                            className={`rounded-lg border py-1 font-mono text-[10.5px] font-semibold transition-colors cursor-pointer ${
+                              prefs.editorLineHeight === opt.value
+                                ? "border-[var(--action-primary)] bg-[var(--action-primary)]/10 text-[var(--action-primary)]"
+                                : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]/50"
+                            }`}
+                          >
+                            {opt.title}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Letter Spacing + Measure Width + Auto-Save */}
+                  <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-3">
+                    <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] p-3 space-y-2">
+                      <div className="text-xs font-bold text-[var(--text-primary)]">
+                        {zh ? "字距" : "Letter Spacing"}
+                      </div>
+                      <div className="grid grid-cols-4 gap-1">
+                        {(
+                          [
+                            { value: "0em", label: zh ? "零" : "0" },
+                            { value: "0.02em", label: zh ? "微" : ".02" },
+                            { value: "0.04em", label: zh ? "适" : ".04" },
+                            { value: "0.06em", label: zh ? "宽" : ".06" },
+                          ] as Array<{ value: EditorLetterSpacing; label: string }>
+                        ).map((opt) => (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            onClick={() => onUpdate({ editorLetterSpacing: opt.value })}
+                            className={`rounded-lg border py-1.5 text-[11px] font-semibold transition-colors cursor-pointer ${
+                              prefs.editorLetterSpacing === opt.value
+                                ? "border-[var(--action-primary)] bg-[var(--action-primary)]/10 text-[var(--action-primary)]"
+                                : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)]"
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] p-3 space-y-2">
+                      <div className="text-xs font-bold text-[var(--text-primary)]">
+                        {zh ? "版心栏宽" : "Reading Measure"}
+                      </div>
+                      <div className="grid grid-cols-4 gap-1">
+                        {(
+                          [
+                            { value: "680px", label: "680" },
+                            { value: "760px", label: "760" },
+                            { value: "900px", label: "900" },
+                            { value: "100%", label: zh ? "铺满" : "Full" },
+                          ] as Array<{ value: EditorMaxWidth; label: string }>
+                        ).map((opt) => (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            onClick={() => onUpdate({ editorMaxWidth: opt.value })}
+                            className={`rounded-lg border py-1.5 text-[11px] font-semibold transition-colors cursor-pointer ${
+                              prefs.editorMaxWidth === opt.value
+                                ? "border-[var(--action-primary)] bg-[var(--action-primary)]/10 text-[var(--action-primary)]"
+                                : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)]"
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] p-3 space-y-2">
+                      <div className="text-xs font-bold text-[var(--text-primary)]">
+                        {zh ? "自动保存节奏" : "Auto-Save"}
+                      </div>
+                      <div className="grid grid-cols-4 gap-1">
+                        {(
+                          [
+                            { value: 3, label: zh ? "3秒" : "3s" },
+                            { value: 8, label: zh ? "8秒" : "8s" },
+                            { value: 15, label: zh ? "15秒" : "15s" },
+                            { value: 0, label: zh ? "手动" : "Manual" },
+                          ] as Array<{ value: EditorAutoSaveSeconds; label: string }>
+                        ).map((opt) => (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            onClick={() => onUpdate({ editorAutoSaveSeconds: opt.value })}
+                            className={`rounded-lg border py-1.5 text-[11px] font-semibold transition-colors cursor-pointer ${
+                              prefs.editorAutoSaveSeconds === opt.value
+                                ? "border-[var(--action-primary)] bg-[var(--action-primary)]/10 text-[var(--action-primary)]"
+                                : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)]"
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Writing Ergonomics Switches */}
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                    {[
+                      {
+                        label: zh ? "段落首行缩进两字符" : "2em paragraph indent",
+                        checked: prefs.editorIndent,
+                        onToggle: () => onUpdate({ editorIndent: !prefs.editorIndent }),
+                      },
+                      {
+                        label: zh ? "打字机底部留白" : "Typewriter bottom space",
+                        checked: prefs.editorTypewriterMode,
+                        onToggle: () => onUpdate({ editorTypewriterMode: !prefs.editorTypewriterMode }),
+                      },
+                      {
+                        label: zh ? "选区 AI 快捷浮条" : "Selection AI toolbar",
+                        checked: prefs.editorShowSelectionBar,
+                        onToggle: () => onUpdate({ editorShowSelectionBar: !prefs.editorShowSelectionBar }),
+                      },
+                    ].map((sw) => (
+                      <button
+                        key={sw.label}
+                        type="button"
+                        role="switch"
+                        aria-checked={sw.checked}
+                        onClick={sw.onToggle}
+                        className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] px-3.5 py-2.5 text-left transition-colors hover:bg-[var(--bg-subtle)]/35 cursor-pointer"
+                      >
+                        <span className="truncate text-xs font-semibold text-[var(--text-primary)]">
+                          {sw.label}
+                        </span>
+                        <span
+                          aria-hidden="true"
+                          className={`inline-flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors ${
+                            sw.checked
+                              ? "justify-end bg-[var(--action-primary)]"
+                              : "justify-start bg-[var(--border-subtle)]"
+                          }`}
+                        >
+                          <span className="h-4 w-4 rounded-full bg-[var(--action-on-primary)] shadow-2xs" />
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Live Literary Preview */}
+                  <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] p-4 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
+                      <span className="font-bold text-[var(--text-primary)]">
+                        {zh ? "实时正文排版预览" : "Live Manuscript Preview"}
+                      </span>
+                      <span className="font-mono tabular-nums">
+                        {prefs.editorSize} · {prefs.editorLineHeight}× · {prefs.editorLetterSpacing} ·{" "}
+                        {prefs.editorMaxWidth === "100%" ? (zh ? "铺满" : "Full") : prefs.editorMaxWidth}
+                      </span>
+                    </div>
+                    <div className="rounded-xl border border-[var(--border-subtle)]/80 bg-[var(--bg-surface)] px-5 py-4 overflow-x-auto">
+                      <div
+                        className="novel-reading-font mx-auto text-[var(--text-primary)]"
+                        style={{
+                          fontFamily: EDITOR_FONT_STACKS[prefs.editorFontFamily],
+                          fontSize: prefs.editorSize,
+                          lineHeight: prefs.editorLineHeight,
+                          letterSpacing: prefs.editorLetterSpacing,
+                          maxWidth: prefs.editorMaxWidth,
+                        }}
+                      >
+                        <p style={{ textIndent: prefs.editorIndent ? "2em" : "0" }}>
+                          {zh
+                            ? "云海湿雾漫过青石试炼台，沈砚握紧自制测灵铜筒，将校准玉尺贴在岩缝边缘。灵汞液面微微跃动，测得阵内灵压竟比阵外高出四厘有余。"
+                            : "Mist drifted across the cyan stone terrace as Shen Yan pressed his calibrated jade scale along the crevice."}
+                        </p>
+                        <p
+                          className="mt-2"
+                          style={{ textIndent: prefs.editorIndent ? "2em" : "0" }}
+                        >
+                          {zh
+                            ? "他从袖中取出炭笔，在格物手札上记下一行密算公式——修仙一事，原来也可以从一条灵脉的微积分讲起。"
+                            : "He jotted a compact differential relation into his notebook—even immortality bowed to measurement."}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Inline Chapter Word-Count Policy Editor */}
+                  <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-xs font-bold text-[var(--text-primary)]">
-                        {zh ? "段落行距" : "Line Height"}
+                        {zh ? "单章字数规范" : "Chapter Word-Count Policy"}
                       </span>
-                      <span className="font-mono text-[11px] font-semibold text-[var(--action-primary)]">
-                        {prefs.editorLineHeight}×
-                      </span>
+                      <button
+                        type="button"
+                        disabled={agentPrefsSaving || Boolean(wordBoundsError)}
+                        onClick={() => void handleSaveAgentPrefs()}
+                        className="rounded-lg bg-[var(--action-primary)] px-3 py-1 text-[11px] font-semibold text-[var(--action-on-primary)] transition-opacity hover:opacity-90 disabled:opacity-45 cursor-pointer"
+                      >
+                        {agentPrefsSaving
+                          ? zh
+                            ? "保存中…"
+                            : "Saving..."
+                          : zh
+                            ? "保存字数规范"
+                            : "Save Word Policy"}
+                      </button>
                     </div>
-                    <div className="grid grid-cols-3 gap-2">
-                      {(
-                        [
-                          { value: "1.85", title: zh ? "紧致" : "Tight", sub: "1.85×" },
-                          { value: "2.1", title: zh ? "均衡" : "Balanced", sub: "2.10×" },
-                          { value: "2.35", title: zh ? "宽松" : "Airy", sub: "2.35×" },
-                        ] as const
-                      ).map((opt) => (
-                        <button
-                          key={opt.value}
-                          type="button"
-                          onClick={() => onUpdate({ editorLineHeight: opt.value })}
-                          className={`rounded-lg border px-2.5 py-2 text-left transition-colors cursor-pointer ${
-                            prefs.editorLineHeight === opt.value
-                              ? "border-[var(--action-primary)] bg-[var(--action-primary)]/10 text-[var(--action-primary)]"
-                              : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]/50"
-                          }`}
-                        >
-                          <div className="text-xs font-bold">{opt.title}</div>
-                          <div className="mt-0.5 font-mono text-[10.5px] opacity-80">{opt.sub}</div>
-                        </button>
-                      ))}
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                      <label className="flex flex-col gap-1">
+                        <span className="text-[10.5px] font-semibold text-[var(--text-secondary)]">
+                          {zh ? "单章最低字数" : "Min Words"}
+                        </span>
+                        <input
+                          type="number"
+                          min={200}
+                          max={50000}
+                          step={100}
+                          disabled={agentPrefsSaving}
+                          value={effMinWords}
+                          onChange={(e) => {
+                            const num = Number(e.target.value);
+                            if (Number.isFinite(num)) {
+                              updateDraftWsPrefs({ chapter_min_words: Math.round(num) });
+                            }
+                          }}
+                          className="h-8 rounded-lg border border-[var(--border-decorative)] bg-[var(--bg-surface)] px-2.5 font-mono text-xs tabular-nums text-[var(--text-primary)]"
+                        />
+                      </label>
+                      <label className="flex flex-col gap-1">
+                        <span className="text-[10.5px] font-semibold text-[var(--text-secondary)]">
+                          {zh ? "推荐目标字数" : "Target Words"}
+                        </span>
+                        <input
+                          type="number"
+                          min={300}
+                          max={80000}
+                          step={100}
+                          disabled={agentPrefsSaving}
+                          value={effTargetWords}
+                          onChange={(e) => {
+                            const num = Number(e.target.value);
+                            if (Number.isFinite(num)) {
+                              updateDraftWsPrefs({ chapter_target_words: Math.round(num) });
+                            }
+                          }}
+                          className="h-8 rounded-lg border border-[var(--border-decorative)] bg-[var(--bg-surface)] px-2.5 font-mono text-xs tabular-nums text-[var(--text-primary)]"
+                        />
+                      </label>
+                      <label className="flex flex-col gap-1">
+                        <span className="text-[10.5px] font-semibold text-[var(--text-secondary)]">
+                          {zh ? "单章字数上限" : "Max Words"}
+                        </span>
+                        <input
+                          type="number"
+                          min={500}
+                          max={100000}
+                          step={100}
+                          disabled={agentPrefsSaving}
+                          value={effMaxWords}
+                          onChange={(e) => {
+                            const num = Number(e.target.value);
+                            if (Number.isFinite(num)) {
+                              updateDraftWsPrefs({ chapter_max_words: Math.round(num) });
+                            }
+                          }}
+                          className="h-8 rounded-lg border border-[var(--border-decorative)] bg-[var(--bg-surface)] px-2.5 font-mono text-xs tabular-nums text-[var(--text-primary)]"
+                        />
+                      </label>
                     </div>
+                    {wordBoundsError ? (
+                      <div className="text-[11px] font-medium text-[var(--status-danger)]">
+                        {wordBoundsError}
+                      </div>
+                    ) : null}
                   </div>
                 </div>
-
-                {/* First-line Indent Switch */}
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={prefs.editorIndent}
-                  onClick={() => onUpdate({ editorIndent: !prefs.editorIndent })}
-                  className="flex items-center justify-between gap-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] px-4 py-3 text-left transition-colors hover:bg-[var(--bg-subtle)]/35 cursor-pointer"
-                >
-                  <div className="text-xs font-bold text-[var(--text-primary)]">
-                    {zh ? "段落首行缩进两字符" : "First-line paragraph indent"}
-                  </div>
-                  <span
-                    aria-hidden="true"
-                    className={`inline-flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition-colors ${
-                      prefs.editorIndent
-                        ? "justify-end bg-[var(--action-primary)]"
-                        : "justify-start bg-[var(--border-subtle)]"
-                    }`}
-                  >
-                    <span className="h-5 w-5 rounded-full bg-[var(--action-on-primary)] shadow-xs" />
-                  </span>
-                </button>
-
-                {/* Live Literary Preview */}
-                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] p-4 space-y-2.5">
-                  <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)]">
-                    <span className="font-bold text-[var(--text-primary)]">
-                      {zh ? "实时正文排版预览" : "Live Manuscript Preview"}
-                    </span>
-                    <span className="font-mono tabular-nums">
-                      {prefs.editorSize} · {prefs.editorLineHeight}× ·{" "}
-                      {prefs.editorIndent
-                        ? zh
-                          ? "缩进 2em"
-                          : "2em indent"
-                        : zh
-                          ? "无缩进"
-                          : "No indent"}
-                    </span>
-                  </div>
-                  <div
-                    className="novel-reading-font rounded-xl border border-[var(--border-subtle)]/80 bg-[var(--bg-surface)] px-5 py-4 text-[var(--text-primary)]"
-                    style={{
-                      fontSize: prefs.editorSize,
-                      lineHeight: prefs.editorLineHeight,
-                    }}
-                  >
-                    <p style={{ textIndent: prefs.editorIndent ? "2em" : "0" }}>
-                      {zh
-                        ? "云海湿雾漫过青石试炼台，沈砚握紧自制测灵铜筒，将校准玉尺贴在岩缝边缘。灵汞液面微微跃动，测得阵内灵压竟比阵外高出四厘有余。"
-                        : "Mist drifted across the cyan stone terrace as Shen Yan pressed his calibrated jade scale along the crevice."}
-                    </p>
-                    <p
-                      className="mt-2"
-                      style={{ textIndent: prefs.editorIndent ? "2em" : "0" }}
-                    >
-                      {zh
-                        ? "他从袖中取出炭笔，在格物手札上记下一行密算公式——修仙一事，原来也可以从一条灵脉的微积分讲起。"
-                        : "He jotted a compact differential relation into his notebook—even immortality bowed to measurement."}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] px-4 py-3">
-                  <div>
-                    <div className="text-xs font-bold text-[var(--text-primary)]">
-                      {zh ? "当前生效单章字数规范" : "Active Chapter Word-Count Policy"}
-                    </div>
-                    <div className="mt-0.5 font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
-                      {zh
-                        ? `最低 ${prefs.chapterMinWords.toLocaleString()} 字 · 推荐目标 ${prefs.chapterTargetWords.toLocaleString()} 字 · 上限 ${prefs.chapterMaxWords.toLocaleString()} 字`
-                        : `Min ${prefs.chapterMinWords.toLocaleString()} · Target ${prefs.chapterTargetWords.toLocaleString()} · Max ${prefs.chapterMaxWords.toLocaleString()} words`}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setTab("agent")}
-                    className="rounded-lg border border-[var(--border-decorative)] bg-[var(--bg-surface)] px-3 py-1.5 text-[11px] font-semibold text-[var(--action-primary)] transition-colors hover:bg-[var(--bg-subtle)] cursor-pointer"
-                  >
-                    {zh ? "调整字数限制" : "Configure Limits"}
-                  </button>
-                </div>
-              </div>
-            ) : null}
+              );
+            })() : null}
 
             {/* TAB 3: MODELS & AGENT */}
             {tab === "agent" ? (
@@ -2393,11 +3037,12 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                           onClick={() => onUpdate({ animPack: pk.id })}
                         >
                           <div className="flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-2">
+                            <div className="flex items-center gap-1.5">
                               <AgentMotionIcon kind="think" pack={pk.id} />
-                              <AgentMotionIcon kind="run" pack={pk.id} />
+                              <AgentMotionIcon kind="radar" pack={pk.id} />
+                              <AgentMotionIcon kind="nib" pack={pk.id} />
                               <AgentMotionIcon kind="spawn" pack={pk.id} />
-                              <span className="text-xs font-bold text-[var(--text-primary)]">
+                              <span className="ml-1 text-xs font-bold text-[var(--text-primary)]">
                                 {zh ? pk.nameZh : pk.nameEn}
                               </span>
                             </div>
@@ -2429,15 +3074,23 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                       ] ?? prefs.animPack}
                     </span>
                   </div>
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-5">
                     {[
                       {
                         kind: "think" as const,
-                        title: zh ? "深度推演中" : "Reasoning",
+                        title: zh ? "深度推演" : "Reasoning",
+                      },
+                      {
+                        kind: "radar" as const,
+                        title: zh ? "检索考据" : "Retrieval",
+                      },
+                      {
+                        kind: "nib" as const,
+                        title: zh ? "正文撰写" : "Drafting",
                       },
                       {
                         kind: "run" as const,
-                        title: zh ? "工具执行中" : "Tool Calling",
+                        title: zh ? "工具执行" : "Executing",
                       },
                       {
                         kind: "spawn" as const,

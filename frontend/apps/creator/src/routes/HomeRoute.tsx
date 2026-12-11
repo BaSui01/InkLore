@@ -1,16 +1,21 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
 import {
+  AlertTriangle,
+  Archive,
   ArrowRight,
   ArrowUpRight,
   BookOpen,
+  CheckSquare,
   Feather,
   LayoutGrid,
   List,
   Plus,
   RefreshCw,
+  RotateCcw,
   Search,
   Sparkles,
+  Trash2,
   WifiOff,
   X,
 } from "lucide-react";
@@ -21,8 +26,8 @@ import {
   type LlmModel,
   type Novel,
 } from "@inklore/contracts";
-import { getApiSDK } from "@inklore/transport";
-import { Button, SkeletonCard, isImeComposing, useImeComposition } from "@inklore/ui";
+import { getApiSDK, safeErrorText } from "@inklore/transport";
+import { Button, Modal, SkeletonCard, isImeComposing, useImeComposition, useToast } from "@inklore/ui";
 import { useI18n } from "@inklore/i18n";
 import { useHomeBookshelf } from "../domains/content/useHomeBookshelf";
 import { HomeHeader, scrollHomeTop } from "../components/home/HomeHeader";
@@ -102,6 +107,7 @@ function HomePage({
   onOpenAgentSettings,
 }: HomeRouteProps) {
   const { t, locale } = useI18n();
+  const toast = useToast();
   const queryClient = useQueryClient();
   const { isAuthenticated, principal, snapshot, openAuthPage } = useCreatorSession();
   const isBootstrapping = snapshot.status === "bootstrapping";
@@ -127,10 +133,77 @@ function HomePage({
   const [selectedWorkflowId, setSelectedWorkflowId] = useState("");
   const [approvalMode, setApprovalMode] = useState<AgentApprovalMode>("decision_auto");
   const [editingNovel, setEditingNovel] = useState<Novel | null>(null);
+  const [batchMode, setBatchMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [batchBusy, setBatchBusy] = useState(false);
+  const [confirmDeleteNovels, setConfirmDeleteNovels] = useState<Novel[] | null>(null);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const searchIme = useImeComposition();
   const hydratedDraftRef = useRef(false);
+
+  useEffect(() => {
+    setSelectedIds([]);
+  }, [shelf.status]);
+
+  const toggleSelectNovel = (target: Novel) => {
+    setSelectedIds((prev) =>
+      prev.includes(target.id) ? prev.filter((id) => id !== target.id) : [...prev, target.id]
+    );
+  };
+
+  const executeShelfMutation = async (
+    targets: Novel[],
+    action: "archive" | "restore" | "delete"
+  ) => {
+    if (targets.length === 0 || batchBusy || offline) return;
+    setBatchBusy(true);
+    const sdk = getApiSDK();
+    try {
+      const results = await Promise.allSettled(
+        targets.map((item) => {
+          const key = crypto.randomUUID();
+          if (action === "archive") return sdk.content.archiveNovel(item.id, item.revision, key);
+          if (action === "restore") return sdk.content.restoreNovel(item.id, item.revision, key);
+          return sdk.content.deleteNovel(item.id, item.revision, key);
+        })
+      );
+      const okIds = new Set<string>();
+      let firstError: unknown = null;
+      results.forEach((res, idx) => {
+        if (res.status === "fulfilled") {
+          okIds.add(targets[idx]!.id);
+        } else if (!firstError) {
+          firstError = res.reason;
+        }
+      });
+
+      if (okIds.size > 0) {
+        setSelectedIds((prev) => prev.filter((id) => !okIds.has(id)));
+        void queryClient.invalidateQueries({ queryKey: ["creator-home-books"] });
+        if (action === "archive") {
+          toast.success(okIds.size === 1 ? `已归档《${targets[0]!.title}》` : `已归档 ${okIds.size} 部作品`);
+        } else if (action === "restore") {
+          toast.success(okIds.size === 1 ? `已恢复《${targets[0]!.title}》` : `已恢复 ${okIds.size} 部作品`);
+        } else {
+          toast.success(
+            okIds.size === 1
+              ? `已将《${targets[0]!.title}》移至回收站（30 天内可恢复）`
+              : `已将 ${okIds.size} 部作品移至回收站（30 天内可恢复）`
+          );
+        }
+      }
+
+      if (firstError) {
+        toast.error(safeErrorText(firstError, t));
+      }
+      if (okIds.size === targets.length && action === "delete") {
+        setConfirmDeleteNovels(null);
+      }
+    } finally {
+      setBatchBusy(false);
+    }
+  };
 
   useEffect(() => {
     scrollHomeTop();
@@ -433,16 +506,33 @@ function HomePage({
               </Button>
             )}
             {!compactRecent && (
-              <Button
-                type="button"
-                className="home-button home-button-primary"
-                onClick={() => openDirectCreate("architect")}
-                disabled={offline}
-                title={offline ? t("home.offlineActionTip") : t("home.quickCreateTip")}
-                icon={<Plus size={16} />}
-              >
-                {t("home.quickCreate")}
-              </Button>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  className="home-button home-button-secondary"
+                  onClick={() => {
+                    setBatchMode((prev) => {
+                      const next = !prev;
+                      if (!next) setSelectedIds([]);
+                      return next;
+                    });
+                  }}
+                  disabled={offline}
+                  icon={<CheckSquare size={15} />}
+                >
+                  {batchMode || selectedIds.length > 0 ? "退出批量" : "批量管理"}
+                </Button>
+                <Button
+                  type="button"
+                  className="home-button home-button-primary"
+                  onClick={() => openDirectCreate("architect")}
+                  disabled={offline}
+                  title={offline ? t("home.offlineActionTip") : t("home.quickCreateTip")}
+                  icon={<Plus size={16} />}
+                >
+                  {t("home.quickCreate")}
+                </Button>
+              </div>
             )}
           </div>
         </div>
@@ -475,6 +565,14 @@ function HomePage({
                 onClick={() => shelf.setStatus("archived")}
               >
                 {t("home.status.archived")}
+              </button>
+              <button
+                type="button"
+                className={shelf.status === "deleted" ? "is-active" : ""}
+                aria-pressed={shelf.status === "deleted"}
+                onClick={() => shelf.setStatus("deleted")}
+              >
+                回收站
               </button>
             </div>
 
@@ -614,9 +712,28 @@ function HomePage({
                 <BookCard
                   novel={novel}
                   view={compactRecent ? "grid" : viewMode}
+                  selectionMode={!compactRecent && (batchMode || selectedIds.length > 0)}
+                  selected={!compactRecent && selectedIds.includes(novel.id)}
+                  actionBusy={batchBusy || offline}
+                  onToggleSelect={!compactRecent ? toggleSelectNovel : undefined}
                   onOpen={onOpenNovel}
                   onOpenTool={(id, view) => handleOpenTool(view, id)}
                   onEditSettings={(targetNovel) => setEditingNovel(targetNovel)}
+                  onArchive={
+                    !compactRecent && novel.status === "active"
+                      ? (targetNovel) => void executeShelfMutation([targetNovel], "archive")
+                      : undefined
+                  }
+                  onRestore={
+                    !compactRecent && (novel.status === "archived" || novel.status === "deleted")
+                      ? (targetNovel) => void executeShelfMutation([targetNovel], "restore")
+                      : undefined
+                  }
+                  onDelete={
+                    !compactRecent && novel.status !== "deleted"
+                      ? (targetNovel) => setConfirmDeleteNovels([targetNovel])
+                      : undefined
+                  }
                 />
               </div>
             ))}
@@ -629,22 +746,22 @@ function HomePage({
               {!compactRecent && shelf.search ? <Search size={28} /> : <BookOpen size={28} />}
             </span>
             <h3>
-              {t(
-                !compactRecent && shelf.search
-                  ? "home.searchEmpty"
+              {!compactRecent && shelf.search
+                ? t("home.searchEmpty")
+                : !compactRecent && shelf.status === "deleted"
+                  ? "回收站为空"
                   : !compactRecent && shelf.status === "archived"
-                    ? "home.archiveEmpty"
-                    : "home.empty"
-              )}
+                    ? t("home.archiveEmpty")
+                    : t("home.empty")}
             </h3>
             <p>
-              {t(
-                !compactRecent && shelf.search
-                  ? "home.searchEmptyHint"
+              {!compactRecent && shelf.search
+                ? t("home.searchEmptyHint")
+                : !compactRecent && shelf.status === "deleted"
+                  ? "删除的作品会保留 30 天，期间可在此随时恢复。"
                   : !compactRecent && shelf.status === "archived"
-                    ? "home.archiveEmptyHint"
-                    : "home.emptyHint"
-              )}
+                    ? t("home.archiveEmptyHint")
+                    : t("home.emptyHint")}
             </p>
             <div className="home-empty-actions">
               {!compactRecent && shelf.search ? (
@@ -668,7 +785,7 @@ function HomePage({
                     </Button>
                   )}
                 </>
-              ) : !compactRecent && shelf.status === "archived" ? (
+              ) : !compactRecent && (shelf.status === "archived" || shelf.status === "deleted") ? (
                 <Button
                   type="button"
                   className="home-button home-button-secondary"
@@ -1010,7 +1127,142 @@ function HomePage({
         onCopied={() => {
           void queryClient.invalidateQueries({ queryKey: ["creator-home-books"] });
         }}
+        onArchived={() => {
+          void queryClient.invalidateQueries({ queryKey: ["creator-home-books"] });
+        }}
+        onRestored={() => {
+          void queryClient.invalidateQueries({ queryKey: ["creator-home-books"] });
+        }}
+        onDeleted={() => {
+          void queryClient.invalidateQueries({ queryKey: ["creator-home-books"] });
+        }}
       />
+
+      {activePage === "books" && (batchMode || selectedIds.length > 0) && (() => {
+        const selectedNovels = filtered.filter((item) => selectedIds.includes(item.id));
+        const allSelected =
+          filtered.length > 0 && filtered.every((item) => selectedIds.includes(item.id));
+        return (
+          <div className="home-batch-pill-wrap" role="region" aria-label="书架批量操作栏">
+            <div className="home-batch-pill">
+              <span className="home-batch-count">
+                已选 <strong className="tabular-nums">{selectedIds.length}</strong> 部
+              </span>
+              <button
+                type="button"
+                className="home-batch-btn"
+                disabled={filtered.length === 0 || batchBusy}
+                onClick={() =>
+                  setSelectedIds(allSelected ? [] : filtered.map((item) => item.id))
+                }
+              >
+                {allSelected ? "取消全选" : `全选当前 (${filtered.length})`}
+              </button>
+              {shelf.status === "active" && (
+                <button
+                  type="button"
+                  className="home-batch-btn"
+                  disabled={selectedNovels.length === 0 || batchBusy || offline}
+                  onClick={() => void executeShelfMutation(selectedNovels, "archive")}
+                >
+                  <Archive size={13} aria-hidden="true" />
+                  <span>批量归档</span>
+                </button>
+              )}
+              {(shelf.status === "archived" || shelf.status === "deleted") && (
+                <button
+                  type="button"
+                  className="home-batch-btn is-primary"
+                  disabled={selectedNovels.length === 0 || batchBusy || offline}
+                  onClick={() => void executeShelfMutation(selectedNovels, "restore")}
+                >
+                  <RotateCcw size={13} aria-hidden="true" />
+                  <span>批量恢复</span>
+                </button>
+              )}
+              {shelf.status !== "deleted" && (
+                <button
+                  type="button"
+                  className="home-batch-btn is-danger"
+                  disabled={selectedNovels.length === 0 || batchBusy || offline}
+                  onClick={() => setConfirmDeleteNovels(selectedNovels)}
+                >
+                  <Trash2 size={13} aria-hidden="true" />
+                  <span>批量删除</span>
+                </button>
+              )}
+              <button
+                type="button"
+                className="home-batch-btn"
+                disabled={batchBusy}
+                onClick={() => {
+                  setBatchMode(false);
+                  setSelectedIds([]);
+                }}
+              >
+                退出
+              </button>
+            </div>
+          </div>
+        );
+      })()}
+
+      <Modal
+        open={confirmDeleteNovels !== null && confirmDeleteNovels.length > 0}
+        onClose={() => {
+          if (!batchBusy) setConfirmDeleteNovels(null);
+        }}
+        maxWidth="md"
+        title={
+          confirmDeleteNovels && confirmDeleteNovels.length > 1
+            ? `确认删除选中的 ${confirmDeleteNovels.length} 部作品`
+            : "确认移至回收站"
+        }
+        subtitle="删除后的作品将在回收站保留 30 天，期间可随时恢复"
+        footer={
+          <div className="flex items-center justify-end gap-2.5">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={batchBusy}
+              onClick={() => setConfirmDeleteNovels(null)}
+            >
+              取消
+            </Button>
+            <Button
+              type="button"
+              variant="danger"
+              icon={<Trash2 className="w-3.5 h-3.5" />}
+              loading={batchBusy}
+              disabled={offline || !confirmDeleteNovels?.length}
+              onClick={() =>
+                confirmDeleteNovels && void executeShelfMutation(confirmDeleteNovels, "delete")
+              }
+            >
+              确认移至回收站
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-3 text-xs text-[var(--text-secondary)]">
+          <div className="flex items-start gap-2.5 rounded-xl border border-[var(--status-danger)]/30 bg-[var(--status-danger-bg)] px-3.5 py-2.5 text-[var(--status-danger)]">
+            <AlertTriangle size={15} className="mt-0.5 shrink-0" aria-hidden="true" />
+            <span>
+              以下作品将从「创作中 / 已归档」移除并转入「回收站」（章节、大纲与世界观设定均完整保留 30 天）：
+            </span>
+          </div>
+          <ul className="max-h-48 space-y-1.5 overflow-y-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] p-3">
+            {(confirmDeleteNovels ?? []).map((item) => (
+              <li key={item.id} className="flex items-center justify-between gap-2 text-[var(--text-primary)]">
+                <span className="truncate font-semibold">《{item.title}》</span>
+                <span className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
+                  {number.format(item.word_count)} 字
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </Modal>
     </div>
   );
 }

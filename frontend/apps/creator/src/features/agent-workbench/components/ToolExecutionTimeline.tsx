@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import type { ToolCompletedPayload, ToolGuardDecidedPayload } from '@inklore/contracts';
 import { AgentAvatarIcon, Badge, cn } from '@inklore/ui';
-import { AgentMotionIcon } from './AgentMotionIcons';
+import { AgentMotionIcon, type MotionIconKind } from './AgentMotionIcons';
 import type { AgentMotionPack } from '../types';
 
 export interface ActiveToolItem {
@@ -600,6 +600,42 @@ function RelationPreviewList({
   );
 }
 
+function resolveToolMotionKind(toolKey?: string, action?: string): MotionIconKind {
+  const act = (action || '').toLowerCase();
+  const key = (toolKey || '').toLowerCase();
+  if (key === 'delegate_subagent' || key === 'query_agents' || act.includes('subagent')) {
+    return 'spawn';
+  }
+  if (
+    key === 'novel_chapters' &&
+    ['create_chapter', 'update_chapter', 'save_body', 'rewrite_chapter', 'draft', 'write'].includes(act)
+  ) {
+    return 'nib';
+  }
+  if (
+    key === 'novel_outline' ||
+    key === 'novel_compliance' ||
+    key === 'novel_analysis' ||
+    act.includes('audit') ||
+    act.includes('analyze') ||
+    act.includes('check')
+  ) {
+    return 'think';
+  }
+  if (
+    key === 'web_search' ||
+    key === 'novel_worldview' ||
+    key === 'novel_knowledge' ||
+    act.includes('list') ||
+    act.includes('get') ||
+    act.includes('search') ||
+    act.includes('read')
+  ) {
+    return 'radar';
+  }
+  return 'run';
+}
+
 export const ToolExecutionTimeline: React.FC<ToolExecutionTimelineProps> = ({
   activeTools,
   completedTools,
@@ -675,7 +711,13 @@ export const ToolExecutionTimeline: React.FC<ToolExecutionTimelineProps> = ({
               aria-hidden='true'
             />
             {activeTools.length > 0 ? (
-              <AgentMotionIcon kind='radar' pack={animPack} />
+              <AgentMotionIcon
+                kind={resolveToolMotionKind(
+                  activeTools[0]?.[1]?.toolKey ?? activeTools[0]?.[1]?.toolName,
+                  resolveActionFromPreviews(activeTools[0]?.[1]?.argumentsPreview)
+                )}
+                pack={animPack}
+              />
             ) : failCount > 0 ? (
               <AlertTriangle size={12} className='shrink-0 text-[var(--status-danger)]' aria-hidden='true' />
             ) : (
@@ -733,6 +775,7 @@ export const ToolExecutionTimeline: React.FC<ToolExecutionTimelineProps> = ({
             const argSummary = tool.argumentsSummary;
             const primaryTitle = argSummary || toolLabel;
             const action = resolveActionFromPreviews(tool.argumentsPreview);
+            const activeMotionKind = resolveToolMotionKind(toolKey, action);
             const rawArgAgent = tool.argumentsPreview?.agent_key;
             const targetAgentKey = typeof rawArgAgent === 'string' ? rawArgAgent : undefined;
             const hasArgsPreview = Boolean(tool.argumentsPreview && Object.keys(tool.argumentsPreview).length > 0);
@@ -750,7 +793,7 @@ export const ToolExecutionTimeline: React.FC<ToolExecutionTimelineProps> = ({
                   )}
                 >
                   <span className='flex min-w-0 items-center gap-2'>
-                    <AgentMotionIcon kind='radar' pack={animPack} />
+                    <AgentMotionIcon kind={activeMotionKind} pack={animPack} />
                     <ToolGlyph toolKey={toolKey} action={action} targetAgentKey={targetAgentKey} />
                     {tool.agentTitle ? (
                       <span className='shrink-0 text-[10.5px] font-semibold text-[var(--text-secondary)]'>
@@ -770,7 +813,9 @@ export const ToolExecutionTimeline: React.FC<ToolExecutionTimelineProps> = ({
                     ) : null}
                   </span>
                 </button>
-                <div className='mx-1 ink-sweep-track'><div className='ink-sweep-bar' /></div>
+                {animPack !== 'reduced' ? (
+                  <div className='mx-1 ink-sweep-track'><div className='ink-sweep-bar' /></div>
+                ) : null}
                 {isExpanded && hasArgsPreview && tool.argumentsPreview ? (
                   <div className='ml-5 mt-1 mb-2 border-l border-[var(--border-subtle)]/80 pl-3 py-0.5 space-y-1.5 text-[11px]'>
                     <div className='text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]'>
