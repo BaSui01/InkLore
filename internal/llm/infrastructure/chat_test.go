@@ -252,3 +252,81 @@ func assertSafeUpstreamError(t *testing.T, err error, status int) {
 		}
 	}
 }
+
+func TestOpenAIAdapters_OmitSamplingParamsWhenThinkingEnabled(t *testing.T) {
+	thinkingOn := true
+	thinkingOff := false
+	target := upstreamTarget{
+		supportedThinkingEfforts: []string{"off", "low", "medium", "high"},
+	}
+
+	t.Run("chat completions omits temperature and topP when thinking enabled", func(t *testing.T) {
+		payload, err := buildOpenAIChatRequest(target, "gpt-5", domain.TextGenerationRequest{
+			Messages:        []domain.ChatMessage{{Role: domain.ChatMessageRoleUser, Content: "hi"}},
+			Temperature:     0.6,
+			TopP:            0.9,
+			ThinkingEnabled: &thinkingOn,
+			ReasoningEffort: "high",
+		}, false)
+		if err != nil {
+			t.Fatalf("buildOpenAIChatRequest failed: %v", err)
+		}
+		if payload.Temperature != 0 || payload.TopP != 0 {
+			t.Fatalf("expected temperature and topP omitted, got temp=%v topP=%v", payload.Temperature, payload.TopP)
+		}
+	})
+
+	t.Run("chat completions preserves temperature and topP when thinking off", func(t *testing.T) {
+		payload, err := buildOpenAIChatRequest(target, "gpt-4o", domain.TextGenerationRequest{
+			Messages:        []domain.ChatMessage{{Role: domain.ChatMessageRoleUser, Content: "hi"}},
+			Temperature:     0.6,
+			TopP:            0.9,
+			ThinkingEnabled: &thinkingOff,
+		}, false)
+		if err != nil {
+			t.Fatalf("buildOpenAIChatRequest failed: %v", err)
+		}
+		if payload.Temperature != 0.6 || payload.TopP != 0.9 {
+			t.Fatalf("expected temperature=0.6 topP=0.9 preserved, got temp=%v topP=%v", payload.Temperature, payload.TopP)
+		}
+	})
+
+	t.Run("responses omits temperature and topP when reasoning enabled", func(t *testing.T) {
+		payload, err := buildResponsesRequest(nativeTextRequest{
+			Model:                    "o3",
+			Messages:                 []domain.ChatMessage{{Role: domain.ChatMessageRoleUser, Content: "hi"}},
+			MaxTokens:                256,
+			Temperature:              0.7,
+			TopP:                     0.85,
+			ThinkingEnabled:          &thinkingOn,
+			ReasoningEffort:          "medium",
+			SupportedThinkingEfforts: []string{"low", "medium", "high"},
+		}, false)
+		if err != nil {
+			t.Fatalf("buildResponsesRequest failed: %v", err)
+		}
+		if payload.Reasoning == nil {
+			t.Fatalf("expected reasoning config")
+		}
+		if payload.Temperature != 0 || payload.TopP != 0 {
+			t.Fatalf("expected temperature and topP omitted, got temp=%v topP=%v", payload.Temperature, payload.TopP)
+		}
+	})
+
+	t.Run("responses preserves temperature and topP when reasoning off", func(t *testing.T) {
+		payload, err := buildResponsesRequest(nativeTextRequest{
+			Model:           "gpt-4o",
+			Messages:        []domain.ChatMessage{{Role: domain.ChatMessageRoleUser, Content: "hi"}},
+			MaxTokens:       256,
+			Temperature:     0.7,
+			TopP:            0.85,
+			ThinkingEnabled: &thinkingOff,
+		}, false)
+		if err != nil {
+			t.Fatalf("buildResponsesRequest failed: %v", err)
+		}
+		if payload.Temperature != 0.7 || payload.TopP != 0.85 {
+			t.Fatalf("expected temperature=0.7 topP=0.85 preserved, got temp=%v topP=%v", payload.Temperature, payload.TopP)
+		}
+	})
+}

@@ -8,7 +8,6 @@ import {
   Columns3,
   Cpu,
   CreditCard,
-  Globe,
   Languages,
   LogOut,
   Mail,
@@ -23,7 +22,6 @@ import {
   Sun,
   Upload,
   UserRound,
-  Wrench,
   X,
 } from "lucide-react";
 import { useI18n } from "@inklore/i18n";
@@ -393,8 +391,12 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
   // Custom dropdown open states
   const [pageSizeDropdownOpen, setPageSizeDropdownOpen] = useState(false);
   const [decisionDropdownOpen, setDecisionDropdownOpen] = useState(false);
+  const [approvalDropdownOpen, setApprovalDropdownOpen] = useState(false);
+  const [langDropdownOpen, setLangDropdownOpen] = useState(false);
   const pageSizeDropdownRef = useRef<HTMLDivElement>(null);
   const decisionDropdownRef = useRef<HTMLDivElement>(null);
+  const approvalDropdownRef = useRef<HTMLDivElement>(null);
+  const langDropdownRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (open) {
@@ -405,6 +407,8 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
       setReceiptsPage(1);
       setPageSizeDropdownOpen(false);
       setDecisionDropdownOpen(false);
+      setApprovalDropdownOpen(false);
+      setLangDropdownOpen(false);
       setAccountDirty(false);
       setAccountError(null);
       setAccountAvatarBroken(false);
@@ -480,13 +484,34 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
       ) {
         setDecisionDropdownOpen(false);
       }
+      if (
+        approvalDropdownOpen &&
+        approvalDropdownRef.current &&
+        !approvalDropdownRef.current.contains(target)
+      ) {
+        setApprovalDropdownOpen(false);
+      }
+      if (
+        langDropdownOpen &&
+        langDropdownRef.current &&
+        !langDropdownRef.current.contains(target)
+      ) {
+        setLangDropdownOpen(false);
+      }
     };
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
-      if (pageSizeDropdownOpen || decisionDropdownOpen) {
+      if (
+        pageSizeDropdownOpen ||
+        decisionDropdownOpen ||
+        approvalDropdownOpen ||
+        langDropdownOpen
+      ) {
         event.stopPropagation();
         setPageSizeDropdownOpen(false);
         setDecisionDropdownOpen(false);
+        setApprovalDropdownOpen(false);
+        setLangDropdownOpen(false);
         return;
       }
       onClose();
@@ -497,7 +522,14 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
       window.removeEventListener("mousedown", handleMouseDown);
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [open, onClose, pageSizeDropdownOpen, decisionDropdownOpen]);
+  }, [
+    open,
+    onClose,
+    pageSizeDropdownOpen,
+    decisionDropdownOpen,
+    approvalDropdownOpen,
+    langDropdownOpen,
+  ]);
 
   if (!open) return null;
   const zh = locale.startsWith("zh") || prefs.lang === "zh";
@@ -1895,98 +1927,120 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                       ) : null}
                     </div>
 
-                    <div>
-                      <div className="mb-1.5 text-[11px] font-semibold text-[var(--text-secondary)]">
+                    <div ref={approvalDropdownRef} className="relative">
+                      <label className="mb-1.5 block text-[11px] font-semibold text-[var(--text-secondary)]">
                         {t("agentWorkbench.prefAutonomyMode")}
-                      </div>
-                      <div
-                        role="group"
-                        aria-label={t("agentWorkbench.prefAutonomyMode")}
-                        className="grid grid-cols-2 gap-1 rounded-lg border border-[var(--border-decorative)] bg-[var(--bg-canvas)] p-1 sm:grid-cols-4"
-                      >
-                        {APPROVAL_OPTIONS.map((opt) => {
-                          const active =
-                            (draftWsPrefs.approval_mode ?? "decision_auto") === opt.value;
-                          return (
+                      </label>
+                      {(() => {
+                        const currentApprovalValue =
+                          draftWsPrefs.approval_mode ?? "decision_auto";
+                        const selectedApproval =
+                          APPROVAL_OPTIONS.find((opt) => opt.value === currentApprovalValue) ??
+                          APPROVAL_OPTIONS[0];
+                        return (
+                          <>
                             <button
-                              key={opt.value}
                               type="button"
                               disabled={agentPrefsSaving}
-                              onClick={() => updateDraftWsPrefs({ approval_mode: opt.value })}
-                              title={zh ? opt.descZh : opt.descEn}
-                              className={`truncate rounded-md px-2 py-1.5 text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-50 ${
-                                active
-                                  ? "bg-[var(--bg-surface)] text-[var(--action-primary)] shadow-2xs ring-1 ring-[var(--border-subtle)]"
-                                  : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                              }`}
+                              aria-haspopup="listbox"
+                              aria-expanded={approvalDropdownOpen}
+                              onClick={() => setApprovalDropdownOpen((v) => !v)}
+                              className="flex h-9 w-full items-center justify-between gap-2 rounded-lg border border-[var(--border-decorative)] bg-[var(--bg-surface)] px-2.5 text-left text-xs text-[var(--text-primary)] transition-colors hover:border-[var(--border-control)] focus:outline-none focus:ring-2 focus:ring-[var(--focus-ring)] disabled:opacity-50 cursor-pointer"
                             >
-                              {t(opt.labelKey)}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-
-                    {/* Temperature + Presets */}
-                    <div className="rounded-lg border border-[var(--border-subtle)]/80 bg-[var(--bg-surface)] p-3 space-y-2">
-                      <div className="flex items-center justify-between gap-2 text-[11px]">
-                        <span className="font-semibold text-[var(--text-secondary)]">
-                          {t("agentWorkbench.prefTemperature")}
-                        </span>
-                        <div className="flex items-center gap-1.5">
-                          {[
-                            { label: zh ? "默认" : "Default", val: null },
-                            { label: zh ? "严谨 0.3" : "0.3", val: 0.3 },
-                            { label: zh ? "均衡 0.7" : "0.7", val: 0.7 },
-                            { label: zh ? "发散 1.0" : "1.0", val: 1.0 },
-                          ].map((preset) => {
-                            const selected =
-                              preset.val === null
-                                ? draftWsPrefs.temperature == null
-                                : draftWsPrefs.temperature != null &&
-                                  Math.abs(draftWsPrefs.temperature - preset.val) < 0.05;
-                            return (
-                              <button
-                                key={preset.label}
-                                type="button"
-                                disabled={agentPrefsSaving}
-                                onClick={() => updateDraftWsPrefs({ temperature: preset.val })}
-                                className={`rounded px-1.5 py-0.5 text-[10px] font-semibold transition-colors cursor-pointer ${
-                                  selected
-                                    ? "bg-[var(--action-primary)]/14 text-[var(--action-primary)]"
-                                    : "text-[var(--text-muted)] hover:bg-[var(--bg-subtle)]"
+                              <span className="flex min-w-0 items-center gap-2">
+                                {selectedApproval.value === "decision_auto" ? (
+                                  <ShieldCheck
+                                    size={14}
+                                    className="shrink-0 text-[var(--action-primary)]"
+                                    aria-hidden="true"
+                                  />
+                                ) : (
+                                  <Shield
+                                    size={14}
+                                    className="shrink-0 text-[var(--text-secondary)]"
+                                    aria-hidden="true"
+                                  />
+                                )}
+                                <span className="truncate font-medium">
+                                  {t(selectedApproval.labelKey)}
+                                </span>
+                                {selectedApproval.value === "decision_auto" ? (
+                                  <span className="shrink-0 rounded bg-[var(--action-primary)]/10 px-1.5 py-0.5 text-[10px] font-semibold text-[var(--action-primary)]">
+                                    {zh ? "推荐" : "Recommended"}
+                                  </span>
+                                ) : null}
+                              </span>
+                              <ChevronDown
+                                size={13}
+                                className={`shrink-0 text-[var(--text-muted)] transition-transform duration-150 ${
+                                  approvalDropdownOpen ? "rotate-180" : ""
                                 }`}
+                                aria-hidden="true"
+                              />
+                            </button>
+
+                            {approvalDropdownOpen ? (
+                              <div
+                                role="listbox"
+                                aria-label={t("agentWorkbench.prefAutonomyMode")}
+                                className="absolute left-0 right-0 top-[calc(100%+4px)] z-40 rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-surface)] p-1 shadow-xl"
                               >
-                                {preset.label}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-2.5">
-                        <input
-                          type="range"
-                          min={0}
-                          max={2}
-                          step={0.1}
-                          disabled={agentPrefsSaving}
-                          value={draftWsPrefs.temperature ?? 0.7}
-                          onChange={(e) =>
-                            updateDraftWsPrefs({ temperature: Number(e.target.value) })
-                          }
-                          aria-label={t("agentWorkbench.prefTemperature")}
-                          className="h-2 flex-1 accent-[var(--action-primary)] cursor-pointer"
-                        />
-                        <span className="min-w-[56px] text-right font-mono text-[11px] font-semibold tabular-nums text-[var(--action-primary)]">
-                          {draftWsPrefs.temperature != null
-                            ? draftWsPrefs.temperature.toFixed(1)
-                            : t("agentWorkbench.prefTemperatureDefault")}
-                        </span>
-                      </div>
+                                {APPROVAL_OPTIONS.map((opt) => {
+                                  const active = currentApprovalValue === opt.value;
+                                  return (
+                                    <button
+                                      key={opt.value}
+                                      type="button"
+                                      role="option"
+                                      aria-selected={active}
+                                      onClick={() => {
+                                        updateDraftWsPrefs({ approval_mode: opt.value });
+                                        setApprovalDropdownOpen(false);
+                                      }}
+                                      className={`flex w-full items-start justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition-colors cursor-pointer ${
+                                        active
+                                          ? "bg-[var(--action-primary)]/10 text-[var(--action-primary)]"
+                                          : "text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]/60"
+                                      }`}
+                                    >
+                                      <span className="flex min-w-0 items-start gap-2">
+                                        {opt.value === "decision_auto" ? (
+                                          <ShieldCheck
+                                            size={13}
+                                            className="mt-0.5 shrink-0 text-[var(--action-primary)]"
+                                            aria-hidden="true"
+                                          />
+                                        ) : (
+                                          <Shield
+                                            size={13}
+                                            className="mt-0.5 shrink-0 text-[var(--text-muted)]"
+                                            aria-hidden="true"
+                                          />
+                                        )}
+                                        <span className="min-w-0">
+                                          <span className="block font-semibold">
+                                            {t(opt.labelKey)}
+                                          </span>
+                                          <span className="mt-0.5 block text-[10.5px] text-[var(--text-muted)]">
+                                            {zh ? opt.descZh : opt.descEn}
+                                          </span>
+                                        </span>
+                                      </span>
+                                      {active ? (
+                                        <Check size={13} className="mt-0.5 shrink-0" aria-hidden="true" />
+                                      ) : null}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            ) : null}
+                          </>
+                        );
+                      })()}
                     </div>
 
                     {/* Budget Cap */}
-                    <div className="rounded-lg border border-[var(--border-subtle)]/80 bg-[var(--bg-surface)] p-3 space-y-1.5">
+                    <div className="md:col-span-2 rounded-lg border border-[var(--border-subtle)]/80 bg-[var(--bg-surface)] p-3 space-y-1.5">
                       <label className="block text-[11px] font-semibold text-[var(--text-secondary)]">
                         {t("agentWorkbench.prefMaxBudgetCny")}
                       </label>
@@ -2142,94 +2196,6 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                         {wordBoundsError}
                       </div>
                     ) : null}
-                  </div>
-
-                  {/* Unified 3-column Capability Toggles */}
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={prefs.autoCompact}
-                      onClick={() => onUpdate({ autoCompact: !prefs.autoCompact })}
-                      className="flex items-center justify-between gap-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-left transition-colors hover:bg-[var(--bg-subtle)]/40 cursor-pointer"
-                    >
-                      <div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-[var(--text-primary)] min-w-0">
-                        <ShieldCheck size={12} className="text-[var(--action-primary)] shrink-0" aria-hidden="true" />
-                        <span className="truncate">
-                          {zh ? "上下文自动折叠" : "Auto-compact context"}
-                        </span>
-                      </div>
-                      <span
-                        aria-hidden="true"
-                        className={`inline-flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors ${
-                          prefs.autoCompact
-                            ? "justify-end bg-[var(--action-primary)]"
-                            : "justify-start bg-[var(--border-subtle)]"
-                        }`}
-                      >
-                        <span className="h-4 w-4 rounded-full bg-[var(--action-on-primary)]" />
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      role="switch"
-                      disabled={agentPrefsSaving}
-                      aria-checked={draftWsPrefs.web_search_enabled ?? true}
-                      onClick={() =>
-                        updateDraftWsPrefs({
-                          web_search_enabled: !(draftWsPrefs.web_search_enabled ?? true),
-                        })
-                      }
-                      className="flex items-center justify-between gap-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-left transition-colors hover:bg-[var(--bg-subtle)]/40 cursor-pointer disabled:opacity-50"
-                    >
-                      <div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-[var(--text-primary)] min-w-0">
-                        <Globe size={12} className="text-[var(--action-primary)] shrink-0" aria-hidden="true" />
-                        <span className="truncate">
-                          {zh ? "联网考据检索" : "Web Research"}
-                        </span>
-                      </div>
-                      <span
-                        aria-hidden="true"
-                        className={`inline-flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors ${
-                          (draftWsPrefs.web_search_enabled ?? true)
-                            ? "justify-end bg-[var(--action-primary)]"
-                            : "justify-start bg-[var(--border-subtle)]"
-                        }`}
-                      >
-                        <span className="h-4 w-4 rounded-full bg-[var(--action-on-primary)]" />
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      role="switch"
-                      disabled={agentPrefsSaving}
-                      aria-checked={draftWsPrefs.mcp_enabled ?? true}
-                      onClick={() =>
-                        updateDraftWsPrefs({
-                          mcp_enabled: !(draftWsPrefs.mcp_enabled ?? true),
-                        })
-                      }
-                      className="flex items-center justify-between gap-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-left transition-colors hover:bg-[var(--bg-subtle)]/40 cursor-pointer disabled:opacity-50"
-                    >
-                      <div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-[var(--text-primary)] min-w-0">
-                        <Wrench size={12} className="text-[var(--action-primary)] shrink-0" aria-hidden="true" />
-                        <span className="truncate">
-                          {zh ? "挂载外部工具" : "External MCP Tools"}
-                        </span>
-                      </div>
-                      <span
-                        aria-hidden="true"
-                        className={`inline-flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors ${
-                          (draftWsPrefs.mcp_enabled ?? true)
-                            ? "justify-end bg-[var(--action-primary)]"
-                            : "justify-start bg-[var(--border-subtle)]"
-                        }`}
-                      >
-                        <span className="h-4 w-4 rounded-full bg-[var(--action-on-primary)]" />
-                      </span>
-                    </button>
                   </div>
 
                   {agentPrefsError != null ? (
@@ -2974,45 +2940,81 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                       <Languages size={13} className="text-[var(--action-primary)]" aria-hidden="true" />
                       <span>{zh ? "界面语言" : "Interface Language"}</span>
                     </div>
-                    <div className="grid grid-cols-1 gap-2">
-                      {[
-                        {
-                          code: "zh-CN" as const,
-                          lang: "zh" as const,
-                          title: "简体中文",
-                        },
-                        {
-                          code: "en-US" as const,
-                          lang: "en" as const,
-                          title: "English",
-                        },
-                      ].map((item) => {
-                        const active = item.lang === "zh" ? zh : !zh;
-                        return (
-                          <button
-                            key={item.code}
-                            type="button"
-                            onClick={() => {
-                              setLocale(item.code);
-                              onUpdate({ lang: item.lang });
-                            }}
-                            className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-left transition-all cursor-pointer ${
-                              active
-                                ? "border-[var(--action-primary)] bg-[var(--action-primary)]/8 ring-1 ring-[var(--action-primary)]/20"
-                                : "border-[var(--border-decorative)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)]/40"
-                            }`}
-                          >
-                            <div className="text-xs font-bold text-[var(--text-primary)]">
-                              {item.title}
-                            </div>
-                            {active ? (
-                              <span className="rounded-full bg-[var(--action-primary)]/15 px-2 py-0.5 text-[10px] font-semibold text-[var(--action-primary)]">
-                                {zh ? "已选用" : "Active"}
-                              </span>
-                            ) : null}
-                          </button>
-                        );
-                      })}
+                    <div ref={langDropdownRef} className="relative">
+                      <button
+                        type="button"
+                        aria-haspopup="listbox"
+                        aria-expanded={langDropdownOpen}
+                        onClick={() => setLangDropdownOpen((v) => !v)}
+                        className="flex h-9 w-full items-center justify-between gap-2 rounded-lg border border-[var(--border-decorative)] bg-[var(--bg-surface)] px-3 text-left text-xs text-[var(--text-primary)] transition-colors hover:border-[var(--border-control)] focus:outline-none focus:ring-2 focus:ring-[var(--focus-ring)] cursor-pointer"
+                      >
+                        <span className="flex min-w-0 items-center gap-2">
+                          <span className="truncate font-semibold">
+                            {zh ? "简体中文" : "English"}
+                          </span>
+                          <span className="rounded bg-[var(--bg-canvas)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-muted)]">
+                            {zh ? "zh-CN" : "en-US"}
+                          </span>
+                        </span>
+                        <ChevronDown
+                          size={13}
+                          className={`shrink-0 text-[var(--text-muted)] transition-transform duration-150 ${
+                            langDropdownOpen ? "rotate-180" : ""
+                          }`}
+                          aria-hidden="true"
+                        />
+                      </button>
+
+                      {langDropdownOpen ? (
+                        <div
+                          role="listbox"
+                          aria-label={zh ? "界面语言" : "Interface Language"}
+                          className="absolute left-0 right-0 top-[calc(100%+4px)] z-40 rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-surface)] p-1 shadow-xl"
+                        >
+                          {[
+                            {
+                              code: "zh-CN" as const,
+                              lang: "zh" as const,
+                              title: "简体中文",
+                            },
+                            {
+                              code: "en-US" as const,
+                              lang: "en" as const,
+                              title: "English",
+                            },
+                          ].map((item) => {
+                            const active = item.lang === "zh" ? zh : !zh;
+                            return (
+                              <button
+                                key={item.code}
+                                type="button"
+                                role="option"
+                                aria-selected={active}
+                                onClick={() => {
+                                  setLocale(item.code);
+                                  onUpdate({ lang: item.lang });
+                                  setLangDropdownOpen(false);
+                                }}
+                                className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition-colors cursor-pointer ${
+                                  active
+                                    ? "bg-[var(--action-primary)]/10 font-semibold text-[var(--action-primary)]"
+                                    : "text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]/60"
+                                }`}
+                              >
+                                <span className="flex items-center gap-2">
+                                  <span>{item.title}</span>
+                                  <span className="font-mono text-[10px] text-[var(--text-muted)]">
+                                    {item.code}
+                                  </span>
+                                </span>
+                                {active ? (
+                                  <Check size={13} className="shrink-0" aria-hidden="true" />
+                                ) : null}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      ) : null}
                     </div>
                   </div>
                 </div>

@@ -2616,6 +2616,26 @@ export function EditorRoute({
           }}
           onNovelBound={handleNovelBound}
           onRefreshWorkspace={handleRefreshWorkspace}
+          onChapterRolledBack={(updated, body) => {
+            setChapters((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+            if (activeChapterRef.current?.id === updated.id) {
+              dirtyRef.current = false;
+              saveIntentRef.current = null;
+              saveErrorRef.current = null;
+              setSaveError(null);
+              revisionRef.current = updated.revision;
+              setCurrentRevision(updated.revision);
+              activeChapterRef.current = updated;
+              setActiveChapter(updated);
+              applyingServerBodyRef.current = true;
+              try {
+                setBodyText(body);
+              } finally {
+                applyingServerBodyRef.current = false;
+              }
+              void refreshChapterVersions(updated.id);
+            }
+          }}
           onNavigateSyncedResource={handleNavigateSyncedResource}
           onClose={() => {
             setWorkbenchOpen(false);

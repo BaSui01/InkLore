@@ -7,7 +7,6 @@ import type { AgentModelOverridePref, resolveEffectiveAgentModel } from "../stor
 import { getAgentTaskKindLabel, renderAgentRoleIcon } from "../utils/agentMeta";
 import {
   formatTokenCount,
-  getThinkingEffortLabel,
   THINK_LABELS,
   TIER_LABELS,
 } from "../utils/modelSpecs";
@@ -82,10 +81,7 @@ export const AgentPreferenceCard: React.FC<AgentPreferenceCardProps> = ({
         </div>
 
         {isCustomized ? (
-          <div className="flex shrink-0 items-center gap-1.5">
-            <span className="rounded-full bg-[var(--action-primary)]/12 px-2 py-0.5 text-[10px] font-semibold text-[var(--action-primary)]">
-              {t("agentWorkbench.agentCustomTag")}
-            </span>
+          <div className="flex shrink-0 items-center">
             <button
               type="button"
               disabled={disabled}
@@ -129,15 +125,6 @@ export const AgentPreferenceCard: React.FC<AgentPreferenceCardProps> = ({
           tierLabels={TIER_LABELS}
           disabled={disabled}
           triggerClassName="w-full h-9 justify-between px-3 bg-[var(--bg-paper)]"
-          badgeText={
-            isCustomized
-              ? zh
-                ? "自定义"
-                : "Custom"
-              : zh
-                ? "跟随全局"
-                : "Global"
-          }
           onResetToDefault={isCustomized ? onReset : undefined}
           resetLabel={t("agentWorkbench.agentResetOne")}
           onSelect={({ modelId, thinkingEffort, serviceTier }) => {
@@ -160,11 +147,6 @@ export const AgentPreferenceCard: React.FC<AgentPreferenceCardProps> = ({
             });
           }}
         />
-        <div className="text-[10.5px] text-[var(--text-muted)]">
-          {zh
-            ? `当前生效：${effective.model?.label ?? (globalModel?.label || "全局默认")} · 思考 ${getThinkingEffortLabel(effective.thinkingEffort, lang)}`
-            : `Effective: ${effective.model?.label ?? (globalModel?.label || "Global default")} · Thinking: ${getThinkingEffortLabel(effective.thinkingEffort, lang)}`}
-        </div>
       </div>
     </div>
   );

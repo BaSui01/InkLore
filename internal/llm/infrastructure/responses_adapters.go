@@ -255,6 +255,13 @@ func buildResponsesRequest(req nativeTextRequest, stream bool) (responsesRequest
 		parallelTools = *req.ParallelToolCalls
 	}
 
+	temp := req.Temperature
+	topP := req.TopP
+	if reasoning != nil {
+		temp = 0
+		topP = 0
+	}
+
 	return responsesRequest{
 		Model:             req.Model,
 		Instructions:      req.SystemPrompt,
@@ -265,8 +272,8 @@ func buildResponsesRequest(req nativeTextRequest, stream bool) (responsesRequest
 		Reasoning:         reasoning,
 		Text:              textCfg,
 		ServiceTier:       strings.TrimSpace(req.ServiceTier),
-		Temperature:       req.Temperature,
-		TopP:              req.TopP,
+		Temperature:       temp,
+		TopP:              topP,
 		PresencePenalty:   req.PresencePenalty,
 		FrequencyPenalty:  req.FrequencyPenalty,
 		Seed:              req.Seed,

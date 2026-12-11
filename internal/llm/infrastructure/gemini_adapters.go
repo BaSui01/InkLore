@@ -291,9 +291,15 @@ func toGeminiRequest(req nativeTextRequest) (geminiRequest, error) {
 		result.Tools = []geminiTool{{FunctionDeclarations: decls}}
 	}
 
+	thinkingCfg, err := buildGeminiThinkingConfig(req)
+	if err != nil {
+		return geminiRequest{}, err
+	}
 	result.ToolConfig = toGeminiToolConfig(req.ToolChoice)
-	result.GenerationConfig.Temperature = req.Temperature
-	result.GenerationConfig.TopP = req.TopP
+	if thinkingCfg == nil {
+		result.GenerationConfig.Temperature = req.Temperature
+		result.GenerationConfig.TopP = req.TopP
+	}
 	result.GenerationConfig.PresencePenalty = req.PresencePenalty
 	result.GenerationConfig.FrequencyPenalty = req.FrequencyPenalty
 	result.GenerationConfig.Seed = req.Seed
@@ -315,10 +321,6 @@ func toGeminiRequest(req nativeTextRequest) (geminiRequest, error) {
 		}
 	}
 
-	thinkingCfg, err := buildGeminiThinkingConfig(req)
-	if err != nil {
-		return geminiRequest{}, err
-	}
 	result.GenerationConfig.ThinkingConfig = thinkingCfg
 	return result, nil
 }
@@ -680,15 +682,16 @@ func buildGeminiInteractionsRequest(req nativeTextRequest, stream bool) (geminiI
 		return geminiInteractionsRequest{}, err
 	}
 	var genCfg *geminiInteractionsGenConfig
-	if req.Temperature > 0 || req.TopP > 0 || req.MaxTokens > 0 || thinkingCfg != nil {
+	if (thinkingCfg == nil && (req.Temperature > 0 || req.TopP > 0)) || req.MaxTokens > 0 || thinkingCfg != nil {
 		genCfg = &geminiInteractionsGenConfig{
-			Temperature:     req.Temperature,
-			TopP:            req.TopP,
 			MaxOutputTokens: req.MaxTokens,
 		}
 		if thinkingCfg != nil {
 			genCfg.ThinkingLevel = strings.ToLower(thinkingCfg.ThinkingLevel)
 			genCfg.ThinkingBudget = thinkingCfg.ThinkingBudget
+		} else {
+			genCfg.Temperature = req.Temperature
+			genCfg.TopP = req.TopP
 		}
 	}
 

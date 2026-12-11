@@ -184,3 +184,87 @@ func TestToGeminiRequest_SanitizesResponseSchema(t *testing.T) {
 		t.Fatalf("expected non-empty properties on nested object style_metrics, got %+v", styleMetrics)
 	}
 }
+
+func TestGeminiAdapters_OmitSamplingParamsWhenThinkingEnabled(t *testing.T) {
+	thinkingOn := true
+	thinkingOff := false
+
+	t.Run("generateContent omits temperature and topP when thinking enabled", func(t *testing.T) {
+		payload, err := toGeminiRequest(nativeTextRequest{
+			Model:                    "gemini-4-hydrogen",
+			Messages:                 []domain.ChatMessage{{Role: domain.ChatMessageRoleUser, Content: "hello"}},
+			Temperature:              0.7,
+			TopP:                     0.9,
+			ThinkingEnabled:          &thinkingOn,
+			ReasoningEffort:          "high",
+			SupportedThinkingEfforts: []string{"low", "medium", "high"},
+			Metadata:                 map[string]any{"gemini_thinking_mode": "level"},
+		})
+		if err != nil {
+			t.Fatalf("toGeminiRequest failed: %v", err)
+		}
+		if payload.GenerationConfig.ThinkingConfig == nil {
+			t.Fatalf("expected thinkingConfig when thinking enabled")
+		}
+		if payload.GenerationConfig.Temperature != 0 || payload.GenerationConfig.TopP != 0 {
+			t.Fatalf("expected temperature and topP omitted when thinking enabled, got temp=%v topP=%v", payload.GenerationConfig.Temperature, payload.GenerationConfig.TopP)
+		}
+	})
+
+	t.Run("generateContent preserves temperature and topP when thinking off", func(t *testing.T) {
+		payload, err := toGeminiRequest(nativeTextRequest{
+			Model:           "gemini-4-hydrogen",
+			Messages:        []domain.ChatMessage{{Role: domain.ChatMessageRoleUser, Content: "hello"}},
+			Temperature:     0.7,
+			TopP:            0.9,
+			ThinkingEnabled: &thinkingOff,
+		})
+		if err != nil {
+			t.Fatalf("toGeminiRequest failed: %v", err)
+		}
+		if payload.GenerationConfig.ThinkingConfig != nil {
+			t.Fatalf("expected nil thinkingConfig when thinking off")
+		}
+		if payload.GenerationConfig.Temperature != 0.7 || payload.GenerationConfig.TopP != 0.9 {
+			t.Fatalf("expected temperature=0.7 topP=0.9 preserved, got temp=%v topP=%v", payload.GenerationConfig.Temperature, payload.GenerationConfig.TopP)
+		}
+	})
+
+	t.Run("interactions omits temperature and topP when thinking enabled", func(t *testing.T) {
+		payload, err := buildGeminiInteractionsRequest(nativeTextRequest{
+			Model:                    "gemini-4-hydrogen",
+			Messages:                 []domain.ChatMessage{{Role: domain.ChatMessageRoleUser, Content: "hello"}},
+			Temperature:              0.8,
+			TopP:                     0.95,
+			ThinkingEnabled:          &thinkingOn,
+			ReasoningEffort:          "medium",
+			SupportedThinkingEfforts: []string{"low", "medium", "high"},
+			Metadata:                 map[string]any{"gemini_thinking_mode": "level"},
+		}, false)
+		if err != nil {
+			t.Fatalf("buildGeminiInteractionsRequest failed: %v", err)
+		}
+		if payload.GenerationConfig == nil || payload.GenerationConfig.ThinkingLevel != "medium" {
+			t.Fatalf("expected generationConfig with thinkingLevel=medium, got %+v", payload.GenerationConfig)
+		}
+		if payload.GenerationConfig.Temperature != 0 || payload.GenerationConfig.TopP != 0 {
+			t.Fatalf("expected temperature and topP omitted in interactions, got temp=%v topP=%v", payload.GenerationConfig.Temperature, payload.GenerationConfig.TopP)
+		}
+	})
+
+	t.Run("interactions preserves temperature and topP when thinking off", func(t *testing.T) {
+		payload, err := buildGeminiInteractionsRequest(nativeTextRequest{
+			Model:           "gemini-4-hydrogen",
+			Messages:        []domain.ChatMessage{{Role: domain.ChatMessageRoleUser, Content: "hello"}},
+			Temperature:     0.8,
+			TopP:            0.95,
+			ThinkingEnabled: &thinkingOff,
+		}, false)
+		if err != nil {
+			t.Fatalf("buildGeminiInteractionsRequest failed: %v", err)
+		}
+		if payload.GenerationConfig == nil || payload.GenerationConfig.Temperature != 0.8 || payload.GenerationConfig.TopP != 0.95 {
+			t.Fatalf("expected temperature=0.8 topP=0.95 preserved in interactions, got %+v", payload.GenerationConfig)
+		}
+	})
+}

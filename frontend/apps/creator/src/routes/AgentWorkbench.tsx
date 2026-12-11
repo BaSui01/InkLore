@@ -9,13 +9,11 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
-  Copy,
   GitCompare,
   History,
   ImagePlus,
   Maximize2,
   Minimize2,
-  RefreshCw,
   RotateCcw,
   Settings,
   Square,
@@ -29,6 +27,7 @@ import {
   type CatalogDefinition,
   type CatalogWorkflow,
   type CatalogTaskPolicy,
+  type Chapter,
   type CreateRunInput,
   type LlmModel,
   type AgentRunSummary,
@@ -54,7 +53,7 @@ import {
   useToast,
   useUnsavedGuard,
 } from '@inklore/ui';
-import { getApiSDK } from '@inklore/transport';
+import { getApiSDK, safeErrorText } from '@inklore/transport';
 import { QuestionCard, RunApprovals } from '@inklore/run-ui';
 import { formatCnyFromMicros, formatUsdFromNano } from '../api/llm';
 import { HomeApprovalModeDropdown } from '../components/home/HomeComposerDropdowns';
@@ -114,6 +113,7 @@ export interface AgentWorkbenchProps {
   onConsumeLaunch?: () => void;
   onNovelBound?: (novelId: string) => void;
   onRefreshWorkspace?: () => void;
+  onChapterRolledBack?: (chapter: Chapter, body: string) => void;
   onNavigateSyncedResource?: (change: WorkspaceChangedPayload) => void;
   onClose: () => void;
   onPendingChange?: (pending: boolean) => void;
@@ -276,12 +276,13 @@ interface ArchivedTurn {
   terminalDurationMs?: number | null;
   contextWindow?: number;
   modelSpec?: ModelCapabilitySpec | null;
+  chapterId?: string;
+  preRunChapterRevision?: number | null;
+  workspaceChanges?: WorkspaceChangedPayload[];
+  createdAt?: string | null;
 }
 
 interface ReplyFooterBarProps {
-  copied: boolean;
-  onCopy: () => void;
-  onRegenerate?: () => void;
   modelSpec?: ModelCapabilitySpec | null;
   modelFallbackLabel?: string;
   usage?: UsageUpdatedPayload | null;
@@ -295,9 +296,6 @@ interface ReplyFooterBarProps {
 }
 
 function ReplyFooterBar({
-  copied,
-  onCopy,
-  onRegenerate,
   modelSpec,
   modelFallbackLabel,
   usage,
@@ -329,66 +327,126 @@ function ReplyFooterBar({
     stats.elapsedSec > 0 ||
     stats.costMicros > 0;
 
+  if (!hasTelemetry) return null;
+
   return (
-    <div className='flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-t border-[var(--border-subtle)]/45 pt-2 text-[11px] text-[var(--text-muted)]'>
-      <div className='flex items-center gap-1'>
+    <div className='flex flex-wrap items-center justify-start gap-x-2.5 gap-y-1 border-t border-[var(--border-subtle)]/45 pt-2 text-[10.5px] text-[var(--text-muted)] tabular-nums'>
+      {displayLabel ? (
+        <span className='inline-flex items-center gap-1 font-medium text-[var(--text-secondary)]'>
+          <ModelBrandIcon
+            name={modelSpec?.upstreamName || displayLabel}
+            provider={modelSpec?.provider}
+            size={11}
+          />
+          <span className='max-w-[160px] truncate'>{displayLabel}</span>
+        </span>
+      ) : null}
+      {stats.inputTokens > 0 || stats.outputTokens > 0 ? (
+        <span title={`输入 ${stats.inputTokens} / 输出 ${stats.outputTokens} tokens`}>
+          ↑{formatTokenCount(stats.inputTokens)} ↓{formatTokenCount(stats.outputTokens)}
+        </span>
+      ) : null}
+      {stats.genSpeed !== null ? (
+        <span title='平均生成速度'>{stats.genSpeed.toFixed(1)} tok/s</span>
+      ) : null}
+      {stats.ttftMs !== null ? (
+        <span title='首字响应延迟'>
+          首字 {stats.ttftMs >= 1000 ? `${(stats.ttftMs / 1000).toFixed(2)}s` : `${Math.round(stats.ttftMs)}ms`}
+        </span>
+      ) : null}
+      {stats.elapsedSec > 0 ? (
+        <span title='总耗时'>{formatDurationLabel(stats.elapsedSec)}</span>
+      ) : null}
+      {stats.costMicros > 0 ? (
+        <span title='本次折合费用'>{formatCnyFromMicros(stats.costMicros)}</span>
+      ) : null}
+    </div>
+  );
+}
+
+interface UserPromptBubbleProps {
+  prompt: string;
+  disabled: boolean;
+  rollingBack: boolean;
+  isConfirming: boolean;
+  hasChapterChanges: boolean;
+  chapterNotice: string;
+  onToggleConfirm: () => void;
+  onCancelConfirm: () => void;
+  onRollback: (restoreChapter: boolean) => void;
+}
+
+function UserPromptBubble({
+  prompt,
+  disabled,
+  rollingBack,
+  isConfirming,
+  hasChapterChanges,
+  chapterNotice,
+  onToggleConfirm,
+  onCancelConfirm,
+  onRollback,
+}: UserPromptBubbleProps) {
+  return (
+    <div className='group flex flex-col items-end gap-1.5'>
+      <div className='flex max-w-full items-center justify-end gap-1.5'>
         <button
           type='button'
-          title='复制全文到剪贴板'
-          onClick={onCopy}
-          className='inline-flex items-center gap-1 rounded-md border border-transparent px-2 py-1 transition-colors hover:border-[var(--border-subtle)] hover:bg-[var(--bg-subtle)]/70 hover:text-[var(--text-primary)] cursor-pointer'
-        >
-          {copied ? (
-            <Check size={11.5} className='text-[var(--status-success)]' aria-hidden='true' />
-          ) : (
-            <Copy size={11.5} aria-hidden='true' />
+          title='回滚到此轮次'
+          disabled={disabled || rollingBack}
+          onClick={onToggleConfirm}
+          className={cn(
+            'inline-flex shrink-0 items-center gap-1 rounded-md border border-[var(--border-subtle)]/80 bg-[var(--bg-surface)] px-2 py-1 text-[10.5px] font-medium text-[var(--text-muted)] transition-all hover:border-[var(--border-control)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer',
+            isConfirming
+              ? 'opacity-100 border-[var(--action-primary)]/40 text-[var(--action-primary)]'
+              : 'opacity-80 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 focus:opacity-100'
           )}
-          <span>{copied ? '已复制' : '复制'}</span>
+        >
+          <RotateCcw size={10.5} aria-hidden='true' />
+          <span>回滚</span>
         </button>
-        {onRegenerate ? (
-          <button
-            type='button'
-            title='使用相同指令重新生成'
-            onClick={onRegenerate}
-            className='inline-flex items-center gap-1 rounded-md border border-transparent px-2 py-1 transition-colors hover:border-[var(--border-subtle)] hover:bg-[var(--bg-subtle)]/70 hover:text-[var(--text-primary)] cursor-pointer'
-          >
-            <RefreshCw size={11.5} aria-hidden='true' />
-            <span>重写</span>
-          </button>
-        ) : null}
+        <div className='max-w-[88%] rounded-2xl rounded-br-sm bg-[var(--action-primary)] px-3.5 py-2 text-xs leading-relaxed text-[var(--action-on-primary)]'>
+          {prompt}
+        </div>
       </div>
-
-      {hasTelemetry ? (
-        <div className='flex flex-wrap items-center justify-end gap-x-2.5 gap-y-1 text-[10.5px] text-[var(--text-muted)] tabular-nums'>
-          {displayLabel ? (
-            <span className='inline-flex items-center gap-1 font-medium text-[var(--text-secondary)]'>
-              <ModelBrandIcon
-                name={modelSpec?.upstreamName || displayLabel}
-                provider={modelSpec?.provider}
-                size={11}
-              />
-              <span className='max-w-[140px] truncate'>{displayLabel}</span>
-            </span>
-          ) : null}
-          {stats.inputTokens > 0 || stats.outputTokens > 0 ? (
-            <span title={`输入 ${stats.inputTokens} / 输出 ${stats.outputTokens} tokens`}>
-              ↑{formatTokenCount(stats.inputTokens)} ↓{formatTokenCount(stats.outputTokens)}
-            </span>
-          ) : null}
-          {stats.genSpeed !== null ? (
-            <span title='平均生成速度'>{stats.genSpeed.toFixed(1)} tok/s</span>
-          ) : null}
-          {stats.ttftMs !== null ? (
-            <span title='首字响应延迟'>
-              首字 {stats.ttftMs >= 1000 ? `${(stats.ttftMs / 1000).toFixed(2)}s` : `${Math.round(stats.ttftMs)}ms`}
-            </span>
-          ) : null}
-          {stats.elapsedSec > 0 ? (
-            <span title='总耗时'>{formatDurationLabel(stats.elapsedSec)}</span>
-          ) : null}
-          {stats.costMicros > 0 ? (
-            <span title='本次折合费用'>{formatCnyFromMicros(stats.costMicros)}</span>
-          ) : null}
+      {isConfirming ? (
+        <div
+          role='alert'
+          className='flex max-w-[92%] flex-wrap items-center justify-end gap-2 rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-surface)] px-3 py-2 text-[11px] text-[var(--text-secondary)] shadow-sm'
+        >
+          <span>
+            {hasChapterChanges
+              ? chapterNotice
+              : '将回滚此轮对话并将指令填回输入框，可重新编辑发送。'}
+          </span>
+          <div className='flex items-center gap-1.5'>
+            <button
+              type='button'
+              disabled={rollingBack}
+              onClick={onCancelConfirm}
+              className='rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1 text-[10.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer'
+            >
+              取消
+            </button>
+            <button
+              type='button'
+              disabled={rollingBack}
+              onClick={() => onRollback(false)}
+              className='rounded-md border border-[var(--action-primary)]/40 bg-[var(--action-primary)]/10 px-2 py-1 text-[10.5px] font-semibold text-[var(--action-primary)] hover:bg-[var(--action-primary)]/18 cursor-pointer disabled:opacity-50'
+            >
+              {hasChapterChanges ? '仅回滚对话' : '确认回滚'}
+            </button>
+            {hasChapterChanges ? (
+              <button
+                type='button'
+                disabled={rollingBack}
+                onClick={() => onRollback(true)}
+                className='rounded-md bg-[var(--action-primary)] px-2 py-1 text-[10.5px] font-semibold text-[var(--action-on-primary)] hover:opacity-90 cursor-pointer disabled:opacity-50'
+              >
+                {rollingBack ? '回滚中...' : '回滚对话并恢复章节'}
+              </button>
+            ) : null}
+          </div>
         </div>
       ) : null}
     </div>
@@ -601,8 +659,16 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
   const [history, setHistory] = useState<AgentRunSummary[]>([]);
   const [historyChecked, setHistoryChecked] = useState(false);
   const [historyMenuOpen, setHistoryMenuOpen] = useState(false);
-  const [copiedReply, setCopiedReply] = useState(false);
   const [showScrollBottom, setShowScrollBottom] = useState(false);
+  const [pendingRollbackTarget, setPendingRollbackTarget] = useState<
+    { kind: 'archived'; index: number } | { kind: 'active' } | null
+  >(null);
+  const [rollingBackTurn, setRollingBackTurn] = useState(false);
+  const preRunChapterRevRef = useRef<{
+    runId: string;
+    chapterId: string;
+    revision: number;
+  } | null>(null);
   const historyPopoverRef = useRef<HTMLDivElement | null>(null);
   const historyToggleRef = useRef<HTMLButtonElement | null>(null);
   const [recoveringCreate, setRecoveringCreate] = useState(() =>
@@ -1448,6 +1514,21 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
         catalog.workflows.find((w) => w.id === (run.workflow_id || effectiveWorkflowId))?.title ||
         definition?.title ||
         '智能体编排';
+      const prevChapterId =
+        run.resource?.resource_type === 'chapter'
+          ? run.resource.resource_id
+          : preRunChapterRevRef.current?.runId === run.id
+            ? preRunChapterRevRef.current.chapterId
+            : snapshot?.workspaceChanges?.find(
+                (chg) => chg.resource_type === 'chapter' && chg.resource_id
+              )?.resource_id;
+      const prevChapterRevision =
+        run.resource?.resource_type === 'chapter'
+          ? run.resource.source_revision
+          : preRunChapterRevRef.current?.runId === run.id &&
+              preRunChapterRevRef.current.chapterId === prevChapterId
+            ? preRunChapterRevRef.current.revision
+            : null;
       setConversationTurns((prev) => [
         ...prev,
         {
@@ -1480,8 +1561,13 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
           terminalDurationMs: snapshot?.terminalDurationMs ?? null,
           contextWindow: activeContextWindow,
           modelSpec: replyModelSpec,
+          chapterId: prevChapterId,
+          preRunChapterRevision: prevChapterRevision,
+          workspaceChanges: snapshot?.workspaceChanges ?? [],
+          createdAt: run.created_at ?? null,
         },
       ]);
+      setPendingRollbackTarget(null);
       state.clear();
       state.setError(null);
       seenToolsRef.current.clear();
@@ -1543,7 +1629,7 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
               reasoning_effort: activeThinking as CreateRunInput['reasoning_effort'],
               service_tier: activeTier,
               fast_mode: activeTier === 'fast' || activeTier === 'ultrafast',
-              ...(effectiveWorkspacePrefs.temperature != null
+              ...(activeThinking === 'off' && effectiveWorkspacePrefs.temperature != null
                 ? { temperature: effectiveWorkspacePrefs.temperature }
                 : {}),
               web_search_enabled: effectiveWorkspacePrefs.web_search_enabled ?? true,
@@ -1595,7 +1681,7 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
               reasoning_effort: activeThinking as CreateRunInput['reasoning_effort'],
               service_tier: activeTier,
               fast_mode: activeTier === 'fast' || activeTier === 'ultrafast',
-              ...(effectiveWorkspacePrefs.temperature != null
+              ...(activeThinking === 'off' && effectiveWorkspacePrefs.temperature != null
                 ? { temperature: effectiveWorkspacePrefs.temperature }
                 : {}),
               web_search_enabled: effectiveWorkspacePrefs.web_search_enabled ?? true,
@@ -1615,8 +1701,18 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
       if (!isNovelTask && props.chapterId) url.searchParams.set('agentChapter', props.chapterId);
       window.history.replaceState(window.history.state, '', url);
       const created = await api.agent.createRun(createIntent.current.body, createIntent.current.key);
+      if (props.chapterId && props.chapterRevision != null) {
+        preRunChapterRevRef.current = {
+          runId: created.id,
+          chapterId: props.chapterId,
+          revision: props.chapterRevision,
+        };
+      } else {
+        preRunChapterRevRef.current = null;
+      }
       setVerifiedRunId(created.id);
       setScopeUnknown(false);
+      setPendingRollbackTarget(null);
       setActivePrompt(promptText);
       autoFollowRef.current = true;
       setShowScrollBottom(false);
@@ -1863,6 +1959,8 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
   const startNewSession = useCallback(() => {
     if (isRunActive) return;
     setHistoryMenuOpen(false);
+    setPendingRollbackTarget(null);
+    preRunChapterRevRef.current = null;
     state.clear();
     setConversationTurns([]);
     setActivePrompt('');
@@ -1870,20 +1968,189 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
     setMentionedDefinitionId(null);
     setMentionMenuOpen(false);
     setDraftTouched(false);
-    setCopiedReply(false);
     window.requestAnimationFrame(() => textareaRef.current?.focus());
   }, [isRunActive, state]);
 
-  const handleCopyReply = useCallback(async (text: string) => {
-    if (!text) return;
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopiedReply(true);
-      window.setTimeout(() => setCopiedReply(false), 1600);
-    } catch {
-      // Ignore clipboard permission denial
-    }
-  }, []);
+  const resolveRollbackContext = useCallback(
+    (target: { kind: 'archived'; index: number } | { kind: 'active' }) => {
+      const archivedSlice =
+        target.kind === 'archived' ? conversationTurns.slice(target.index) : [];
+      const activePromptStr = run ? (activePrompt || run.instruction || run.prompt || '').trim() : '';
+      const activeChapterId = run
+        ? run.resource?.resource_type === 'chapter'
+          ? run.resource.resource_id
+          : preRunChapterRevRef.current?.runId === run.id
+            ? preRunChapterRevRef.current.chapterId
+            : snapshot?.workspaceChanges?.find(
+                (chg) => chg.resource_type === 'chapter' && chg.resource_id
+              )?.resource_id
+        : undefined;
+      const activePreRev = run
+        ? run.resource?.resource_type === 'chapter'
+          ? run.resource.source_revision
+          : preRunChapterRevRef.current?.runId === run.id &&
+              preRunChapterRevRef.current.chapterId === activeChapterId
+            ? preRunChapterRevRef.current.revision
+            : null
+        : null;
+      const activeChanges = snapshot?.workspaceChanges ?? [];
+      const activeCompleted = snapshot?.completedTools ?? [];
+      const didToolWriteChapter = (tool: ToolCompletedPayload) => {
+        const key = tool.tool_key ?? seenToolsRef.current.get(tool.invocation_id)?.key;
+        if (key !== 'novel_chapters') return false;
+        const summary = `${tool.result_summary ?? ''} ${tool.arguments_summary ?? ''}`;
+        return /(保存|写入|修改|更新|定稿|创建|save|write|update|confirm|create)/i.test(summary);
+      };
+      const activeWriteTool = activeCompleted.some(didToolWriteChapter);
+
+      const rewoundDescriptors = [
+        ...archivedSlice.map((tItem) => ({
+          prompt: tItem.prompt,
+          chapterId: tItem.chapterId,
+          preRev: tItem.preRunChapterRevision ?? null,
+          createdAt: tItem.createdAt ?? null,
+          changes: tItem.workspaceChanges ?? [],
+          wroteChapter:
+            (tItem.workspaceChanges ?? []).some(
+              (c) => c.resource_type === 'chapter' && c.action === 'updated'
+            ) || tItem.completedTools.some(didToolWriteChapter),
+        })),
+        ...(run
+          ? [
+              {
+                prompt: activePromptStr,
+                chapterId: activeChapterId,
+                preRev: activePreRev,
+                createdAt: run.created_at ?? null,
+                changes: activeChanges,
+                wroteChapter:
+                  activeChanges.some(
+                    (c) => c.resource_type === 'chapter' && c.action === 'updated'
+                  ) || activeWriteTool,
+              },
+            ]
+          : []),
+      ];
+
+      const restoredPrompt =
+        target.kind === 'archived'
+          ? (conversationTurns[target.index]?.prompt ?? '').trim()
+          : activePromptStr;
+
+      const updatedChangeChapterId = rewoundDescriptors
+        .flatMap((item) => item.changes)
+        .find((chg) => chg.resource_type === 'chapter' && chg.action === 'updated' && chg.resource_id)
+        ?.resource_id;
+      const firstChapterHolder = rewoundDescriptors.find(
+        (item) => item.wroteChapter && item.chapterId
+      );
+      const targetChapterId = updatedChangeChapterId || firstChapterHolder?.chapterId || undefined;
+      const matchedFirst = targetChapterId
+        ? rewoundDescriptors.find((item) => item.chapterId === targetChapterId)
+        : undefined;
+      const hasChapterChanges = Boolean(
+        targetChapterId && rewoundDescriptors.some((item) => item.wroteChapter)
+      );
+
+      return {
+        restoredPrompt,
+        hasChapterChanges,
+        targetChapterId,
+        preRev: matchedFirst?.preRev ?? null,
+        targetCreatedAt: matchedFirst?.createdAt ?? null,
+      };
+    },
+    [activePrompt, conversationTurns, run, snapshot?.completedTools, snapshot?.workspaceChanges]
+  );
+
+  const executeTurnRollback = useCallback(
+    async (
+      target: { kind: 'archived'; index: number } | { kind: 'active' },
+      restoreChapter: boolean
+    ) => {
+      if (isRunActive || rollingBackTurn) return;
+      const ctx = resolveRollbackContext(target);
+      setRollingBackTurn(true);
+      try {
+        if (restoreChapter && ctx.targetChapterId) {
+          const [latestChapterRes, versions] = await Promise.all([
+            api.content.getChapterBody(ctx.targetChapterId),
+            api.content.listChapterVersions(ctx.targetChapterId, 50),
+          ]);
+          const latestChapter = latestChapterRes.chapter;
+          const sortedDesc = [...versions].sort(
+            (a, b) => b.chapter_revision - a.chapter_revision
+          );
+          let targetVersion =
+            ctx.preRev != null
+              ? sortedDesc.find((v) => v.chapter_revision <= ctx.preRev!)
+              : undefined;
+          if (!targetVersion && ctx.targetCreatedAt) {
+            const cutoff = Date.parse(ctx.targetCreatedAt);
+            if (!Number.isNaN(cutoff)) {
+              targetVersion = sortedDesc.find((v) => Date.parse(v.created_at) <= cutoff);
+            }
+          }
+          if (!targetVersion) {
+            toast.error('未找到该轮次执行前的可恢复章节版本');
+            return;
+          }
+          if (latestChapter.revision !== targetVersion.chapter_revision) {
+            const { chapter: updated, body } = await api.content.rollbackChapter(
+              ctx.targetChapterId,
+              latestChapter.revision,
+              targetVersion.id,
+              crypto.randomUUID()
+            );
+            props.onChapterRolledBack?.(updated, body);
+            props.onRefreshWorkspace?.();
+          }
+        }
+
+        if (target.kind === 'archived') {
+          setConversationTurns((prev) => prev.slice(0, target.index));
+        }
+        state.clear();
+        state.setError(null);
+        seenToolsRef.current.clear();
+        refreshedRunIdRef.current = null;
+        preRunChapterRevRef.current = null;
+        setActivePrompt('');
+
+        const nextUrl = new URL(window.location.href);
+        if (nextUrl.searchParams.has('agentRun')) {
+          nextUrl.searchParams.delete('agentRun');
+          window.history.replaceState(window.history.state, '', nextUrl);
+        }
+
+        if (ctx.restoredPrompt) {
+          setInstruction(ctx.restoredPrompt);
+          setDraftTouched(true);
+        }
+        setPendingRollbackTarget(null);
+        toast.success(
+          restoreChapter && ctx.targetChapterId
+            ? '已回滚对话并恢复章节版本'
+            : '已回滚到此轮，指令已填入输入框'
+        );
+        window.requestAnimationFrame(() => textareaRef.current?.focus());
+      } catch (cause) {
+        toast.error(safeErrorText(cause, t));
+      } finally {
+        setRollingBackTurn(false);
+      }
+    },
+    [
+      api,
+      isRunActive,
+      props,
+      resolveRollbackContext,
+      rollingBackTurn,
+      state,
+      t,
+      toast,
+    ]
+  );
 
   useEffect(() => {
     seenToolsRef.current.clear();
@@ -2313,16 +2580,33 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
             </section>
           ) : null}
 
-          {conversationTurns.map((turn) => {
+          {conversationTurns.map((turn, turnIdx) => {
             const turnFail = turn.status === 'failed' ? describeRunFailure(turn.errorCode) : null;
+            const isConfirmingRollback =
+              pendingRollbackTarget?.kind === 'archived' && pendingRollbackTarget.index === turnIdx;
+            const rollbackMeta = isConfirmingRollback
+              ? resolveRollbackContext({ kind: 'archived', index: turnIdx })
+              : null;
             return (
               <div key={turn.id} className='space-y-3 border-b border-[var(--border-subtle)]/70 pb-4 opacity-85'>
                 {turn.prompt ? (
-                  <div className='flex justify-end'>
-                    <div className='max-w-[88%] rounded-2xl rounded-br-sm bg-[var(--action-primary)] px-3.5 py-2 text-xs leading-relaxed text-[var(--action-on-primary)]'>
-                      {turn.prompt}
-                    </div>
-                  </div>
+                  <UserPromptBubble
+                    prompt={turn.prompt}
+                    disabled={isRunActive}
+                    rollingBack={rollingBackTurn}
+                    isConfirming={isConfirmingRollback}
+                    hasChapterChanges={Boolean(rollbackMeta?.hasChapterChanges)}
+                    chapterNotice='检测到该轮次及之后包含章节内容改动，请选择回滚方式：'
+                    onToggleConfirm={() =>
+                      setPendingRollbackTarget(
+                        isConfirmingRollback ? null : { kind: 'archived', index: turnIdx }
+                      )
+                    }
+                    onCancelConfirm={() => setPendingRollbackTarget(null)}
+                    onRollback={(restoreChapter) =>
+                      void executeTurnRollback({ kind: 'archived', index: turnIdx }, restoreChapter)
+                    }
+                  />
                 ) : null}
                 <div className='space-y-2 pt-1 text-xs'>
                   <div className='flex items-center justify-between gap-2'>
@@ -2379,13 +2663,6 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                         />
                       </div>
                       <ReplyFooterBar
-                        copied={copiedReply}
-                        onCopy={() => void handleCopyReply(turn.textBuffer)}
-                        onRegenerate={
-                          turn.prompt && !offline && !creating
-                            ? () => void executeSubmit(turn.prompt)
-                            : undefined
-                        }
                         modelSpec={turn.modelSpec ?? selectedModel}
                         modelFallbackLabel={resolveTelemetryModelLabel(turn.usage?.model_used)}
                         usage={turn.usage}
@@ -2488,12 +2765,28 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
               {(() => {
                 const displayPrompt = (activePrompt || run.instruction || run.prompt || '').trim();
                 if (!displayPrompt) return null;
+                const isConfirmingRollback = pendingRollbackTarget?.kind === 'active';
+                const rollbackMeta = isConfirmingRollback
+                  ? resolveRollbackContext({ kind: 'active' })
+                  : null;
                 return (
-                  <div className='flex justify-end'>
-                    <div className='max-w-[88%] rounded-2xl rounded-br-sm bg-[var(--action-primary)] px-3.5 py-2 text-xs leading-relaxed text-[var(--action-on-primary)]'>
-                      {displayPrompt}
-                    </div>
-                  </div>
+                  <UserPromptBubble
+                    prompt={displayPrompt}
+                    disabled={isRunActive}
+                    rollingBack={rollingBackTurn}
+                    isConfirming={isConfirmingRollback}
+                    hasChapterChanges={Boolean(rollbackMeta?.hasChapterChanges)}
+                    chapterNotice='检测到该轮次包含章节内容改动，请选择回滚方式：'
+                    onToggleConfirm={() =>
+                      setPendingRollbackTarget(
+                        isConfirmingRollback ? null : { kind: 'active' }
+                      )
+                    }
+                    onCancelConfirm={() => setPendingRollbackTarget(null)}
+                    onRollback={(restoreChapter) =>
+                      void executeTurnRollback({ kind: 'active' }, restoreChapter)
+                    }
+                  />
                 );
               })()}
 
@@ -2543,16 +2836,6 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                       </div>
                     </div>
                   </div>
-                  {selectedModel ? (
-                    <span className='inline-flex shrink-0 items-center gap-1 rounded-md bg-[var(--bg-subtle)]/75 px-2 py-0.5 text-[10px] font-medium text-[var(--text-secondary)]'>
-                      <ModelBrandIcon
-                        name={selectedModel.upstreamName || selectedModel.label}
-                        provider={selectedModel.provider}
-                        size={11}
-                      />
-                      <span className='max-w-[100px] truncate'>{selectedModel.label}</span>
-                    </span>
-                  ) : null}
                 </div>
 
                 {isRunActive ? (
@@ -2637,13 +2920,6 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                         <span className='mt-1 inline-block h-4 w-0.5 animate-pulse bg-[var(--accent-gold)] align-middle' />
                       ) : (
                         <ReplyFooterBar
-                          copied={copiedReply}
-                          onCopy={() => void handleCopyReply(snapshot.textBuffer)}
-                          onRegenerate={
-                            (activePrompt || run.instruction || run.prompt) && !offline && !creating
-                              ? () => void executeSubmit(activePrompt || run.instruction || run.prompt || '')
-                              : undefined
-                          }
                           modelSpec={replyModelSpec}
                           modelFallbackLabel={resolveTelemetryModelLabel(usage?.model_used)}
                           usage={usage}

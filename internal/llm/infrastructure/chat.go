@@ -212,6 +212,14 @@ func buildOpenAIChatRequest(target upstreamTarget, model string, req domain.Text
 
 	maxTokens, maxCompletionTokens := chatTokenLimits(target, model, req.MaxTokens)
 
+	thinkingActive := (req.ThinkingEnabled != nil && *req.ThinkingEnabled) || (effort != "" && effort != "off" && effort != "none")
+	temp := req.Temperature
+	topP := req.TopP
+	if thinkingActive {
+		temp = 0
+		topP = 0
+	}
+
 	payload := openAIToolChatRequest{
 		Model:               model,
 		Messages:            messages,
@@ -220,8 +228,8 @@ func buildOpenAIChatRequest(target upstreamTarget, model string, req domain.Text
 		ResponseFormat:      respFormat,
 		Thinking:            thinking,
 		ReasoningEffort:     effort,
-		Temperature:         req.Temperature,
-		TopP:                req.TopP,
+		Temperature:         temp,
+		TopP:                topP,
 		MaxTokens:           maxTokens,
 		MaxCompletionTokens: maxCompletionTokens,
 		Stop:                req.Stop,
