@@ -1,7 +1,7 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowRight,
-  BookMarked,
+  Box,
   Camera,
   ChevronDown,
   ChevronUp,
@@ -9,16 +9,12 @@ import {
   Compass,
   GitFork,
   Link2,
-  MapPin,
   Maximize,
+  Orbit,
   Plus,
   RefreshCw,
   Route,
-  ScrollText,
   Share2,
-  Shield,
-  Sparkles,
-  Wand2,
   X,
   ZoomIn,
   ZoomOut,
@@ -28,7 +24,6 @@ import { getApiSDK, reportSafeDiagnostic, safeErrorText } from "@inklore/transpo
 import { useTranslation } from "@inklore/i18n";
 import type {
   Character,
-  LoreCategory,
   LoreEntry,
   MediaAsset,
   Scene,
@@ -37,6 +32,27 @@ import type {
 } from "@inklore/contracts";
 import type { CenterWorkspaceSelection } from "./workspaceSelection";
 import { VisualAssetFrame } from "./VisualAssetFrame";
+import type { WorldviewGraph3DHandle } from "./WorldviewGraph3DStage";
+import {
+  edgeSemanticAccent,
+  edgeSemanticLabel,
+  loreCategoryLabel,
+  nodeRadius,
+  normalizeLoreCategory,
+  normalizeRoleForBackend,
+  renderLoreIcon,
+  roleAccentVar,
+  roleLabel,
+  type EdgeSemanticKind,
+  type GraphEdgeItem,
+  type GraphFilter,
+  type GraphLayout,
+  type GraphNodeItem,
+  type PathTraceResult,
+  type Point,
+} from "./worldviewGraphTypes";
+
+const LazyWorldviewGraph3DStage = React.lazy(() => import("./WorldviewGraph3DStage"));
 
 export interface WorldviewGraphPanelProps {
   novelId: string;
@@ -57,11 +73,6 @@ export interface WorldviewGraphPanelProps {
   onSelectCenter: (selection: CenterWorkspaceSelection) => void;
 }
 
-type GraphFilter = "all" | "characters" | "connected";
-type GraphLayout = "core" | "force" | "circle";
-type EdgeSemanticKind = "interpersonal" | "affiliation" | "lore" | "conflict" | "scene";
-type Point = { x: number; y: number };
-
 const GRAPH_PREDICATE_PRESETS = [
   "师徒",
   "同门",
@@ -76,31 +87,6 @@ const GRAPH_PREDICATE_PRESETS = [
   "传承自",
   "宿敌",
 ];
-
-interface GraphNodeItem {
-  id: string;
-  label: string;
-  entityKind: "character" | "lore" | "entity";
-  roleType?: string;
-  loreCategory?: string;
-  portraitFileId?: string | null;
-  degree: number;
-  weightScore: number;
-  character?: Character;
-  loreItem?: LoreEntry;
-}
-
-interface GraphEdgeItem {
-  id: string;
-  source: string;
-  target: string;
-  predicate: string;
-  weight: number;
-  semantic: EdgeSemanticKind;
-  isDerivedScene?: boolean;
-  description?: string;
-  relation?: WorldRelation;
-}
 
 function classifyEdgeSemantic(
   predicate: string,
@@ -119,36 +105,6 @@ function classifyEdgeSemantic(
   return "interpersonal";
 }
 
-function edgeSemanticAccent(semantic: EdgeSemanticKind): string {
-  switch (semantic) {
-    case "conflict":
-      return "var(--status-danger)";
-    case "affiliation":
-      return "var(--status-success)";
-    case "lore":
-      return "var(--status-info)";
-    case "scene":
-      return "var(--text-secondary)";
-    default:
-      return "var(--status-warning)";
-  }
-}
-
-function edgeSemanticLabel(semantic: EdgeSemanticKind): string {
-  switch (semantic) {
-    case "conflict":
-      return "冲突对立";
-    case "affiliation":
-      return "势力归属";
-    case "lore":
-      return "器法秘闻";
-    case "scene":
-      return "场次联动";
-    default:
-      return "人物羁绊";
-  }
-}
-
 interface PositionedEdge extends GraphEdgeItem {
   x1: number;
   y1: number;
@@ -158,107 +114,6 @@ interface PositionedEdge extends GraphEdgeItem {
   cy: number;
   mx: number;
   my: number;
-}
-
-interface PathTraceResult {
-  nodeIds: Set<string>;
-  edgeIds: Set<string>;
-  steps: Array<{
-    fromId: string;
-    fromLabel: string;
-    toId: string;
-    toLabel: string;
-    edgeId: string;
-    predicate: string;
-    reverse: boolean;
-  }>;
-}
-
-function roleLabel(role: string | undefined): string {
-  switch (role) {
-    case "protagonist":
-      return "主角";
-    case "antagonist":
-      return "反派";
-    case "supporting":
-      return "配角";
-    default:
-      return "其他";
-  }
-}
-
-function normalizeRoleForBackend(
-  role: string | undefined
-): "protagonist" | "supporting" | "antagonist" | "other" {
-  if (role === "protagonist" || role === "supporting" || role === "antagonist") return role;
-  return "other";
-}
-
-function normalizeLoreCategory(cat: string | undefined): LoreCategory {
-  if (
-    cat === "faction" ||
-    cat === "place" ||
-    cat === "system" ||
-    cat === "item" ||
-    cat === "history" ||
-    cat === "other"
-  ) {
-    return cat;
-  }
-  if (cat === "power_system") return "system";
-  if (cat === "geography") return "place";
-  return "other";
-}
-
-function loreCategoryLabel(cat: string | undefined): string {
-  switch (normalizeLoreCategory(cat)) {
-    case "faction":
-      return "势力";
-    case "place":
-      return "地域";
-    case "system":
-      return "体系";
-    case "item":
-      return "法宝";
-    case "history":
-      return "纪年";
-    default:
-      return "词条";
-  }
-}
-
-function renderLoreIcon(cat: string | undefined, className = "w-5 h-5") {
-  switch (normalizeLoreCategory(cat)) {
-    case "faction":
-      return <Shield className={className} />;
-    case "place":
-      return <MapPin className={className} />;
-    case "system":
-      return <Sparkles className={className} />;
-    case "item":
-      return <Wand2 className={className} />;
-    case "history":
-      return <ScrollText className={className} />;
-    default:
-      return <BookMarked className={className} />;
-  }
-}
-
-function roleAccentVar(node: GraphNodeItem): string {
-  if (node.entityKind === "lore") return "var(--status-success)";
-  if (node.roleType === "protagonist") return "var(--action-primary)";
-  if (node.roleType === "antagonist") return "var(--status-danger)";
-  return "var(--status-warning)";
-}
-
-function nodeRadius(node: GraphNodeItem, isCoreHub: boolean): number {
-  if (isCoreHub) return 38;
-  if (node.entityKind === "character") {
-    if (node.roleType === "protagonist") return 36;
-    if (node.degree > 0) return 31;
-    return 27;
-  }
-  return node.degree > 0 ? 30 : 27;
 }
 
 function findShortestPath(
@@ -588,6 +443,7 @@ export function WorldviewGraphPanel({
   const toast = useToast();
   const api = getApiSDK();
   const stageRef = useRef<HTMLDivElement>(null);
+  const graph3DRef = useRef<WorldviewGraph3DHandle>(null);
   const userMovedCameraRef = useRef(false);
   const panDragRef = useRef<{
     startClientX: number;
@@ -608,6 +464,10 @@ export function WorldviewGraphPanel({
 
   const [filter, setFilter] = useState<GraphFilter>("all");
   const [layout, setLayout] = useState<GraphLayout>("core");
+  const [viewDim, setViewDim] = useState<"3d" | "2d">("3d");
+  const [autoRotate3D, setAutoRotate3D] = useState(true);
+  const [webglUnavailable, setWebglUnavailable] = useState(false);
+  const [focusedCoreId, setFocusedCoreId] = useState<string | null>(null);
   const [showSceneLinks, setShowSceneLinks] = useState(true);
   const [graphData, setGraphData] = useState<WorldviewGraph | null>(null);
   const [loadingGraph, setLoadingGraph] = useState(false);
@@ -862,9 +722,11 @@ export function WorldviewGraphPanel({
       return { basePositions: {} as Record<string, Point>, orbitalRings: [] as number[], activeHubId: "" };
     }
     const stageSet = new Set(stageNodes.map((n) => n.id));
-    const hub = stageSet.has(coreHubId)
-      ? coreHubId
-      : [...stageNodes].sort((a, b) => b.degree - a.degree)[0]?.id || stageNodes[0].id;
+    const hub =
+      (focusedCoreId && stageSet.has(focusedCoreId) ? focusedCoreId : "") ||
+      (stageSet.has(coreHubId) ? coreHubId : "") ||
+      [...stageNodes].sort((a, b) => b.degree - a.degree)[0]?.id ||
+      stageNodes[0].id;
 
     if (layout === "core") {
       const res = computeConstellationPositions(stageNodes, visibleEdges, hub);
@@ -882,7 +744,7 @@ export function WorldviewGraphPanel({
       orbitalRings: [],
       activeHubId: hub,
     };
-  }, [stageNodes, visibleEdges, coreHubId, layout]);
+  }, [stageNodes, visibleEdges, focusedCoreId, coreHubId, layout]);
 
   const positions = useMemo(() => {
     const merged: Record<string, Point> = { ...basePositions };
@@ -1063,25 +925,14 @@ export function WorldviewGraphPanel({
       setSelectedEdgeId(null);
       setTraceTargetId("");
 
-      // Keep node visible if covered by right inspector
-      const stage = stageRef.current;
-      const pt = positions[nodeId];
-      if (stage && pt) {
-        const rect = stage.getBoundingClientRect();
-        if (rect.width >= 768) {
-          const screenX = pan.x + pt.x * zoom;
-          const safeRight = rect.width - 364;
-          if (screenX > safeRight) {
-            userMovedCameraRef.current = true;
-            setPan((prev) => ({
-              ...prev,
-              x: prev.x - (screenX - safeRight + 32),
-            }));
-          }
-        }
+      // Dynamically re-center the constellation around the clicked core node
+      if (focusedCoreId !== nodeId) {
+        setFocusedCoreId(nodeId);
+        setCustomPositions({});
+        userMovedCameraRef.current = false;
       }
     },
-    [selectedNodeId, positions, pan.x, zoom]
+    [selectedNodeId, focusedCoreId]
   );
 
   // Sync deep-link focus from sidebar or command shortcuts
@@ -1257,7 +1108,14 @@ export function WorldviewGraphPanel({
     });
   };
 
+  const is3DActive = viewDim === "3d" && !webglUnavailable;
+
   const handleZoomButton = (factor: number) => {
+    if (is3DActive) {
+      if (factor > 1) graph3DRef.current?.zoomIn();
+      else graph3DRef.current?.zoomOut();
+      return;
+    }
     const stage = stageRef.current;
     if (!stage) return;
     const rect = stage.getBoundingClientRect();
@@ -1272,8 +1130,13 @@ export function WorldviewGraphPanel({
   };
 
   const handleResetView = () => {
+    setFocusedCoreId(null);
     userMovedCameraRef.current = false;
     setCustomPositions({});
+    if (is3DActive) {
+      graph3DRef.current?.resetView();
+      return;
+    }
     fitView(true);
   };
 
@@ -1423,30 +1286,75 @@ export function WorldviewGraphPanel({
             ))}
           </div>
 
-          {/* Layout Pills */}
+          {/* 3D / 2D Dimension Switcher */}
           <div className="inline-flex items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-paper)] p-0.5 text-[11px]">
-            {(
-              [
-                { key: "core", label: "核心星图" },
-                { key: "force", label: "力导向" },
-                { key: "circle", label: "环形" },
-              ] as Array<{ key: GraphLayout; label: string }>
-            ).map((opt) => (
-              <button
-                key={opt.key}
-                type="button"
-                onClick={() => setLayout(opt.key)}
-                className={cn(
-                  "rounded-md px-2 py-0.5 font-medium transition-colors cursor-pointer",
-                  layout === opt.key
-                    ? "bg-[var(--action-primary)]/12 text-[var(--action-primary)] font-semibold"
-                    : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                )}
-              >
-                {opt.label}
-              </button>
-            ))}
+            <button
+              type="button"
+              onClick={() => {
+                setWebglUnavailable(false);
+                setViewDim("3d");
+              }}
+              className={cn(
+                "inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition-colors cursor-pointer",
+                is3DActive
+                  ? "bg-[var(--action-primary)]/12 text-[var(--action-primary)] font-semibold"
+                  : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+              )}
+            >
+              <Box className="w-3 h-3" />
+              <span>3D 立体</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewDim("2d")}
+              className={cn(
+                "rounded-md px-2 py-0.5 font-medium transition-colors cursor-pointer",
+                !is3DActive
+                  ? "bg-[var(--action-primary)]/12 text-[var(--action-primary)] font-semibold"
+                  : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+              )}
+            >
+              2D 平面
+            </button>
           </div>
+
+          {is3DActive ? (
+            <Button
+              type="button"
+              size="sm"
+              variant={autoRotate3D ? "secondary" : "ghost"}
+              icon={<Orbit className={cn("w-3.5 h-3.5", autoRotate3D && "text-[var(--action-primary)]")} />}
+              onClick={() => setAutoRotate3D((prev) => !prev)}
+              className="h-7 px-2 text-[11px]"
+              title={autoRotate3D ? "暂停 3D 自转" : "开启 3D 自转"}
+            >
+              自转
+            </Button>
+          ) : (
+            <div className="inline-flex items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-paper)] p-0.5 text-[11px]">
+              {(
+                [
+                  { key: "core", label: "核心星图" },
+                  { key: "force", label: "力导向" },
+                  { key: "circle", label: "环形" },
+                ] as Array<{ key: GraphLayout; label: string }>
+              ).map((opt) => (
+                <button
+                  key={opt.key}
+                  type="button"
+                  onClick={() => setLayout(opt.key)}
+                  className={cn(
+                    "rounded-md px-2 py-0.5 font-medium transition-colors cursor-pointer",
+                    layout === opt.key
+                      ? "bg-[var(--action-primary)]/12 text-[var(--action-primary)] font-semibold"
+                      : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                  )}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          )}
 
           <div className="flex items-center gap-1">
             <Button
@@ -1497,31 +1405,42 @@ export function WorldviewGraphPanel({
         </div>
       </div>
 
-      {/* Full-Bleed Constellation Stage */}
+      {/* Full-Bleed Constellation Stage (3D Stereo / 2D Planar) */}
       <div
         ref={stageRef}
-        onWheel={handleStageWheel}
-        onPointerDown={(e) => {
-          if (e.button !== 0) return;
-          const target = e.target as HTMLElement | null;
-          if (target?.closest("[data-graph-interactive='true']")) return;
-          panDragRef.current = {
-            startClientX: e.clientX,
-            startClientY: e.clientY,
-            origPanX: pan.x,
-            origPanY: pan.y,
-            moved: false,
-          };
-        }}
-        onClick={(e) => {
-          if (Date.now() - lastDragEndAtRef.current < 160) return;
-          const target = e.target as HTMLElement | null;
-          if (target?.closest("[data-graph-interactive='true']")) return;
-          setSelectedNodeId(null);
-          setSelectedEdgeId(null);
-          setTraceTargetId("");
-        }}
-        className="relative flex-1 min-h-0 w-full overflow-hidden select-none cursor-grab active:cursor-grabbing"
+        onWheel={is3DActive ? undefined : handleStageWheel}
+        onPointerDown={
+          is3DActive
+            ? undefined
+            : (e) => {
+                if (e.button !== 0) return;
+                const target = e.target as HTMLElement | null;
+                if (target?.closest("[data-graph-interactive='true']")) return;
+                panDragRef.current = {
+                  startClientX: e.clientX,
+                  startClientY: e.clientY,
+                  origPanX: pan.x,
+                  origPanY: pan.y,
+                  moved: false,
+                };
+              }
+        }
+        onClick={
+          is3DActive
+            ? undefined
+            : (e) => {
+                if (Date.now() - lastDragEndAtRef.current < 160) return;
+                const target = e.target as HTMLElement | null;
+                if (target?.closest("[data-graph-interactive='true']")) return;
+                setSelectedNodeId(null);
+                setSelectedEdgeId(null);
+                setTraceTargetId("");
+              }
+        }
+        className={cn(
+          "relative flex-1 min-h-0 w-full overflow-hidden select-none",
+          !is3DActive && "cursor-grab active:cursor-grabbing"
+        )}
         style={{
           backgroundColor: "var(--bg-paper)",
           backgroundImage: `radial-gradient(circle at 46% 48%, color-mix(in srgb, var(--action-primary) 7%, transparent) 0%, transparent 56%), radial-gradient(color-mix(in srgb, var(--border-control) 55%, transparent) 1px, transparent 1px)`,
@@ -1534,6 +1453,52 @@ export function WorldviewGraphPanel({
             <p className="text-sm font-medium text-[var(--text-primary)]">暂无可展示的人物或设定节点</p>
             <p className="text-xs">可在左侧「设定」中添加角色、词条与关系边，或切换为「全部」视图。</p>
           </div>
+        ) : is3DActive ? (
+          <Suspense
+            fallback={
+              <div className="flex h-full w-full items-center justify-center text-xs text-[var(--text-muted)]">
+                正在初始化 3D 立体关系星图...
+              </div>
+            }
+          >
+            <LazyWorldviewGraph3DStage
+              ref={graph3DRef}
+              nodes={stageNodes}
+              edges={visibleEdges}
+              activeHubId={activeHubId}
+              selectedNodeId={selectedNodeId}
+              selectedEdgeId={selectedEdgeId}
+              traceTargetId={traceTargetId}
+              highlightedNodes={highlightedNodes}
+              highlightedEdges={highlightedEdges}
+              reducedMotion={reducedMotion}
+              autoRotate={autoRotate3D}
+              inspectorOpen={inspectorOpen}
+              failedPortraits={failedPortraits}
+              onSelectNode={(nodeId, shift) => selectNode(nodeId, shift)}
+              onDoubleClickNode={(node) => {
+                if (node.character) {
+                  onSelectCenter({ kind: "character", id: node.id });
+                } else if (node.loreItem) {
+                  onSelectCenter({ kind: "lore", id: node.id });
+                }
+              }}
+              onSelectEdge={(edgeId) => {
+                setSelectedEdgeId(edgeId);
+                setSelectedNodeId(null);
+                setTraceTargetId("");
+              }}
+              onClearSelection={() => {
+                setSelectedNodeId(null);
+                setSelectedEdgeId(null);
+                setTraceTargetId("");
+              }}
+              onPortraitError={(nodeId) =>
+                setFailedPortraits((prev) => ({ ...prev, [nodeId]: true }))
+              }
+              onWebGLUnavailable={() => setWebglUnavailable(true)}
+            />
+          </Suspense>
         ) : (
           <div
             className="absolute left-0 top-0 will-change-transform"
@@ -1790,7 +1755,10 @@ export function WorldviewGraphPanel({
                     top: pt.y,
                     transform: "translate(-50%, -50%)",
                     opacity: isDimmed ? 0.24 : 1,
-                    transition: "opacity 180ms ease",
+                    transition:
+                      reducedMotion || nodeDragRef.current?.id === node.id
+                        ? "opacity 180ms ease"
+                        : "left 420ms cubic-bezier(0.22, 1, 0.36, 1), top 420ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease",
                   }}
                   className={cn(
                     "group absolute flex flex-col items-center cursor-pointer",
@@ -1903,27 +1871,49 @@ export function WorldviewGraphPanel({
                   <Compass className="w-3 h-3 text-[var(--action-primary)]" />
                   <span>核心枢纽:</span>
                 </span>
-                {topHubs.map((hub) => (
+                {topHubs.map((hub) => {
+                  const isCurrentCore = activeHubId === hub.id;
+                  return (
+                    <button
+                      key={hub.id}
+                      type="button"
+                      onClick={() => {
+                        selectNode(hub.id);
+                        if (!is3DActive) focusNodeOnCanvas(hub.id);
+                      }}
+                      className={cn(
+                        "inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10.5px] transition-colors cursor-pointer",
+                        isCurrentCore
+                          ? "border-[var(--action-primary)] bg-[var(--action-primary)]/14 text-[var(--action-primary)] font-semibold shadow-xs"
+                          : "border-[var(--border-subtle)] bg-[var(--bg-paper)]/75 text-[var(--text-primary)] hover:border-[var(--action-primary)]/50"
+                      )}
+                    >
+                      <span>{hub.label}</span>
+                      <span className="font-mono text-[9.5px] text-[var(--text-muted)] tabular-nums">
+                        {hub.degree}
+                      </span>
+                    </button>
+                  );
+                })}
+                {focusedCoreId && nodeById.get(focusedCoreId) && !topHubs.some((h) => h.id === focusedCoreId) && (
+                  <span className="inline-flex items-center gap-1 rounded-md border border-[var(--action-primary)] bg-[var(--action-primary)]/14 px-1.5 py-0.5 text-[10.5px] font-semibold text-[var(--action-primary)]">
+                    <span>{nodeById.get(focusedCoreId)!.label}</span>
+                  </span>
+                )}
+                {focusedCoreId && focusedCoreId !== coreHubId && (
                   <button
-                    key={hub.id}
                     type="button"
                     onClick={() => {
-                      selectNode(hub.id);
-                      focusNodeOnCanvas(hub.id);
+                      setFocusedCoreId(null);
+                      setCustomPositions({});
+                      userMovedCameraRef.current = false;
                     }}
-                    className={cn(
-                      "inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10.5px] transition-colors cursor-pointer",
-                      selectedNodeId === hub.id
-                        ? "border-[var(--action-primary)] bg-[var(--action-primary)]/12 text-[var(--action-primary)] font-semibold"
-                        : "border-[var(--border-subtle)] bg-[var(--bg-paper)]/75 text-[var(--text-primary)] hover:border-[var(--action-primary)]/50"
-                    )}
+                    className="rounded px-1 py-0.5 text-[10px] text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] cursor-pointer"
+                    title="恢复默认核心枢纽"
                   >
-                    <span>{hub.label}</span>
-                    <span className="font-mono text-[9.5px] text-[var(--text-muted)] tabular-nums">
-                      {hub.degree}
-                    </span>
+                    重置核心
                   </button>
-                ))}
+                )}
                 <span className="mx-1 h-3 w-px bg-[var(--border-subtle)] hidden sm:inline-block" />
               </div>
             )}
@@ -1950,7 +1940,9 @@ export function WorldviewGraphPanel({
                 冲突
               </span>
               <span className="hidden lg:inline text-[var(--text-muted)]">
-                · 单击检视 · Shift+点击查链路 · 双击开卡
+                {is3DActive
+                  ? "· 拖拽旋转 · 滚轮缩放 · 单击居中聚焦 · Shift+点击查链路 · 双击开卡"
+                  : "· 单击居中聚焦 · Shift+点击查链路 · 双击开卡"}
               </span>
             </div>
           </div>
