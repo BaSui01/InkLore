@@ -1,5 +1,5 @@
 import React, { useRef, useState } from "react";
-import { Bot, Expand, FileSearch, PenLine, Sparkles, Wand2 } from "lucide-react";
+import { Bot, Expand, FileSearch, PenLine, Sparkles, Wand2, X } from "lucide-react";
 import { useTranslation } from "@inklore/i18n";
 import { Button, isImeComposing } from "@inklore/ui";
 
@@ -65,6 +65,10 @@ export function PlainTextEditor({
   };
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key === "Escape" && selection) {
+      setSelection(null);
+      return;
+    }
     if ((event.ctrlKey || event.metaKey) && ["s", "S"].includes(event.key)) {
       event.preventDefault();
       if (!isComposingRef.current && !isImeComposing(event)) onSave();
@@ -85,39 +89,6 @@ export function PlainTextEditor({
 
   return (
     <div className="relative flex flex-1 min-h-0 w-full flex-col">
-      {selection && (
-        <div className="sticky top-2 z-30 mx-4 sm:mx-6 mt-2 mb-1 self-start flex flex-wrap items-center gap-1 rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-surface)]/95 px-2.5 py-1.5 text-xs font-medium text-[var(--text-primary)] shadow-lg backdrop-blur-md">
-          <span className="border-r border-[var(--border-subtle)] pr-2 mr-0.5 font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
-            {t("agentWorkbench.selectionCount", Array.from(selection.text).length)}
-          </span>
-          {onSelectionAction &&
-            SELECTION_AI_ACTIONS.map((item) => {
-              const Icon = item.icon;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() =>
-                    onSelectionAction(item.id, selection.text, selection.start, selection.end)
-                  }
-                  className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11.5px] font-medium text-[var(--text-secondary)] hover:bg-[var(--action-primary)]/10 hover:text-[var(--action-primary)] transition-colors cursor-pointer"
-                >
-                  <Icon className="h-3 w-3" />
-                  <span>{item.label}</span>
-                </button>
-              );
-            })}
-          <Button
-            type="button"
-            size="sm"
-            variant="primary"
-            icon={<Bot className="h-3.5 w-3.5" />}
-            onClick={() => onOpenWorkbench(selection.text, selection.start, selection.end)}
-          >
-            {t("agentWorkbench.open")}
-          </Button>
-        </div>
-      )}
       <textarea
         ref={textareaRef}
         value={value}
@@ -134,8 +105,57 @@ export function PlainTextEditor({
         }}
         placeholder={placeholder || t("agentWorkbench.editorPlaceholder")}
         style={{ fontSize: `${fontSize}px`, lineHeight: 1.9 }}
-        className="novel-reading-font h-full min-h-0 w-full flex-1 resize-none overflow-y-auto border-none bg-transparent px-5 py-4 sm:px-8 sm:py-6 tracking-wide text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)]/75 focus:outline-none selection:bg-[var(--action-primary)]/20 caret-[var(--action-primary)]"
+        className="novel-reading-font h-full min-h-0 w-full flex-1 resize-none overflow-y-auto border-none bg-transparent px-5 pt-4 pb-16 sm:px-8 sm:pt-6 sm:pb-16 tracking-wide text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)]/75 focus:outline-none selection:bg-[var(--action-primary)]/20 caret-[var(--action-primary)]"
       />
+      {selection && (
+        <div className="pointer-events-none absolute inset-x-3 bottom-4 z-30 flex justify-center">
+          <div
+            role="toolbar"
+            aria-label="选区 AI 快捷操作"
+            onMouseDown={(e) => e.preventDefault()}
+            className="pointer-events-auto inline-flex max-w-full flex-wrap items-center justify-center gap-0.5 rounded-2xl border border-[var(--border-decorative)] bg-[var(--bg-surface)]/92 px-2 py-1 text-xs font-medium text-[var(--text-primary)] shadow-[0_12px_32px_-8px_rgba(20,25,21,0.22)] backdrop-blur-xl transition-all duration-150"
+          >
+            <span className="border-r border-[var(--border-subtle)] pl-1 pr-2 mr-0.5 font-mono text-[11px] tabular-nums text-[var(--text-muted)] whitespace-nowrap">
+              {t("agentWorkbench.selectionCount", Array.from(selection.text).length)}
+            </span>
+            {onSelectionAction &&
+              SELECTION_AI_ACTIONS.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() =>
+                      onSelectionAction(item.id, selection.text, selection.start, selection.end)
+                    }
+                    className="inline-flex items-center gap-1 rounded-xl px-2 py-1 text-[11.5px] font-medium text-[var(--text-secondary)] whitespace-nowrap hover:bg-[var(--action-primary)]/10 hover:text-[var(--action-primary)] transition-colors cursor-pointer"
+                  >
+                    <Icon className="h-3 w-3 shrink-0" />
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
+            <Button
+              type="button"
+              size="sm"
+              variant="primary"
+              icon={<Bot className="h-3.5 w-3.5" />}
+              className="h-7 rounded-xl px-2.5 text-[11.5px] whitespace-nowrap"
+              onClick={() => onOpenWorkbench(selection.text, selection.start, selection.end)}
+            >
+              {t("agentWorkbench.open")}
+            </Button>
+            <button
+              type="button"
+              onClick={() => setSelection(null)}
+              aria-label="关闭选区操作栏"
+              className="ml-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] cursor-pointer"
+            >
+              <X className="h-3 w-3" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
