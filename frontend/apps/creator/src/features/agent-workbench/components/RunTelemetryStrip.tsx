@@ -148,6 +148,26 @@ export const RunTelemetryStrip: React.FC<RunTelemetryStripProps> = ({
 }) => {
   const [expanded, setExpanded] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const containerRef = useRef<HTMLDivElement>(null);
+  const isFooter = placement === "composer-footer";
+
+  useEffect(() => {
+    if (!isFooter || !expanded) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        setExpanded(false);
+      }
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setExpanded(false);
+    };
+    window.addEventListener("mousedown", handleOutside);
+    window.addEventListener("keydown", handleKey);
+    return () => {
+      window.removeEventListener("mousedown", handleOutside);
+      window.removeEventListener("keydown", handleKey);
+    };
+  }, [isFooter, expanded]);
 
   useEffect(() => {
     if (!isRunning) return;
@@ -263,8 +283,6 @@ export const RunTelemetryStrip: React.FC<RunTelemetryStripProps> = ({
 
   if (!hasAnyData) return null;
 
-  const isFooter = placement === "composer-footer";
-
   const contextPctBarWidth = contextPct !== null ? Math.max(contextPct > 0 ? 1.5 : 0, Math.min(100, contextPct)) : 0;
   const contextFillColor =
     contextPct !== null && contextPct >= 90
@@ -275,10 +293,12 @@ export const RunTelemetryStrip: React.FC<RunTelemetryStripProps> = ({
 
   const breakdownNode = expanded ? (
     <div
+      role={isFooter ? "dialog" : undefined}
+      aria-label={isFooter ? "运行用量明细" : undefined}
       className={cn(
         "space-y-2.5 text-[10.5px]",
         isFooter
-          ? "mb-2 max-h-56 overflow-y-auto border-b border-[var(--border-subtle)]/70 pb-2.5"
+          ? "absolute bottom-full inset-x-0 z-40 mb-2 max-h-72 overflow-y-auto rounded-2xl border border-[var(--border-decorative)] bg-[var(--bg-surface)]/96 p-3 shadow-[0_16px_40px_-10px_rgba(20,25,21,0.24)] backdrop-blur-xl"
           : "ml-1 mt-2 border-l border-[var(--border-subtle)]/80 pl-2.5 py-0.5"
       )}
     >
@@ -412,9 +432,10 @@ export const RunTelemetryStrip: React.FC<RunTelemetryStripProps> = ({
 
   return (
     <div
+      ref={containerRef}
       className={cn(
         isFooter
-          ? "rounded-b-2xl border-t border-[var(--border-subtle)]/70 bg-[var(--bg-canvas)]/55 px-3 py-1.5 text-[10.5px] font-mono tabular-nums text-[var(--text-muted)]"
+          ? "relative rounded-b-2xl border-t border-[var(--border-subtle)]/70 bg-[var(--bg-canvas)]/55 px-3 py-1.5 text-[10.5px] font-mono tabular-nums text-[var(--text-muted)]"
           : "mt-2 border-t border-[var(--border-subtle)]/55 pt-1.5 text-[10.5px] font-mono tabular-nums text-[var(--text-muted)]",
         className
       )}
