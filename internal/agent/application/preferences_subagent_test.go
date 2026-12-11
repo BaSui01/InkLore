@@ -642,6 +642,29 @@ func TestCreatorPreferencesBundleInheritanceAndValidator(t *testing.T) {
 	if bundle.EffectiveWorkspace.Temperature == nil || *bundle.EffectiveWorkspace.Temperature != globalTemp {
 		t.Fatalf("expected inherited temperature=%v, got %v", globalTemp, bundle.EffectiveWorkspace.Temperature)
 	}
+
+	// 4) Validate and persist chapter word-count constraints.
+	badMin, badMax := 3000, 1500
+	if _, err = svc.SaveCreatorPreferencesBundle(context.Background(), p, novelID, nil, &d.CreatorWorkspacePreferences{
+		ChapterMinWords: &badMin,
+		ChapterMaxWords: &badMax,
+	}); err == nil {
+		t.Fatalf("expected validation error when chapter_min_words > chapter_max_words")
+	}
+	okMin, okTarget, okMax := 2000, 3000, 5000
+	bundleWC, err := svc.SaveCreatorPreferencesBundle(context.Background(), p, novelID, nil, &d.CreatorWorkspacePreferences{
+		ChapterMinWords:    &okMin,
+		ChapterTargetWords: &okTarget,
+		ChapterMaxWords:    &okMax,
+	})
+	if err != nil {
+		t.Fatalf("SaveCreatorPreferencesBundle word constraints: %v", err)
+	}
+	if bundleWC.EffectiveWorkspace.ChapterMinWords == nil || *bundleWC.EffectiveWorkspace.ChapterMinWords != okMin ||
+		bundleWC.EffectiveWorkspace.ChapterTargetWords == nil || *bundleWC.EffectiveWorkspace.ChapterTargetWords != okTarget ||
+		bundleWC.EffectiveWorkspace.ChapterMaxWords == nil || *bundleWC.EffectiveWorkspace.ChapterMaxWords != okMax {
+		t.Fatalf("expected saved chapter word limits (2000/3000/5000), got %+v", bundleWC.EffectiveWorkspace)
+	}
 }
 
 func TestSubagentModelFallsBackToPlatformDefault(t *testing.T) {

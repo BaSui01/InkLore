@@ -354,20 +354,29 @@ type CreatorAgentPreference struct {
 	UpdatedAt       time.Time `json:"updated_at,omitempty"`
 }
 
+const (
+	DefaultChapterMinWords    = 1500
+	DefaultChapterTargetWords = 2500
+	DefaultChapterMaxWords    = 4000
+)
+
 // CreatorWorkspacePreferences stores global or novel-scoped workspace defaults for a creator.
 type CreatorWorkspacePreferences struct {
-	ScopeKey         string    `json:"scope_key"`
-	LeadModelID      *string   `json:"lead_model_id,omitempty"`
-	DecisionModelID  *string   `json:"decision_model_id,omitempty"`
-	ThinkingEnabled  *bool     `json:"thinking_enabled,omitempty"`
-	ReasoningEffort  string    `json:"reasoning_effort,omitempty"`
-	ServiceTier      string    `json:"service_tier,omitempty"`
-	Temperature      *float64  `json:"temperature,omitempty"`
-	ApprovalMode     string    `json:"approval_mode,omitempty"`
-	WebSearchEnabled *bool     `json:"web_search_enabled,omitempty"`
-	McpEnabled       *bool     `json:"mcp_enabled,omitempty"`
-	MaxBudgetMicros  *int64    `json:"max_budget_micros,omitempty"`
-	UpdatedAt        time.Time `json:"updated_at,omitempty"`
+	ScopeKey           string    `json:"scope_key"`
+	LeadModelID        *string   `json:"lead_model_id,omitempty"`
+	DecisionModelID    *string   `json:"decision_model_id,omitempty"`
+	ThinkingEnabled    *bool     `json:"thinking_enabled,omitempty"`
+	ReasoningEffort    string    `json:"reasoning_effort,omitempty"`
+	ServiceTier        string    `json:"service_tier,omitempty"`
+	Temperature        *float64  `json:"temperature,omitempty"`
+	ApprovalMode       string    `json:"approval_mode,omitempty"`
+	WebSearchEnabled   *bool     `json:"web_search_enabled,omitempty"`
+	McpEnabled         *bool     `json:"mcp_enabled,omitempty"`
+	MaxBudgetMicros    *int64    `json:"max_budget_micros,omitempty"`
+	ChapterMinWords    *int      `json:"chapter_min_words,omitempty"`
+	ChapterTargetWords *int      `json:"chapter_target_words,omitempty"`
+	ChapterMaxWords    *int      `json:"chapter_max_words,omitempty"`
+	UpdatedAt          time.Time `json:"updated_at,omitempty"`
 }
 
 // CreatorPreferencesBundle represents the resolved global + novel-scoped preference view.

@@ -26,6 +26,9 @@ export interface WorkbenchPrefs {
   serviceTier: ServiceTier;
   agentModelPrefs: Record<string, AgentModelOverridePref>;
   autoCompact: boolean;
+  chapterMinWords: number;
+  chapterTargetWords: number;
+  chapterMaxWords: number;
   dark: boolean;
   lang: "zh" | "en";
 }
@@ -61,6 +64,9 @@ export const DEFAULT_WORKBENCH_PREFS: WorkbenchPrefs = {
   serviceTier: "standard",
   agentModelPrefs: {},
   autoCompact: true,
+  chapterMinWords: 1500,
+  chapterTargetWords: 2500,
+  chapterMaxWords: 4000,
   dark: false,
   lang: "zh",
 };
@@ -180,6 +186,18 @@ function readInitialPrefs(): WorkbenchPrefs {
         : DEFAULT_WORKBENCH_PREFS.thinkingEffort,
       agentModelPrefs: sanitizeAgentModelPrefs(parsed.agentModelPrefs),
       agentFullWidth: Boolean(parsed.agentFullWidth),
+      chapterMinWords:
+        typeof parsed.chapterMinWords === "number" && parsed.chapterMinWords >= 200
+          ? Math.round(parsed.chapterMinWords)
+          : DEFAULT_WORKBENCH_PREFS.chapterMinWords,
+      chapterTargetWords:
+        typeof parsed.chapterTargetWords === "number" && parsed.chapterTargetWords >= 300
+          ? Math.round(parsed.chapterTargetWords)
+          : DEFAULT_WORKBENCH_PREFS.chapterTargetWords,
+      chapterMaxWords:
+        typeof parsed.chapterMaxWords === "number" && parsed.chapterMaxWords >= 500
+          ? Math.round(parsed.chapterMaxWords)
+          : DEFAULT_WORKBENCH_PREFS.chapterMaxWords,
       navWidth: clampWidth(parsed.navWidth ?? DEFAULT_WORKBENCH_PREFS.navWidth, 210, 380),
       sideWidth: clampWidth(parsed.sideWidth ?? DEFAULT_WORKBENCH_PREFS.sideWidth, 360, 2400),
     };

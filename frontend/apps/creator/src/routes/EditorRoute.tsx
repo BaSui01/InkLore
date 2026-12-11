@@ -409,6 +409,8 @@ export function EditorRoute({
 
   const api = getApiSDK();
   const sidebarRef = useRef<HTMLElement>(null);
+  const mainPaneRef = useRef<HTMLElement>(null);
+  const [isResizingMainPane, setIsResizingMainPane] = useState(false);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const recoveryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const recoveryRepoRef = useRef<RecoveryRepository | null>(null);
@@ -447,6 +449,11 @@ export function EditorRoute({
 
   // Unicode 码点字数统计（不含空白字符）
   const wordCount = countCodePoints(bodyText) || (activeChapter?.word_count || 0);
+  const chapterMinWords = workbenchPrefs.chapterMinWords || 1500;
+  const chapterTargetWords = workbenchPrefs.chapterTargetWords || 2500;
+  const chapterMaxWords = workbenchPrefs.chapterMaxWords || 4000;
+  const wordCountStatus: "under" | "ok" | "over" =
+    wordCount < chapterMinWords ? "under" : wordCount > chapterMaxWords ? "over" : "ok";
 
   // Desktop left sidebar splitter drag
   const handleSidebarSplitterPointerDown = useCallback(
@@ -457,7 +464,9 @@ export function EditorRoute({
       if (!sidebarEl) return;
 
       const prevUserSelect = document.body.style.userSelect;
+      const prevCursor = document.body.style.cursor;
       document.body.style.userSelect = "none";
+      document.body.style.cursor = "col-resize";
       setIsResizingSidebar(true);
 
       const handlePointerMove = (moveEvent: PointerEvent) => {
@@ -468,6 +477,7 @@ export function EditorRoute({
 
       const cleanup = () => {
         document.body.style.userSelect = prevUserSelect;
+        document.body.style.cursor = prevCursor;
         setIsResizingSidebar(false);
         window.removeEventListener("pointermove", handlePointerMove);
         window.removeEventListener("pointerup", cleanup);
@@ -479,6 +489,74 @@ export function EditorRoute({
       window.addEventListener("pointercancel", cleanup);
     },
     [isDesktop, updateWorkbenchPrefs]
+  );
+
+  // Desktop right-side main writing pane splitter drag when assistant is centered (agentFirst)
+  const handleMainSplitterPointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (!isDesktop || e.button !== 0) return;
+      e.preventDefault();
+      const mainEl = mainPaneRef.current;
+      if (!mainEl) return;
+
+      const prevUserSelect = document.body.style.userSelect;
+      const prevCursor = document.body.style.cursor;
+      document.body.style.userSelect = "none";
+      document.body.style.cursor = "col-resize";
+      setIsResizingMainPane(true);
+
+      const handlePointerMove = (moveEvent: PointerEvent) => {
+        const rect = mainEl.getBoundingClientRect();
+        const navUsed = sidebarOpen ? sidebarWidth : 0;
+        const maxAllowed = Math.max(360, window.innerWidth - navUsed - 360);
+        const nextWidth = Math.max(
+          360,
+          Math.min(maxAllowed, Math.round(rect.right - moveEvent.clientX))
+        );
+        updateWorkbenchPrefs({ sideWidth: nextWidth });
+      };
+
+      const cleanup = () => {
+        document.body.style.userSelect = prevUserSelect;
+        document.body.style.cursor = prevCursor;
+        setIsResizingMainPane(false);
+        window.removeEventListener("pointermove", handlePointerMove);
+        window.removeEventListener("pointerup", cleanup);
+        window.removeEventListener("pointercancel", cleanup);
+      };
+
+      window.addEventListener("pointermove", handlePointerMove);
+      window.addEventListener("pointerup", cleanup);
+      window.addEventListener("pointercancel", cleanup);
+    },
+    [isDesktop, sidebarOpen, sidebarWidth, updateWorkbenchPrefs]
+  );
+
+  const handleMainSplitterDoubleClick = useCallback(() => {
+    updateWorkbenchPrefs({ sideWidth: 480 });
+  }, [updateWorkbenchPrefs]);
+
+  const handleMainSplitterKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLDivElement>) => {
+      if (!isDesktop) return;
+      const navUsed = sidebarOpen ? sidebarWidth : 0;
+      const maxAllowed = Math.max(360, window.innerWidth - navUsed - 360);
+      if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        updateWorkbenchPrefs({
+          sideWidth: Math.min(maxAllowed, Math.max(360, workbenchPrefs.sideWidth + 24)),
+        });
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        updateWorkbenchPrefs({
+          sideWidth: Math.min(maxAllowed, Math.max(360, workbenchPrefs.sideWidth - 24)),
+        });
+      } else if (e.key === "Enter") {
+        e.preventDefault();
+        updateWorkbenchPrefs({ sideWidth: 480 });
+      }
+    },
+    [isDesktop, sidebarOpen, sidebarWidth, workbenchPrefs.sideWidth, updateWorkbenchPrefs]
   );
 
   const handleSidebarSplitterDoubleClick = useCallback(() => {
@@ -2072,21 +2150,50 @@ export function EditorRoute({
         {/* Center Main Writing Area (moves to right column when agentFirst is enabled) */}
         {showMainWritingPanel && (
           <main
+            ref={mainPaneRef}
             style={
               isAgentCentered
                 ? {
                     width: `${Math.max(360, workbenchPrefs.sideWidth)}px`,
-                    maxWidth: "calc(100vw - 420px)",
+                    maxWidth: showSidebarPanel
+                      ? `calc(100vw - ${sidebarWidth + 360}px)`
+                      : "calc(100vw - 360px)",
                   }
                 : undefined
             }
             className={cn(
-              "min-w-0 flex flex-col overflow-hidden bg-[var(--bg-paper)]",
+              "relative min-w-0 flex flex-col overflow-hidden bg-[var(--bg-paper)]",
               isAgentCentered
                 ? "order-3 shrink-0 border-l border-[var(--border-decorative)]"
                 : "order-2 flex-1"
             )}
           >
+            {isDesktop && isAgentCentered && (
+              <div
+                role="separator"
+                aria-orientation="vertical"
+                aria-label="拖拽调整智能助手与正文栏宽度（双击恢复默认）"
+                aria-valuenow={workbenchPrefs.sideWidth}
+                aria-valuemin={360}
+                aria-valuemax={Math.max(960, workbenchPrefs.sideWidth)}
+                tabIndex={0}
+                title={`拖拽调整正文栏宽度 (${workbenchPrefs.sideWidth}px) · 双击恢复默认 (480px)`}
+                onPointerDown={handleMainSplitterPointerDown}
+                onDoubleClick={handleMainSplitterDoubleClick}
+                onKeyDown={handleMainSplitterKeyDown}
+                className="group absolute -left-[4px] top-0 bottom-0 z-30 flex w-[8px] cursor-col-resize items-center justify-center select-none focus-visible:outline-none"
+              >
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    "h-full w-[2px] transition-colors",
+                    isResizingMainPane
+                      ? "bg-[var(--action-primary)]"
+                      : "bg-transparent group-hover:bg-[var(--action-primary)] group-focus-visible:bg-[var(--action-primary)]"
+                  )}
+                />
+              </div>
+            )}
             {((remoteChapterUpdateBanner && activeChapter) ||
               (recoveryDraft && isChapterLoaded && activeChapter?.id === recoveryDraft.snapshot.chapter_id)) && (
               <div className="shrink-0 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-2 space-y-2">
@@ -2379,13 +2486,51 @@ export function EditorRoute({
                           <Edit3 className="w-3.5 h-3.5 text-[var(--text-muted)] opacity-0 group-hover:opacity-100 transition-opacity" />
                         </button>
                       )}
-                      <div className="flex items-center gap-3 shrink-0">
+                      <div className="flex flex-wrap items-center gap-2.5 shrink-0">
                         <span
                           className="text-xs font-mono tabular-nums text-[var(--text-muted)]"
-                          title={lastSaveTime ? t("editor.savedAt", lastSaveTime) : undefined}
+                          title={
+                            lastSaveTime
+                              ? `${t("editor.savedAt", lastSaveTime)} · 单章限制 ${chapterMinWords.toLocaleString()}–${chapterMaxWords.toLocaleString()} 字`
+                              : `单章限制 ${chapterMinWords.toLocaleString()}–${chapterMaxWords.toLocaleString()} 字`
+                          }
                         >
-                          {wordCount.toLocaleString()} {t("common.words")}
+                          {wordCount.toLocaleString()} / {chapterTargetWords.toLocaleString()}{" "}
+                          {t("common.words")}
                         </span>
+                        <span
+                          className={cn(
+                            "rounded-full px-2 py-0.5 text-[10.5px] font-semibold tabular-nums",
+                            wordCountStatus === "under"
+                              ? "bg-[var(--status-warning-bg)] text-[var(--status-warning)]"
+                              : wordCountStatus === "over"
+                                ? "bg-[var(--status-danger-bg)] text-[var(--status-danger)]"
+                                : "bg-[var(--status-success-bg)] text-[var(--status-success)]"
+                          )}
+                        >
+                          {wordCountStatus === "under"
+                            ? `不足 ${chapterMinWords.toLocaleString()}`
+                            : wordCountStatus === "over"
+                              ? `超出 ${chapterMaxWords.toLocaleString()}`
+                              : "字数达标"}
+                        </span>
+                        {wordCountStatus === "under" && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectionPrompt(
+                                `当前章节《${activeChapter.title}》仅有 ${wordCount} 字，未达到单章最低字数限制（${chapterMinWords} 字，推荐目标 ${chapterTargetWords} 字，上限 ${chapterMaxWords} 字）。请严格承接既有章纲、人设与现有段落，充分展开场景细节、人物对话、微动作与心理刻画，将本章扩写为 ${chapterTargetWords} 字左右的完整正文并落库保存。`
+                              );
+                              setSelectionTaskKind("chapter_rewrite");
+                              openAgentWorkbench(0, countCodePoints(normalizeLf(bodyTextRef.current)));
+                            }}
+                            className="inline-flex items-center gap-1 rounded-md border border-[var(--action-primary)]/30 bg-[var(--action-primary)]/10 px-2 py-0.5 text-[11px] font-semibold text-[var(--action-primary)] transition-colors hover:bg-[var(--action-primary)]/18 cursor-pointer"
+                            title="由长篇正文主笔按当前作品字数规范自动扩写达标"
+                          >
+                            <Sparkles className="w-3 h-3" aria-hidden="true" />
+                            <span>AI 扩写</span>
+                          </button>
+                        )}
                         <span className="h-3.5 w-px bg-[var(--border-subtle)]" aria-hidden="true" />
                         <Button
                           type="button"
@@ -2479,7 +2624,9 @@ export function EditorRoute({
         <div className="flex items-center gap-3 min-w-0">
           <span className="font-medium text-[var(--text-primary)] truncate tabular-nums">
             {activeChapter?.title || "暂无章节"} ·{" "}
-            {isChapterLoaded ? wordCount.toLocaleString() : "—"} 字
+            {isChapterLoaded
+              ? `${wordCount.toLocaleString()} / ${chapterTargetWords.toLocaleString()} 字（单章限制 ${chapterMinWords.toLocaleString()}–${chapterMaxWords.toLocaleString()} 字）`
+              : "— 字"}
           </span>
         </div>
       </footer>

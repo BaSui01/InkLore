@@ -36,6 +36,7 @@ type AgentNovelWorkspace struct {
 	Catalog        *llmapp.Catalog
 	Files          *files.Service
 	RunRepo        agentdomain.RunRepository
+	WorkspacePrefs agentdomain.CreatorWorkspacePreferenceRepository
 }
 
 func validateTenantOwnerScope(sc agentdomain.NovelToolScope) (identity.Principal, scope.Principal, error) {
@@ -537,6 +538,23 @@ func (w AgentNovelWorkspace) novelChaptersRead(ctx context.Context, sc agentdoma
 	}
 	maxChars := clampLimitAdapter(args.MaxChars, 6000, 12000)
 	content, truncated := truncateRunesAdapter(body.Body, maxChars)
+	minW, targetW, maxW := resolveEffectiveChapterWordLimits(ctx, w.WorkspacePrefs, sc.TenantID, sc.OwnerUserID, sc.NovelID)
+	chapterMap := map[string]any{
+		"id":                 body.Chapter.ID,
+		"volume_id":          body.Chapter.VolumeID,
+		"title":              body.Chapter.Title,
+		"ordinal":            body.Chapter.Position + 1,
+		"word_count":         body.Chapter.WordCount,
+		"word_limits":        wordLimitsSummary(body.Chapter.WordCount, minW, targetW, maxW),
+		"status":             body.Chapter.Status,
+		"revision":           body.Chapter.Revision,
+		"current_version_id": body.Chapter.CurrentVersionID,
+		"outline_summary":    body.Chapter.OutlineSummary,
+		"chapter_summary":    body.Chapter.ChapterSummary,
+		"story_time":         body.Chapter.StoryTime,
+		"content":            content,
+		"truncated":          truncated,
+	}
 	return map[string]any{
 		"ok":         true,
 		"novel_id":   sc.NovelID,
@@ -545,21 +563,7 @@ func (w AgentNovelWorkspace) novelChaptersRead(ctx context.Context, sc agentdoma
 		"chapter_id": body.Chapter.ID,
 		"version_id": body.Chapter.CurrentVersionID,
 		"revision":   body.Chapter.Revision,
-		"chapter": map[string]any{
-			"id":                 body.Chapter.ID,
-			"volume_id":          body.Chapter.VolumeID,
-			"title":              body.Chapter.Title,
-			"ordinal":            body.Chapter.Position + 1,
-			"word_count":         body.Chapter.WordCount,
-			"status":             body.Chapter.Status,
-			"revision":           body.Chapter.Revision,
-			"current_version_id": body.Chapter.CurrentVersionID,
-			"outline_summary":    body.Chapter.OutlineSummary,
-			"chapter_summary":    body.Chapter.ChapterSummary,
-			"story_time":         body.Chapter.StoryTime,
-			"content":            content,
-			"truncated":          truncated,
-		},
+		"chapter":    chapterMap,
 	}, nil
 }
 
@@ -599,6 +603,10 @@ func (w AgentNovelWorkspace) novelChaptersCreate(ctx context.Context, sc agentdo
 	if title == "" {
 		return nil, errors.New("title is required to create a chapter")
 	}
+	minW, targetW, maxW, err := w.validateChapterContentWordBounds(ctx, sc, args.Content, true)
+	if err != nil {
+		return nil, err
+	}
 	volumeID, err := w.resolveDefaultVolumeID(ctx, ip, sc.NovelID, args.VolumeID)
 	if err != nil {
 		return nil, err
@@ -614,7 +622,7 @@ func (w AgentNovelWorkspace) novelChaptersCreate(ctx context.Context, sc agentdo
 	if err != nil {
 		return nil, err
 	}
-	if args.Content != nil && *args.Content != "" {
+	if args.Content != nil && strings.TrimSpace(*args.Content) != "" {
 		draftRes, dErr := w.Content.SaveAgentDraft(ctx, newContentCommand(ctx, ip), ch.ID, ch.Revision, *args.Content, args.ChapterSummary, args.OutlineSummary, args.StoryTime)
 		body, dErr := decodeContentResult[contentdomain.Body](draftRes, dErr)
 		if dErr != nil {
@@ -622,6 +630,8 @@ func (w AgentNovelWorkspace) novelChaptersCreate(ctx context.Context, sc agentdo
 		}
 		ch = body.Chapter
 	}
+	chSummary := chapterSummaryMap(ch)
+	chSummary["word_limits"] = wordLimitsSummary(ch.WordCount, minW, targetW, maxW)
 	return map[string]any{
 		"ok":         true,
 		"novel_id":   sc.NovelID,
@@ -629,7 +639,7 @@ func (w AgentNovelWorkspace) novelChaptersCreate(ctx context.Context, sc agentdo
 		"chapter_id": ch.ID,
 		"version_id": ch.CurrentVersionID,
 		"revision":   ch.Revision,
-		"chapter":    chapterSummaryMap(ch),
+		"chapter":    chSummary,
 	}, nil
 }
 
@@ -641,6 +651,10 @@ func (w AgentNovelWorkspace) novelChaptersWriteDraft(ctx context.Context, sc age
 	cid := strings.TrimSpace(args.ChapterID)
 	if !scope.ValidID(cid) {
 		return nil, errors.New("valid chapter_id is required")
+	}
+	minW, targetW, maxW, err := w.validateChapterContentWordBounds(ctx, sc, args.Content, false)
+	if err != nil {
+		return nil, err
 	}
 	cur, err := w.Content.GetChapter(ctx, ip, cid)
 	if err != nil || cur.NovelID != sc.NovelID {
@@ -679,6 +693,8 @@ func (w AgentNovelWorkspace) novelChaptersWriteDraft(ctx context.Context, sc age
 		}
 		cur = updated
 	}
+	chSummary := chapterSummaryMap(cur)
+	chSummary["word_limits"] = wordLimitsSummary(cur.WordCount, minW, targetW, maxW)
 	return map[string]any{
 		"ok":         true,
 		"novel_id":   sc.NovelID,
@@ -686,7 +702,7 @@ func (w AgentNovelWorkspace) novelChaptersWriteDraft(ctx context.Context, sc age
 		"chapter_id": cur.ID,
 		"version_id": cur.CurrentVersionID,
 		"revision":   cur.Revision,
-		"chapter":    chapterSummaryMap(cur),
+		"chapter":    chSummary,
 	}, nil
 }
 
@@ -821,4 +837,95 @@ func derefOptionalString(ptr *string, fallback string) string {
 		return fallback
 	}
 	return strings.TrimSpace(*ptr)
+}
+
+func resolveEffectiveChapterWordLimits(
+	ctx context.Context,
+	repo agentdomain.CreatorWorkspacePreferenceRepository,
+	tenantID, ownerUserID, novelID string,
+) (minWords, targetWords, maxWords int) {
+	minWords = agentdomain.DefaultChapterMinWords
+	targetWords = agentdomain.DefaultChapterTargetWords
+	maxWords = agentdomain.DefaultChapterMaxWords
+	if repo == nil || strings.TrimSpace(ownerUserID) == "" {
+		return minWords, targetWords, maxWords
+	}
+	applyWS := func(ws *agentdomain.CreatorWorkspacePreferences) {
+		if ws == nil {
+			return
+		}
+		if ws.ChapterMinWords != nil && *ws.ChapterMinWords > 0 {
+			minWords = *ws.ChapterMinWords
+		}
+		if ws.ChapterTargetWords != nil && *ws.ChapterTargetWords > 0 {
+			targetWords = *ws.ChapterTargetWords
+		}
+		if ws.ChapterMaxWords != nil && *ws.ChapterMaxWords > 0 {
+			maxWords = *ws.ChapterMaxWords
+		}
+	}
+	if globalWS, err := repo.GetCreatorWorkspacePreferences(ctx, tenantID, ownerUserID, "global"); err == nil {
+		applyWS(globalWS)
+	}
+	if nid := strings.TrimSpace(novelID); scope.ValidID(nid) {
+		if novelWS, err := repo.GetCreatorWorkspacePreferences(ctx, tenantID, ownerUserID, "novel:"+nid); err == nil {
+			applyWS(novelWS)
+		}
+	}
+	if minWords > maxWords {
+		maxWords = minWords
+	}
+	if targetWords < minWords {
+		targetWords = minWords
+	}
+	if targetWords > maxWords {
+		targetWords = maxWords
+	}
+	return minWords, targetWords, maxWords
+}
+
+func wordLimitsSummary(currentWords int64, minW, targetW, maxW int) map[string]any {
+	status := "ok"
+	if int(currentWords) < minW {
+		status = "under"
+	} else if int(currentWords) > maxW {
+		status = "over"
+	}
+	return map[string]any{
+		"min_words":     minW,
+		"target_words":  targetW,
+		"max_words":     maxW,
+		"current_words": currentWords,
+		"status":        status,
+	}
+}
+
+func (w AgentNovelWorkspace) validateChapterContentWordBounds(
+	ctx context.Context,
+	sc agentdomain.NovelToolScope,
+	content *string,
+	allowEmpty bool,
+) (minW, targetW, maxW int, err error) {
+	minW, targetW, maxW = resolveEffectiveChapterWordLimits(ctx, w.WorkspacePrefs, sc.TenantID, sc.OwnerUserID, sc.NovelID)
+	if content == nil {
+		return minW, targetW, maxW, nil
+	}
+	trimmed := strings.TrimSpace(*content)
+	if allowEmpty && trimmed == "" {
+		return minW, targetW, maxW, nil
+	}
+	words := int(contentdomain.Words(*content))
+	if words < minW {
+		return minW, targetW, maxW, fmt.Errorf(
+			"tool_arguments_invalid: 正文字数不足：当前仅 %d 字，低于当前作品单章最低字数要求（%d 字，推荐目标 %d 字，上限 %d 字）。请充分展开场景描写、人物对话、心理与动作细节，扩写至至少 %d 字后再提交。",
+			words, minW, targetW, maxW, minW,
+		)
+	}
+	if words > maxW {
+		return minW, targetW, maxW, fmt.Errorf(
+			"tool_arguments_invalid: 正文字数超限：当前 %d 字，超过当前作品单章字数上限（%d 字，推荐目标 %d 字）。请精炼冗余描写至 %d 字以内后再提交。",
+			words, maxW, targetW, maxW,
+		)
+	}
+	return minW, targetW, maxW, nil
 }

@@ -383,6 +383,7 @@ func (a *App) registerDomainRoutes(engine *gin.Engine) error {
 		Catalog:        llmCatalog,
 		Files:          p.Files,
 		RunRepo:        agentRunRepo,
+		WorkspacePrefs: agentRepo,
 	})
 	agentGovService.SetBuiltinToolCatalog(agentToolExecutor)
 	agentGovService.SetWebSearchTester(agentToolExecutor.WebSearchTester())
@@ -391,7 +392,9 @@ func (a *App) registerDomainRoutes(engine *gin.Engine) error {
 		return err
 	}
 	agentScheduler.SetToolGuard(adapters.NewAgentToolGuard(llmGateway, llmCatalog))
-	agentScheduler.SetContextCompiler(adapters.NewAgentContextCompiler(content, knowledgeMedia, outline, world, inspService))
+	contextCompiler := adapters.NewAgentContextCompiler(content, knowledgeMedia, outline, world, inspService)
+	contextCompiler.SetWorkspacePrefsRepo(agentRepo)
+	agentScheduler.SetContextCompiler(contextCompiler)
 	a.agentScheduler = agentScheduler
 	a.activateAgentTools = func() { agentGovService.SetToolExecutionStatus(agentToolExecutor.ToolExecutionStatus) }
 	a.deactivateAgentTools = func() { agentGovService.SetToolExecutionStatus(nil) }

@@ -3,6 +3,7 @@ package adapters_test
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	agentdomain "InkLore/internal/agent/domain"
@@ -208,5 +209,87 @@ func TestAgentNovelWorkspace_NovelProjectCreateAlreadyBoundGuard(t *testing.T) {
 	}
 	if gotID, _ := res["novel_id"].(string); gotID != novelID {
 		t.Fatalf("expected novel_id=%s, got %q", novelID, gotID)
+	}
+}
+
+type wordLimitStubPrefsRepo struct {
+	ws map[string]*agentdomain.CreatorWorkspacePreferences
+}
+
+func (r wordLimitStubPrefsRepo) GetCreatorWorkspacePreferences(_ context.Context, _, _, scopeKey string) (*agentdomain.CreatorWorkspacePreferences, error) {
+	return r.ws[scopeKey], nil
+}
+func (r wordLimitStubPrefsRepo) SaveCreatorWorkspacePreferences(context.Context, string, string, agentdomain.CreatorWorkspacePreferences) error {
+	return nil
+}
+func (r wordLimitStubPrefsRepo) ListCreatorNovelAgentPreferences(context.Context, string, string, string) ([]agentdomain.CreatorAgentPreference, error) {
+	return nil, nil
+}
+func (r wordLimitStubPrefsRepo) ReplaceCreatorNovelAgentPreferences(context.Context, string, string, string, []agentdomain.CreatorAgentPreference) error {
+	return nil
+}
+
+func TestAgentNovelWorkspace_ChapterWordBoundsEnforcement(t *testing.T) {
+	tenantID := "11111111-1111-4111-8111-111111111111"
+	userID := "22222222-2222-4222-8222-222222222222"
+	novelID := "33333333-3333-4333-8333-333333333333"
+	chapterID := "44444444-4444-4444-8444-444444444444"
+	svc, err := contentapp.New(contentapp.Options{
+		Repo: boundNovelStubRepo{novel: contentdomain.Novel{
+			ID:       novelID,
+			TenantID: tenantID,
+			OwnerID:  userID,
+			Title:    "青云格物录",
+			Status:   "active",
+			Revision: 1,
+		}},
+		UOW:         boundNovelUOW{},
+		Scope:       boundNovelScope{novelID: novelID},
+		Identity:    boundNovelIdentity{},
+		Idempotency: boundNovelIdemp{},
+		Cursor:      boundNovelCursor{},
+		Events:      boundNovelEvents{},
+		World:       boundNovelWorld{},
+	})
+	if err != nil {
+		t.Fatalf("contentapp.New: %v", err)
+	}
+	minW, targetW, maxW := 1000, 1500, 2000
+	ws := adapters.AgentNovelWorkspace{
+		Content: svc,
+		WorkspacePrefs: wordLimitStubPrefsRepo{
+			ws: map[string]*agentdomain.CreatorWorkspacePreferences{
+				"novel:" + novelID: {
+					ChapterMinWords:    &minW,
+					ChapterTargetWords: &targetW,
+					ChapterMaxWords:    &maxW,
+				},
+			},
+		},
+	}
+	sc := agentdomain.NovelToolScope{
+		TenantID:    tenantID,
+		OwnerUserID: userID,
+		NovelID:     novelID,
+	}
+
+	shortBody := strings.Repeat("云", 75)
+	argsUnder, _ := json.Marshal(map[string]any{
+		"action":     "write_draft",
+		"chapter_id": chapterID,
+		"content":    shortBody,
+	})
+	if _, err := ws.NovelChapters(context.Background(), sc, argsUnder); err == nil || !strings.Contains(err.Error(), "正文字数不足") {
+		t.Fatalf("expected under-limit error for 75-word stub, got: %v", err)
+	}
+
+	longBody := strings.Repeat("风", 2200)
+	argsOver, _ := json.Marshal(map[string]any{
+		"action":     "write_draft",
+		"chapter_id": chapterID,
+		"content":    longBody,
+	})
+	if _, err := ws.NovelChapters(context.Background(), sc, argsOver); err == nil || !strings.Contains(err.Error(), "正文字数超限") {
+		t.Fatalf("expected over-limit error for 2200-word body, got: %v", err)
 	}
 }

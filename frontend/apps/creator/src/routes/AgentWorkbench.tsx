@@ -1118,7 +1118,9 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
       const panelEl = panel.current;
       if (!panelEl) return;
       const prevUserSelect = document.body.style.userSelect;
+      const prevCursor = document.body.style.cursor;
       document.body.style.userSelect = 'none';
+      document.body.style.cursor = 'col-resize';
       setIsResizing(true);
       const handlePointerMove = (moveEvent: PointerEvent) => {
         const rect = panelEl.getBoundingClientRect();
@@ -1135,6 +1137,7 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
       };
       const cleanup = () => {
         document.body.style.userSelect = prevUserSelect;
+        document.body.style.cursor = prevCursor;
         setIsResizing(false);
         window.removeEventListener('pointermove', handlePointerMove);
         window.removeEventListener('pointerup', cleanup);
@@ -1925,7 +1928,7 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
           onPointerDown={handleSplitterPointerDown}
           onDoubleClick={handleSplitterDoubleClick}
           onKeyDown={handleSplitterKeyDown}
-          className='group absolute left-0 top-0 bottom-0 z-20 flex w-[6px] cursor-col-resize items-center justify-center select-none focus-visible:outline-none'
+          className='group absolute -left-[4px] top-0 bottom-0 z-30 flex w-[8px] cursor-col-resize items-center justify-center select-none focus-visible:outline-none'
         >
           <span aria-hidden='true' className={cn('h-full w-[2px] transition-colors', isResizing ? 'bg-[var(--action-primary)]' : 'bg-transparent group-hover:bg-[var(--action-primary)] group-focus-visible:bg-[var(--action-primary)]')} />
         </div>

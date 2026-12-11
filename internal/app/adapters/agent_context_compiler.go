@@ -24,11 +24,19 @@ const defaultCompiledContextMaxChars = 12000
 // Content, Outline, Worldview, Knowledge, and Inspiration domains.
 // Callers must invoke CompileRunContext outside any open write UoW transaction.
 type AgentContextCompiler struct {
-	content   *contentapp.Service
-	knowledge *contentapp.KnowledgeMediaService
-	outline   *outlineapp.Service
-	world     *worldviewapp.Service
-	insp      *inspapp.Service
+	content        *contentapp.Service
+	knowledge      *contentapp.KnowledgeMediaService
+	outline        *outlineapp.Service
+	world          *worldviewapp.Service
+	insp           *inspapp.Service
+	workspacePrefs agentdomain.CreatorWorkspacePreferenceRepository
+}
+
+// SetWorkspacePrefsRepo attaches workspace/novel preference lookup for word-count and execution constraints.
+func (c *AgentContextCompiler) SetWorkspacePrefsRepo(repo agentdomain.CreatorWorkspacePreferenceRepository) {
+	if c != nil {
+		c.workspacePrefs = repo
+	}
 }
 
 // NewAgentContextCompiler constructs an AgentContextCompiler.
@@ -108,6 +116,7 @@ func (c *AgentContextCompiler) CompileRunContext(ctx context.Context, input agen
 	}
 
 	// 1. Novel metadata & current chapter / author selection
+	currentChapterWords := int64(-1)
 	if c.content != nil {
 		if novel, err := c.content.GetNovel(ctx, p, input.NovelID); err == nil {
 			var nb strings.Builder
@@ -129,6 +138,7 @@ func (c *AgentContextCompiler) CompileRunContext(ctx context.Context, input agen
 
 		if strings.TrimSpace(input.ChapterID) != "" {
 			if body, err := c.content.GetBody(ctx, p, input.ChapterID); err == nil {
+				currentChapterWords = body.Chapter.WordCount
 				var cb strings.Builder
 				cb.WriteString(fmt.Sprintf("Chapter: %s (status=%s, words=%d)\n", body.Chapter.Title, body.Chapter.Status, body.Chapter.WordCount))
 				if body.Chapter.StoryTime != "" {
@@ -151,6 +161,24 @@ func (c *AgentContextCompiler) CompileRunContext(ctx context.Context, input agen
 				appendLayer("current_chapter", "current_chapter", cb.String(), 1)
 			}
 		}
+
+		// Inject effective chapter word-count constraints right near top so drafting agents never miss them.
+		minW, targetW, maxW := resolveEffectiveChapterWordLimits(ctx, c.workspacePrefs, input.TenantID, input.OwnerUserID, input.NovelID)
+		var wcBuilder strings.Builder
+		wcBuilder.WriteString(fmt.Sprintf("单章字数限制：最低 %d 字 · 推荐目标 %d 字 · 上限 %d 字。\n", minW, targetW, maxW))
+		if currentChapterWords >= 0 {
+			switch {
+			case int(currentChapterWords) < minW:
+				wcBuilder.WriteString(fmt.Sprintf("当前章节实际字数：%d 字（低于最低下限，尚差 %d 字；撰稿或扩写本章正文时严禁提交短梗概，必须充分展开场景描写、对话与动作细节至 %d-%d 字）。", currentChapterWords, minW-int(currentChapterWords), minW, maxW))
+			case int(currentChapterWords) > maxW:
+				wcBuilder.WriteString(fmt.Sprintf("当前章节实际字数：%d 字（超出上限 %d 字；精修时注意收束篇幅至 %d 字以内）。", currentChapterWords, int(currentChapterWords)-maxW, maxW))
+			default:
+				wcBuilder.WriteString(fmt.Sprintf("当前章节实际字数：%d 字（已满足区间要求，推荐贴近目标 %d 字）。", currentChapterWords, targetW))
+			}
+		} else {
+			wcBuilder.WriteString(fmt.Sprintf("起草新章正文时必须满足 %d-%d 字区间（推荐 %d 字）。", minW, maxW, targetW))
+		}
+		appendLayer("chapter_word_constraints", "chapter_word_constraints", wcBuilder.String(), 1)
 
 		// 2. Recent chapters sliding window
 		if org, err := c.content.GetOrganization(ctx, p, input.NovelID); err == nil && len(org.Chapters) > 0 {

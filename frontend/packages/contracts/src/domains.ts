@@ -964,6 +964,9 @@ export interface CreatorWorkspacePreferences {
   web_search_enabled?: boolean | null;
   mcp_enabled?: boolean | null;
   max_budget_micros?: number | null;
+  chapter_min_words?: number | null;
+  chapter_target_words?: number | null;
+  chapter_max_words?: number | null;
   updated_at?: string;
 }
 

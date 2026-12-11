@@ -17,6 +17,9 @@ export const DEFAULT_WORKSPACE_PREFS: CreatorWorkspacePreferences = {
   mcp_enabled: true,
   temperature: null,
   max_budget_micros: null,
+  chapter_min_words: 1500,
+  chapter_target_words: 2500,
+  chapter_max_words: 4000,
 };
 
 function toServerAgentPrefs(
@@ -84,6 +87,15 @@ export function useAgentModelPreferences(options?: UseAgentModelPreferencesOptio
       }
       if (effectiveWs?.service_tier) {
         patch.serviceTier = effectiveWs.service_tier as ServiceTier;
+      }
+      if (typeof effectiveWs?.chapter_min_words === "number" && effectiveWs.chapter_min_words >= 200) {
+        patch.chapterMinWords = Math.round(effectiveWs.chapter_min_words);
+      }
+      if (typeof effectiveWs?.chapter_target_words === "number" && effectiveWs.chapter_target_words >= 300) {
+        patch.chapterTargetWords = Math.round(effectiveWs.chapter_target_words);
+      }
+      if (typeof effectiveWs?.chapter_max_words === "number" && effectiveWs.chapter_max_words >= 500) {
+        patch.chapterMaxWords = Math.round(effectiveWs.chapter_max_words);
       }
       updatePrefs(patch);
     },

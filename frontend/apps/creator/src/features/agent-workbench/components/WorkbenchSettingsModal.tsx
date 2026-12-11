@@ -411,6 +411,7 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
   };
 
   const handleSaveAgentPrefs = async () => {
+    if (wordBoundsError) return;
     onUpdate({
       agentModelPrefs: draftAgentPrefs,
       ...(draftWsPrefs.lead_model_id ? { modelId: draftWsPrefs.lead_model_id } : {}),
@@ -419,6 +420,15 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
         : {}),
       ...(draftWsPrefs.service_tier
         ? { serviceTier: draftWsPrefs.service_tier as WorkbenchPrefs["serviceTier"] }
+        : {}),
+      ...(typeof draftWsPrefs.chapter_min_words === "number"
+        ? { chapterMinWords: draftWsPrefs.chapter_min_words }
+        : {}),
+      ...(typeof draftWsPrefs.chapter_target_words === "number"
+        ? { chapterTargetWords: draftWsPrefs.chapter_target_words }
+        : {}),
+      ...(typeof draftWsPrefs.chapter_max_words === "number"
+        ? { chapterMaxWords: draftWsPrefs.chapter_max_words }
         : {}),
     });
     if (onSavePreferencesBundle) {
@@ -520,6 +530,32 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
   const selectedDecisionModel = decisionModels.find(
     (dm) => dm.id === (draftWsPrefs.decision_model_id ?? "")
   );
+
+  const effMinWords = draftWsPrefs.chapter_min_words ?? prefs.chapterMinWords ?? 1500;
+  const effTargetWords = draftWsPrefs.chapter_target_words ?? prefs.chapterTargetWords ?? 2500;
+  const effMaxWords = draftWsPrefs.chapter_max_words ?? prefs.chapterMaxWords ?? 4000;
+  const wordBoundsError =
+    effMinWords < 200 || effMinWords > 50000
+      ? zh
+        ? "单章最低字数需在 200–50,000 之间"
+        : "Min words must be between 200 and 50,000"
+      : effTargetWords < 300 || effTargetWords > 80000
+        ? zh
+          ? "推荐目标字数需在 300–80,000 之间"
+          : "Target words must be between 300 and 80,000"
+        : effMaxWords < 500 || effMaxWords > 100000
+          ? zh
+            ? "单章字数上限需在 500–100,000 之间"
+            : "Max words must be between 500 and 100,000"
+          : effMinWords > effTargetWords
+            ? zh
+              ? "最低字数不能大于推荐目标字数"
+              : "Min words cannot exceed target words"
+            : effTargetWords > effMaxWords
+              ? zh
+                ? "推荐目标字数不能大于字数上限"
+                : "Target words cannot exceed max words"
+              : null;
 
   const modalContent = (
     <div
@@ -1058,6 +1094,26 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                     </p>
                   </div>
                 </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] px-4 py-3">
+                  <div>
+                    <div className="text-xs font-bold text-[var(--text-primary)]">
+                      {zh ? "当前生效单章字数规范" : "Active Chapter Word-Count Policy"}
+                    </div>
+                    <div className="mt-0.5 font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
+                      {zh
+                        ? `最低 ${prefs.chapterMinWords.toLocaleString()} 字 · 推荐目标 ${prefs.chapterTargetWords.toLocaleString()} 字 · 上限 ${prefs.chapterMaxWords.toLocaleString()} 字`
+                        : `Min ${prefs.chapterMinWords.toLocaleString()} · Target ${prefs.chapterTargetWords.toLocaleString()} · Max ${prefs.chapterMaxWords.toLocaleString()} words`}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setTab("agent")}
+                    className="rounded-lg border border-[var(--border-decorative)] bg-[var(--bg-surface)] px-3 py-1.5 text-[11px] font-semibold text-[var(--action-primary)] transition-colors hover:bg-[var(--bg-subtle)] cursor-pointer"
+                  >
+                    {zh ? "调整字数限制" : "Configure Limits"}
+                  </button>
+                </div>
               </div>
             ) : null}
 
@@ -1372,6 +1428,129 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                     </div>
                   </div>
 
+                  {/* Chapter Word-Count Constraints & Target */}
+                  <div className="rounded-lg border border-[var(--border-subtle)]/80 bg-[var(--bg-surface)] p-3 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="text-[11.5px] font-bold text-[var(--text-primary)]">
+                          {zh ? "单章字数限制与目标" : "Chapter Word-Count Constraints"}
+                        </div>
+                        <div className="mt-0.5 text-[10.5px] text-[var(--text-muted)]">
+                          {zh
+                            ? "约束主笔 Agent 起草与审校单章篇幅，并在编辑器实时提示达标进度"
+                            : "Enforced by drafting agents & shown live in the editor header"}
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {[
+                          { label: zh ? "轻量短章" : "Short", min: 1000, target: 1500, max: 2000 },
+                          { label: zh ? "网文标准" : "Standard", min: 1500, target: 2500, max: 4000 },
+                          { label: zh ? "精装大章" : "Long", min: 3000, target: 4000, max: 6000 },
+                        ].map((preset) => {
+                          const active =
+                            effMinWords === preset.min &&
+                            effTargetWords === preset.target &&
+                            effMaxWords === preset.max;
+                          return (
+                            <button
+                              key={preset.label}
+                              type="button"
+                              disabled={agentPrefsSaving}
+                              onClick={() =>
+                                updateDraftWsPrefs({
+                                  chapter_min_words: preset.min,
+                                  chapter_target_words: preset.target,
+                                  chapter_max_words: preset.max,
+                                })
+                              }
+                              className={`rounded-md border px-2 py-1 text-[10.5px] font-semibold transition-colors cursor-pointer ${
+                                active
+                                  ? "border-[var(--action-primary)] bg-[var(--action-primary)]/12 text-[var(--action-primary)]"
+                                  : "border-[var(--border-subtle)] bg-[var(--bg-paper)] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]"
+                              }`}
+                            >
+                              {preset.label} ({preset.min}–{preset.max})
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                      <label className="flex flex-col gap-1">
+                        <span className="text-[10.5px] font-semibold text-[var(--text-secondary)]">
+                          {zh ? "单章最低字数" : "Min Words"}
+                        </span>
+                        <input
+                          type="number"
+                          min={200}
+                          max={50000}
+                          step={100}
+                          disabled={agentPrefsSaving}
+                          value={effMinWords}
+                          onChange={(e) => {
+                            const num = Number(e.target.value);
+                            if (Number.isFinite(num)) {
+                              updateDraftWsPrefs({ chapter_min_words: Math.round(num) });
+                            }
+                          }}
+                          className="h-8 rounded-lg border border-[var(--border-decorative)] bg-[var(--bg-canvas)]/50 px-2.5 font-mono text-xs tabular-nums text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--focus-ring)]"
+                        />
+                      </label>
+
+                      <label className="flex flex-col gap-1">
+                        <span className="text-[10.5px] font-semibold text-[var(--text-secondary)]">
+                          {zh ? "推荐目标字数" : "Target Words"}
+                        </span>
+                        <input
+                          type="number"
+                          min={300}
+                          max={80000}
+                          step={100}
+                          disabled={agentPrefsSaving}
+                          value={effTargetWords}
+                          onChange={(e) => {
+                            const num = Number(e.target.value);
+                            if (Number.isFinite(num)) {
+                              updateDraftWsPrefs({ chapter_target_words: Math.round(num) });
+                            }
+                          }}
+                          className="h-8 rounded-lg border border-[var(--border-decorative)] bg-[var(--bg-canvas)]/50 px-2.5 font-mono text-xs tabular-nums text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--focus-ring)]"
+                        />
+                      </label>
+
+                      <label className="flex flex-col gap-1">
+                        <span className="text-[10.5px] font-semibold text-[var(--text-secondary)]">
+                          {zh ? "单章字数上限" : "Max Words"}
+                        </span>
+                        <input
+                          type="number"
+                          min={500}
+                          max={100000}
+                          step={100}
+                          disabled={agentPrefsSaving}
+                          value={effMaxWords}
+                          onChange={(e) => {
+                            const num = Number(e.target.value);
+                            if (Number.isFinite(num)) {
+                              updateDraftWsPrefs({ chapter_max_words: Math.round(num) });
+                            }
+                          }}
+                          className="h-8 rounded-lg border border-[var(--border-decorative)] bg-[var(--bg-canvas)]/50 px-2.5 font-mono text-xs tabular-nums text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--focus-ring)]"
+                        />
+                      </label>
+                    </div>
+
+                    {wordBoundsError ? (
+                      <div
+                        role="alert"
+                        className="rounded-md bg-[var(--status-danger-bg)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--status-danger)]"
+                      >
+                        {wordBoundsError}
+                      </div>
+                    ) : null}
+                  </div>
+
                   {/* Unified 3-column Capability Toggles */}
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                     <button
@@ -1515,6 +1694,7 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                         type="button"
                         disabled={
                           agentPrefsSaving ||
+                          Boolean(wordBoundsError) ||
                           (!agentDirty && Boolean(onSavePreferencesBundle ?? onSaveAgentPrefs))
                         }
                         onClick={() => void handleSaveAgentPrefs()}
@@ -1594,7 +1774,7 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                     </span>
                     <button
                       type="button"
-                      disabled={agentPrefsSaving}
+                      disabled={agentPrefsSaving || Boolean(wordBoundsError)}
                       onClick={() => void handleSaveAgentPrefs()}
                       className="rounded-lg bg-[var(--action-primary)] px-3.5 py-1.5 text-xs font-semibold text-[var(--action-on-primary)] transition-opacity hover:opacity-90 disabled:opacity-50 cursor-pointer"
                     >

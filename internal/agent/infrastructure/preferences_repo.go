@@ -20,18 +20,21 @@ type creatorPreferenceRow struct {
 }
 
 type creatorWorkspacePreferenceRow struct {
-	ScopeKey         string    `gorm:"column:scope_key"`
-	LeadModelID      *string   `gorm:"column:lead_model_id"`
-	DecisionModelID  *string   `gorm:"column:decision_model_id"`
-	ThinkingEnabled  *bool     `gorm:"column:thinking_enabled"`
-	ReasoningEffort  string    `gorm:"column:reasoning_effort"`
-	ServiceTier      string    `gorm:"column:service_tier"`
-	Temperature      *float64  `gorm:"column:temperature"`
-	ApprovalMode     string    `gorm:"column:approval_mode"`
-	WebSearchEnabled bool      `gorm:"column:web_search_enabled"`
-	McpEnabled       bool      `gorm:"column:mcp_enabled"`
-	MaxBudgetMicros  *int64    `gorm:"column:max_budget_micros"`
-	UpdatedAt        time.Time `gorm:"column:updated_at"`
+	ScopeKey           string    `gorm:"column:scope_key"`
+	LeadModelID        *string   `gorm:"column:lead_model_id"`
+	DecisionModelID    *string   `gorm:"column:decision_model_id"`
+	ThinkingEnabled    *bool     `gorm:"column:thinking_enabled"`
+	ReasoningEffort    string    `gorm:"column:reasoning_effort"`
+	ServiceTier        string    `gorm:"column:service_tier"`
+	Temperature        *float64  `gorm:"column:temperature"`
+	ApprovalMode       string    `gorm:"column:approval_mode"`
+	WebSearchEnabled   bool      `gorm:"column:web_search_enabled"`
+	McpEnabled         bool      `gorm:"column:mcp_enabled"`
+	MaxBudgetMicros    *int64    `gorm:"column:max_budget_micros"`
+	ChapterMinWords    *int      `gorm:"column:chapter_min_words"`
+	ChapterTargetWords *int      `gorm:"column:chapter_target_words"`
+	ChapterMaxWords    *int      `gorm:"column:chapter_max_words"`
+	UpdatedAt          time.Time `gorm:"column:updated_at"`
 }
 
 // ListCreatorAgentPreferences returns all stored agent default model/thinking preferences for one creator.
@@ -174,7 +177,8 @@ func (r *Repository) GetCreatorWorkspacePreferences(ctx context.Context, tenantI
 	q := db.Raw(`
 		SELECT scope_key, lead_model_id::text AS lead_model_id, decision_model_id::text AS decision_model_id,
 		       thinking_enabled, reasoning_effort, service_tier, temperature, approval_mode,
-		       web_search_enabled, mcp_enabled, max_budget_micros, updated_at
+		       web_search_enabled, mcp_enabled, max_budget_micros,
+		       chapter_min_words, chapter_target_words, chapter_max_words, updated_at
 		FROM agent_creator_workspace_prefs
 		WHERE tenant_id = ? AND owner_user_id = ? AND scope_key = ?
 	`, tenantID, ownerUserID, scopeKey).Scan(&row)
@@ -187,18 +191,21 @@ func (r *Repository) GetCreatorWorkspacePreferences(ctx context.Context, tenantI
 	web := row.WebSearchEnabled
 	mcp := row.McpEnabled
 	return &d.CreatorWorkspacePreferences{
-		ScopeKey:         row.ScopeKey,
-		LeadModelID:      row.LeadModelID,
-		DecisionModelID:  row.DecisionModelID,
-		ThinkingEnabled:  row.ThinkingEnabled,
-		ReasoningEffort:  row.ReasoningEffort,
-		ServiceTier:      row.ServiceTier,
-		Temperature:      row.Temperature,
-		ApprovalMode:     row.ApprovalMode,
-		WebSearchEnabled: &web,
-		McpEnabled:       &mcp,
-		MaxBudgetMicros:  row.MaxBudgetMicros,
-		UpdatedAt:        row.UpdatedAt,
+		ScopeKey:           row.ScopeKey,
+		LeadModelID:        row.LeadModelID,
+		DecisionModelID:    row.DecisionModelID,
+		ThinkingEnabled:    row.ThinkingEnabled,
+		ReasoningEffort:    row.ReasoningEffort,
+		ServiceTier:        row.ServiceTier,
+		Temperature:        row.Temperature,
+		ApprovalMode:       row.ApprovalMode,
+		WebSearchEnabled:   &web,
+		McpEnabled:         &mcp,
+		MaxBudgetMicros:    row.MaxBudgetMicros,
+		ChapterMinWords:    row.ChapterMinWords,
+		ChapterTargetWords: row.ChapterTargetWords,
+		ChapterMaxWords:    row.ChapterMaxWords,
+		UpdatedAt:          row.UpdatedAt,
 	}, nil
 }
 
@@ -221,8 +228,9 @@ func (r *Repository) SaveCreatorWorkspacePreferences(ctx context.Context, tenant
 		INSERT INTO agent_creator_workspace_prefs (
 			tenant_id, owner_user_id, scope_key, lead_model_id, decision_model_id,
 			thinking_enabled, reasoning_effort, service_tier, temperature, approval_mode,
-			web_search_enabled, mcp_enabled, max_budget_micros, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			web_search_enabled, mcp_enabled, max_budget_micros,
+			chapter_min_words, chapter_target_words, chapter_max_words, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (tenant_id, owner_user_id, scope_key) DO UPDATE SET
 			lead_model_id = EXCLUDED.lead_model_id,
 			decision_model_id = EXCLUDED.decision_model_id,
@@ -234,10 +242,14 @@ func (r *Repository) SaveCreatorWorkspacePreferences(ctx context.Context, tenant
 			web_search_enabled = EXCLUDED.web_search_enabled,
 			mcp_enabled = EXCLUDED.mcp_enabled,
 			max_budget_micros = EXCLUDED.max_budget_micros,
+			chapter_min_words = EXCLUDED.chapter_min_words,
+			chapter_target_words = EXCLUDED.chapter_target_words,
+			chapter_max_words = EXCLUDED.chapter_max_words,
 			updated_at = EXCLUDED.updated_at
 	`, tenantID, ownerUserID, prefs.ScopeKey, prefs.LeadModelID, prefs.DecisionModelID,
 		prefs.ThinkingEnabled, prefs.ReasoningEffort, prefs.ServiceTier, prefs.Temperature,
-		prefs.ApprovalMode, web, mcp, prefs.MaxBudgetMicros, now).Error
+		prefs.ApprovalMode, web, mcp, prefs.MaxBudgetMicros,
+		prefs.ChapterMinWords, prefs.ChapterTargetWords, prefs.ChapterMaxWords, now).Error
 }
 
 func mapCreatorPreferenceRows(rows []creatorPreferenceRow) []d.CreatorAgentPreference {

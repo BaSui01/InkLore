@@ -261,6 +261,24 @@ func (s *RunService) normalizeAndValidateWorkspacePrefs(ctx context.Context, ten
 	if raw.MaxBudgetMicros != nil && *raw.MaxBudgetMicros < 0 {
 		return d.CreatorWorkspacePreferences{}, d.ErrValidationFailed(map[string]any{"reason": "max_budget_micros must be non-negative"})
 	}
+	if raw.ChapterMinWords != nil && (*raw.ChapterMinWords < 200 || *raw.ChapterMinWords > 50000) {
+		return d.CreatorWorkspacePreferences{}, d.ErrValidationFailed(map[string]any{"reason": "chapter_min_words must be between 200 and 50000"})
+	}
+	if raw.ChapterTargetWords != nil && (*raw.ChapterTargetWords < 300 || *raw.ChapterTargetWords > 80000) {
+		return d.CreatorWorkspacePreferences{}, d.ErrValidationFailed(map[string]any{"reason": "chapter_target_words must be between 300 and 80000"})
+	}
+	if raw.ChapterMaxWords != nil && (*raw.ChapterMaxWords < 500 || *raw.ChapterMaxWords > 100000) {
+		return d.CreatorWorkspacePreferences{}, d.ErrValidationFailed(map[string]any{"reason": "chapter_max_words must be between 500 and 100000"})
+	}
+	if raw.ChapterMinWords != nil && raw.ChapterMaxWords != nil && *raw.ChapterMinWords > *raw.ChapterMaxWords {
+		return d.CreatorWorkspacePreferences{}, d.ErrValidationFailed(map[string]any{"reason": "chapter_min_words must be <= chapter_max_words"})
+	}
+	if raw.ChapterMinWords != nil && raw.ChapterTargetWords != nil && *raw.ChapterMinWords > *raw.ChapterTargetWords {
+		return d.CreatorWorkspacePreferences{}, d.ErrValidationFailed(map[string]any{"reason": "chapter_min_words must be <= chapter_target_words"})
+	}
+	if raw.ChapterTargetWords != nil && raw.ChapterMaxWords != nil && *raw.ChapterTargetWords > *raw.ChapterMaxWords {
+		return d.CreatorWorkspacePreferences{}, d.ErrValidationFailed(map[string]any{"reason": "chapter_target_words must be <= chapter_max_words"})
+	}
 	if strings.TrimSpace(raw.ApprovalMode) != "" {
 		if _, ok := d.NormalizeApprovalMode(strings.TrimSpace(raw.ApprovalMode)); !ok {
 			return d.CreatorWorkspacePreferences{}, d.ErrValidationFailed(map[string]any{"reason": "invalid approval_mode"})
@@ -305,27 +323,36 @@ func (s *RunService) normalizeAndValidateWorkspacePrefs(ctx context.Context, ten
 	}
 
 	return d.CreatorWorkspacePreferences{
-		ScopeKey:         workspaceScopeKey(novelID),
-		LeadModelID:      leadPtr,
-		DecisionModelID:  decPtr,
-		ThinkingEnabled:  thinking,
-		ReasoningEffort:  effort,
-		ServiceTier:      tier,
-		Temperature:      raw.Temperature,
-		ApprovalMode:     strings.TrimSpace(raw.ApprovalMode),
-		WebSearchEnabled: raw.WebSearchEnabled,
-		McpEnabled:       raw.McpEnabled,
-		MaxBudgetMicros:  raw.MaxBudgetMicros,
+		ScopeKey:           workspaceScopeKey(novelID),
+		LeadModelID:        leadPtr,
+		DecisionModelID:    decPtr,
+		ThinkingEnabled:    thinking,
+		ReasoningEffort:    effort,
+		ServiceTier:        tier,
+		Temperature:        raw.Temperature,
+		ApprovalMode:       strings.TrimSpace(raw.ApprovalMode),
+		WebSearchEnabled:   raw.WebSearchEnabled,
+		McpEnabled:         raw.McpEnabled,
+		MaxBudgetMicros:    raw.MaxBudgetMicros,
+		ChapterMinWords:    raw.ChapterMinWords,
+		ChapterTargetWords: raw.ChapterTargetWords,
+		ChapterMaxWords:    raw.ChapterMaxWords,
 	}, nil
 }
 
 func defaultWorkspacePrefs(scopeKey string) d.CreatorWorkspacePreferences {
 	tr := true
+	minW := d.DefaultChapterMinWords
+	targetW := d.DefaultChapterTargetWords
+	maxW := d.DefaultChapterMaxWords
 	return d.CreatorWorkspacePreferences{
-		ScopeKey:         scopeKey,
-		ApprovalMode:     string(d.ApprovalModeDecisionAuto),
-		WebSearchEnabled: &tr,
-		McpEnabled:       &tr,
+		ScopeKey:           scopeKey,
+		ApprovalMode:       string(d.ApprovalModeDecisionAuto),
+		WebSearchEnabled:   &tr,
+		McpEnabled:         &tr,
+		ChapterMinWords:    &minW,
+		ChapterTargetWords: &targetW,
+		ChapterMaxWords:    &maxW,
 	}
 }
 
@@ -372,12 +399,38 @@ func mergeWorkspacePrefs(base d.CreatorWorkspacePreferences, global, novel *d.Cr
 			v := *src.MaxBudgetMicros
 			out.MaxBudgetMicros = &v
 		}
+		if src.ChapterMinWords != nil {
+			v := *src.ChapterMinWords
+			out.ChapterMinWords = &v
+		}
+		if src.ChapterTargetWords != nil {
+			v := *src.ChapterTargetWords
+			out.ChapterTargetWords = &v
+		}
+		if src.ChapterMaxWords != nil {
+			v := *src.ChapterMaxWords
+			out.ChapterMaxWords = &v
+		}
 		if !src.UpdatedAt.IsZero() {
 			out.UpdatedAt = src.UpdatedAt
 		}
 	}
 	apply(global)
 	apply(novel)
+	if out.ChapterMinWords != nil && out.ChapterMaxWords != nil && *out.ChapterMinWords > *out.ChapterMaxWords {
+		v := *out.ChapterMinWords
+		out.ChapterMaxWords = &v
+	}
+	if out.ChapterTargetWords != nil {
+		if out.ChapterMinWords != nil && *out.ChapterTargetWords < *out.ChapterMinWords {
+			v := *out.ChapterMinWords
+			out.ChapterTargetWords = &v
+		}
+		if out.ChapterMaxWords != nil && *out.ChapterTargetWords > *out.ChapterMaxWords {
+			v := *out.ChapterMaxWords
+			out.ChapterTargetWords = &v
+		}
+	}
 	return out
 }
 
