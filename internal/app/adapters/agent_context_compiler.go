@@ -124,14 +124,33 @@ func (c *AgentContextCompiler) CompileRunContext(ctx context.Context, input agen
 			if novel.Category != "" {
 				nb.WriteString(" | Category: " + novel.Category)
 			}
+			if novel.TargetWords > 0 {
+				nb.WriteString(fmt.Sprintf(" | TargetWords: %d", novel.TargetWords))
+			}
+			if novel.TargetCompletionDate != nil && strings.TrimSpace(*novel.TargetCompletionDate) != "" {
+				nb.WriteString(" | TargetCompletionDate: " + strings.TrimSpace(*novel.TargetCompletionDate))
+			}
 			if novel.Logline != "" {
-				nb.WriteString("\nLogline: " + truncateRunes(novel.Logline, 240))
+				nb.WriteString("\nLogline: " + truncateRunes(novel.Logline, 400))
 			}
 			if novel.Summary != "" {
-				nb.WriteString("\nSummary: " + truncateRunes(novel.Summary, 600))
+				nb.WriteString("\nSummary: " + truncateRunes(novel.Summary, 1200))
 			}
-			if novel.Tone != "" || novel.NarrativePOV != "" {
-				nb.WriteString(fmt.Sprintf("\nTone: %s | POV: %s", novel.Tone, novel.NarrativePOV))
+			var styleParts []string
+			if strings.TrimSpace(novel.Tone) != "" {
+				styleParts = append(styleParts, "Tone: "+strings.TrimSpace(novel.Tone))
+			}
+			if strings.TrimSpace(novel.NarrativePOV) != "" {
+				styleParts = append(styleParts, "POV: "+strings.TrimSpace(novel.NarrativePOV))
+			}
+			if strings.TrimSpace(novel.TargetAudience) != "" {
+				styleParts = append(styleParts, "TargetAudience: "+strings.TrimSpace(novel.TargetAudience))
+			}
+			if len(styleParts) > 0 {
+				nb.WriteString("\n" + strings.Join(styleParts, " | "))
+			}
+			if len(novel.Tags) > 0 {
+				nb.WriteString("\nTags: " + strings.Join(novel.Tags, "、"))
 			}
 			appendLayer("novel_meta", "novel_meta", nb.String(), 1)
 		}

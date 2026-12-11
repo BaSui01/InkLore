@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowRight,
   BookMarked,
@@ -120,6 +120,57 @@ export function WorldviewDetailPanel({
   const { t } = useTranslation();
   const toast = useToast();
   const api = getApiSDK();
+
+  const novelRef = useRef(novel);
+  novelRef.current = novel;
+
+  const patchNovelField = useCallback(
+    async (
+      patch: Partial<{
+        logline: string;
+        summary: string;
+        tone: string;
+        narrative_pov: string;
+        target_audience: string;
+        cover_file_id: string | null;
+        cover_prompt: string;
+      }>,
+      diagKey: string
+    ) => {
+      const cur = novelRef.current;
+      if (!cur) return;
+      try {
+        const updated = await api.content.updateNovel(cur.id, {
+          expected_revision: cur.revision,
+          title: cur.title,
+          summary: patch.summary !== undefined ? patch.summary : cur.summary || "",
+          category: cur.category || "未分类",
+          target_words: cur.target_words ?? 100000,
+          target_completion_date: cur.target_completion_date || null,
+          logline: patch.logline !== undefined ? patch.logline : cur.logline || "",
+          tags: cur.tags || [],
+          tone: patch.tone !== undefined ? patch.tone : cur.tone || "",
+          narrative_pov:
+            patch.narrative_pov !== undefined ? patch.narrative_pov : cur.narrative_pov || "",
+          target_audience:
+            patch.target_audience !== undefined
+              ? patch.target_audience
+              : cur.target_audience || "",
+          cover_file_id:
+            patch.cover_file_id !== undefined ? patch.cover_file_id : cur.cover_file_id ?? null,
+          cover_prompt:
+            patch.cover_prompt !== undefined ? patch.cover_prompt : cur.cover_prompt ?? "",
+        });
+        novelRef.current = updated;
+        onNovelUpdated(updated);
+      } catch (err) {
+        reportSafeDiagnostic(diagKey, err);
+        toast.error(safeErrorText(err, t));
+        throw err;
+      }
+    },
+    [api.content, onNovelUpdated, t, toast]
+  );
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -442,178 +493,168 @@ export function WorldviewDetailPanel({
                 </div>
               </div>
             )}
-              <div className="flex flex-col sm:flex-row gap-5 items-start">
-                <VisualAssetFrame
-                  novelId={novelId}
-                  fileId={novel.cover_file_id}
-                  title={novel.title}
-                  generateLabel="AI 生成封面"
-                  emptyLabel="暂无书籍封面"
-                  mediaAssets={mediaAssets}
-                  onMediaGenerated={onMediaGenerated}
-                  buildDefaultPrompt={() =>
-                    [
-                      novel.cover_prompt?.trim(),
-                      novel.title ? `小说《${novel.title}》竖版精装封面` : "",
-                      novel.category ? `题材：${novel.category}` : "",
-                      novel.tone ? `氛围基调：${novel.tone}` : "",
-                      novel.logline || novel.summary || "",
-                    ]
-                      .filter(Boolean)
-                      .join("，")
-                  }
-                  onBoundFileId={async (nextFileId, promptUsed) => {
-                    const updated = await api.content.updateNovel(novel.id, {
-                      expected_revision: novel.revision,
-                      title: novel.title,
-                      summary: novel.summary || "",
-                      category: novel.category || "未分类",
-                      target_words: novel.target_words ?? 100000,
-                      target_completion_date: novel.target_completion_date || null,
-                      logline: novel.logline || "",
-                      tags: novel.tags || [],
-                      tone: novel.tone || "",
-                      narrative_pov: novel.narrative_pov || "",
-                      target_audience: novel.target_audience || "",
-                      cover_file_id: nextFileId,
-                      cover_prompt: promptUsed ?? novel.cover_prompt ?? "",
-                    });
-                    onNovelUpdated(updated);
-                  }}
-                />
-
-                <div className="flex-1 min-w-0 w-full space-y-4">
-                  {(() => {
-                    const draftWordsTotal = chapters.reduce((acc, ch) => acc + (ch.word_count || 0), 0);
-                    const displayedWords = Math.max(novel.word_count || 0, draftWordsTotal);
-                    const progressPct =
-                      novel.target_words > 0
-                        ? Math.min(100, Math.round((displayedWords / novel.target_words) * 100))
-                        : 0;
-                    const showDraftHint = novel.word_count === 0 && draftWordsTotal > 0;
-                    return (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/55 p-3.5 tabular-nums transition-colors hover:border-[var(--border-control)]">
-                          <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-[var(--text-muted)]">
-                            <span className="inline-flex items-center gap-1.5">
-                              <PenLine className="w-3.5 h-3.5 text-[var(--action-primary)]" />
-                              <span>写作字数进度</span>
-                            </span>
-                            {showDraftHint ? (
-                              <span className="text-[10px] font-normal text-[var(--text-muted)]">
-                                含草稿 {chapters.length} 章
-                              </span>
-                            ) : novel.target_words > 0 ? (
-                              <span className="font-mono text-[10.5px]">{progressPct}%</span>
-                            ) : null}
-                          </div>
-                          <div className="mt-1.5 text-sm font-mono font-bold text-[var(--text-primary)]">
-                            {displayedWords.toLocaleString()} / {novel.target_words.toLocaleString()} 字
-                          </div>
-                          {novel.target_words > 0 && (
-                            <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-[var(--border-subtle)]/70">
-                              <div
-                                className="h-full rounded-full bg-[var(--action-primary)] transition-all"
-                                style={{ width: `${progressPct}%` }}
-                              />
-                            </div>
-                          )}
-                        </div>
-
-                        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/55 p-3.5 transition-colors hover:border-[var(--border-control)]">
-                          <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--text-muted)]">
-                            <Feather className="w-3.5 h-3.5 text-[var(--action-primary)]" />
-                            <span>基调文风</span>
-                          </div>
-                          <div className="mt-1.5 text-sm font-medium text-[var(--text-primary)] line-clamp-2">
-                            {novel.tone?.trim() || "未设置"}
-                          </div>
-                        </div>
-
-                        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/55 p-3.5 transition-colors hover:border-[var(--border-control)]">
-                          <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--text-muted)]">
-                            <Compass className="w-3.5 h-3.5 text-[var(--action-primary)]" />
-                            <span>叙事视角</span>
-                          </div>
-                          <div className="mt-1.5 text-sm font-medium text-[var(--text-primary)]">
-                            {novel.narrative_pov?.trim() || "未设置"}
-                          </div>
-                        </div>
-
-                        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/55 p-3.5 tabular-nums transition-colors hover:border-[var(--border-control)]">
-                          <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-[var(--text-muted)]">
-                            <span className="inline-flex items-center gap-1.5">
-                              <Users className="w-3.5 h-3.5 text-[var(--action-primary)]" />
-                              <span>目标读者</span>
-                            </span>
-                            {novel.target_completion_date ? (
-                              <span className="inline-flex items-center gap-1 font-mono text-[10.5px]">
-                                <CalendarClock className="w-3 h-3" />
-                                {novel.target_completion_date}
-                              </span>
-                            ) : null}
-                          </div>
-                          <div className="mt-1.5 text-sm font-medium text-[var(--text-primary)] truncate">
-                            {novel.target_audience?.trim() || "未设置"}
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })()}
-
-                  <div className="flex flex-wrap items-center gap-2 text-[11.5px] text-[var(--text-secondary)]">
-                    <span className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)]/45 px-2.5 py-1 tabular-nums">
-                      <Users className="w-3.5 h-3.5 text-[var(--action-primary)]" />
-                      <span>角色</span>
-                      <span className="font-mono font-semibold text-[var(--text-primary)]">{characters.length}</span>
-                    </span>
-                    <span className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)]/45 px-2.5 py-1 tabular-nums">
-                      <Library className="w-3.5 h-3.5 text-[var(--action-primary)]" />
-                      <span>设定词条</span>
-                      <span className="font-mono font-semibold text-[var(--text-primary)]">{allLore.length}</span>
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => onSelectCenter({ kind: "worldview_graph" })}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)]/45 px-2.5 py-1 tabular-nums transition-colors hover:border-[var(--action-primary)]/40 hover:text-[var(--action-primary)] cursor-pointer"
-                    >
-                      <Network className="w-3.5 h-3.5 text-[var(--action-primary)]" />
-                      <span>关系连线</span>
-                      <span className="font-mono font-semibold text-[var(--text-primary)]">{relations.length}</span>
-                    </button>
-                  </div>
-
-                  <InlineEditableBlock
-                    label="核心卖点"
-                    icon={<Sparkles className="w-3.5 h-3.5 text-[var(--action-primary)]" />}
-                    value={novel.logline || ""}
-                    emptyText="暂未填写一句话核心卖点，点击此处直接填写..."
-                    minRows={2}
-                    onSave={async (nextLogline) => {
-                      try {
-                        const updated = await api.content.updateNovel(novel.id, {
-                          expected_revision: novel.revision,
-                          title: novel.title,
-                          summary: novel.summary || "",
-                          category: novel.category || "未分类",
-                          target_words: novel.target_words ?? 100000,
-                          target_completion_date: novel.target_completion_date || null,
-                          logline: nextLogline.trim(),
-                          tags: novel.tags || [],
-                          tone: novel.tone || "",
-                          narrative_pov: novel.narrative_pov || "",
-                          target_audience: novel.target_audience || "",
-                          cover_file_id: novel.cover_file_id ?? null,
-                          cover_prompt: novel.cover_prompt ?? "",
-                        });
-                        onNovelUpdated(updated);
-                      } catch (err) {
-                        reportSafeDiagnostic("creator.book_logline_inline_save_failed", err);
-                        toast.error(safeErrorText(err, t));
-                        throw err;
-                      }
+              <div className="@container flex flex-col gap-5 items-start">
+                <div className="w-full flex flex-col @[560px]:flex-row gap-5 items-start">
+                  <VisualAssetFrame
+                    novelId={novelId}
+                    fileId={novel.cover_file_id}
+                    title={novel.title}
+                    generateLabel="AI 生成封面"
+                    emptyLabel="暂无书籍封面"
+                    mediaAssets={mediaAssets}
+                    onMediaGenerated={onMediaGenerated}
+                    buildDefaultPrompt={() =>
+                      [
+                        novel.cover_prompt?.trim(),
+                        novel.title ? `小说《${novel.title}》竖版精装封面` : "",
+                        novel.category ? `题材：${novel.category}` : "",
+                        novel.tone ? `氛围基调：${novel.tone}` : "",
+                        novel.logline || novel.summary || "",
+                      ]
+                        .filter(Boolean)
+                        .join("，")
+                    }
+                    onBoundFileId={async (nextFileId, promptUsed) => {
+                      await patchNovelField(
+                        {
+                          cover_file_id: nextFileId,
+                          cover_prompt: promptUsed ?? novel.cover_prompt ?? "",
+                        },
+                        "creator.book_cover_bind_failed"
+                      );
                     }}
                   />
+
+                  <div className="flex-1 min-w-0 w-full space-y-4">
+                    {(() => {
+                      const draftWordsTotal = chapters.reduce((acc, ch) => acc + (ch.word_count || 0), 0);
+                      const displayedWords = Math.max(novel.word_count || 0, draftWordsTotal);
+                      const progressPct =
+                        novel.target_words > 0
+                          ? Math.min(100, Math.round((displayedWords / novel.target_words) * 100))
+                          : 0;
+                      const showDraftHint = novel.word_count === 0 && draftWordsTotal > 0;
+                      return (
+                        <div className="grid grid-cols-1 @[420px]:grid-cols-2 gap-3">
+                          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/55 p-3.5 tabular-nums transition-colors hover:border-[var(--border-control)]">
+                            <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-[var(--text-muted)]">
+                              <span className="inline-flex items-center gap-1.5">
+                                <PenLine className="w-3.5 h-3.5 text-[var(--action-primary)]" />
+                                <span>写作字数进度</span>
+                              </span>
+                              {showDraftHint ? (
+                                <span className="text-[10px] font-normal text-[var(--text-muted)]">
+                                  含草稿 {chapters.length} 章
+                                </span>
+                              ) : novel.target_words > 0 ? (
+                                <span className="font-mono text-[10.5px]">{progressPct}%</span>
+                              ) : null}
+                            </div>
+                            <div className="mt-1.5 text-sm font-mono font-bold text-[var(--text-primary)]">
+                              {displayedWords.toLocaleString()} / {novel.target_words.toLocaleString()} 字
+                            </div>
+                            {novel.target_words > 0 && (
+                              <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-[var(--border-subtle)]/70">
+                                <div
+                                  className="h-full rounded-full bg-[var(--action-primary)] transition-all"
+                                  style={{ width: `${progressPct}%` }}
+                                />
+                              </div>
+                            )}
+                          </div>
+
+                          <InlineEditableBlock
+                            label="基调文风"
+                            icon={<Feather className="w-3.5 h-3.5 text-[var(--action-primary)]" />}
+                            value={novel.tone || ""}
+                            emptyText="填写基调与文风..."
+                            minRows={1}
+                            className="p-3.5 sm:p-3.5 space-y-1"
+                            onSave={(nextTone) =>
+                              patchNovelField(
+                                { tone: nextTone.trim() },
+                                "creator.book_tone_inline_save_failed"
+                              )
+                            }
+                          />
+
+                          <InlineEditableBlock
+                            label="叙事视角"
+                            icon={<Compass className="w-3.5 h-3.5 text-[var(--action-primary)]" />}
+                            value={novel.narrative_pov || ""}
+                            emptyText="填写叙事视角..."
+                            minRows={1}
+                            className="p-3.5 sm:p-3.5 space-y-1"
+                            onSave={(nextPov) =>
+                              patchNovelField(
+                                { narrative_pov: nextPov.trim() },
+                                "creator.book_pov_inline_save_failed"
+                              )
+                            }
+                          />
+
+                          <InlineEditableBlock
+                            label="目标读者"
+                            icon={<Users className="w-3.5 h-3.5 text-[var(--action-primary)]" />}
+                            headerExtra={
+                              novel.target_completion_date ? (
+                                <span className="inline-flex items-center gap-1 font-mono text-[10.5px] text-[var(--text-muted)]">
+                                  <CalendarClock className="w-3 h-3" />
+                                  {novel.target_completion_date}
+                                </span>
+                              ) : null
+                            }
+                            value={novel.target_audience || ""}
+                            emptyText="填写目标读者画像..."
+                            minRows={1}
+                            className="p-3.5 sm:p-3.5 space-y-1"
+                            onSave={(nextAudience) =>
+                              patchNovelField(
+                                { target_audience: nextAudience.trim() },
+                                "creator.book_audience_inline_save_failed"
+                              )
+                            }
+                          />
+                        </div>
+                      );
+                    })()}
+
+                    <div className="flex flex-wrap items-center gap-2 text-[11.5px] text-[var(--text-secondary)]">
+                      <span className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)]/45 px-2.5 py-1 tabular-nums">
+                        <Users className="w-3.5 h-3.5 text-[var(--action-primary)]" />
+                        <span>角色</span>
+                        <span className="font-mono font-semibold text-[var(--text-primary)]">{characters.length}</span>
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)]/45 px-2.5 py-1 tabular-nums">
+                        <Library className="w-3.5 h-3.5 text-[var(--action-primary)]" />
+                        <span>设定词条</span>
+                        <span className="font-mono font-semibold text-[var(--text-primary)]">{allLore.length}</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => onSelectCenter({ kind: "worldview_graph" })}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)]/45 px-2.5 py-1 tabular-nums transition-colors hover:border-[var(--action-primary)]/40 hover:text-[var(--action-primary)] cursor-pointer"
+                      >
+                        <Network className="w-3.5 h-3.5 text-[var(--action-primary)]" />
+                        <span>关系连线</span>
+                        <span className="font-mono font-semibold text-[var(--text-primary)]">{relations.length}</span>
+                      </button>
+                    </div>
+
+                    <InlineEditableBlock
+                      label="核心卖点"
+                      icon={<Sparkles className="w-3.5 h-3.5 text-[var(--action-primary)]" />}
+                      value={novel.logline || ""}
+                      emptyText="暂未填写一句话核心卖点，点击此处直接填写..."
+                      minRows={2}
+                      onSave={(nextLogline) =>
+                        patchNovelField(
+                          { logline: nextLogline.trim() },
+                          "creator.book_logline_inline_save_failed"
+                        )
+                      }
+                    />
+                  </div>
                 </div>
               </div>
 
@@ -623,30 +664,12 @@ export function WorldviewDetailPanel({
                 value={novel.summary || ""}
                 emptyText="暂未填写书籍简介，点击此处直接撰写..."
                 minRows={8}
-                onSave={async (nextSummary) => {
-                  try {
-                    const updated = await api.content.updateNovel(novel.id, {
-                      expected_revision: novel.revision,
-                      title: novel.title,
-                      summary: nextSummary.trim(),
-                      category: novel.category || "未分类",
-                      target_words: novel.target_words ?? 100000,
-                      target_completion_date: novel.target_completion_date || null,
-                      logline: novel.logline || "",
-                      tags: novel.tags || [],
-                      tone: novel.tone || "",
-                      narrative_pov: novel.narrative_pov || "",
-                      target_audience: novel.target_audience || "",
-                      cover_file_id: novel.cover_file_id ?? null,
-                      cover_prompt: novel.cover_prompt ?? "",
-                    });
-                    onNovelUpdated(updated);
-                  } catch (err) {
-                    reportSafeDiagnostic("creator.book_summary_inline_save_failed", err);
-                    toast.error(safeErrorText(err, t));
-                    throw err;
-                  }
-                }}
+                onSave={(nextSummary) =>
+                  patchNovelField(
+                    { summary: nextSummary.trim() },
+                    "creator.book_summary_inline_save_failed"
+                  )
+                }
               />
 
               {(novel.tags?.length || 0) > 0 && (

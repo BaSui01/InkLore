@@ -39,13 +39,17 @@ func TestContextCompilerAssemblesBudgetedLayers(t *testing.T) {
 	svc, err := contentapp.New(contentapp.Options{
 		Repo: compilerStubRepo{
 			novel: contentdomain.Novel{
-				ID:       novelID,
-				TenantID: tenantID,
-				OwnerID:  userID,
-				Title:    "星穹孤灯",
-				Category: "科幻悬疑",
-				Status:   "active",
-				Logline:  "一盏熄灭千年的观测灯塔再次亮起",
+				ID:             novelID,
+				TenantID:       tenantID,
+				OwnerID:        userID,
+				Title:          "星穹孤灯",
+				Category:       "科幻悬疑",
+				Status:         "active",
+				Logline:        "一盏熄灭千年的观测灯塔再次亮起",
+				Tone:           "冷峻悬疑",
+				NarrativePOV:   "第三人称有限视角",
+				TargetAudience: "硬核科幻悬疑读者",
+				Tags:           []string{"太空歌剧", "悬疑"},
 			},
 			body: contentdomain.ChapterRecord{
 				Chapter: contentdomain.Chapter{
@@ -91,6 +95,11 @@ func TestContextCompilerAssemblesBudgetedLayers(t *testing.T) {
 	}
 	if !strings.Contains(res.ContextText, "星穹孤灯") || !strings.Contains(res.ContextText, "第二章 潮汐回响") || !strings.Contains(res.ContextText, "第一章 寒潮") {
 		t.Fatalf("expected novel, current chapter, and recent chapter layers, got: %s", res.ContextText)
+	}
+	for _, needle := range []string{"冷峻悬疑", "第三人称有限视角", "硬核科幻悬疑读者", "太空歌剧"} {
+		if !strings.Contains(res.ContextText, needle) {
+			t.Fatalf("expected <novel_meta> to inject %q by default, got: %s", needle, res.ContextText)
+		}
 	}
 	var assembly map[string]any
 	if err := json.Unmarshal(res.Assembly, &assembly); err != nil {
