@@ -877,12 +877,12 @@ export function BillingRulesPanel({
           <table className="w-full text-xs text-left">
             <thead className="bg-[var(--bg-subtle)]/90 backdrop-blur-xs text-[var(--text-secondary)] border-b border-[var(--border-decorative)] font-mono tracking-wider sticky top-0 z-10">
               <tr>
-                <th className="p-3.5 font-semibold">{t("admin.users.pricing_col_model")}</th>
-                <th className="p-3.5 font-semibold">{t("admin.users.pricing_currency")}</th>
-                <th className="p-3.5 font-semibold">expr_source</th>
-                <th className="p-3.5 font-semibold">compiled_ast_hash</th>
-                <th className="p-3.5 font-semibold">v</th>
-                <th className="p-3.5 font-semibold">{t("admin.users.pricing_col_effective")}</th>
+                <th scope="col" className="p-3.5 font-semibold">{t("admin.users.pricing_col_model")}</th>
+                <th scope="col" className="p-3.5 font-semibold">{t("admin.users.pricing_currency")}</th>
+                <th scope="col" className="p-3.5 font-semibold">expr_source</th>
+                <th scope="col" className="p-3.5 font-semibold">compiled_ast_hash</th>
+                <th scope="col" className="p-3.5 font-semibold">v</th>
+                <th scope="col" className="p-3.5 font-semibold">{t("admin.users.pricing_col_effective")}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--border-subtle)] text-[var(--text-secondary)] tabular-nums">

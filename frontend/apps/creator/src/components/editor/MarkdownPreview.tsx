@@ -174,6 +174,7 @@ export function MarkdownPreview({ content, className }: MarkdownPreviewProps) {
                   const align = alignments[colIdx] ?? "left";
                   return (
                     <th
+                      scope="col"
                       key={`th-${idx}-${colIdx}`}
                       style={{ textAlign: align }}
                       className="px-2.5 py-1.5 font-semibold text-[var(--text-primary)] whitespace-nowrap"

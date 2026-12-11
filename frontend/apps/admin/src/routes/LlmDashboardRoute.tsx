@@ -478,11 +478,11 @@ export function LlmDashboardRoute() {
                     <table className="admin-table w-full text-xs text-left">
                       <thead className="sticky top-0 z-10 backdrop-blur-md">
                         <tr>
-                          <th className="pl-5 pr-2 py-3">{t("admin.dashboard.col_provider")}</th>
-                          <th className="px-2 py-3">{t("admin.dashboard.col_model")}</th>
-                          <th className="px-2 py-3">{t("admin.dashboard.col_endpoint")}</th>
-                          <th className="px-2 py-3">{t("admin.dashboard.col_rpm")}</th>
-                          <th className="pl-2 pr-5 py-3 text-right">{t("admin.dashboard.col_status")}</th>
+                          <th scope="col" className="pl-5 pr-2 py-3">{t("admin.dashboard.col_provider")}</th>
+                          <th scope="col" className="px-2 py-3">{t("admin.dashboard.col_model")}</th>
+                          <th scope="col" className="px-2 py-3">{t("admin.dashboard.col_endpoint")}</th>
+                          <th scope="col" className="px-2 py-3">{t("admin.dashboard.col_rpm")}</th>
+                          <th scope="col" className="pl-2 pr-5 py-3 text-right">{t("admin.dashboard.col_status")}</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[var(--border-subtle)] text-[var(--text-secondary)]">
@@ -619,13 +619,13 @@ export function LlmDashboardRoute() {
                     <table className="admin-table w-full text-xs text-left">
                       <thead className="sticky top-0 z-10 backdrop-blur-md">
                         <tr>
-                          <th className="pl-5 pr-2 py-3">{t("admin.dashboard.col_invocation_id")}</th>
-                          <th className="px-2 py-3">{t("admin.dashboard.col_model")}</th>
-                          <th className="px-2 py-3">{t("admin.dashboard.col_input_tokens")}</th>
-                          <th className="px-2 py-3">{t("admin.dashboard.col_output_tokens")}</th>
-                          <th className="px-2 py-3">{t("admin.dashboard.col_cost")}</th>
-                          <th className="px-2 py-3">{t("admin.dashboard.col_duration")}</th>
-                          <th className="pl-2 pr-5 py-3 text-right">{t("admin.dashboard.col_status")}</th>
+                          <th scope="col" className="pl-5 pr-2 py-3">{t("admin.dashboard.col_invocation_id")}</th>
+                          <th scope="col" className="px-2 py-3">{t("admin.dashboard.col_model")}</th>
+                          <th scope="col" className="px-2 py-3">{t("admin.dashboard.col_input_tokens")}</th>
+                          <th scope="col" className="px-2 py-3">{t("admin.dashboard.col_output_tokens")}</th>
+                          <th scope="col" className="px-2 py-3">{t("admin.dashboard.col_cost")}</th>
+                          <th scope="col" className="px-2 py-3">{t("admin.dashboard.col_duration")}</th>
+                          <th scope="col" className="pl-2 pr-5 py-3 text-right">{t("admin.dashboard.col_status")}</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[var(--border-subtle)] text-[var(--text-secondary)] font-mono tabular-nums">

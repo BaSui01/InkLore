@@ -903,31 +903,31 @@ export function ChannelsRoute() {
                   <table className="admin-table w-full min-w-[1080px] text-xs text-left">
                     <thead className="sticky top-0 z-10 backdrop-blur-md">
                       <tr>
-                        <th className="px-4 py-3">
+                        <th scope="col" className="px-4 py-3">
                           {t("admin.channels.col_provider")}
                         </th>
-                        <th className="px-4 py-3">
+                        <th scope="col" className="px-4 py-3">
                           {t("admin.channels.col_title")}
                         </th>
-                        <th className="px-4 py-3">
+                        <th scope="col" className="px-4 py-3">
                           {t("admin.channels.col_endpoint")}
                         </th>
-                        <th className="px-4 py-3">
+                        <th scope="col" className="px-4 py-3">
                           {t("admin.channels.col_weight")}
                         </th>
-                        <th className="px-4 py-3">
+                        <th scope="col" className="px-4 py-3">
                           {t("admin.channels.col_rpm")}
                         </th>
-                        <th className="px-4 py-3">
+                        <th scope="col" className="px-4 py-3">
                           {t("admin.channels.col_concurrency")}
                         </th>
-                        <th className="px-4 py-3">
+                        <th scope="col" className="px-4 py-3">
                           {t("admin.channels.col_breaker")}
                         </th>
-                        <th className="px-4 py-3">
+                        <th scope="col" className="px-4 py-3">
                           {t("admin.channels.col_status")}
                         </th>
-                        <th className="px-4 py-3 !text-right">
+                        <th scope="col" className="px-4 py-3 !text-right">
                           {t("admin.channels.col_actions")}
                         </th>
                       </tr>

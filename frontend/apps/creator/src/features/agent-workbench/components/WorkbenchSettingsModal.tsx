@@ -2662,16 +2662,16 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                               <table className="w-full border-collapse text-left text-xs">
                                 <thead className="sticky top-0 z-10 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)]/95 backdrop-blur-xs text-[10.5px] font-semibold text-[var(--text-muted)]">
                                   <tr>
-                                    <th className="px-3.5 py-2 font-semibold">
+                                    <th scope="col" className="px-3.5 py-2 font-semibold">
                                       {zh ? "模型与档位" : "Model & Tier"}
                                     </th>
-                                    <th className="px-3 py-2 font-semibold">
+                                    <th scope="col" className="px-3 py-2 font-semibold">
                                       {zh ? "Token 用量" : "Tokens"}
                                     </th>
-                                    <th className="px-3 py-2 font-semibold">
+                                    <th scope="col" className="px-3 py-2 font-semibold">
                                       {zh ? "记录时间" : "Recorded At"}
                                     </th>
-                                    <th className="px-3.5 py-2 text-right font-semibold">
+                                    <th scope="col" className="px-3.5 py-2 text-right font-semibold">
                                       {zh ? "费用" : "Cost"}
                                     </th>
                                   </tr>

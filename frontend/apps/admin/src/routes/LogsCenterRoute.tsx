@@ -1195,9 +1195,9 @@ export function LogsCenterRoute() {
                     <table className="w-full min-w-[430px] text-left text-xs">
                       <thead className="bg-[var(--bg-subtle)] text-[var(--text-secondary)]">
                         <tr>
-                          <th className="p-3">{t("admin.audit.detail_change_field")}</th>
-                          <th className="p-3">{t("admin.audit.detail_change_before")}</th>
-                          <th className="p-3">{t("admin.audit.detail_change_after")}</th>
+                          <th scope="col" className="p-3">{t("admin.audit.detail_change_field")}</th>
+                          <th scope="col" className="p-3">{t("admin.audit.detail_change_before")}</th>
+                          <th scope="col" className="p-3">{t("admin.audit.detail_change_after")}</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[var(--border-decorative)]">

@@ -240,11 +240,11 @@ export function ChannelRouteDiagnosticsModal({
                     <table className="w-full text-left border-collapse text-xs">
                       <thead>
                         <tr className="border-b border-[var(--border-subtle)] bg-[var(--table-head-bg)] text-[11px] text-[var(--text-muted)]">
-                          <th className="px-3 py-2">{t("admin.channels.col_title")}</th>
-                          <th className="px-3 py-2">{t("admin.channels.route_sim_role")}</th>
-                          <th className="px-3 py-2">{t("admin.channels.col_protocol")}</th>
-                          <th className="px-3 py-2">P / W</th>
-                          <th className="px-3 py-2">{t("admin.channels.route_sim_status")}</th>
+                          <th scope="col" className="px-3 py-2">{t("admin.channels.col_title")}</th>
+                          <th scope="col" className="px-3 py-2">{t("admin.channels.route_sim_role")}</th>
+                          <th scope="col" className="px-3 py-2">{t("admin.channels.col_protocol")}</th>
+                          <th scope="col" className="px-3 py-2">P / W</th>
+                          <th scope="col" className="px-3 py-2">{t("admin.channels.route_sim_status")}</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[var(--border-subtle)]">
@@ -303,11 +303,11 @@ export function ChannelRouteDiagnosticsModal({
                   <table className="w-full text-left border-collapse text-xs">
                     <thead>
                       <tr className="border-b border-[var(--border-subtle)] bg-[var(--table-head-bg)] text-[11px] text-[var(--text-muted)]">
-                        <th className="px-3 py-2">{t("admin.channels.col_title")}</th>
-                        <th className="px-3 py-2">{t("admin.channels.route_breakers_scope")}</th>
-                        <th className="px-3 py-2">{t("admin.channels.route_breakers_open_keys")}</th>
-                        <th className="px-3 py-2">{t("admin.channels.route_breakers_open_models")}</th>
-                        <th className="px-3 py-2">{t("admin.channels.route_breakers_trips")}</th>
+                        <th scope="col" className="px-3 py-2">{t("admin.channels.col_title")}</th>
+                        <th scope="col" className="px-3 py-2">{t("admin.channels.route_breakers_scope")}</th>
+                        <th scope="col" className="px-3 py-2">{t("admin.channels.route_breakers_open_keys")}</th>
+                        <th scope="col" className="px-3 py-2">{t("admin.channels.route_breakers_open_models")}</th>
+                        <th scope="col" className="px-3 py-2">{t("admin.channels.route_breakers_trips")}</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[var(--border-subtle)]">

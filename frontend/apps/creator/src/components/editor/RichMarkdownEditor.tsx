@@ -138,7 +138,7 @@ function markdownToHtml(md: string): string {
         bodyRows.push(splitRow(lines[i]));
         i++;
       }
-      const thead = `<thead><tr>${headers.map((h) => `<th>${renderInlineMarkdownToHtml(h)}</th>`).join("")}</tr></thead>`;
+      const thead = `<thead><tr>${headers.map((h) => `<th scope="col">${renderInlineMarkdownToHtml(h)}</th>`).join("")}</tr></thead>`;
       const tbody =
         bodyRows.length > 0
           ? `<tbody>${bodyRows

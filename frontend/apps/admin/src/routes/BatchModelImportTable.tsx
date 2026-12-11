@@ -660,14 +660,14 @@ export function BatchModelImportTable({
         <table className="w-full min-w-[980px] text-left text-[11px] border-collapse">
           <thead className="sticky top-0 z-10 bg-[var(--bg-subtle)] border-b border-[var(--border-decorative)] font-mono text-[var(--text-secondary)]">
             <tr>
-              <th className="p-2 w-8"></th>
-              <th className="p-2">{t("admin.models.col_upstream")}</th>
-              <th className="p-2">{t("admin.providers.modal_protocol")} / vendor</th>
-              <th className="p-2">model_type</th>
-              <th className="p-2">context / output / max_in</th>
-              <th className="p-2">{t("admin.models.col_capabilities")}</th>
-              <th className="p-2">{t("admin.channels.batch_type_extra")}</th>
-              <th className="p-2">expr_source (v1)</th>
+              <th scope="col" className="p-2 w-8"></th>
+              <th scope="col" className="p-2">{t("admin.models.col_upstream")}</th>
+              <th scope="col" className="p-2">{t("admin.providers.modal_protocol")} / vendor</th>
+              <th scope="col" className="p-2">model_type</th>
+              <th scope="col" className="p-2">context / output / max_in</th>
+              <th scope="col" className="p-2">{t("admin.models.col_capabilities")}</th>
+              <th scope="col" className="p-2">{t("admin.channels.batch_type_extra")}</th>
+              <th scope="col" className="p-2">expr_source (v1)</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-[var(--border-subtle)]">

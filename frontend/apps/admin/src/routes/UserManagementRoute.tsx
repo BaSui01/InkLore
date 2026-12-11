@@ -669,13 +669,13 @@ export function UserManagementRoute() {
                 <table className="admin-table w-full min-w-[960px] text-xs text-left">
                   <thead className="sticky top-0 z-10 backdrop-blur-md">
                     <tr>
-                      <th className="p-3.5 min-w-[200px]">{t("admin.users.col_user")}</th>
-                      <th className="p-3.5 min-w-[180px]">{t("admin.users.col_email")}</th>
-                      <th className="p-3.5 min-w-[160px]">{t("admin.users.col_roles")}</th>
-                      <th className="p-3.5 min-w-[150px]">{t("admin.billing.wallet_col_quota")}</th>
-                      <th className="p-3.5 min-w-[100px]">{t("admin.users.col_status")}</th>
-                      <th className="p-3.5 min-w-[140px]">{t("admin.users.col_updated_at")}</th>
-                      <th className="p-3.5 min-w-[300px] !text-right">{t("admin.users.col_actions")}</th>
+                      <th scope="col" className="p-3.5 min-w-[200px]">{t("admin.users.col_user")}</th>
+                      <th scope="col" className="p-3.5 min-w-[180px]">{t("admin.users.col_email")}</th>
+                      <th scope="col" className="p-3.5 min-w-[160px]">{t("admin.users.col_roles")}</th>
+                      <th scope="col" className="p-3.5 min-w-[150px]">{t("admin.billing.wallet_col_quota")}</th>
+                      <th scope="col" className="p-3.5 min-w-[100px]">{t("admin.users.col_status")}</th>
+                      <th scope="col" className="p-3.5 min-w-[140px]">{t("admin.users.col_updated_at")}</th>
+                      <th scope="col" className="p-3.5 min-w-[300px] !text-right">{t("admin.users.col_actions")}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[var(--border-subtle)] text-[var(--text-secondary)] tabular-nums">

@@ -1268,17 +1268,17 @@ export function ModelConfigRoute() {
                 <table className="admin-table w-full text-left border-collapse text-xs">
                   <thead className="sticky top-0 z-10 backdrop-blur-md">
                     <tr>
-                      <th className="p-3.5 min-w-[190px]">{t("admin.models.col_title")}</th>
-                      <th className="p-3.5 min-w-[120px]">{t("admin.models.col_provider")}</th>
-                      <th className="p-3.5 min-w-[120px]">{t("admin.models.col_type")}</th>
-                      <th className="p-3.5 min-w-[170px]">{t("admin.models.col_pricing")}</th>
-                      <th className="p-3.5 min-w-[110px]">{t("admin.models.col_channels")}</th>
-                      <th className="p-3.5 min-w-[130px]">
+                      <th scope="col" className="p-3.5 min-w-[190px]">{t("admin.models.col_title")}</th>
+                      <th scope="col" className="p-3.5 min-w-[120px]">{t("admin.models.col_provider")}</th>
+                      <th scope="col" className="p-3.5 min-w-[120px]">{t("admin.models.col_type")}</th>
+                      <th scope="col" className="p-3.5 min-w-[170px]">{t("admin.models.col_pricing")}</th>
+                      <th scope="col" className="p-3.5 min-w-[110px]">{t("admin.models.col_channels")}</th>
+                      <th scope="col" className="p-3.5 min-w-[130px]">
                         {t("admin.models.col_context_window")}
                       </th>
-                      <th className="p-3.5 min-w-[95px]">{t("admin.models.col_readiness")}</th>
-                      <th className="p-3.5 min-w-[80px]">{t("admin.models.col_status")}</th>
-                      <th className="p-3.5 !text-right min-w-[90px]">{t("admin.models.col_actions")}</th>
+                      <th scope="col" className="p-3.5 min-w-[95px]">{t("admin.models.col_readiness")}</th>
+                      <th scope="col" className="p-3.5 min-w-[80px]">{t("admin.models.col_status")}</th>
+                      <th scope="col" className="p-3.5 !text-right min-w-[90px]">{t("admin.models.col_actions")}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[var(--border-subtle)]">

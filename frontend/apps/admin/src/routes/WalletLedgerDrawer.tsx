@@ -266,11 +266,11 @@ export function WalletLedgerDrawer({
             <table className="admin-table w-full text-left border-collapse">
               <thead>
                 <tr>
-                  <th className="p-2.5">{t("admin.billing.ledger_col_time")}</th>
-                  <th className="p-2.5">{t("admin.billing.wallet_tx_kind")}</th>
-                  <th className="p-2.5">{t("admin.billing.ledger_col_amount")}</th>
-                  <th className="p-2.5">{t("admin.billing.ledger_col_balance_after")}</th>
-                  <th className="p-2.5">{t("admin.billing.wallet_note")}</th>
+                  <th scope="col" className="p-2.5">{t("admin.billing.ledger_col_time")}</th>
+                  <th scope="col" className="p-2.5">{t("admin.billing.wallet_tx_kind")}</th>
+                  <th scope="col" className="p-2.5">{t("admin.billing.ledger_col_amount")}</th>
+                  <th scope="col" className="p-2.5">{t("admin.billing.ledger_col_balance_after")}</th>
+                  <th scope="col" className="p-2.5">{t("admin.billing.wallet_note")}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border-subtle)] tabular-nums">

@@ -1250,7 +1250,7 @@ export function WalletsAndGroupsPanel({
           <thead>
             <tr>
               {isStandalone && (
-                <th className="w-10 p-3.5">
+                <th scope="col" className="w-10 p-3.5">
                   <input
                     type="checkbox"
                     checked={allPageSelected}
@@ -1260,13 +1260,13 @@ export function WalletsAndGroupsPanel({
                   />
                 </th>
               )}
-              <th className="p-3.5">{t("admin.users.col_user")}</th>
-              <th className="p-3.5">{t("admin.billing.group_code")}</th>
-              <th className="p-3.5">{t("admin.billing.wallet_balance_usd")}</th>
-              <th className="p-3.5">{t("admin.billing.wallet_recharged_usd")}</th>
-              <th className="p-3.5">{t("admin.billing.wallet_consumed_usd")}</th>
-              <th className="p-3.5">{t("admin.users.col_status")}</th>
-              <th className="p-3.5 !text-right">{t("admin.users.col_actions")}</th>
+              <th scope="col" className="p-3.5">{t("admin.users.col_user")}</th>
+              <th scope="col" className="p-3.5">{t("admin.billing.group_code")}</th>
+              <th scope="col" className="p-3.5">{t("admin.billing.wallet_balance_usd")}</th>
+              <th scope="col" className="p-3.5">{t("admin.billing.wallet_recharged_usd")}</th>
+              <th scope="col" className="p-3.5">{t("admin.billing.wallet_consumed_usd")}</th>
+              <th scope="col" className="p-3.5">{t("admin.users.col_status")}</th>
+              <th scope="col" className="p-3.5 !text-right">{t("admin.users.col_actions")}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-[var(--border-subtle)] tabular-nums">
