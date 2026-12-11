@@ -539,6 +539,7 @@ func (s *Scheduler) executeSubagentDelegation(
 	subStepMessages := make([]d.ModelMessage, 0, maxSubagentIterations*2)
 	subCallHistory := make([]string, 0)
 	subRecoverableRetries := 0
+	subSyntheticEchoNudged := false
 
 	subSpentMicros := parentCP.SpentCostMicros
 	for subIter := 0; subIter < maxSubagentIterations; subIter++ {
@@ -666,6 +667,22 @@ func (s *Scheduler) executeSubagentDelegation(
 			if genOut.FinalText != nil {
 				summary = *genOut.FinalText
 			}
+			if isSyntheticToolStepEcho(summary) {
+				if !subSyntheticEchoNudged {
+					subSyntheticEchoNudged = true
+					subStepMessages = appendStepMessages(subStepMessages, subIter+1, nil, []string{
+						"System correction: Do NOT output literal `[Step N] Invoking tools:` or `<tool_turn />` status lines. Either call a tool cleanly via function calling or output your genuine Chinese summary.",
+					})
+					continue
+				}
+				if cleaned := stripSyntheticToolStepLines(summary); cleaned != "" {
+					summary = cleaned
+				} else {
+					summary = "已完成所派发的工具操作，请主控继续下一步核查。"
+				}
+			} else if cleaned := stripSyntheticToolStepLines(summary); cleaned != "" {
+				summary = cleaned
+			}
 			if strings.TrimSpace(summary) != "" {
 				for _, chunk := range chunkSubagentText(summary, 3000) {
 					if deltaPayload, mErr := json.Marshal(d.TextDeltaPayload{
@@ -772,13 +789,9 @@ func (s *Scheduler) executeSubagentDelegation(
 			})
 			subDurationMs := time.Since(subToolStartedAt).Milliseconds()
 			if execErr != nil || subOut == nil {
-				errMsg := "tool execution error"
-				if execErr != nil {
-					errMsg = execErr.Error()
-				}
-				errCode := "agent.tool_failed"
-				if errors.Is(execErr, d.ErrToolArgumentsInvalid) {
-					errCode = "agent.tool_arguments_invalid"
+				errCode, errMsg := extractToolErrorDetails(execErr, "agent.tool_failed")
+				if errMsg == "" {
+					errMsg = "tool execution error"
 				}
 				resSummary, resPreview := buildToolResultPreview(subTC.ToolKey, "", false, errCode, errMsg)
 				if completedPayload, mErr := json.Marshal(d.ToolCompletedPayload{
@@ -797,7 +810,7 @@ func (s *Scheduler) executeSubagentDelegation(
 				}); mErr == nil {
 					_ = s.appendWorkerEvent(ctx, lease.TenantID, run.ID, "tool.completed", completedPayload)
 				}
-				subStepObs = append(subStepObs, "Tool ("+subTC.ToolKey+") failed: "+errMsg)
+				subStepObs = append(subStepObs, "Tool ("+subTC.ToolKey+", code="+errCode+") failed: "+errMsg+". Adjust arguments or state and retry.")
 				continue
 			}
 			var subErrCodeStr string

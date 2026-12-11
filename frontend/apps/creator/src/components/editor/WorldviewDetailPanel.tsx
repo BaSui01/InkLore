@@ -607,7 +607,6 @@ export function WorldviewDetailPanel({
                           cover_prompt: novel.cover_prompt ?? "",
                         });
                         onNovelUpdated(updated);
-                        toast.success("已更新核心卖点");
                       } catch (err) {
                         reportSafeDiagnostic("creator.book_logline_inline_save_failed", err);
                         toast.error(safeErrorText(err, t));
@@ -622,9 +621,8 @@ export function WorldviewDetailPanel({
                 label="书籍简介与大纲导读"
                 icon={<ScrollText className="w-3.5 h-3.5 text-[var(--action-primary)]" />}
                 value={novel.summary || ""}
-                emptyText="暂未填写书籍简介，点击下方编辑区或切换「编辑」开始撰写..."
+                emptyText="暂未填写书籍简介，点击此处直接撰写..."
                 minRows={8}
-                defaultMode="preview"
                 onSave={async (nextSummary) => {
                   try {
                     const updated = await api.content.updateNovel(novel.id, {
@@ -643,7 +641,6 @@ export function WorldviewDetailPanel({
                       cover_prompt: novel.cover_prompt ?? "",
                     });
                     onNovelUpdated(updated);
-                    toast.success("已更新书籍简介");
                   } catch (err) {
                     reportSafeDiagnostic("creator.book_summary_inline_save_failed", err);
                     toast.error(safeErrorText(err, t));
@@ -760,9 +757,8 @@ export function WorldviewDetailPanel({
                 label="世界观词条内容"
                 icon={<ScrollText className="w-3.5 h-3.5 text-[var(--action-primary)]" />}
                 value={loreItem.description || loreItem.content || ""}
-                emptyText="暂无详细设定描述，点击下方编辑区或切换「编辑」开始撰写..."
+                emptyText="暂无详细设定描述，点击此处直接撰写..."
                 minRows={8}
-                defaultMode="preview"
                 className="flex-1 min-w-0 w-full"
                 onSave={async (nextDesc) => {
                   try {
@@ -776,7 +772,6 @@ export function WorldviewDetailPanel({
                       profile: loreItem.profile || {},
                     });
                     onLoreUpdated(updated);
-                    toast.success("已更新词条内容");
                   } catch (err) {
                     reportSafeDiagnostic("creator.lore_inline_save_failed", err);
                     toast.error(safeErrorText(err, t));
@@ -944,9 +939,8 @@ export function WorldviewDetailPanel({
               label="关系脉络与背景说明"
               icon={<ScrollText className="w-3.5 h-3.5 text-[var(--action-primary)]" />}
               value={relationItem.description || ""}
-              emptyText="暂无关系说明，点击下方编辑区或切换「编辑」开始撰写..."
+              emptyText="暂无关系说明，点击此处直接撰写..."
               minRows={7}
-              defaultMode="preview"
               onSave={async (nextDesc) => {
                 try {
                   const updated = await api.worldview.updateRelation(relationItem.id, {
@@ -959,7 +953,6 @@ export function WorldviewDetailPanel({
                     status: relationItem.status === "retired" ? "retired" : "active",
                   });
                   onRelationUpdated(updated);
-                  toast.success("已更新关系说明");
                 } catch (err) {
                   reportSafeDiagnostic("creator.relation_inline_save_failed", err);
                   toast.error(safeErrorText(err, t));

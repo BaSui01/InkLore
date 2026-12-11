@@ -8,6 +8,7 @@ import (
 	"time"
 
 	d "InkLore/internal/agent/domain"
+	pe "InkLore/internal/platform/errors"
 	"github.com/google/uuid"
 )
 
@@ -106,10 +107,42 @@ func TestRecoverableToolErrorClassifier(t *testing.T) {
 	if !isRecoverableToolError("409", "expected_revision mismatch") {
 		t.Fatal("expected 409 CAS mismatch to be recoverable")
 	}
+	if !isRecoverableToolError("outline.validation_failed", "") {
+		t.Fatal("expected outline.validation_failed to be recoverable")
+	}
+	if !isRecoverableToolError("outline.invalid_state", "") {
+		t.Fatal("expected outline.invalid_state to be recoverable")
+	}
 	if isRecoverableToolError("agent.execution_outcome_unknown", "") {
 		t.Fatal("unknown external outcome MUST never be classified as blindly recoverable")
 	}
 	if isRecoverableToolError("agent.budget_exceeded", "") {
 		t.Fatal("budget_exceeded must not trigger retry loop")
+	}
+}
+
+func TestExtractToolErrorDetailsAndSyntheticStepFilter(t *testing.T) {
+	appErr := pe.Contract(400, "outline.validation_failed", map[string]any{"field": "node_id"})
+	code, detail := extractToolErrorDetails(appErr, "agent.execution_outcome_unknown")
+	if code != "outline.validation_failed" || !strings.Contains(detail, "node_id") {
+		t.Fatalf("unexpected extracted tool error: code=%q detail=%q", code, detail)
+	}
+
+	if !isSyntheticToolStepEcho("[Step 3] Invoking tools: novel_worldview\n[Step 4] Invoking tools: novel_outline") {
+		t.Fatal("expected synthetic step echo lines to be detected")
+	}
+	if !isSyntheticToolStepEcho(`<tool_turn step="2" tools="novel_worldview" />`) {
+		t.Fatal("expected tool_turn XML line to be detected")
+	}
+	if isSyntheticToolStepEcho("[Step 3] Invoking tools: novel_worldview\n已完成核对。") {
+		t.Fatal("mixed real prose must not be classified as pure synthetic echo")
+	}
+	cleaned := stripSyntheticToolStepLines("[Step 3] Invoking tools: novel_worldview\n已完成核对。")
+	if cleaned != "已完成核对。" {
+		t.Fatalf("unexpected cleaned prose: %q", cleaned)
+	}
+	msgs := appendStepMessages(nil, 2, []string{"novel_outline"}, []string{"ok"})
+	if len(msgs) != 2 || !strings.Contains(msgs[0].Content, "<tool_turn step=\"2\"") {
+		t.Fatalf("expected structured <tool_turn> step message, got: %+v", msgs)
 	}
 }

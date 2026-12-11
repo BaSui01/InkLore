@@ -3,18 +3,21 @@ package application
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	d "InkLore/internal/agent/domain"
+	pe "InkLore/internal/platform/errors"
 )
 
 const (
 	maxCreativeRSIRounds     = 2
-	maxRecoverableToolRetry  = 2
+	maxRecoverableToolRetry  = 4
 	creativeRSIPassThreshold = 80
 )
 
@@ -42,6 +45,9 @@ func isRecoverableToolError(errCode string, msg string) bool {
 		"fact_conflict",
 		"409",
 		"validation_failed",
+		"invalid_state",
+		"not_found",
+		"400",
 		"tool_arguments_invalid",
 		"expected_revision",
 	} {
@@ -50,6 +56,67 @@ func isRecoverableToolError(errCode string, msg string) bool {
 		}
 	}
 	return false
+}
+
+func extractToolErrorDetails(err error, fallbackCode string) (string, string) {
+	if err == nil {
+		return fallbackCode, ""
+	}
+	if errors.Is(err, d.ErrToolArgumentsInvalid) {
+		return "agent.tool_arguments_invalid", err.Error()
+	}
+	var appErr *pe.AppError
+	if errors.As(err, &appErr) && appErr != nil {
+		code := strings.TrimSpace(appErr.Code)
+		if code == "" {
+			code = fallbackCode
+		}
+		detail := err.Error()
+		if len(appErr.Details) > 0 {
+			if raw, mErr := json.Marshal(appErr.Details); mErr == nil {
+				detail += " details=" + string(raw)
+			}
+		}
+		return code, detail
+	}
+	return fallbackCode, err.Error()
+}
+
+var (
+	reSyntheticStepLine = regexp.MustCompile(`(?i)^\[Step\s+\d+\]\s*(?:Invoking tools|Tool decision)\s*:.*$`)
+	reToolTurnXMLLine   = regexp.MustCompile(`(?i)^<tool_turn\b[^>]*/>$`)
+)
+
+func isSyntheticToolStepEcho(text string) bool {
+	lines := strings.Split(strings.TrimSpace(text), "\n")
+	if len(lines) == 0 {
+		return false
+	}
+	hasLine := false
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+		hasLine = true
+		if !reSyntheticStepLine.MatchString(trimmed) && !reToolTurnXMLLine.MatchString(trimmed) {
+			return false
+		}
+	}
+	return hasLine
+}
+
+func stripSyntheticToolStepLines(text string) string {
+	lines := strings.Split(text, "\n")
+	kept := make([]string, 0, len(lines))
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed != "" && (reSyntheticStepLine.MatchString(trimmed) || reToolTurnXMLLine.MatchString(trimmed)) {
+			continue
+		}
+		kept = append(kept, line)
+	}
+	return strings.TrimSpace(strings.Join(kept, "\n"))
 }
 
 // runCreativeQualityRSI executes bounded L1 Generate -> Critique -> Canon-Verify -> Refine

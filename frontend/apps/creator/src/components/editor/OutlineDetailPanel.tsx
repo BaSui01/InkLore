@@ -489,9 +489,8 @@ export function OutlineDetailPanel({
             <RichMarkdownEditor
               label="大纲概要"
               value={node.summary || node.synopsis || ""}
-              emptyText="暂无大纲概要描述，点击下方编辑区或切换「编辑」开始撰写..."
+              emptyText="暂无大纲概要描述，点击此处直接撰写..."
               minRows={9}
-              defaultMode="preview"
               onSave={async (nextSummary) => {
                 try {
                   const updated = await api.outline.updateNode(node.id, {
@@ -501,7 +500,6 @@ export function OutlineDetailPanel({
                     status: (node.status as "draft" | "ready" | "archived") || "draft",
                   });
                   onNodeUpdated(updated as OutlineNode);
-                  toast.success("已更新大纲概要");
                 } catch (err) {
                   reportSafeDiagnostic("creator.outline_node_inline_save_failed", err);
                   toast.error(safeErrorText(err, t));
@@ -725,9 +723,8 @@ export function OutlineDetailPanel({
             <RichMarkdownEditor
               label="节拍细纲内容"
               value={beat.description || ""}
-              emptyText="暂无节拍细节说明，点击下方编辑区或切换「编辑」开始撰写..."
+              emptyText="暂无节拍细节说明，点击此处直接撰写..."
               minRows={9}
-              defaultMode="preview"
               onSave={async (nextDesc) => {
                 try {
                   const updated = await api.outline.updateBeat(beat.id, {
@@ -742,7 +739,6 @@ export function OutlineDetailPanel({
                     status: beat.status === "written" ? "written" : "planned",
                   });
                   onBeatUpdated(updated);
-                  toast.success("已更新节拍内容");
                 } catch (err) {
                   reportSafeDiagnostic("creator.outline_beat_inline_save_failed", err);
                   toast.error(safeErrorText(err, t));
@@ -867,9 +863,8 @@ export function OutlineDetailPanel({
             <RichMarkdownEditor
               label="场景演出安排"
               value={scene.summary || ""}
-              emptyText="暂无场景描述，点击下方编辑区或切换「编辑」开始撰写..."
+              emptyText="暂无场景描述，点击此处直接撰写..."
               minRows={9}
-              defaultMode="preview"
               onSave={async (nextSummary) => {
                 if (!scene.node_id) return;
                 try {
@@ -887,7 +882,6 @@ export function OutlineDetailPanel({
                     status: scene.status === "written" ? "written" : "planned",
                   });
                   onSceneUpdated({ ...scene, ...updated });
-                  toast.success("已更新场景演出安排");
                 } catch (err) {
                   reportSafeDiagnostic("creator.outline_scene_inline_save_failed", err);
                   toast.error(safeErrorText(err, t));
@@ -1012,9 +1006,8 @@ export function OutlineDetailPanel({
             <RichMarkdownEditor
               label="伏笔详情"
               value={clue.description || ""}
-              emptyText="暂无伏笔详情描述，点击下方编辑区或切换「编辑」开始撰写..."
+              emptyText="暂无伏笔详情描述，点击此处直接撰写..."
               minRows={9}
-              defaultMode="preview"
               onSave={async (nextDesc) => {
                 try {
                   const updated = await api.outline.updateClue(clue.id, {
@@ -1024,7 +1017,6 @@ export function OutlineDetailPanel({
                     planned_reveal_node_id: clue.planned_reveal_node_id ?? null,
                   });
                   onClueUpdated(updated);
-                  toast.success("已更新伏笔详情");
                 } catch (err) {
                   reportSafeDiagnostic("creator.outline_clue_inline_save_failed", err);
                   toast.error(safeErrorText(err, t));

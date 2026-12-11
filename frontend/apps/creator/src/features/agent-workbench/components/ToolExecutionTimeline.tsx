@@ -84,6 +84,12 @@ const ARG_FIELD_LABELS: Record<string, string> = {
   tags: '标签',
   limit: '条数上限',
   target_words: '目标字数',
+  clue_id: '伏笔 ID',
+  clue_status: '伏笔状态',
+  planned_reveal_node_id: '计划回收节点',
+  planted_node_id: '埋设节点',
+  to_status: '目标状态',
+  reason: '原因',
   story_time: '故事时间锚点',
   change_summary: '变更说明',
   expected_revision: '期望版本',
@@ -99,12 +105,21 @@ const ARG_FIELD_LABELS: Record<string, string> = {
 
 const ERROR_CODE_LABELS: Record<string, string> = {
   'agent.tool_arguments_invalid': '参数校验未通过',
-  'agent.execution_outcome_unknown': '执行中断（结果未知）',
+  'agent.execution_outcome_unknown': '执行状态未知',
+  'agent.tool_failed': '工具执行失败',
   'agent.timeout': '执行超时',
   'agent.cancelled': '任务已取消',
   'agent.budget_exceeded': '超出预算上限',
   'llm.wallet_insufficient': '余额不足',
   'llm.budget_exceeded': '配额预算不足',
+  'outline.validation_failed': '大纲参数校验未通过',
+  'outline.invalid_state': '大纲状态流转无效',
+  'outline.version_conflict': '大纲版本冲突',
+  'outline.not_found': '未找到大纲或伏笔',
+  'content.validation_failed': '内容参数校验未通过',
+  'content.version_conflict': '章节版本冲突',
+  'worldview.validation_failed': '世界观参数校验未通过',
+  'worldview.version_conflict': '世界观版本冲突',
 };
 
 const RESULT_FIELD_LABELS: Record<string, string> = {
@@ -1042,8 +1057,11 @@ export const ToolExecutionTimeline: React.FC<ToolExecutionTimelineProps> = ({
                           {tool.success ? '成功' : '失败'}
                         </span>
                         {tool.error_code ? (
-                          <span className='font-mono text-[10px] text-[var(--status-danger)]'>
-                            {tool.error_code}
+                          <span
+                            title={tool.error_code}
+                            className='rounded px-1 py-0.2 text-[10px] font-medium text-[var(--status-danger)]'
+                          >
+                            {ERROR_CODE_LABELS[tool.error_code] ?? '执行异常'}
                           </span>
                         ) : null}
                       </div>

@@ -46,6 +46,7 @@ type novelOutlineArgs struct {
 	PovEntityName      string  `json:"pov_entity_name"`
 	LocationEntityName string  `json:"location_entity_name"`
 	ClueID             string  `json:"clue_id"`
+	PlantedNodeID      string  `json:"planted_node_id"`
 	PlannedRevealNode  *string `json:"planned_reveal_node_id"`
 	ClueStatus         string  `json:"clue_status"`
 	ToStatus           string  `json:"to_status"`
@@ -426,15 +427,27 @@ func (w AgentNovelWorkspace) outlineUpsertClue(ctx context.Context, sc agentdoma
 		}
 	}
 	if nextStatus != "" && nextStatus != clue.Status {
+		nodeID := firstNonEmpty(args.NodeID, args.PlantedNodeID)
+		if nodeID == "" && clue.PlantedNodeID != nil {
+			nodeID = strings.TrimSpace(*clue.PlantedNodeID)
+		}
+		if nextStatus != "abandoned" && nodeID == "" {
+			return nil, errToolArg("clue_status transition to %q requires node_id (an outline node UUID where this clue is planted or advanced)", nextStatus)
+		}
 		var nodePtr *string
-		if nid := strings.TrimSpace(args.NodeID); nid != "" {
-			nodePtr = &nid
+		if nodeID != "" {
+			nodePtr = &nodeID
+		}
+		reasonPtr := args.Reason
+		if nextStatus == "abandoned" && (reasonPtr == nil || strings.TrimSpace(*reasonPtr) == "") {
+			fallbackReason := "abandoned"
+			reasonPtr = &fallbackReason
 		}
 		clue, err = w.Outline.TransitionClue(ctx, sp, clue.ID, outlinedomain.TransitionClue{
 			ExpectedRevision: clue.Revision,
 			ToStatus:         nextStatus,
 			NodeID:           nodePtr,
-			Reason:           args.Reason,
+			Reason:           reasonPtr,
 		})
 		if err != nil {
 			return nil, err

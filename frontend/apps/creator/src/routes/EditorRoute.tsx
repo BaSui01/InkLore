@@ -2659,7 +2659,7 @@ export function EditorRoute({
           <span className="font-medium text-[var(--text-primary)] truncate tabular-nums">
             {activeChapter?.title || "暂无章节"} ·{" "}
             {isChapterLoaded
-              ? `${wordCount.toLocaleString()} / ${chapterTargetWords.toLocaleString()} 字（单章限制 ${chapterMinWords.toLocaleString()}–${chapterMaxWords.toLocaleString()} 字）`
+              ? `${wordCount.toLocaleString()} / ${chapterTargetWords.toLocaleString()} 字`
               : "— 字"}
           </span>
         </div>

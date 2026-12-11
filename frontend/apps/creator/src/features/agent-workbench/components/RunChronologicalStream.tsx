@@ -87,6 +87,50 @@ function extractThinkingHeading(summary: string): string | null {
   return raw.length > 52 ? `${raw.slice(0, 52)}…` : raw;
 }
 
+const SYNTHETIC_STEP_LINE_RE = /^\[Step\s+(\d+)\]\s*(?:Invoking tools|Tool decision)\s*:\s*(.*)$/i;
+const TOOL_TURN_XML_RE = /^<tool_turn\s+step="(\d+)"\s+tools="([^"]*)"\s*\/>$/i;
+
+type ProseChunk =
+  | { kind: "markdown"; text: string }
+  | { kind: "step"; step: string; tools: Array<{ key: string; count: number }> };
+
+function splitProseAndSyntheticSteps(raw: string): ProseChunk[] {
+  const chunks: ProseChunk[] = [];
+  let mdLines: string[] = [];
+
+  const flushMd = () => {
+    const joined = mdLines.join("\n").trim();
+    if (joined) chunks.push({ kind: "markdown", text: joined });
+    mdLines = [];
+  };
+
+  for (const line of raw.split("\n")) {
+    const trimmed = line.trim();
+    const stepMatch = SYNTHETIC_STEP_LINE_RE.exec(trimmed) ?? TOOL_TURN_XML_RE.exec(trimmed);
+    if (stepMatch) {
+      flushMd();
+      const step = stepMatch[1];
+      const rawTools = stepMatch[2]
+        .split(",")
+        .map((s) => s.trim())
+        .filter((s) => s && s !== "none");
+      const counts = new Map<string, number>();
+      for (const key of rawTools) {
+        counts.set(key, (counts.get(key) ?? 0) + 1);
+      }
+      chunks.push({
+        kind: "step",
+        step,
+        tools: Array.from(counts.entries()).map(([key, count]) => ({ key, count })),
+      });
+    } else {
+      mdLines.push(line);
+    }
+  }
+  flushMd();
+  return chunks;
+}
+
 export const RunChronologicalStream: React.FC<RunChronologicalStreamProps> = ({
   timeline,
   guardDecisions = [],
@@ -639,10 +683,44 @@ export const RunChronologicalStream: React.FC<RunChronologicalStreamProps> = ({
                           : ""
                       )}
                     >
-                      <MarkdownPreview
-                        content={subProse}
-                        className="text-xs leading-relaxed text-[var(--text-primary)]/90 [&_p]:mb-1.5 [&_p:last-child]:mb-0 [&_ul]:my-1 [&_ol]:my-1"
-                      />
+                      <div className="space-y-1.5">
+                        {splitProseAndSyntheticSteps(subProse).map((chunk, idx) =>
+                          chunk.kind === "step" ? (
+                            <div
+                              key={`sub-step-${idx}`}
+                              className="flex flex-wrap items-center gap-1.5 py-0.5 text-[11px] text-[var(--text-muted)]"
+                            >
+                              <AgentMotionIcon kind="run" pack={animPack} />
+                              <span className="font-medium text-[var(--text-secondary)] tabular-nums">
+                                步骤 {chunk.step}
+                              </span>
+                              {chunk.tools.length > 0 ? (
+                                chunk.tools.map((item) => (
+                                  <span
+                                    key={item.key}
+                                    className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)]/75 px-1.5 py-0.5 text-[10.5px] text-[var(--text-secondary)]"
+                                  >
+                                    <span>{resolveToolLabel(item.key)}</span>
+                                    {item.count > 1 ? (
+                                      <span className="font-mono text-[10px] text-[var(--text-muted)]">
+                                        ×{item.count}
+                                      </span>
+                                    ) : null}
+                                  </span>
+                                ))
+                              ) : (
+                                <span>调度判定</span>
+                              )}
+                            </div>
+                          ) : (
+                            <MarkdownPreview
+                              key={`sub-md-${idx}`}
+                              content={chunk.text}
+                              className="text-xs leading-relaxed text-[var(--text-primary)]/90 [&_p]:mb-1.5 [&_p:last-child]:mb-0 [&_ul]:my-1 [&_ol]:my-1"
+                            />
+                          )
+                        )}
+                      </div>
                       {hasLongProse && !isNodeRunning && !isProseExpanded ? (
                         <div className="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-[var(--bg-paper)] to-transparent" />
                       ) : null}

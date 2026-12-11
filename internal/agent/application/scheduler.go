@@ -484,6 +484,7 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 
 	subagentRosterResolved := false
 	subagentRosterBlock := ""
+	syntheticEchoNudged := false
 
 	// TAO Iterations
 	for node.Iteration < MaxTAOIterations {
@@ -769,6 +770,36 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 			if genOutput.FinalText != nil {
 				text = *genOutput.FinalText
 			}
+			if isSyntheticToolStepEcho(text) {
+				if !syntheticEchoNudged {
+					syntheticEchoNudged = true
+					feedback := "System correction: Do NOT output literal `[Step N] Invoking tools:` or `<tool_turn />` status lines as prose. Either call a real function tool using structured tool calling, or write your genuine Chinese reply/report for the author."
+					stepMessages = appendStepMessages(stepMessages, node.Iteration+1, nil, []string{feedback})
+					checkpoint.UserModel = userModel
+					checkpoint.Observation = ""
+					checkpoint.StepMessages = stepMessages
+					checkpoint.CallHistory = callHistory
+					encodedCheckpoint, encErr := json.Marshal(checkpoint)
+					if encErr != nil {
+						return encErr
+					}
+					nextIteration := node.Iteration + 1
+					if saveErr := s.repo.SaveNodeCheckpoint(ctx, tenantID, node.ID, node.Revision, lease.LeaseEpoch, node.FencingToken, d.NodePhaseThink, nextIteration, d.NodeStatusRunning, encodedCheckpoint, nil); saveErr != nil {
+						return saveErr
+					}
+					node.Iteration = nextIteration
+					node.Revision++
+					node.Checkpoint = encodedCheckpoint
+					continue
+				}
+				if cleaned := stripSyntheticToolStepLines(text); cleaned != "" {
+					text = cleaned
+				} else {
+					text = "已完成前置调用，请查看上方工具执行轨迹或补充下一步指示。"
+				}
+			} else if cleaned := stripSyntheticToolStepLines(text); cleaned != "" {
+				text = cleaned
+			}
 			text = s.runCreativeQualityRSI(ctx, lease, run, node, &checkpoint, defVer, text, compiledContext)
 
 			// Save suggestion artifact
@@ -1039,12 +1070,16 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 			}
 			durationMs := time.Since(toolStartedAt).Milliseconds()
 			if toolErr != nil || toolOutput == nil {
-				if errors.Is(toolErr, d.ErrToolArgumentsInvalid) {
-					argErrCode := "agent.tool_arguments_invalid"
-					resSummary, resPreview := buildToolResultPreview(tc.ToolKey, "", false, argErrCode, toolErr.Error())
+				errCode, errDetail := extractToolErrorDetails(toolErr, "agent.execution_outcome_unknown")
+				if errors.Is(toolErr, d.ErrToolArgumentsInvalid) ||
+					(errCode != "agent.execution_outcome_unknown" && isRecoverableToolError(errCode, errDetail) && checkpoint.RecoverableRetryCount < maxRecoverableToolRetry) {
+					if !errors.Is(toolErr, d.ErrToolArgumentsInvalid) {
+						checkpoint.RecoverableRetryCount++
+					}
+					resSummary, resPreview := buildToolResultPreview(tc.ToolKey, "", false, errCode, errDetail)
 					completedPayload, cErr := json.Marshal(d.ToolCompletedPayload{
 						NodeID: node.ID, ToolKey: tc.ToolKey, ToolTitle: toolTitle, InvocationID: invID, Success: false,
-						ErrorCode: &argErrCode, ResultSummary: resSummary, ResultPreview: resPreview, DurationMs: durationMs,
+						ErrorCode: &errCode, ResultSummary: resSummary, ResultPreview: resPreview, DurationMs: durationMs,
 					})
 					if cErr != nil {
 						return cErr
@@ -1052,7 +1087,7 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 					if cErr := s.appendWorkerEvent(ctx, tenantID, runID, "tool.completed", completedPayload); cErr != nil {
 						return cErr
 					}
-					batchObservations = append(batchObservations, "Untrusted tool error ("+tc.ToolKey+"): "+toolErr.Error()+". Please adjust arguments to match the tool schema and retry.")
+					batchObservations = append(batchObservations, "Untrusted tool error ("+tc.ToolKey+", code="+errCode+"): "+errDetail+". Please adjust arguments or fetch latest state and retry.")
 					continue
 				}
 				slog.ErrorContext(ctx, "agent tool execution failed",
@@ -1062,19 +1097,14 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 					"tool_version_id", tc.ToolVersion,
 					"error", toolErr,
 				)
-				failCode := "agent.execution_outcome_unknown"
-				errMsg := ""
-				if toolErr != nil {
-					errMsg = toolErr.Error()
-				}
-				resSummary, resPreview := buildToolResultPreview(tc.ToolKey, "", false, failCode, errMsg)
+				resSummary, resPreview := buildToolResultPreview(tc.ToolKey, "", false, errCode, errDetail)
 				if completedPayload, cErr := json.Marshal(d.ToolCompletedPayload{
-					NodeID: node.ID, ToolKey: tc.ToolKey, ToolTitle: toolTitle, InvocationID: invID, Success: false, ErrorCode: &failCode,
+					NodeID: node.ID, ToolKey: tc.ToolKey, ToolTitle: toolTitle, InvocationID: invID, Success: false, ErrorCode: &errCode,
 					ResultSummary: resSummary, ResultPreview: resPreview, DurationMs: durationMs,
 				}); cErr == nil {
 					_ = s.appendWorkerEvent(ctx, tenantID, runID, "tool.completed", completedPayload)
 				}
-				if fErr := s.failNodeWithEvent(ctx, tenantID, runID, node, lease.LeaseEpoch, failCode); fErr != nil {
+				if fErr := s.failNodeWithEvent(ctx, tenantID, runID, node, lease.LeaseEpoch, errCode); fErr != nil {
 					return fErr
 				}
 				return nil
@@ -1658,11 +1688,12 @@ func appendStepMessages(existing []d.ModelMessage, step int, toolKeys, observati
 	if len(observations) == 0 {
 		return existing
 	}
-	assistantText := fmt.Sprintf("[Step %d] Tool decision", step)
+	toolsAttr := "none"
 	if len(toolKeys) > 0 {
-		assistantText = fmt.Sprintf("[Step %d] Invoking tools: %s", step, strings.Join(toolKeys, ", "))
+		toolsAttr = strings.Join(toolKeys, ",")
 	}
-	userText := fmt.Sprintf("[Step %d tool observations]\n%s", step, strings.Join(observations, "\n"))
+	assistantText := fmt.Sprintf("<tool_turn step=\"%d\" tools=%q />", step, toolsAttr)
+	userText := fmt.Sprintf("<tool_results step=\"%d\">\n%s\n</tool_results>", step, strings.Join(observations, "\n"))
 	next := make([]d.ModelMessage, len(existing), len(existing)+2)
 	copy(next, existing)
 	next = append(next,

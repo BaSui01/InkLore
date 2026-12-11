@@ -328,7 +328,6 @@ export function DocsDetailPanel({
 
           <RichMarkdownEditor
             fullBleed
-            defaultMode="preview"
             label="文档正文"
             headerExtra={
               <span className="font-mono text-[11px] text-[var(--text-muted)] tabular-nums">
@@ -353,7 +352,6 @@ export function DocsDetailPanel({
                   pinned: doc.pinned,
                 });
                 onDocUpdated(updated);
-                toast.success("文档内容已保存");
               } catch (err) {
                 reportSafeDiagnostic("creator.docs_panel_inline_save_failed", err);
                 toast.error(safeErrorText(err, t));
