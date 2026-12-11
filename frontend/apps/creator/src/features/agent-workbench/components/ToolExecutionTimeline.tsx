@@ -2,20 +2,29 @@ import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
+  Bookmark,
   BookMarked,
   BookOpen,
   Bot,
   CheckCircle2,
   ChevronRight,
+  ChevronsUpDown,
+  Clapperboard,
   Compass,
-  FileText,
+  FilePenLine,
+  FilePlus2,
+  FileSearch,
+  FolderPlus,
   GitBranch,
+  GitFork,
   Globe,
   HelpCircle,
-  Image,
   Search,
   ShieldCheck,
+  Sparkles,
   Trash2,
+  Unlink2,
+  UserPlus,
   Users,
   Wrench,
 } from 'lucide-react';
@@ -167,34 +176,154 @@ const ACTION_VALUE_LABELS: Record<string, string> = {
   updated: '更新',
 };
 
-function renderToolIcon(toolKey?: string | null) {
-  const cls = 'shrink-0 text-[var(--text-muted)]';
+function resolveActionFromPreviews(
+  argsPreview?: Record<string, unknown>,
+  resultPreview?: Record<string, unknown>
+): string {
+  const fromArgs = argsPreview && typeof argsPreview.action === 'string' ? argsPreview.action.trim() : '';
+  if (fromArgs) return fromArgs;
+  const fromRes = resultPreview && typeof resultPreview.action === 'string' ? resultPreview.action.trim() : '';
+  return fromRes;
+}
+
+function resolveToolIconSpec(
+  toolKey?: string | null,
+  action?: string,
+  failed?: boolean
+): { icon: React.ReactNode; accentVar: string } {
+  let icon: React.ReactNode;
+  let accentVar = 'var(--text-secondary)';
+
   switch (toolKey) {
-    case 'novel_project':
-      return <BookOpen size={13} className={cls} aria-hidden='true' />;
-    case 'novel_chapters':
-      return <FileText size={13} className={cls} aria-hidden='true' />;
-    case 'novel_chapter_delete':
-      return <Trash2 size={13} className={cls} aria-hidden='true' />;
-    case 'novel_outline':
-      return <GitBranch size={13} className={cls} aria-hidden='true' />;
     case 'novel_worldview':
-      return <Globe size={13} className={cls} aria-hidden='true' />;
+      switch (action) {
+        case 'upsert_relation':
+        case 'batch_upsert_relations':
+          icon = <GitFork size={12} aria-hidden='true' />;
+          accentVar = 'var(--action-primary)';
+          break;
+        case 'delete_relation':
+          icon = <Unlink2 size={12} aria-hidden='true' />;
+          accentVar = 'var(--status-danger)';
+          break;
+        case 'upsert_character':
+          icon = <UserPlus size={12} aria-hidden='true' />;
+          accentVar = 'var(--status-warning)';
+          break;
+        case 'upsert_lore':
+          icon = <BookMarked size={12} aria-hidden='true' />;
+          accentVar = 'var(--status-success)';
+          break;
+        case 'check_facts':
+          icon = <ShieldCheck size={12} aria-hidden='true' />;
+          accentVar = 'var(--status-success)';
+          break;
+        default:
+          icon = <Search size={12} aria-hidden='true' />;
+          accentVar = 'var(--status-info)';
+          break;
+      }
+      break;
+    case 'novel_project':
+      icon =
+        action === 'create' || action === 'upsert_volume' ? (
+          <FolderPlus size={12} aria-hidden='true' />
+        ) : (
+          <BookOpen size={12} aria-hidden='true' />
+        );
+      accentVar = 'var(--action-primary)';
+      break;
+    case 'novel_chapters':
+      if (action === 'create' || action === 'write_draft') {
+        icon = <FilePenLine size={12} aria-hidden='true' />;
+        accentVar = 'var(--status-warning)';
+      } else {
+        icon = <FileSearch size={12} aria-hidden='true' />;
+        accentVar = 'var(--status-info)';
+      }
+      break;
+    case 'novel_chapter_delete':
+      icon = <Trash2 size={12} aria-hidden='true' />;
+      accentVar = 'var(--status-danger)';
+      break;
+    case 'novel_outline':
+      if (action === 'upsert_clue') {
+        icon = <Bookmark size={12} aria-hidden='true' />;
+      } else if (action === 'upsert_scene') {
+        icon = <Clapperboard size={12} aria-hidden='true' />;
+      } else {
+        icon = <GitBranch size={12} aria-hidden='true' />;
+      }
+      accentVar = 'var(--status-info)';
+      break;
     case 'novel_knowledge':
-      return <BookMarked size={13} className={cls} aria-hidden='true' />;
+      icon =
+        action === 'save_note' ? (
+          <FilePlus2 size={12} aria-hidden='true' />
+        ) : (
+          <BookMarked size={12} aria-hidden='true' />
+        );
+      accentVar = 'var(--status-success)';
+      break;
     case 'novel_generate_image':
-      return <Image size={13} className={cls} aria-hidden='true' />;
+      icon = <Sparkles size={12} aria-hidden='true' />;
+      accentVar = 'var(--status-warning)';
+      break;
     case 'list_subagents':
-      return <Users size={13} className={cls} aria-hidden='true' />;
+      icon = <Users size={12} aria-hidden='true' />;
+      accentVar = 'var(--status-info)';
+      break;
     case 'delegate_subagent':
-      return <Bot size={13} className={cls} aria-hidden='true' />;
+      icon = <Bot size={12} aria-hidden='true' />;
+      accentVar = 'var(--action-primary)';
+      break;
     case 'ask_user':
-      return <HelpCircle size={13} className={cls} aria-hidden='true' />;
+      icon = <HelpCircle size={12} aria-hidden='true' />;
+      accentVar = 'var(--status-warning)';
+      break;
     case 'web_research':
-      return <Search size={13} className={cls} aria-hidden='true' />;
+      icon = <Globe size={12} aria-hidden='true' />;
+      accentVar = 'var(--status-info)';
+      break;
     default:
-      return <Wrench size={13} className={cls} aria-hidden='true' />;
+      icon = <Wrench size={12} aria-hidden='true' />;
+      accentVar = 'var(--text-secondary)';
+      break;
   }
+
+  if (failed) {
+    accentVar = 'var(--status-danger)';
+  }
+  return { icon, accentVar };
+}
+
+function ToolIconBadge({
+  toolKey,
+  action,
+  failed,
+  size = 'md',
+}: {
+  toolKey?: string | null;
+  action?: string;
+  failed?: boolean;
+  size?: 'sm' | 'md';
+}) {
+  const { icon, accentVar } = resolveToolIconSpec(toolKey, action, failed);
+  return (
+    <span
+      style={{
+        backgroundColor: `color-mix(in srgb, ${accentVar} 11%, var(--bg-paper))`,
+        borderColor: `color-mix(in srgb, ${accentVar} 26%, transparent)`,
+        color: accentVar,
+      }}
+      className={cn(
+        'inline-flex shrink-0 items-center justify-center rounded-md border',
+        size === 'sm' ? 'h-4 w-4' : 'h-5 w-5'
+      )}
+    >
+      {icon}
+    </span>
+  );
 }
 
 function formatDuration(ms?: number): string | null {
@@ -353,18 +482,33 @@ function extractInlineRelations(preview?: Record<string, unknown>): InlineRelati
   return items;
 }
 
+function filterPreviewForInlineRelations(
+  preview: Record<string, unknown> | undefined,
+  hasInlineRelations: boolean
+): Record<string, unknown> | undefined {
+  if (!preview || !hasInlineRelations) return preview;
+  const next: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(preview)) {
+    if (k === 'relation' || k === 'relations') continue;
+    next[k] = v;
+  }
+  return next;
+}
+
 function RelationPreviewList({
   items,
   isDelete,
+  indented = true,
   onNavigateRelation,
 }: {
   items: InlineRelationPreviewItem[];
   isDelete?: boolean;
+  indented?: boolean;
   onNavigateRelation?: (relationId?: string) => void;
 }) {
   if (items.length === 0) return null;
   return (
-    <div className='ml-5 mb-1 flex flex-wrap items-center gap-1.5'>
+    <div className={cn('flex flex-wrap items-center gap-1.5', indented && 'ml-7 mb-1')}>
       {items.map((rel, idx) => {
         const clickable = !isDelete && Boolean(onNavigateRelation);
         return (
@@ -382,13 +526,13 @@ function RelationPreviewList({
               clickable && 'hover:border-[var(--action-primary)]/60 hover:bg-[var(--action-primary)]/8 cursor-pointer'
             )}
           >
-            <span className='font-semibold max-w-[78px] truncate'>{rel.subject_name}</span>
+            <span className='font-semibold max-w-[82px] truncate'>{rel.subject_name}</span>
             <ArrowRight size={10} className='shrink-0 text-[var(--text-muted)]' aria-hidden='true' />
-            <span className='rounded bg-[var(--action-primary)]/10 px-1 py-0 text-[10px] font-medium text-[var(--action-primary)] max-w-[96px] truncate'>
+            <span className='rounded bg-[var(--action-primary)]/10 px-1 py-0 text-[10px] font-medium text-[var(--action-primary)] max-w-[108px] truncate'>
               {rel.predicate}
             </span>
             <ArrowRight size={10} className='shrink-0 text-[var(--text-muted)]' aria-hidden='true' />
-            <span className='font-semibold max-w-[78px] truncate'>{rel.object_name}</span>
+            <span className='font-semibold max-w-[82px] truncate'>{rel.object_name}</span>
             {rel.weight !== undefined ? (
               <span className='font-mono text-[9.5px] text-[var(--text-muted)] tabular-nums'>
                 {rel.weight}
@@ -421,18 +565,41 @@ export const ToolExecutionTimeline: React.FC<ToolExecutionTimelineProps> = ({
 
   const totalCount = activeTools.length + completedTools.length;
   const hasGuards = guardDecisions.length > 0;
+  const failCount = useMemo(
+    () => completedTools.filter((item) => !item.success).length,
+    [completedTools]
+  );
+  const totalDurationText = useMemo(() => {
+    const sum = completedTools.reduce((acc, item) => acc + (item.duration_ms ?? 0), 0);
+    return sum > 0 ? formatDuration(sum) : null;
+  }, [completedTools]);
+
+  const completedRowKeys = useMemo(
+    () => completedTools.map((tool, idx) => `${tool.invocation_id}-${idx}`),
+    [completedTools]
+  );
+  const allCompletedExpanded =
+    completedRowKeys.length > 0 && completedRowKeys.every((k) => Boolean(expandedIds[k]));
+
+  const toggleAllCompleted = () => {
+    setExpandedIds((prev) => {
+      const next = { ...prev };
+      const targetState = !allCompletedExpanded;
+      for (const k of completedRowKeys) next[k] = targetState;
+      return next;
+    });
+  };
 
   const statusText = useMemo(() => {
     if (compactHeaderLabel) return compactHeaderLabel;
     if (activeTools.length > 0) {
       return `执行步骤 · 进行中 ${activeTools.length} · 已完成 ${completedTools.length}`;
     }
-    const failCount = completedTools.filter((item) => !item.success).length;
     if (failCount > 0) {
       return `执行步骤 · 共 ${completedTools.length} 步（${failCount} 步异常）`;
     }
     return `执行步骤 · 共 ${completedTools.length} 步`;
-  }, [activeTools.length, compactHeaderLabel, completedTools]);
+  }, [activeTools.length, compactHeaderLabel, completedTools.length, failCount]);
 
   if (totalCount === 0 && !hasGuards) return null;
 
@@ -443,26 +610,73 @@ export const ToolExecutionTimeline: React.FC<ToolExecutionTimelineProps> = ({
   return (
     <div className='space-y-1 bg-transparent'>
       {totalCount > 0 ? (
-        <button
-          type='button'
-          onClick={() => setGroupOpen((v) => !v)}
-          className='inline-flex items-center gap-1.5 rounded-md px-1 py-0.5 text-[11px] font-medium text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-subtle)]/50 hover:text-[var(--text-secondary)]'
-        >
-          <ChevronRight
-            size={12}
-            className={cn('transition-transform duration-150', groupOpen && 'rotate-90')}
-            aria-hidden='true'
-          />
-          <span className='tabular-nums'>{statusText}</span>
-        </button>
+        <div className='flex items-center justify-between gap-2'>
+          <button
+            type='button'
+            onClick={() => setGroupOpen((v) => !v)}
+            className='inline-flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-subtle)]/55 hover:text-[var(--text-primary)] cursor-pointer'
+          >
+            <ChevronRight
+              size={12}
+              className={cn('shrink-0 text-[var(--text-muted)] transition-transform duration-150', groupOpen && 'rotate-90')}
+              aria-hidden='true'
+            />
+            {activeTools.length > 0 ? (
+              <AgentMotionIcon kind='radar' pack={animPack} />
+            ) : failCount > 0 ? (
+              <AlertTriangle size={12} className='shrink-0 text-[var(--status-danger)]' aria-hidden='true' />
+            ) : (
+              <CheckCircle2 size={12} className='shrink-0 text-[var(--status-success)]' aria-hidden='true' />
+            )}
+            <span className='truncate tabular-nums'>{statusText}</span>
+            {totalDurationText ? (
+              <span className='font-mono text-[10px] text-[var(--text-muted)] tabular-nums'>
+                · {totalDurationText}
+              </span>
+            ) : null}
+            {!groupOpen && completedTools.length > 0 ? (
+              <span className='ml-1 hidden sm:inline-flex items-center gap-1'>
+                {completedTools.slice(0, 4).map((tool, i) => {
+                  const tk = tool.tool_key ?? seenTools?.get(tool.invocation_id)?.key;
+                  const act = resolveActionFromPreviews(
+                    tool.arguments_preview as Record<string, unknown> | undefined,
+                    tool.result_preview as Record<string, unknown> | undefined
+                  );
+                  return (
+                    <ToolIconBadge
+                      key={`${tool.invocation_id}-mini-${i}`}
+                      toolKey={tk}
+                      action={act}
+                      failed={!tool.success}
+                      size='sm'
+                    />
+                  );
+                })}
+              </span>
+            ) : null}
+          </button>
+
+          {groupOpen && completedTools.length > 0 ? (
+            <button
+              type='button'
+              onClick={toggleAllCompleted}
+              className='inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-subtle)]/60 hover:text-[var(--text-primary)] cursor-pointer'
+            >
+              <ChevronsUpDown size={11} aria-hidden='true' />
+              <span>{allCompletedExpanded ? '全部收起' : '全部展开'}</span>
+            </button>
+          ) : null}
+        </div>
       ) : null}
 
       {groupOpen ? (
-        <div className='ml-1.5 space-y-0.5 border-l border-[var(--border-subtle)]/85 pl-3'>
+        <div className='ml-1.5 space-y-1 border-l border-[var(--border-subtle)]/85 pl-3'>
           {activeTools.map(([id, tool]) => {
             const toolKey = tool.toolKey ?? tool.toolName;
             const toolLabel = resolveToolLabel(toolKey, tool.toolTitle);
             const argSummary = tool.argumentsSummary;
+            const primaryTitle = argSummary || toolLabel;
+            const action = resolveActionFromPreviews(tool.argumentsPreview);
             const hasArgsPreview = Boolean(tool.argumentsPreview && Object.keys(tool.argumentsPreview).length > 0);
             const isExpanded = Boolean(expandedIds[`active-${id}`]);
 
@@ -471,6 +685,7 @@ export const ToolExecutionTimeline: React.FC<ToolExecutionTimelineProps> = ({
                 <button
                   type='button'
                   onClick={() => hasArgsPreview && toggleItem(`active-${id}`)}
+                  title={argSummary ? `${toolLabel} · ${argSummary}` : toolLabel}
                   className={cn(
                     'flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-xs transition-colors',
                     hasArgsPreview ? 'hover:bg-[var(--bg-subtle)]/55 cursor-pointer' : 'cursor-default'
@@ -478,18 +693,13 @@ export const ToolExecutionTimeline: React.FC<ToolExecutionTimelineProps> = ({
                 >
                   <span className='flex min-w-0 items-center gap-2'>
                     <AgentMotionIcon kind='radar' pack={animPack} />
-                    {renderToolIcon(toolKey)}
+                    <ToolIconBadge toolKey={toolKey} action={action} />
                     {tool.agentTitle ? (
                       <span className='shrink-0 rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-secondary)]'>
                         {tool.agentTitle}
                       </span>
                     ) : null}
-                    <span className='shrink-0 font-medium ink-shimmer-text'>{toolLabel}</span>
-                    {argSummary ? (
-                      <span className='truncate text-[11.5px] text-[var(--text-secondary)]'>
-                        · {argSummary}
-                      </span>
-                    ) : null}
+                    <span className='truncate font-medium ink-shimmer-text'>{primaryTitle}</span>
                   </span>
                   <span className='flex shrink-0 items-center gap-1.5 text-[10.5px] font-medium text-[var(--accent-gold-text)]'>
                     <span>运行中</span>
@@ -504,7 +714,7 @@ export const ToolExecutionTimeline: React.FC<ToolExecutionTimelineProps> = ({
                 </button>
                 <div className='mx-2 ink-sweep-track'><div className='ink-sweep-bar' /></div>
                 {isExpanded && hasArgsPreview && tool.argumentsPreview ? (
-                  <div className='ml-5 border-l border-[var(--border-subtle)] pl-3 py-1 space-y-1 text-[11px]'>
+                  <div className='ml-6 mt-1 mb-2 rounded-lg border border-[var(--border-subtle)]/80 bg-[var(--bg-canvas)]/75 p-2.5 space-y-1.5 text-[11px]'>
                     <div className='text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]'>
                       调用参数
                     </div>
@@ -523,22 +733,33 @@ export const ToolExecutionTimeline: React.FC<ToolExecutionTimelineProps> = ({
             const isExpanded = Boolean(expandedIds[rowKey]);
             const durationText = formatDuration(tool.duration_ms);
             const argSummary = tool.arguments_summary;
+            const primaryTitle = argSummary || toolLabel;
+            const action = resolveActionFromPreviews(
+              tool.arguments_preview as Record<string, unknown> | undefined,
+              tool.result_preview as Record<string, unknown> | undefined
+            );
             const resSummary =
               tool.result_summary ||
               (tool.error_code ? `失败：${tool.error_code}` : tool.success ? '已完成' : '执行失败');
             const hasArgsPreview = Boolean(
               tool.arguments_preview && Object.keys(tool.arguments_preview).length > 0
             );
-            const hasResPreview = Boolean(
-              tool.result_preview && Object.keys(tool.result_preview).length > 0
-            );
+            const rawResPreview = tool.result_preview as Record<string, unknown> | undefined;
             const inlineRelations =
               toolKey === 'novel_worldview'
-                ? extractInlineRelations(tool.result_preview as Record<string, unknown> | undefined)
+                ? extractInlineRelations(rawResPreview)
                 : [];
-            const isDeleteRelation =
-              tool.result_preview &&
-              (tool.result_preview as Record<string, unknown>).action === 'delete_relation';
+            const isRelationMutation =
+              action === 'upsert_relation' ||
+              action === 'batch_upsert_relations' ||
+              action === 'delete_relation';
+            const isDeleteRelation = action === 'delete_relation';
+
+            // Avoid duplicating inline relation pills as raw objects inside PreviewKeyValueList when pills already show them
+            const filteredResPreview = filterPreviewForInlineRelations(rawResPreview, inlineRelations.length > 0);
+            const hasResPreview = Boolean(
+              filteredResPreview && Object.keys(filteredResPreview).length > 0
+            );
 
             return (
               <div key={rowKey} className='group'>
@@ -546,26 +767,19 @@ export const ToolExecutionTimeline: React.FC<ToolExecutionTimelineProps> = ({
                   type='button'
                   onClick={() => toggleItem(rowKey)}
                   aria-expanded={isExpanded}
-                  className='flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-xs transition-colors hover:bg-[var(--bg-subtle)]/50'
+                  title={argSummary ? `${toolLabel} · ${argSummary}` : toolLabel}
+                  className='flex w-full items-center justify-between gap-2 rounded-md px-1.5 py-1 text-left text-xs transition-colors hover:bg-[var(--bg-subtle)]/55 cursor-pointer'
                 >
                   <span className='flex min-w-0 items-center gap-1.5'>
-                    {tool.success ? (
-                      <CheckCircle2 size={12} className='shrink-0 text-[var(--status-success)]' aria-hidden='true' />
-                    ) : (
-                      <AlertTriangle size={12} className='shrink-0 text-[var(--status-danger)]' aria-hidden='true' />
-                    )}
-                    {renderToolIcon(toolKey)}
+                    <ToolIconBadge toolKey={toolKey} action={action} failed={!tool.success} />
                     {tool.agent_title ? (
                       <span className='shrink-0 rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-secondary)]'>
                         {tool.agent_title}
                       </span>
                     ) : null}
-                    <span className='shrink-0 font-medium text-[var(--text-primary)]'>{toolLabel}</span>
-                    {argSummary ? (
-                      <span className='truncate text-[11.5px] text-[var(--text-secondary)]'>
-                        · {argSummary}
-                      </span>
-                    ) : null}
+                    <span className='truncate font-medium text-[var(--text-primary)]'>
+                      {primaryTitle}
+                    </span>
                   </span>
 
                   <span className='flex max-w-[46%] shrink-0 items-center gap-1.5'>
@@ -583,10 +797,15 @@ export const ToolExecutionTimeline: React.FC<ToolExecutionTimelineProps> = ({
                         {durationText}
                       </span>
                     ) : null}
+                    {tool.success ? (
+                      <CheckCircle2 size={11} className='shrink-0 text-[var(--status-success)]' aria-hidden='true' />
+                    ) : (
+                      <AlertTriangle size={11} className='shrink-0 text-[var(--status-danger)]' aria-hidden='true' />
+                    )}
                     <ChevronRight
                       size={12}
                       className={cn(
-                        'shrink-0 text-[var(--text-muted)]/70 transition-transform duration-150 group-hover:text-[var(--text-secondary)]',
+                        'shrink-0 text-[var(--text-muted)]/75 transition-transform duration-150 group-hover:text-[var(--text-secondary)]',
                         isExpanded && 'rotate-90'
                       )}
                       aria-hidden='true'
@@ -594,16 +813,30 @@ export const ToolExecutionTimeline: React.FC<ToolExecutionTimelineProps> = ({
                   </span>
                 </button>
 
-                {inlineRelations.length > 0 ? (
+                {!isExpanded && isRelationMutation && inlineRelations.length > 0 ? (
                   <RelationPreviewList
                     items={inlineRelations}
-                    isDelete={Boolean(isDeleteRelation)}
+                    isDelete={isDeleteRelation}
                     onNavigateRelation={onNavigateRelation}
                   />
                 ) : null}
 
                 {isExpanded ? (
-                  <div className='ml-5 mt-0.5 mb-1.5 space-y-2 border-l border-[var(--border-subtle)] pl-3 py-1 text-[11px]'>
+                  <div className='ml-6 mt-1 mb-2 rounded-lg border border-[var(--border-subtle)]/80 bg-[var(--bg-canvas)]/75 p-2.5 space-y-2.5 text-[11px]'>
+                    {inlineRelations.length > 0 ? (
+                      <div className='space-y-1.5'>
+                        <div className='text-[10px] font-semibold tracking-wide text-[var(--text-muted)]'>
+                          {isRelationMutation ? `关系变更 (${inlineRelations.length})` : `命中关系链路 (${inlineRelations.length})`}
+                        </div>
+                        <RelationPreviewList
+                          items={inlineRelations}
+                          isDelete={isDeleteRelation}
+                          indented={false}
+                          onNavigateRelation={onNavigateRelation}
+                        />
+                      </div>
+                    ) : null}
+
                     <div className='space-y-1'>
                       <div className='text-[10px] font-semibold tracking-wide text-[var(--text-muted)]'>
                         调用参数
@@ -636,8 +869,8 @@ export const ToolExecutionTimeline: React.FC<ToolExecutionTimelineProps> = ({
                           </span>
                         ) : null}
                       </div>
-                      {hasResPreview && tool.result_preview ? (
-                        <PreviewKeyValueList data={tool.result_preview} labels={RESULT_FIELD_LABELS} />
+                      {hasResPreview && filteredResPreview ? (
+                        <PreviewKeyValueList data={filteredResPreview} labels={RESULT_FIELD_LABELS} />
                       ) : (
                         <div className={tool.success ? 'text-[var(--text-secondary)]' : 'text-[var(--status-danger)]'}>
                           {resSummary}

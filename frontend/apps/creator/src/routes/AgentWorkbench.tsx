@@ -48,6 +48,7 @@ import { getApiSDK } from '@inklore/transport';
 import { QuestionCard, RunApprovals } from '@inklore/run-ui';
 import { formatCnyFromMicros, formatUsdFromNano } from '../api/llm';
 import { HomeApprovalModeDropdown } from '../components/home/HomeComposerDropdowns';
+import { MarkdownPreview } from '../components/editor/MarkdownPreview';
 import {
   AgentMotionIcon,
   ModelCapabilityCascade,
@@ -443,7 +444,6 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
   const [scopeUnknown, setScopeUnknown] = useState(false);
   const [sourceUnavailable, setSourceUnavailable] = useState(false);
   const [sourceRefresh, setSourceRefresh] = useState(0);
-  const [copiedArtifactId, setCopiedArtifactId] = useState<string | null>(null);
   const [sourceSelection, setSourceSelection] =
     useState<AgentWorkbenchProps['initialSelection']>(null);
   const [learningPref, setLearningPref] = useState(false);
@@ -1918,8 +1918,11 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                     />
                   ) : null}
                   {turn.textBuffer ? (
-                    <div className='inklore-brand-serif max-h-40 overflow-auto whitespace-pre-wrap text-xs leading-relaxed text-[var(--text-secondary)]'>
-                      {turn.textBuffer}
+                    <div className='max-h-48 overflow-auto pt-0.5'>
+                      <MarkdownPreview
+                        content={turn.textBuffer}
+                        className='text-xs leading-relaxed text-[var(--text-secondary)] [&_p]:mb-1.5 [&_p:last-child]:mb-0'
+                      />
                     </div>
                   ) : null}
                   {turnFail ? (
@@ -2215,11 +2218,16 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                     </div>
                   ) : null}
 
-                  {/* Streamed Prose Response */}
+                  {/* Streamed Prose Response (Markdown rendered) */}
                   {snapshot?.textBuffer ? (
-                    <div className='inklore-brand-serif whitespace-pre-wrap pt-1 text-sm leading-8 text-[var(--text-primary)]'>
-                      {snapshot.textBuffer}
-                      {isRunActive ? <span className='ml-1 inline-block h-4 w-0.5 animate-pulse bg-[var(--accent-gold)] align-middle' /> : null}
+                    <div className='pt-1'>
+                      <MarkdownPreview
+                        content={snapshot.textBuffer}
+                        className='text-[13px] leading-relaxed text-[var(--text-primary)] [&_p]:mb-2 [&_p:last-child]:mb-0 [&_ul]:my-1.5 [&_ol]:my-1.5'
+                      />
+                      {isRunActive ? (
+                        <span className='mt-1 inline-block h-4 w-0.5 animate-pulse bg-[var(--accent-gold)] align-middle' />
+                      ) : null}
                     </div>
                   ) : null}
 
@@ -2330,52 +2338,49 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                 </div>
               ) : null}
 
-              {artifacts.map((artifact) => {
-                const isNovelArtifact =
-                  artifact.kind === 'outline_suggestion' ||
-                  artifact.kind === 'worldview_suggestion' ||
-                  artifact.target_resource_id === props.novelId;
+              {(() => {
+                const nonChapterToolsOnly =
+                  completedTools.length > 0 &&
+                  completedTools.every((toolItem) => {
+                    const key =
+                      toolItem.tool_key ?? seenToolsRef.current.get(toolItem.invocation_id)?.key;
+                    return (
+                      key === 'novel_worldview' ||
+                      key === 'novel_outline' ||
+                      key === 'novel_project' ||
+                      key === 'novel_knowledge'
+                    );
+                  });
+                const adoptableChapterArtifact = nonChapterToolsOnly
+                  ? null
+                  : artifacts.find(
+                      (artifact) =>
+                        (artifact.kind === 'chapter_draft' ||
+                          artifact.kind === 'rewrite_suggestion') &&
+                        !artifact.is_partial &&
+                        Boolean(artifact.text_content) &&
+                        artifact.target_resource_id === props.chapterId &&
+                        artifact.source_revision === props.chapterRevision &&
+                        Boolean(sourceHash) &&
+                        sourceVerified &&
+                        verifiedRunId === run.id &&
+                        !scopeUnknown
+                    ) ?? null;
+                if (!adoptableChapterArtifact) return null;
                 return (
-                  <div key={artifact.id} className='space-y-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3'>
-                    <div className='flex items-center justify-between gap-2 text-xs'>
-                      <span className='font-semibold text-[var(--text-primary)]'>
-                        {isNovelArtifact ? '作品策划产物' : '章节草稿产物'} · {artifact.kind}
-                      </span>
-                      <span className='font-mono text-[11px] tabular-nums text-[var(--text-muted)]'>{t('agentWorkbench.sourceRevision', artifact.source_revision)}</span>
-                    </div>
-                    <div className='inklore-brand-serif max-h-48 overflow-auto whitespace-pre-wrap text-sm leading-7 text-[var(--text-primary)]'>
-                      {artifact.text_content ?? ''}
-                    </div>
-                    {isNovelArtifact ? (
-                      <div className='flex items-center gap-2'>
-                        <Button
-                          variant='primary'
-                          size='sm'
-                          disabled={artifact.is_partial || !artifact.text_content}
-                          onClick={() => {
-                            if (!artifact.text_content || typeof navigator === 'undefined' || !navigator.clipboard) return;
-                            void navigator.clipboard.writeText(artifact.text_content).then(() => {
-                              setCopiedArtifactId(artifact.id);
-                              window.setTimeout(() => setCopiedArtifactId((prev) => (prev === artifact.id ? null : prev)), 2000);
-                            });
-                          }}
-                        >
-                          {copiedArtifactId === artifact.id ? t('ui.copied') : t('agentWorkbench.copyArtifact')}
-                        </Button>
-                      </div>
-                    ) : (
-                      <Button
-                        variant='primary'
-                        size='sm'
-                        disabled={artifact.is_partial || !artifact.text_content || artifact.target_resource_id !== props.chapterId || artifact.source_revision !== props.chapterRevision || !sourceHash || !sourceVerified || verifiedRunId !== run.id || scopeUnknown}
-                        onClick={() => setReview(artifact)}
-                      >
-                        {t('agentWorkbench.reviewAdopt')}
-                      </Button>
-                    )}
+                  <div className='pt-1 flex items-center justify-end'>
+                    <Button
+                      type='button'
+                      variant='outline'
+                      size='sm'
+                      icon={<GitCompare size={12} />}
+                      onClick={() => setReview(adoptableChapterArtifact)}
+                    >
+                      对比并采纳至正文
+                    </Button>
                   </div>
                 );
-              })}
+              })()}
             </div>
           ) : null}
         </div>
