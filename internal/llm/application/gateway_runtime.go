@@ -272,6 +272,10 @@ func isRetryableFailoverError(err error) bool {
 		errors.Is(err, d.ErrWalletInsufficient) || errors.Is(err, d.ErrBudget) {
 		return false
 	}
+	var netErr net.Error
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.As(err, &netErr) || errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
 	decision := d.ClassifyUpstreamBreakerError(err)
 	if decision.OutcomeKind == d.OutcomeRateLimited ||
 		decision.OutcomeKind == d.OutcomeServiceFailure ||
@@ -474,7 +478,9 @@ func (s *GatewayRuntime) generate(ctx context.Context, driver d.Gateway, req d.T
 		excluded[nextExcluded] = true
 		nextRemaining := excludeCandidatePair(a.plan.Candidates, excluded)
 		if s.shouldRetryAttempt(ctx, a, attempt, maxAttempts, hadOutput, callErr, excluded, nextRemaining) {
-			_ = s.finishInvocation(ctx, a, response.Usage, 0, true, false, false, callErr, nil, nil)
+			if cleanupErr := s.finishAttemptForRetry(ctx, a, response.Usage, 0, true, callErr); cleanupErr != nil {
+				return d.TextGenerationResponse{}, errors.Join(callErr, cleanupErr)
+			}
 			err = callErr
 			continue
 		}
@@ -559,7 +565,9 @@ func (s *GatewayRuntime) generateStream(ctx context.Context, driver d.Gateway, r
 		excluded[nextExcluded] = true
 		nextRemaining := excludeCandidatePair(a.plan.Candidates, excluded)
 		if s.shouldRetryAttempt(ctx, a, attempt, maxAttempts, hadOutput, callErr, excluded, nextRemaining) {
-			_ = s.finishInvocation(ctx, a, response.Usage, 0, true, false, false, callErr, nil, nil)
+			if cleanupErr := s.finishAttemptForRetry(ctx, a, response.Usage, 0, true, callErr); cleanupErr != nil {
+				return errors.Join(callErr, cleanupErr)
+			}
 			err = callErr
 			continue
 		}
@@ -638,9 +646,11 @@ func (s *GatewayRuntime) generateImage(ctx context.Context, driver d.ImageGatewa
 
 		hadOutput := callErr == nil || len(response.Images) > 0
 		excluded[a.pending.Lease.ChannelID+"|"+a.pending.Lease.KeyID] = true
-		moreCandidates := len(excludeCandidatePair(a.plan.Candidates, excluded)) > 0
-		if callErr != nil && !hadOutput && attempt < maxAttempts && moreCandidates && ctx.Err() == nil && isRetryableFailoverError(callErr) {
-			_ = s.finishInvocation(ctx, a, response.Usage, 0, false, false, false, callErr, nil, nil)
+		nextRemaining := excludeCandidatePair(a.plan.Candidates, excluded)
+		if s.shouldRetryAttempt(ctx, a, attempt, maxAttempts, hadOutput, callErr, excluded, nextRemaining) {
+			if cleanupErr := s.finishAttemptForRetry(ctx, a, response.Usage, 0, false, callErr); cleanupErr != nil {
+				return d.ImageGenerationResponse{}, errors.Join(callErr, cleanupErr)
+			}
 			err = callErr
 			continue
 		}
@@ -716,9 +726,11 @@ func (s *GatewayRuntime) decide(ctx context.Context, driver d.DecisionGateway, r
 
 		hadOutput := callErr == nil || strings.TrimSpace(response.Selected) != "" || len(response.Answers) > 0
 		excluded[a.pending.Lease.ChannelID+"|"+a.pending.Lease.KeyID] = true
-		moreCandidates := len(excludeCandidatePair(a.plan.Candidates, excluded)) > 0
-		if callErr != nil && !hadOutput && attempt < maxAttempts && moreCandidates && ctx.Err() == nil && isRetryableFailoverError(callErr) {
-			_ = s.finishInvocation(ctx, a, response.Usage, 0, true, false, false, callErr, nil, nil)
+		nextRemaining := excludeCandidatePair(a.plan.Candidates, excluded)
+		if s.shouldRetryAttempt(ctx, a, attempt, maxAttempts, hadOutput, callErr, excluded, nextRemaining) {
+			if cleanupErr := s.finishAttemptForRetry(ctx, a, response.Usage, 0, true, callErr); cleanupErr != nil {
+				return d.DecisionResult{}, errors.Join(callErr, cleanupErr)
+			}
 			err = callErr
 			continue
 		}
@@ -794,9 +806,11 @@ func (s *GatewayRuntime) embed(ctx context.Context, driver d.EmbeddingGateway, r
 
 		hadOutput := callErr == nil || len(response.Vectors) > 0
 		excluded[a.pending.Lease.ChannelID+"|"+a.pending.Lease.KeyID] = true
-		moreCandidates := len(excludeCandidatePair(a.plan.Candidates, excluded)) > 0
-		if callErr != nil && !hadOutput && attempt < maxAttempts && moreCandidates && ctx.Err() == nil && isRetryableFailoverError(callErr) {
-			_ = s.finishInvocation(ctx, a, response.Usage, 0, true, false, false, callErr, nil, nil)
+		nextRemaining := excludeCandidatePair(a.plan.Candidates, excluded)
+		if s.shouldRetryAttempt(ctx, a, attempt, maxAttempts, hadOutput, callErr, excluded, nextRemaining) {
+			if cleanupErr := s.finishAttemptForRetry(ctx, a, response.Usage, 0, true, callErr); cleanupErr != nil {
+				return d.EmbeddingResult{}, errors.Join(callErr, cleanupErr)
+			}
 			err = callErr
 			continue
 		}
@@ -867,9 +881,11 @@ func (s *GatewayRuntime) rerank(ctx context.Context, driver d.RerankGateway, req
 
 		hadOutput := callErr == nil || len(response.Results) > 0
 		excluded[a.pending.Lease.ChannelID+"|"+a.pending.Lease.KeyID] = true
-		moreCandidates := len(excludeCandidatePair(a.plan.Candidates, excluded)) > 0
-		if callErr != nil && !hadOutput && attempt < maxAttempts && moreCandidates && ctx.Err() == nil && isRetryableFailoverError(callErr) {
-			_ = s.finishInvocation(ctx, a, response.Usage, 0, true, false, false, callErr, nil, nil)
+		nextRemaining := excludeCandidatePair(a.plan.Candidates, excluded)
+		if s.shouldRetryAttempt(ctx, a, attempt, maxAttempts, hadOutput, callErr, excluded, nextRemaining) {
+			if cleanupErr := s.finishAttemptForRetry(ctx, a, response.Usage, 0, true, callErr); cleanupErr != nil {
+				return d.RerankResult{}, errors.Join(callErr, cleanupErr)
+			}
 			err = callErr
 			continue
 		}
@@ -1025,6 +1041,18 @@ func measuredRawUsage(protocol string, usage *d.TokenUsage, imageCount int64) *b
 	return raw
 }
 
+func (s *GatewayRuntime) finishAttemptForRetry(
+	ctx context.Context,
+	a *activeInvocation,
+	usage *d.TokenUsage,
+	imageCount int64,
+	requireUsage bool,
+	callErr error,
+) error {
+	_, cleanupErr := s.finishInvocationCore(ctx, a, usage, imageCount, requireUsage, false, false, callErr, nil, nil)
+	return cleanupErr
+}
+
 func (s *GatewayRuntime) finishInvocation(
 	ctx context.Context,
 	a *activeInvocation,
@@ -1037,6 +1065,25 @@ func (s *GatewayRuntime) finishInvocation(
 	onReceipt func(*d.Usage),
 	saveResult func(tx context.Context, receipt *d.Usage) error,
 ) error {
+	effectiveErr, cleanupErr := s.finishInvocationCore(ctx, a, usage, imageCount, requireUsage, useEstimatedSuccess, hadOutput, callErr, onReceipt, saveResult)
+	if cleanupErr != nil {
+		return cleanupErr
+	}
+	return effectiveErr
+}
+
+func (s *GatewayRuntime) finishInvocationCore(
+	ctx context.Context,
+	a *activeInvocation,
+	usage *d.TokenUsage,
+	imageCount int64,
+	requireUsage bool,
+	useEstimatedSuccess bool,
+	hadOutput bool,
+	callErr error,
+	onReceipt func(*d.Usage),
+	saveResult func(tx context.Context, receipt *d.Usage) error,
+) (error, error) {
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 
@@ -1159,12 +1206,12 @@ func (s *GatewayRuntime) finishInvocation(
 			onReceipt(nil)
 		}
 		_ = settledReceipt
-		return errors.Join(d.ErrOutcomeUnknown, settleErr, reportErr, releaseErr)
+		return effectiveErr, errors.Join(d.ErrOutcomeUnknown, settleErr, reportErr, releaseErr)
 	}
 	if reportErr != nil || releaseErr != nil {
-		return errors.Join(d.ErrCapacityUnavailable, effectiveErr, reportErr, releaseErr)
+		return effectiveErr, errors.Join(d.ErrCapacityUnavailable, effectiveErr, reportErr, releaseErr)
 	}
-	return effectiveErr
+	return effectiveErr, nil
 }
 
 func normalizeEstimateError(err error) error {

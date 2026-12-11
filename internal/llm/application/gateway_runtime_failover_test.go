@@ -35,6 +35,7 @@ type stubRuntimeBudgetRepo struct {
 	reserves    []d.ReserveInput
 	dispatches  []d.DispatchInput
 	settlements []d.SettlementInput
+	settleErr   error
 }
 
 func (r *stubRuntimeBudgetRepo) Reserve(_ context.Context, in d.ReserveInput, _ time.Time) (d.Reservation, bool, error) {
@@ -77,6 +78,9 @@ func (r *stubRuntimeBudgetRepo) ReleasePrepared(context.Context, d.Reservation, 
 
 func (r *stubRuntimeBudgetRepo) Settle(_ context.Context, in d.SettlementInput, _ time.Time) (*d.Usage, bool, error) {
 	r.settlements = append(r.settlements, in)
+	if r.settleErr != nil {
+		return nil, false, r.settleErr
+	}
 	cost := int64(500)
 	if in.RawUsage != nil && in.RawUsage.InputTokens == 0 && in.RawUsage.OutputTokens == 0 {
 		cost = 0
@@ -368,6 +372,64 @@ func TestGatewayRuntimeFailoverAndPreOutputRefund(t *testing.T) {
 		var appErr *pe.AppError
 		if pub := runtimePublicError(io.EOF); !errors.As(pub, &appErr) || appErr.Code != "llm.upstream_outcome_unknown" {
 			t.Fatalf("expected runtimePublicError(io.EOF) AppError code llm.upstream_outcome_unknown, got %v", pub)
+		}
+	})
+
+	t.Run("aborts failover when attempt 1 settlement fails to prevent double charge", func(t *testing.T) {
+		rt, budgetRepo, _, _ := newFailoverTestRuntime(plan)
+		budgetRepo.settleErr = errors.New("db settle failed")
+		var seenChannels []string
+		drv := &stubDriver{
+			onChat: func(_ context.Context, req d.TextGenerationRequest) (d.TextGenerationResponse, error) {
+				seenChannels = append(seenChannels, req.Dispatch.Lease.ChannelID)
+				return d.TextGenerationResponse{}, fakeFailoverHTTPStatusErr{code: 503, msg: "upstream unavailable"}
+			},
+		}
+		_, err := rt.generate(context.Background(), drv, d.TextGenerationRequest{
+			TenantID:     tenantID,
+			ModelID:      modelID,
+			ExecutionKey: "failover-settle-err",
+			Model:        "test-llm",
+			Messages:     []d.ChatMessage{{Role: "user", Content: "hi"}},
+		})
+		if err == nil || !errors.Is(err, d.ErrOutcomeUnknown) {
+			t.Fatalf("expected ErrOutcomeUnknown when attempt 1 settle fails, got %v", err)
+		}
+		if len(seenChannels) != 1 || len(budgetRepo.reserves) != 1 {
+			t.Fatalf("expected failover to abort after attempt 1 settle error, got channels=%v reserves=%d", seenChannels, len(budgetRepo.reserves))
+		}
+	})
+
+	t.Run("multi-candidate plan fails over on pre-output ErrUnexpectedEOF", func(t *testing.T) {
+		rt, budgetRepo, admission, _ := newFailoverTestRuntime(plan)
+		var seenChannels []string
+		drv := &stubDriver{
+			onChat: func(_ context.Context, req d.TextGenerationRequest) (d.TextGenerationResponse, error) {
+				seenChannels = append(seenChannels, req.Dispatch.Lease.ChannelID)
+				if req.Dispatch.Lease.ChannelID == ch1 {
+					return d.TextGenerationResponse{}, io.ErrUnexpectedEOF
+				}
+				return d.TextGenerationResponse{
+					Content: "ok-after-eof",
+					Usage:   &d.TokenUsage{PromptTokens: 10, CompletionTokens: 5},
+				}, nil
+			},
+		}
+		resp, err := rt.generate(context.Background(), drv, d.TextGenerationRequest{
+			TenantID:     tenantID,
+			ModelID:      modelID,
+			ExecutionKey: "multi-eof-failover",
+			Model:        "test-llm",
+			Messages:     []d.ChatMessage{{Role: "user", Content: "hi"}},
+		})
+		if err != nil {
+			t.Fatalf("expected multi-candidate ErrUnexpectedEOF failover to succeed, got %v", err)
+		}
+		if resp.Content != "ok-after-eof" || len(seenChannels) != 2 || seenChannels[0] != ch1 || seenChannels[1] != ch2 {
+			t.Fatalf("unexpected failover result resp=%+v channels=%v", resp, seenChannels)
+		}
+		if len(budgetRepo.settlements) != 2 || len(admission.reports) != 2 || admission.reports[0].Kind != d.OutcomeServiceFailure {
+			t.Fatalf("expected attempt 1 ServiceFailure report and 2 settlements, got reports=%+v settlements=%d", admission.reports, len(budgetRepo.settlements))
 		}
 	})
 }

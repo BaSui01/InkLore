@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"sort"
@@ -331,6 +332,8 @@ func (r *ProviderRouter) GenerateEventsStream(ctx context.Context, req domain.Ge
 		})
 	}
 
+	var callbackErr error
+	var finalUsage *domain.GenerationUsage
 	chatReq := domain.TextGenerationRequest{
 		Model:        req.Model,
 		SystemPrompt: req.SystemPrompt,
@@ -353,29 +356,33 @@ func (r *ProviderRouter) GenerateEventsStream(ctx context.Context, req domain.Ge
 		},
 		OnToolCalls: func(calls []domain.ToolCall) {
 			for _, call := range calls {
-				_ = onEvent(domain.StreamEvent{
+				if cErr := onEvent(domain.StreamEvent{
 					Type:       domain.StreamEventToolCall,
 					ToolCallID: call.ID,
 					ToolName:   call.Function.Name,
 					ToolArgs:   call.Function.Arguments,
-				})
+				}); cErr != nil && callbackErr == nil {
+					callbackErr = cErr
+				}
 			}
 		},
 		OnUsage: func(u *domain.TokenUsage) {
 			if u != nil {
-				emitDone(&domain.GenerationUsage{
+				finalUsage = &domain.GenerationUsage{
 					InputTokens:  u.PromptTokens,
 					OutputTokens: u.CompletionTokens,
 					TotalTokens:  u.TotalTokens,
 					CachedTokens: u.CachedTokens,
-				})
+				}
 			}
 		},
 	}
 
 	err := r.GenerateChatStream(ctx, chatReq)
-	emitDone(nil)
-	return err
+	if err == nil && callbackErr == nil {
+		emitDone(finalUsage)
+	}
+	return errors.Join(err, callbackErr)
 }
 
 func toChatMessages(messages []domain.Message) []domain.ChatMessage {

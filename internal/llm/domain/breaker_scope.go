@@ -1,9 +1,11 @@
 package domain
 
 import (
+	"bufio"
 	"context"
 	"crypto/x509"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -178,7 +180,9 @@ func ClassifyUpstreamBreakerError(err error) UpstreamBreakerDecision {
 	}
 
 	var netErr net.Error
-	if errors.Is(err, context.DeadlineExceeded) || errors.As(err, &netErr) || strings.Contains(err.Error(), "llm_call_failed") {
+	if errors.Is(err, context.DeadlineExceeded) || errors.As(err, &netErr) ||
+		errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, bufio.ErrTooLong) ||
+		strings.Contains(err.Error(), "llm_call_failed") {
 		return UpstreamBreakerDecision{
 			Scope:       BreakerScopeModelKey,
 			OutcomeKind: OutcomeServiceFailure,

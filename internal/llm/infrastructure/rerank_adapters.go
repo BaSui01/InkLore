@@ -403,19 +403,19 @@ func (r *ProviderRouter) postRerankJSON(ctx context.Context, ut upstreamTarget, 
 
 func normalizeRerankResults(items []openAIV1RerankItem, docCount, topN int) ([]domain.RerankDocumentResult, error) {
 	if len(items) == 0 {
-		return nil, fmt.Errorf("%w: rerank response returned no results", domain.ErrInvalid)
+		return nil, platformerr.Wrap(newUpstreamStatusError(http.StatusBadGateway, "rerank response returned no results"), http.StatusBadGateway, "upstream_invalid_response", "llm.generation_failed")
 	}
 	seen := make(map[int]struct{}, len(items))
 	results := make([]domain.RerankDocumentResult, 0, len(items))
 	for _, item := range items {
 		if item.Index < 0 || item.Index >= docCount {
-			return nil, fmt.Errorf("%w: rerank result index %d out of range [0, %d)", domain.ErrInvalid, item.Index, docCount)
+			return nil, platformerr.Wrap(newUpstreamStatusError(http.StatusBadGateway, fmt.Sprintf("rerank result index %d out of range [0, %d)", item.Index, docCount)), http.StatusBadGateway, "upstream_invalid_response", "llm.generation_failed")
 		}
 		if _, dup := seen[item.Index]; dup {
-			return nil, fmt.Errorf("%w: duplicate rerank result index %d", domain.ErrInvalid, item.Index)
+			return nil, platformerr.Wrap(newUpstreamStatusError(http.StatusBadGateway, fmt.Sprintf("duplicate rerank result index %d", item.Index)), http.StatusBadGateway, "upstream_invalid_response", "llm.generation_failed")
 		}
 		if math.IsNaN(item.RelevanceScore) || math.IsInf(item.RelevanceScore, 0) {
-			return nil, fmt.Errorf("%w: invalid relevance_score for index %d", domain.ErrInvalid, item.Index)
+			return nil, platformerr.Wrap(newUpstreamStatusError(http.StatusBadGateway, fmt.Sprintf("invalid relevance_score for index %d", item.Index)), http.StatusBadGateway, "upstream_invalid_response", "llm.generation_failed")
 		}
 		seen[item.Index] = struct{}{}
 		docText, err := parseRerankDocumentText(item.Document)

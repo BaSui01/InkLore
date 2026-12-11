@@ -1,9 +1,11 @@
 package domain
 
 import (
+	"bufio"
 	"context"
 	"crypto/x509"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"testing"
@@ -134,6 +136,18 @@ func TestClassifyUpstreamBreakerError_Scopes(t *testing.T) {
 			err:         stubHTTPStatusErr{status: http.StatusBadRequest, reason: "invalid temperature"},
 			wantScope:   BreakerScopeNone,
 			wantOutcome: OutcomeNeutral,
+		},
+		{
+			name:        "unexpected_eof_scopes_to_model_channel_key",
+			err:         io.ErrUnexpectedEOF,
+			wantScope:   BreakerScopeModelKey,
+			wantOutcome: OutcomeServiceFailure,
+		},
+		{
+			name:        "bufio_too_long_scopes_to_model_channel_key",
+			err:         bufio.ErrTooLong,
+			wantScope:   BreakerScopeModelKey,
+			wantOutcome: OutcomeServiceFailure,
 		},
 	}
 

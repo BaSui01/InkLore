@@ -302,20 +302,20 @@ func (r *ProviderRouter) embedOpenAI(ctx context.Context, ut upstreamTarget, mod
 	seen := make([]bool, len(textInputs))
 	for _, item := range decoded.Data {
 		if item.Index < 0 || item.Index >= len(vectors) {
-			return domain.EmbeddingResult{}, nil, fmt.Errorf("%w: embedding index %d out of range [0, %d)", domain.ErrInvalid, item.Index, len(vectors))
+			return domain.EmbeddingResult{}, nil, platformerr.Wrap(newUpstreamStatusError(http.StatusBadGateway, fmt.Sprintf("embedding index %d out of range [0, %d)", item.Index, len(vectors))), http.StatusBadGateway, "upstream_invalid_response", "llm.generation_failed")
 		}
 		if seen[item.Index] {
-			return domain.EmbeddingResult{}, nil, fmt.Errorf("%w: duplicate embedding index %d", domain.ErrInvalid, item.Index)
+			return domain.EmbeddingResult{}, nil, platformerr.Wrap(newUpstreamStatusError(http.StatusBadGateway, fmt.Sprintf("duplicate embedding index %d", item.Index)), http.StatusBadGateway, "upstream_invalid_response", "llm.generation_failed")
 		}
 		seen[item.Index] = true
 		vectors[item.Index] = item.Embedding
 	}
 	for i, vec := range vectors {
 		if !seen[i] || len(vec) == 0 {
-			return domain.EmbeddingResult{}, nil, fmt.Errorf("%w: missing embedding vector at index %d", domain.ErrInvalid, i)
+			return domain.EmbeddingResult{}, nil, platformerr.Wrap(newUpstreamStatusError(http.StatusBadGateway, fmt.Sprintf("missing embedding vector at index %d", i)), http.StatusBadGateway, "upstream_invalid_response", "llm.generation_failed")
 		}
 		if expectedDim > 0 && len(vec) != expectedDim {
-			return domain.EmbeddingResult{}, nil, fmt.Errorf("%w: embedding dimension mismatch at index %d: expected %d, got %d", domain.ErrInvalid, i, expectedDim, len(vec))
+			return domain.EmbeddingResult{}, nil, platformerr.Wrap(newUpstreamStatusError(http.StatusBadGateway, fmt.Sprintf("embedding dimension mismatch at index %d: expected %d, got %d", i, expectedDim, len(vec))), http.StatusBadGateway, "upstream_invalid_response", "llm.generation_failed")
 		}
 	}
 
@@ -432,7 +432,7 @@ func (r *ProviderRouter) embedGemini(ctx context.Context, ut upstreamTarget, tar
 			return domain.EmbeddingResult{}, nil, platformerr.Wrap(newUpstreamStatusError(http.StatusBadGateway, decoded.Error.Message), http.StatusBadGateway, "upstream_error", "llm.generation_failed", http.StatusBadGateway)
 		}
 		if decoded.Embedding == nil || len(decoded.Embedding.Values) == 0 {
-			return domain.EmbeddingResult{}, nil, fmt.Errorf("%w: gemini embedContent returned empty vector", domain.ErrInvalid)
+			return domain.EmbeddingResult{}, nil, platformerr.Wrap(newUpstreamStatusError(http.StatusBadGateway, "gemini embedContent returned empty vector"), http.StatusBadGateway, "upstream_invalid_response", "llm.generation_failed")
 		}
 		vectors = [][]float32{decoded.Embedding.Values}
 		usageMeta = decoded.UsageMetadata
@@ -445,12 +445,12 @@ func (r *ProviderRouter) embedGemini(ctx context.Context, ut upstreamTarget, tar
 			return domain.EmbeddingResult{}, nil, platformerr.Wrap(newUpstreamStatusError(http.StatusBadGateway, decoded.Error.Message), http.StatusBadGateway, "upstream_error", "llm.generation_failed", http.StatusBadGateway)
 		}
 		if len(decoded.Embeddings) != len(req.Inputs) {
-			return domain.EmbeddingResult{}, nil, fmt.Errorf("%w: gemini batchEmbedContents returned %d vectors for %d inputs", domain.ErrInvalid, len(decoded.Embeddings), len(req.Inputs))
+			return domain.EmbeddingResult{}, nil, platformerr.Wrap(newUpstreamStatusError(http.StatusBadGateway, fmt.Sprintf("gemini batchEmbedContents returned %d vectors for %d inputs", len(decoded.Embeddings), len(req.Inputs))), http.StatusBadGateway, "upstream_invalid_response", "llm.generation_failed")
 		}
 		vectors = make([][]float32, len(decoded.Embeddings))
 		for i, item := range decoded.Embeddings {
 			if len(item.Values) == 0 {
-				return domain.EmbeddingResult{}, nil, fmt.Errorf("%w: gemini batchEmbedContents returned empty vector at index %d", domain.ErrInvalid, i)
+				return domain.EmbeddingResult{}, nil, platformerr.Wrap(newUpstreamStatusError(http.StatusBadGateway, fmt.Sprintf("gemini batchEmbedContents returned empty vector at index %d", i)), http.StatusBadGateway, "upstream_invalid_response", "llm.generation_failed")
 			}
 			vectors[i] = item.Values
 		}
@@ -460,7 +460,7 @@ func (r *ProviderRouter) embedGemini(ctx context.Context, ut upstreamTarget, tar
 	requiresL2Norm, _ := embeddingTargetMetadataBool(target.Metadata, "requires_l2_norm")
 	for i, vec := range vectors {
 		if expectedDim > 0 && len(vec) != expectedDim {
-			return domain.EmbeddingResult{}, nil, fmt.Errorf("%w: embedding dimension mismatch at index %d: expected %d, got %d", domain.ErrInvalid, i, expectedDim, len(vec))
+			return domain.EmbeddingResult{}, nil, platformerr.Wrap(newUpstreamStatusError(http.StatusBadGateway, fmt.Sprintf("embedding dimension mismatch at index %d: expected %d, got %d", i, expectedDim, len(vec))), http.StatusBadGateway, "upstream_invalid_response", "llm.generation_failed")
 		}
 		dim := expectedDim
 		if dim == 0 {

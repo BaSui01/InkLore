@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"sort"
 	"strings"
@@ -72,6 +73,10 @@ type anthropicResponse struct {
 		Input    json.RawMessage `json:"input"`
 	} `json:"content"`
 	Usage anthropicUsagePayload `json:"usage"`
+	Error *struct {
+		Type    string `json:"type"`
+		Message string `json:"message"`
+	} `json:"error,omitempty"`
 }
 
 func resolveAnthropicThinkingEnabled(req nativeTextRequest) (enabled bool, effort string, err error) {
@@ -427,6 +432,16 @@ func (r *ProviderRouter) anthropicChat(ctx context.Context, target upstreamTarge
 	}, &decoded); err != nil {
 		return domain.TextGenerationResponse{}, err
 	}
+	if decoded.Error != nil {
+		msg := strings.TrimSpace(decoded.Error.Message)
+		if msg == "" {
+			msg = strings.TrimSpace(decoded.Error.Type)
+		}
+		if msg == "" {
+			msg = "upstream anthropic error"
+		}
+		return domain.TextGenerationResponse{}, platformerr.Wrap(newUpstreamDetailedStatusError(http.StatusBadGateway, strings.TrimSpace(decoded.Error.Type), msg), http.StatusBadGateway, "upstream_error", "llm.generation_failed")
+	}
 
 	result := domain.TextGenerationResponse{
 		Model:        decoded.Model,
@@ -456,6 +471,9 @@ func (r *ProviderRouter) anthropicChat(ctx context.Context, target upstreamTarge
 				},
 			})
 		}
+	}
+	if strings.TrimSpace(result.Content) == "" && strings.TrimSpace(result.Thinking) == "" && len(result.ToolCalls) == 0 {
+		return domain.TextGenerationResponse{}, platformerr.Wrap(newUpstreamStatusError(http.StatusBadGateway, "anthropic response contained no content or tool calls"), http.StatusBadGateway, "upstream_empty_response", "llm.generation_failed")
 	}
 	return result, nil
 }
@@ -514,7 +532,7 @@ func (r *ProviderRouter) anthropicStream(ctx context.Context, target upstreamTar
 			if msg == "" {
 				msg = string(data)
 			}
-			return platformerr.Wrap(newUpstreamStatusError(http.StatusBadGateway, msg), http.StatusInternalServerError, "upstream_stream_error", "llm.generation_failed")
+			return platformerr.Wrap(newUpstreamDetailedStatusError(http.StatusBadGateway, strings.TrimSpace(errPayload.Error.Type), msg), http.StatusBadGateway, "upstream_stream_error", "llm.generation_failed")
 		}
 
 		var ssePayload struct {
@@ -535,8 +553,8 @@ func (r *ProviderRouter) anthropicStream(ctx context.Context, target upstreamTar
 			} `json:"delta"`
 			Usage anthropicUsagePayload `json:"usage"`
 		}
-		if json.Unmarshal(data, &ssePayload) != nil {
-			return nil
+		if uErr := json.Unmarshal(data, &ssePayload); uErr != nil {
+			return platformerr.Wrap(newUpstreamStatusError(http.StatusBadGateway, "malformed anthropic SSE frame: "+uErr.Error()), http.StatusBadGateway, "upstream_stream_decode_failed", "llm.generation_failed")
 		}
 
 		if event == "message_start" {
@@ -598,12 +616,14 @@ func (r *ProviderRouter) anthropicStream(ctx context.Context, target upstreamTar
 			sort.Ints(indices)
 			for _, idx := range indices {
 				b := toolBuilders[idx]
-				_ = onEvent(domain.StreamEvent{
+				if err := onEvent(domain.StreamEvent{
 					Type:       domain.StreamEventToolCall,
 					ToolCallID: b.id,
 					ToolName:   b.name,
 					ToolArgs:   b.arguments.String(),
-				})
+				}); err != nil {
+					return err
+				}
 			}
 			doneSent = true
 			tu := buildTokenUsage()
@@ -616,12 +636,7 @@ func (r *ProviderRouter) anthropicStream(ctx context.Context, target upstreamTar
 		return nil
 	})
 	if err == nil && !doneSent {
-		tu := buildTokenUsage()
-		if req.OnTokenUsage != nil {
-			req.OnTokenUsage(tu)
-		}
-		gu := buildGenUsage(tu)
-		err = onEvent(domain.StreamEvent{Type: domain.StreamEventDone, Usage: &gu})
+		return fmt.Errorf("anthropic stream ended prematurely without message_stop: %w", io.ErrUnexpectedEOF)
 	}
 	return err
 }

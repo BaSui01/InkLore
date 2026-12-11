@@ -349,7 +349,7 @@ func (r *ProviderRouter) generateImageOpenAI(ctx context.Context, target TenantC
 	if len(decoded.Data) == 0 {
 		noImgErr := newUpstreamStatusError(http.StatusBadGateway, "OpenAI images endpoint did not return any image")
 		r.recordUpstream(upstream, noImgErr)
-		return domain.ImageGenerationResponse{}, platformerr.New(http.StatusBadGateway, "upstream_no_image", "OpenAI images endpoint did not return any image")
+		return domain.ImageGenerationResponse{}, platformerr.Wrap(noImgErr, http.StatusBadGateway, "upstream_no_image", "llm.generation_failed")
 	}
 
 	images := make([]domain.GeneratedImage, 0, len(decoded.Data))
@@ -466,7 +466,7 @@ func (r *ProviderRouter) generateImageOpenAIEdit(ctx context.Context, target Ten
 	if len(decoded.Data) == 0 {
 		noImgErr := newUpstreamStatusError(http.StatusBadGateway, "OpenAI images edit endpoint did not return any image")
 		r.recordUpstream(upstream, noImgErr)
-		return domain.ImageGenerationResponse{}, platformerr.New(http.StatusBadGateway, "upstream_no_image", "OpenAI images edit endpoint did not return any image")
+		return domain.ImageGenerationResponse{}, platformerr.Wrap(noImgErr, http.StatusBadGateway, "upstream_no_image", "llm.generation_failed")
 	}
 
 	images := make([]domain.GeneratedImage, 0, len(decoded.Data))
@@ -655,7 +655,7 @@ func (r *ProviderRouter) generateImageResponsesTool(ctx context.Context, target 
 	if len(images) == 0 {
 		noImgErr := newUpstreamStatusError(http.StatusBadGateway, "Responses API did not return any image_generation_call output")
 		r.recordUpstream(upstream, noImgErr)
-		return domain.ImageGenerationResponse{}, platformerr.New(http.StatusBadGateway, "upstream_no_image", "Responses API did not return any image_generation_call output")
+		return domain.ImageGenerationResponse{}, platformerr.Wrap(noImgErr, http.StatusBadGateway, "upstream_no_image", "llm.generation_failed")
 	}
 
 	var usage *domain.TokenUsage
@@ -835,7 +835,7 @@ func (r *ProviderRouter) generateImageGeminiContent(ctx context.Context, target 
 		}
 		noImgErr := newUpstreamStatusError(http.StatusBadGateway, "Gemini did not return any image"+finishReason)
 		r.recordUpstream(upstream, noImgErr)
-		return domain.ImageGenerationResponse{}, platformerr.New(http.StatusBadGateway, "upstream_no_image", "Gemini did not return any image"+finishReason)
+		return domain.ImageGenerationResponse{}, platformerr.Wrap(noImgErr, http.StatusBadGateway, "upstream_no_image", "llm.generation_failed")
 	}
 
 	r.recordUpstream(upstream, nil)
@@ -942,7 +942,7 @@ func (r *ProviderRouter) generateImageGeminiPredict(ctx context.Context, target 
 	if len(images) == 0 {
 		noImgErr := newUpstreamStatusError(http.StatusBadGateway, "Gemini :predict did not return any image")
 		r.recordUpstream(upstream, noImgErr)
-		return domain.ImageGenerationResponse{}, platformerr.New(http.StatusBadGateway, "upstream_no_image", "Gemini :predict did not return any image")
+		return domain.ImageGenerationResponse{}, platformerr.Wrap(noImgErr, http.StatusBadGateway, "upstream_no_image", "llm.generation_failed")
 	}
 
 	usage := mapGeminiImageUsage(decoded.UsageMetadata)

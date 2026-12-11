@@ -641,7 +641,7 @@ func decodeOpenAIChatStream(ctx context.Context, body io.Reader, req domain.Text
 	}
 
 	if err := scanner.Err(); err != nil {
-		return finalUsage, err
+		return finalUsage, wrapUpstreamTransportError(err)
 	}
 	if err := ctx.Err(); err != nil {
 		return finalUsage, err
@@ -689,12 +689,13 @@ func extractUpstreamErrorBodyDetail(body []byte, status int) (string, string) {
 	msg := ""
 	codeStr := ""
 
-	// 1. 标准 OpenAI / Anthropic / 通用格式
+	// 1. 标准 OpenAI / Anthropic / Gemini 单对象格式
 	var errPayload struct {
 		Error struct {
 			Message string `json:"message"`
 			Type    string `json:"type"`
 			Code    any    `json:"code"`
+			Status  string `json:"status"`
 		} `json:"error"`
 		ErrorMsg string `json:"error_msg"`
 		Message  string `json:"message"`
@@ -711,9 +712,12 @@ func extractUpstreamErrorBodyDetail(body []byte, status int) (string, string) {
 		if msg == "" {
 			msg = errPayload.Detail
 		}
-		parts := make([]string, 0, 2)
+		parts := make([]string, 0, 3)
 		if t := strings.TrimSpace(errPayload.Error.Type); t != "" {
 			parts = append(parts, t)
+		}
+		if s := strings.TrimSpace(errPayload.Error.Status); s != "" {
+			parts = append(parts, s)
 		}
 		if errPayload.Error.Code != nil {
 			if cs := strings.TrimSpace(fmt.Sprint(errPayload.Error.Code)); cs != "" && cs != "<nil>" {
@@ -723,8 +727,8 @@ func extractUpstreamErrorBodyDetail(body []byte, status int) (string, string) {
 		codeStr = strings.Join(parts, " ")
 	}
 
-	// 2. Google Gemini 数组格式或带 status 格式
-	if msg == "" {
+	// 2. Google Gemini 数组格式
+	if msg == "" || codeStr == "" {
 		var geminiArr []struct {
 			Error struct {
 				Code    int    `json:"code"`
@@ -733,7 +737,7 @@ func extractUpstreamErrorBodyDetail(body []byte, status int) (string, string) {
 			} `json:"error"`
 		}
 		if json.Unmarshal(body, &geminiArr) == nil && len(geminiArr) > 0 {
-			if geminiArr[0].Error.Message != "" {
+			if msg == "" && geminiArr[0].Error.Message != "" {
 				msg = geminiArr[0].Error.Message
 			}
 			if codeStr == "" && geminiArr[0].Error.Status != "" {

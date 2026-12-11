@@ -182,7 +182,7 @@ func (r *GatewayRuntimeRepository) PlanForInvocation(ctx context.Context, kind d
 		AND k.enabled AND k.deleted_at IS NULL AND k.health<>'invalid' AND k.fingerprint IS NOT NULL
 		AND EXISTS (
 			SELECT 1 FROM llm_key_protocols kp
-			WHERE kp.tenant_id=k.tenant_id AND kp.key_id=k.id AND kp.protocol = COALESCE(NULLIF(cm.protocol,''), c.protocol)
+			WHERE kp.tenant_id=k.tenant_id AND kp.key_id=k.id AND kp.protocol = COALESCE(NULLIF(cm.protocol,''), NULLIF(c.protocol,''), pr.protocol)
 		)
 		AND (
 			EXISTS (
@@ -501,7 +501,7 @@ func (r *GatewayRuntimeRepository) ResolveDispatch(ctx context.Context, req d.Te
 		JOIN llm_channels c ON c.tenant_id=r.tenant_id AND c.id=r.channel_id
 		JOIN llm_keys k ON k.tenant_id=r.tenant_id AND k.id=r.key_id AND k.channel_id=c.id
 		JOIN llm_channel_models cm ON cm.tenant_id=r.tenant_id AND cm.channel_id=r.channel_id AND cm.model_id=r.model_id
-			AND (NULLIF(r.protocol, '') IS NULL OR COALESCE(NULLIF(cm.protocol, ''), c.protocol) = r.protocol)
+			AND (NULLIF(r.protocol, '') IS NULL OR COALESCE(NULLIF(cm.protocol, ''), NULLIF(c.protocol, ''), pr.protocol) = r.protocol)
 		JOIN llm_models m ON m.tenant_id=cm.tenant_id AND m.id=cm.model_id
 		JOIN llm_providers pr ON pr.tenant_id=c.tenant_id AND pr.id=c.provider_id
 		WHERE r.tenant_id=? AND r.id=? AND r.invocation_id=? AND r.model_id=?`
@@ -515,14 +515,14 @@ func (r *GatewayRuntimeRepository) ResolveDispatch(ctx context.Context, req d.Te
 	query += ` AND r.status='dispatched' AND r.lease_until>clock_timestamp() AND r.channel_id=? AND r.key_id=? AND k.secret_version=?
 		AND EXISTS (
 			SELECT 1 FROM llm_key_protocols kp
-			WHERE kp.tenant_id=k.tenant_id AND kp.key_id=k.id AND kp.protocol = COALESCE(NULLIF(cm.protocol, ''), c.protocol)
+			WHERE kp.tenant_id=k.tenant_id AND kp.key_id=k.id AND kp.protocol = COALESCE(NULLIF(cm.protocol, ''), NULLIF(c.protocol, ''), pr.protocol)
 		)
 		AND (NOT EXISTS (SELECT 1 FROM llm_key_models km WHERE km.tenant_id=k.tenant_id AND km.key_id=k.id)
 			OR EXISTS (SELECT 1 FROM llm_key_models km WHERE km.tenant_id=k.tenant_id AND km.key_id=k.id AND km.model_id=cm.model_id))
 		AND cm.enabled AND cm.deleted_at IS NULL AND c.enabled AND c.deleted_at IS NULL
 		AND m.enabled AND m.deleted_at IS NULL AND pr.enabled AND pr.deleted_at IS NULL
 		AND k.enabled AND k.deleted_at IS NULL AND k.health<>'invalid'
-		ORDER BY cm.priority ASC, COALESCE(NULLIF(cm.protocol, ''), c.protocol) ASC LIMIT 1`
+		ORDER BY cm.priority ASC, COALESCE(NULLIF(cm.protocol, ''), NULLIF(c.protocol, ''), pr.protocol) ASC LIMIT 1`
 	args = append(args, l.ChannelID, l.KeyID, l.KeyVersion)
 	q := db.Raw(query, args...).Scan(&row)
 	if q.Error != nil {

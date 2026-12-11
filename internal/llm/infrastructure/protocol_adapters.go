@@ -184,6 +184,12 @@ func targetHasCapability(capabilities []string, cap string) bool {
 }
 
 func validateChatTargetCapabilities(target upstreamTarget, req domain.TextGenerationRequest) error {
+	if mt := strings.ToLower(strings.TrimSpace(target.modelType)); mt != "" && mt != string(domain.ModelTypeLLM) {
+		return domain.ErrCapability
+	}
+	if proto := strings.ToLower(strings.TrimSpace(target.protocol)); proto != "" && proto != protocolOpenAI && !nativeProtocol(proto) {
+		return domain.ErrCapability
+	}
 	if req.HasVisionInput() && len(target.capabilities) > 0 && !targetHasCapability(target.capabilities, string(domain.CapabilityVision)) {
 		return domain.ErrVisionNotSupported
 	}
@@ -431,7 +437,7 @@ func (r *ProviderRouter) nativeSSE(ctx context.Context, target upstreamTarget, p
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		return err
+		return wrapUpstreamTransportError(err)
 	}
 	return flush()
 }
@@ -439,6 +445,7 @@ func (r *ProviderRouter) nativeSSE(ctx context.Context, target upstreamTarget, p
 func (r *ProviderRouter) generateNativeChatStream(ctx context.Context, target upstreamTarget, req domain.TextGenerationRequest, model string) (err error) {
 	startedAt := time.Now()
 	var finalUsage domain.GenerationUsage
+	var hasFinalUsage bool
 	var detailedUsage *domain.TokenUsage
 	collectedToolCalls := make([]domain.ToolCall, 0)
 
@@ -473,25 +480,15 @@ func (r *ProviderRouter) generateNativeChatStream(ctx context.Context, target up
 					Arguments: event.ToolArgs,
 				},
 			})
-		case domain.StreamEventUsage, domain.StreamEventDone:
+		case domain.StreamEventUsage:
 			if event.Usage != nil {
 				finalUsage = *event.Usage
-				if req.OnUsage != nil {
-					if detailedUsage != nil {
-						req.OnUsage(detailedUsage)
-					} else {
-						req.OnUsage(&domain.TokenUsage{
-							PromptTokens:          event.Usage.InputTokens,
-							CompletionTokens:      event.Usage.OutputTokens,
-							TotalTokens:           event.Usage.TotalTokens,
-							InputTokens:           event.Usage.InputTokens,
-							OutputTokens:          event.Usage.OutputTokens,
-							CachedTokens:          event.Usage.CachedTokens,
-							PromptCacheHitTokens:  event.Usage.CachedTokens,
-							PromptCacheMissTokens: event.Usage.InputTokens - event.Usage.CachedTokens,
-						})
-					}
-				}
+				hasFinalUsage = true
+			}
+		case domain.StreamEventDone:
+			if event.Usage != nil {
+				finalUsage = *event.Usage
+				hasFinalUsage = true
 			}
 		}
 		return nil
@@ -499,6 +496,22 @@ func (r *ProviderRouter) generateNativeChatStream(ctx context.Context, target up
 
 	if err == nil && len(collectedToolCalls) > 0 && req.OnToolCalls != nil {
 		req.OnToolCalls(collectedToolCalls)
+	}
+	if req.OnUsage != nil && (detailedUsage != nil || hasFinalUsage) {
+		if detailedUsage != nil {
+			req.OnUsage(detailedUsage)
+		} else {
+			req.OnUsage(&domain.TokenUsage{
+				PromptTokens:          finalUsage.InputTokens,
+				CompletionTokens:      finalUsage.OutputTokens,
+				TotalTokens:           finalUsage.TotalTokens,
+				InputTokens:           finalUsage.InputTokens,
+				OutputTokens:          finalUsage.OutputTokens,
+				CachedTokens:          finalUsage.CachedTokens,
+				PromptCacheHitTokens:  finalUsage.CachedTokens,
+				PromptCacheMissTokens: finalUsage.InputTokens - finalUsage.CachedTokens,
+			})
+		}
 	}
 	return err
 }

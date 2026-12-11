@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -377,8 +378,18 @@ func (r *ProviderRouter) geminiChat(ctx context.Context, target upstreamTarget, 
 	}, &decoded); err != nil {
 		return domain.TextGenerationResponse{}, err
 	}
-	if decoded.Error != nil && decoded.Error.Message != "" {
-		return domain.TextGenerationResponse{}, platformerr.Wrap(newUpstreamStatusError(http.StatusBadGateway, decoded.Error.Message), http.StatusInternalServerError, "upstream_error", "llm.generation_failed")
+	if decoded.Error != nil {
+		msg := strings.TrimSpace(decoded.Error.Message)
+		if msg == "" {
+			msg = strings.TrimSpace(decoded.Error.Status)
+		}
+		if msg == "" {
+			msg = "upstream gemini error"
+		}
+		return domain.TextGenerationResponse{}, platformerr.Wrap(newUpstreamDetailedStatusError(http.StatusBadGateway, strings.TrimSpace(decoded.Error.Status), msg), http.StatusBadGateway, "upstream_error", "llm.generation_failed")
+	}
+	if len(decoded.Candidates) == 0 {
+		return domain.TextGenerationResponse{}, platformerr.Wrap(newUpstreamStatusError(http.StatusBadGateway, "gemini returned no candidates"), http.StatusBadGateway, "upstream_empty_response", "llm.generation_failed")
 	}
 	return geminiResult(decoded, req.Model), nil
 }
@@ -426,18 +437,29 @@ func (r *ProviderRouter) geminiStream(ctx context.Context, target upstreamTarget
 	path := prefix + "/models/" + url.PathEscape(strings.TrimPrefix(req.Model, "models/")) + ":streamGenerateContent?alt=sse"
 	var latestMeta geminiUsageMetadata
 	toolIndex := 0
+	finishReason := ""
 
 	err = r.nativeSSE(ctx, target, path, body, func(request *http.Request) {
 		request.Header.Set("x-goog-api-key", target.apiKey)
 	}, func(_ string, data []byte) error {
 		var ssePayload geminiResponse
-		if json.Unmarshal(data, &ssePayload) != nil {
-			return nil
+		if uErr := json.Unmarshal(data, &ssePayload); uErr != nil {
+			return platformerr.Wrap(newUpstreamStatusError(http.StatusBadGateway, "malformed gemini SSE frame: "+uErr.Error()), http.StatusBadGateway, "upstream_stream_decode_failed", "llm.generation_failed")
 		}
-		if ssePayload.Error != nil && ssePayload.Error.Message != "" {
-			return platformerr.Wrap(newUpstreamStatusError(http.StatusBadGateway, ssePayload.Error.Message), http.StatusInternalServerError, "upstream_stream_error", "llm.generation_failed")
+		if ssePayload.Error != nil && (ssePayload.Error.Message != "" || ssePayload.Error.Status != "" || ssePayload.Error.Code != 0) {
+			msg := strings.TrimSpace(ssePayload.Error.Message)
+			if msg == "" {
+				msg = strings.TrimSpace(ssePayload.Error.Status)
+			}
+			if msg == "" {
+				msg = fmt.Sprintf("upstream gemini stream error code %d", ssePayload.Error.Code)
+			}
+			return platformerr.Wrap(newUpstreamDetailedStatusError(http.StatusBadGateway, strings.TrimSpace(ssePayload.Error.Status), msg), http.StatusBadGateway, "upstream_stream_error", "llm.generation_failed")
 		}
 		if len(ssePayload.Candidates) > 0 {
+			if fr := strings.TrimSpace(ssePayload.Candidates[0].FinishReason); fr != "" {
+				finishReason = fr
+			}
 			for _, part := range ssePayload.Candidates[0].Content.Parts {
 				if part.Thought && part.Text != "" {
 					if err := onEvent(domain.StreamEvent{Type: domain.StreamEventThink, Delta: part.Text}); err != nil {
@@ -451,12 +473,14 @@ func (r *ProviderRouter) geminiStream(ctx context.Context, target upstreamTarget
 				if part.FunctionCall != nil {
 					args, _ := json.Marshal(part.FunctionCall.Args)
 					toolIndex++
-					_ = onEvent(domain.StreamEvent{
+					if err := onEvent(domain.StreamEvent{
 						Type:       domain.StreamEventToolCall,
 						ToolCallID: fmt.Sprintf("gemini_call_%d", toolIndex),
 						ToolName:   part.FunctionCall.Name,
 						ToolArgs:   string(args),
-					})
+					}); err != nil {
+						return err
+					}
 				}
 			}
 		}
@@ -477,6 +501,9 @@ func (r *ProviderRouter) geminiStream(ctx context.Context, target upstreamTarget
 		}
 		return nil
 	})
+	if err == nil && finishReason == "" {
+		return fmt.Errorf("gemini stream ended prematurely without finishReason: %w", io.ErrUnexpectedEOF)
+	}
 	if err == nil {
 		tu := extractGeminiTokenUsage(latestMeta)
 		if req.OnTokenUsage != nil {
@@ -745,8 +772,15 @@ func (r *ProviderRouter) geminiInteractionsChat(ctx context.Context, target upst
 	}, &decoded); err != nil {
 		return domain.TextGenerationResponse{}, err
 	}
-	if decoded.Error != nil && decoded.Error.Message != "" {
-		return domain.TextGenerationResponse{}, platformerr.Wrap(newUpstreamStatusError(http.StatusBadGateway, decoded.Error.Message), http.StatusInternalServerError, "upstream_error", "llm.generation_failed")
+	if decoded.Error != nil {
+		msg := strings.TrimSpace(decoded.Error.Message)
+		if msg == "" {
+			msg = fmt.Sprintf("upstream gemini interactions error code %d", decoded.Error.Code)
+		}
+		return domain.TextGenerationResponse{}, platformerr.Wrap(newUpstreamStatusError(http.StatusBadGateway, msg), http.StatusBadGateway, "upstream_error", "llm.generation_failed")
+	}
+	if st := strings.ToLower(strings.TrimSpace(decoded.Status)); st == "failed" || st == "cancelled" || st == "incomplete" {
+		return domain.TextGenerationResponse{}, platformerr.Wrap(newUpstreamStatusError(http.StatusBadGateway, "gemini interactions returned status "+st), http.StatusBadGateway, "upstream_error", "llm.generation_failed")
 	}
 
 	cached := decoded.Usage.CachedTokens
@@ -805,6 +839,9 @@ func (r *ProviderRouter) geminiInteractionsChat(ctx context.Context, target upst
 		}
 	}
 
+	if strings.TrimSpace(result.Content) == "" && strings.TrimSpace(result.Thinking) == "" && len(result.ToolCalls) == 0 {
+		return domain.TextGenerationResponse{}, platformerr.Wrap(newUpstreamStatusError(http.StatusBadGateway, "gemini interactions returned no output"), http.StatusBadGateway, "upstream_empty_response", "llm.generation_failed")
+	}
 	return result, nil
 }
 
@@ -850,8 +887,8 @@ func (r *ProviderRouter) geminiInteractionsStream(ctx context.Context, target up
 			} `json:"delta"`
 			Response geminiInteractionsResponse `json:"response"`
 		}
-		if json.Unmarshal(data, &ssePayload) != nil {
-			return nil
+		if uErr := json.Unmarshal(data, &ssePayload); uErr != nil {
+			return platformerr.Wrap(newUpstreamStatusError(http.StatusBadGateway, "malformed gemini interactions SSE frame: "+uErr.Error()), http.StatusBadGateway, "upstream_stream_decode_failed", "llm.generation_failed")
 		}
 
 		switch ssePayload.Delta.Type {
@@ -889,12 +926,22 @@ func (r *ProviderRouter) geminiInteractionsStream(ctx context.Context, target up
 			if b, exists := toolCallArgs[ssePayload.Delta.CallID]; exists {
 				args = b.String()
 			}
-			_ = onEvent(domain.StreamEvent{
+			if err := onEvent(domain.StreamEvent{
 				Type:       domain.StreamEventToolCall,
 				ToolCallID: ssePayload.Delta.CallID,
 				ToolName:   ssePayload.Delta.Name,
 				ToolArgs:   args,
-			})
+			}); err != nil {
+				return err
+			}
+		}
+
+		if event == "interaction.failed" || event == "interaction.cancelled" {
+			msg := "gemini interactions stream " + event
+			if ssePayload.Response.Error != nil && strings.TrimSpace(ssePayload.Response.Error.Message) != "" {
+				msg = strings.TrimSpace(ssePayload.Response.Error.Message)
+			}
+			return platformerr.Wrap(newUpstreamStatusError(http.StatusBadGateway, msg), http.StatusBadGateway, "upstream_stream_error", "llm.generation_failed")
 		}
 
 		if event == "interaction.completed" {
@@ -929,8 +976,7 @@ func (r *ProviderRouter) geminiInteractionsStream(ctx context.Context, target up
 	})
 
 	if err == nil && !doneSent {
-		usage.TotalTokens = usage.InputTokens + usage.OutputTokens
-		err = onEvent(domain.StreamEvent{Type: domain.StreamEventDone, Usage: &usage})
+		return fmt.Errorf("gemini interactions stream ended prematurely without interaction.completed: %w", io.ErrUnexpectedEOF)
 	}
 	return err
 }

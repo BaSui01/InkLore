@@ -449,8 +449,9 @@ func TestEmbeddingsRejectsErrorsFailClosed(t *testing.T) {
 			ModelID:  "m-1",
 			Inputs:   []string{"hello"},
 		})
-		if !errors.Is(err, domain.ErrInvalid) || !strings.Contains(err.Error(), "dimension mismatch") {
-			t.Fatalf("expected dimension mismatch error, got %v", err)
+		var httpErr domain.HTTPStatusError
+		if errors.Is(err, domain.ErrInvalid) || !errors.As(err, &httpErr) || !strings.Contains(err.Error(), "dimension mismatch") {
+			t.Fatalf("expected upstream HTTPStatusError dimension mismatch (not ErrInvalid), got %v", err)
 		}
 	})
 
@@ -728,8 +729,9 @@ func TestRerankValidationAndErrors(t *testing.T) {
 			Query:     "q",
 			Documents: []string{"a", "b"},
 		})
-		if !errors.Is(err, domain.ErrInvalid) {
-			t.Fatalf("expected ErrInvalid for out of bounds index, got %v", err)
+		var httpErr domain.HTTPStatusError
+		if errors.Is(err, domain.ErrInvalid) || !errors.As(err, &httpErr) {
+			t.Fatalf("expected upstream HTTPStatusError for out of bounds index (not ErrInvalid), got %v", err)
 		}
 	})
 }

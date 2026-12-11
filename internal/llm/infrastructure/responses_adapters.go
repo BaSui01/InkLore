@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 
@@ -75,6 +76,7 @@ type responsesUsagePayload struct {
 type responsesResponse struct {
 	ID     string `json:"id"`
 	Model  string `json:"model"`
+	Status string `json:"status,omitempty"`
 	Output []struct {
 		Type      string `json:"type"`
 		Name      string `json:"name"`
@@ -93,6 +95,7 @@ type responsesResponse struct {
 	Error *struct {
 		Message string `json:"message"`
 		Type    string `json:"type"`
+		Code    string `json:"code"`
 	} `json:"error,omitempty"`
 }
 
@@ -297,8 +300,22 @@ func (r *ProviderRouter) responsesChat(ctx context.Context, target upstreamTarge
 	if _, err = r.doJSON(ctx, target, "/responses", body, nil, &decoded); err != nil {
 		return domain.TextGenerationResponse{}, err
 	}
-	if decoded.Error != nil && decoded.Error.Message != "" {
-		return domain.TextGenerationResponse{}, platformerr.Wrap(newUpstreamStatusError(http.StatusBadGateway, decoded.Error.Message), http.StatusInternalServerError, "upstream_error", "llm.generation_failed")
+	if decoded.Error != nil {
+		msg := strings.TrimSpace(decoded.Error.Message)
+		if msg == "" {
+			msg = strings.TrimSpace(decoded.Error.Type)
+		}
+		if msg == "" {
+			msg = strings.TrimSpace(decoded.Error.Code)
+		}
+		if msg == "" {
+			msg = "upstream responses error"
+		}
+		codeDetail := strings.TrimSpace(decoded.Error.Type + " " + decoded.Error.Code)
+		return domain.TextGenerationResponse{}, platformerr.Wrap(newUpstreamDetailedStatusError(http.StatusBadGateway, codeDetail, msg), http.StatusBadGateway, "upstream_error", "llm.generation_failed")
+	}
+	if st := strings.ToLower(strings.TrimSpace(decoded.Status)); st == "failed" || st == "incomplete" || st == "cancelled" {
+		return domain.TextGenerationResponse{}, platformerr.Wrap(newUpstreamStatusError(http.StatusBadGateway, "responses endpoint returned status "+st), http.StatusBadGateway, "upstream_error", "llm.generation_failed")
 	}
 
 	result := domain.TextGenerationResponse{
@@ -335,6 +352,9 @@ func (r *ProviderRouter) responsesChat(ctx context.Context, target upstreamTarge
 				},
 			})
 		}
+	}
+	if strings.TrimSpace(result.Content) == "" && strings.TrimSpace(result.Thinking) == "" && len(result.ToolCalls) == 0 {
+		return domain.TextGenerationResponse{}, platformerr.Wrap(newUpstreamStatusError(http.StatusBadGateway, "responses endpoint returned no output"), http.StatusBadGateway, "upstream_empty_response", "llm.generation_failed")
 	}
 	return result, nil
 }
@@ -381,8 +401,8 @@ func (r *ProviderRouter) responsesStream(ctx context.Context, target upstreamTar
 			} `json:"item"`
 			Response responsesResponse `json:"response"`
 		}
-		if json.Unmarshal(data, &ssePayload) != nil {
-			return nil
+		if uErr := json.Unmarshal(data, &ssePayload); uErr != nil {
+			return platformerr.Wrap(newUpstreamStatusError(http.StatusBadGateway, "malformed responses SSE frame: "+uErr.Error()), http.StatusBadGateway, "upstream_stream_decode_failed", "llm.generation_failed")
 		}
 
 		switch event {
@@ -431,13 +451,25 @@ func (r *ProviderRouter) responsesStream(ctx context.Context, target upstreamTar
 						}
 					}
 				}
-				_ = onEvent(domain.StreamEvent{
+				if err := onEvent(domain.StreamEvent{
 					Type:       domain.StreamEventToolCall,
 					ToolCallID: callID,
 					ToolName:   name,
 					ToolArgs:   args,
-				})
+				}); err != nil {
+					return err
+				}
 			}
+		case "response.failed", "response.incomplete":
+			msg := "responses stream " + event
+			codeDetail := ""
+			if ssePayload.Response.Error != nil {
+				if m := strings.TrimSpace(ssePayload.Response.Error.Message); m != "" {
+					msg = m
+				}
+				codeDetail = strings.TrimSpace(ssePayload.Response.Error.Type + " " + ssePayload.Response.Error.Code)
+			}
+			return platformerr.Wrap(newUpstreamDetailedStatusError(http.StatusBadGateway, codeDetail, msg), http.StatusBadGateway, "upstream_stream_error", "llm.generation_failed")
 		case "response.completed":
 			fullUsage := extractResponsesTokenUsage(ssePayload.Response.Usage)
 			if req.OnTokenUsage != nil {
@@ -459,8 +491,7 @@ func (r *ProviderRouter) responsesStream(ctx context.Context, target upstreamTar
 		return nil
 	})
 	if err == nil && !doneSent {
-		usage.TotalTokens = usage.InputTokens + usage.OutputTokens
-		err = onEvent(domain.StreamEvent{Type: domain.StreamEventDone, Usage: &usage})
+		return fmt.Errorf("responses stream ended prematurely without response.completed: %w", io.ErrUnexpectedEOF)
 	}
 	return err
 }

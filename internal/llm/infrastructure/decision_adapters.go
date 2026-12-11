@@ -346,7 +346,7 @@ type openAIDecisionAnswer struct {
 	Type          string             `json:"type"`
 	SelectedValue string             `json:"selected_value,omitempty"`
 	SelectedLabel string             `json:"selected_label,omitempty"`
-	Probability   float64            `json:"probability,omitempty"`
+	Probability   *float64           `json:"probability,omitempty"`
 	ExpectedScore float64            `json:"expected_score,omitempty"`
 	Probabilities map[string]float64 `json:"probabilities,omitempty"`
 	Distribution  map[string]float64 `json:"distribution,omitempty"`
@@ -363,6 +363,7 @@ type openAIDecisionResponse struct {
 	Usage       *decisionUsagePayload  `json:"usage,omitempty"`
 	Error       *struct {
 		Message string `json:"message"`
+		Type    string `json:"type"`
 	} `json:"error,omitempty"`
 }
 
@@ -422,8 +423,15 @@ func (r *ProviderRouter) decideOpenAI(ctx context.Context, target upstreamTarget
 	}, &decoded); err != nil {
 		return domain.DecisionResult{}, err
 	}
-	if decoded.Error != nil && decoded.Error.Message != "" {
-		return domain.DecisionResult{}, platformerr.Wrap(newUpstreamStatusError(http.StatusBadGateway, decoded.Error.Message), http.StatusBadGateway, "upstream_error", "llm.generation_failed")
+	if decoded.Error != nil {
+		msg := strings.TrimSpace(decoded.Error.Message)
+		if msg == "" {
+			msg = strings.TrimSpace(decoded.Error.Type)
+		}
+		if msg == "" {
+			msg = "upstream openai decisions error"
+		}
+		return domain.DecisionResult{}, platformerr.Wrap(newUpstreamDetailedStatusError(http.StatusBadGateway, strings.TrimSpace(decoded.Error.Type), msg), http.StatusBadGateway, "upstream_error", "llm.generation_failed")
 	}
 
 	usage, err := parseDecisionUsage(decoded.Usage, nil)
@@ -446,7 +454,7 @@ func (r *ProviderRouter) decideOpenAI(ctx context.Context, target upstreamTarget
 			ok = true
 		}
 		if !ok {
-			continue
+			return domain.DecisionResult{}, platformerr.Wrap(newUpstreamStatusError(http.StatusBadGateway, fmt.Sprintf("openai decisions response missing answer for question %q", q.Name)), http.StatusBadGateway, "upstream_invalid_response", "llm.generation_failed")
 		}
 		dist := ans.Distribution
 		if len(dist) == 0 {
@@ -459,18 +467,23 @@ func (r *ProviderRouter) decideOpenAI(ctx context.Context, target upstreamTarget
 		}
 		switch q.Kind {
 		case domain.DecisionKindBoolean:
-			da.Probability = ans.Probability
 			selected := strings.TrimSpace(ans.SelectedValue)
 			if selected == "" {
-				if ans.Probability >= 0.5 {
+				if ans.Probability == nil {
+					return domain.DecisionResult{}, platformerr.Wrap(newUpstreamStatusError(http.StatusBadGateway, fmt.Sprintf("openai decisions response missing probability/selected_value for boolean question %q", q.Name)), http.StatusBadGateway, "upstream_invalid_response", "llm.generation_failed")
+				}
+				da.Probability = *ans.Probability
+				if *ans.Probability >= 0.5 {
 					selected = "true"
 				} else {
 					selected = "false"
 				}
+			} else if ans.Probability != nil {
+				da.Probability = *ans.Probability
 			}
 			da.SelectedKey = selected
-			if da.Confidence == 0 {
-				da.Confidence = ans.Probability
+			if da.Confidence == 0 && ans.Probability != nil {
+				da.Confidence = *ans.Probability
 			}
 		case domain.DecisionKindChoice:
 			selected := strings.TrimSpace(ans.SelectedValue)
@@ -481,8 +494,8 @@ func (r *ProviderRouter) decideOpenAI(ctx context.Context, target upstreamTarget
 			if da.Confidence == 0 && selected != "" {
 				da.Confidence = dist[selected]
 			}
-			if da.Confidence == 0 {
-				da.Confidence = ans.Probability
+			if da.Confidence == 0 && ans.Probability != nil {
+				da.Confidence = *ans.Probability
 			}
 		case domain.DecisionKindScore:
 			da.ExpectedScore = ans.ExpectedScore
@@ -497,8 +510,8 @@ func (r *ProviderRouter) decideOpenAI(ctx context.Context, target upstreamTarget
 			if da.Confidence == 0 && selected != "" {
 				da.Confidence = dist[selected]
 			}
-			if da.Confidence == 0 {
-				da.Confidence = ans.Probability
+			if da.Confidence == 0 && ans.Probability != nil {
+				da.Confidence = *ans.Probability
 			}
 		}
 		answers[q.Name] = da
@@ -542,7 +555,7 @@ type geminiDecisionResponse struct {
 	Answers     map[string]struct {
 		Type          string             `json:"type"`
 		Choice        string             `json:"choice,omitempty"`
-		Noul          float64            `json:"noul,omitempty"`
+		Noul          *float64           `json:"noul,omitempty"`
 		ExpectedScore float64            `json:"expected_score,omitempty"`
 		Probabilities map[string]float64 `json:"probabilities,omitempty"`
 		Confidence    float64            `json:"confidence,omitempty"`
@@ -632,8 +645,12 @@ func (r *ProviderRouter) decideGemini(ctx context.Context, target upstreamTarget
 	}, &decoded); err != nil {
 		return domain.DecisionResult{}, err
 	}
-	if decoded.Error != nil && decoded.Error.Message != "" {
-		return domain.DecisionResult{}, platformerr.Wrap(newUpstreamStatusError(http.StatusBadGateway, decoded.Error.Message), http.StatusBadGateway, "upstream_error", "llm.generation_failed")
+	if decoded.Error != nil {
+		msg := strings.TrimSpace(decoded.Error.Message)
+		if msg == "" {
+			msg = "upstream gemini decisions error"
+		}
+		return domain.DecisionResult{}, platformerr.Wrap(newUpstreamStatusError(http.StatusBadGateway, msg), http.StatusBadGateway, "upstream_error", "llm.generation_failed")
 	}
 
 	usage, err := parseDecisionUsage(decoded.Usage, decoded.UsageMetadata)
@@ -645,7 +662,7 @@ func (r *ProviderRouter) decideGemini(ctx context.Context, target upstreamTarget
 	for _, q := range questions {
 		ans, ok := decoded.Answers[q.Name]
 		if !ok {
-			continue
+			return domain.DecisionResult{}, platformerr.Wrap(newUpstreamStatusError(http.StatusBadGateway, fmt.Sprintf("gemini decisions response missing answer for question %q", q.Name)), http.StatusBadGateway, "upstream_invalid_response", "llm.generation_failed")
 		}
 		da := domain.DecisionAnswer{
 			Kind:         q.Kind,
@@ -654,14 +671,17 @@ func (r *ProviderRouter) decideGemini(ctx context.Context, target upstreamTarget
 		}
 		switch q.Kind {
 		case domain.DecisionKindBoolean:
-			da.Probability = ans.Noul
-			if ans.Noul >= 0.5 {
+			if ans.Noul == nil {
+				return domain.DecisionResult{}, platformerr.Wrap(newUpstreamStatusError(http.StatusBadGateway, fmt.Sprintf("gemini decisions response missing noul probability for boolean question %q", q.Name)), http.StatusBadGateway, "upstream_invalid_response", "llm.generation_failed")
+			}
+			da.Probability = *ans.Noul
+			if *ans.Noul >= 0.5 {
 				da.SelectedKey = "true"
 			} else {
 				da.SelectedKey = "false"
 			}
 			if da.Confidence == 0 {
-				da.Confidence = ans.Noul
+				da.Confidence = *ans.Noul
 			}
 		case domain.DecisionKindChoice:
 			selected := strings.TrimSpace(ans.Choice)
@@ -720,7 +740,7 @@ type typeSafeDecisionResponse struct {
 	Answers     map[string]struct {
 		Type          string             `json:"type"`
 		Choice        string             `json:"choice"`
-		Noul          float64            `json:"noul"`
+		Noul          *float64           `json:"noul"`
 		ExpectedScore float64            `json:"expected_score,omitempty"`
 		Confidence    float64            `json:"confidence,omitempty"`
 		Probabilities map[string]float64 `json:"probabilities"`
@@ -758,8 +778,12 @@ func (r *ProviderRouter) decideTypeSafe(ctx context.Context, target upstreamTarg
 	}, &decoded); err != nil {
 		return domain.DecisionResult{}, err
 	}
-	if decoded.Error != nil && decoded.Error.Message != "" {
-		return domain.DecisionResult{}, platformerr.Wrap(newUpstreamStatusError(http.StatusBadGateway, decoded.Error.Message), http.StatusBadGateway, "upstream_error", "llm.generation_failed")
+	if decoded.Error != nil {
+		msg := strings.TrimSpace(decoded.Error.Message)
+		if msg == "" {
+			msg = "upstream typesafe decisions error"
+		}
+		return domain.DecisionResult{}, platformerr.Wrap(newUpstreamStatusError(http.StatusBadGateway, msg), http.StatusBadGateway, "upstream_error", "llm.generation_failed")
 	}
 
 	usage, err := parseDecisionUsage(decoded.Usage, nil)
@@ -771,7 +795,7 @@ func (r *ProviderRouter) decideTypeSafe(ctx context.Context, target upstreamTarg
 	for _, q := range questions {
 		ans, ok := decoded.Answers[q.Name]
 		if !ok {
-			continue
+			return domain.DecisionResult{}, platformerr.Wrap(newUpstreamStatusError(http.StatusBadGateway, fmt.Sprintf("typesafe decisions response missing answer for question %q", q.Name)), http.StatusBadGateway, "upstream_invalid_response", "llm.generation_failed")
 		}
 		da := domain.DecisionAnswer{
 			Kind:         q.Kind,
@@ -780,14 +804,17 @@ func (r *ProviderRouter) decideTypeSafe(ctx context.Context, target upstreamTarg
 		}
 		switch q.Kind {
 		case domain.DecisionKindBoolean:
-			da.Probability = ans.Noul
-			if ans.Noul >= 0.5 {
+			if ans.Noul == nil {
+				return domain.DecisionResult{}, platformerr.Wrap(newUpstreamStatusError(http.StatusBadGateway, fmt.Sprintf("typesafe decisions response missing noul probability for boolean question %q", q.Name)), http.StatusBadGateway, "upstream_invalid_response", "llm.generation_failed")
+			}
+			da.Probability = *ans.Noul
+			if *ans.Noul >= 0.5 {
 				da.SelectedKey = "true"
 			} else {
 				da.SelectedKey = "false"
 			}
 			if da.Confidence == 0 {
-				da.Confidence = ans.Noul
+				da.Confidence = *ans.Noul
 			}
 		case domain.DecisionKindChoice:
 			selected := strings.TrimSpace(ans.Choice)

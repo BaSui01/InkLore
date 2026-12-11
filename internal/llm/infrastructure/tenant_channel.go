@@ -63,7 +63,7 @@ func NewTenantChannelResolver(manager *uow.Manager) (TenantChannelResolver, erro
 			  AND (btrim(cm.upstream_model)<>'' OR btrim(m.upstream_name)<>'')
 			  AND EXISTS (
 				SELECT 1 FROM llm_key_protocols kp
-				WHERE kp.tenant_id=k.tenant_id AND kp.key_id=k.id AND kp.protocol = COALESCE(NULLIF(cm.protocol, ''), c.protocol)
+				WHERE kp.tenant_id=k.tenant_id AND kp.key_id=k.id AND kp.protocol = COALESCE(NULLIF(cm.protocol, ''), NULLIF(c.protocol, ''), pr.protocol)
 			  )
 			  AND (
 				EXISTS (SELECT 1 FROM llm_key_models km WHERE km.tenant_id=k.tenant_id AND km.key_id=k.id AND km.model_id=cm.model_id)
