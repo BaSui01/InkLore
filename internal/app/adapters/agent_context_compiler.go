@@ -291,7 +291,7 @@ func (c *AgentContextCompiler) CompileRunContext(ctx context.Context, input agen
 					if objName == "" {
 						objName = r.ObjectID
 					}
-					wsb.WriteString(fmt.Sprintf("- [relation] %s —[%s, 强度%d]→ %s: %s\n", subName, r.Predicate, r.Weight, objName, truncateRunes(r.Description, 120)))
+					wsb.WriteString(fmt.Sprintf("- 关系：%s → %s（%s，强度 %d）：%s\n", subName, objName, r.Predicate, r.Weight, truncateRunes(r.Description, 120)))
 					items++
 				}
 			}

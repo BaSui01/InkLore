@@ -5,18 +5,15 @@ import {
   ArrowDown,
   ArrowUp,
   AtSign,
-  BookmarkPlus,
   Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   Copy,
-  FilePlus2,
   GitCompare,
   History,
   ImagePlus,
   Maximize2,
-  MessageSquarePlus,
   Minimize2,
   RefreshCw,
   RotateCcw,
@@ -36,12 +33,14 @@ import {
   type LlmModel,
   type AgentRunSummary,
   type ToolCompletedPayload,
+  type ToolGuardDecidedPayload,
   type UsageUpdatedPayload,
   type WorkspaceChangedPayload,
   NetworkError,
   isApiError,
   isNetworkError,
 } from '@inklore/contracts';
+import type { RunTimelineItem } from '@inklore/transport';
 import { useWorkspaceSync } from '../context/WorkspaceSyncContext';
 import { useTranslation } from '@inklore/i18n';
 import {
@@ -62,6 +61,9 @@ import { HomeApprovalModeDropdown } from '../components/home/HomeComposerDropdow
 import { MarkdownPreview } from '../components/editor/MarkdownPreview';
 import {
   AgentMotionIcon,
+  computeRunTelemetryStats,
+  formatDurationLabel,
+  formatTokenCount,
   isDefinitionCompatibleWithScene,
   isOrchestratorDefinition,
   ModelCapabilityCascade,
@@ -69,10 +71,10 @@ import {
   resolveDefaultOrchestrator,
   resolveDefaultWorkflow,
   resolveEffectiveAgentModel,
+  RunChronologicalStream,
   RunTelemetryStrip,
   THINK_LABELS,
   TIER_LABELS,
-  ToolExecutionTimeline,
   toDecisionModelSpecs,
   toModelCapabilitySpecs,
   useAgentModelPreferences,
@@ -113,9 +115,6 @@ export interface AgentWorkbenchProps {
   onNovelBound?: (novelId: string) => void;
   onRefreshWorkspace?: () => void;
   onNavigateSyncedResource?: (change: WorkspaceChangedPayload) => void;
-  onOpenChapterDiff?: () => void;
-  onRollbackChapter?: () => void;
-  onInsertReplyToChapter?: (text: string, mode: 'append' | 'replace_selection') => void;
   onClose: () => void;
   onPendingChange?: (pending: boolean) => void;
   onAdopt: (
@@ -251,6 +250,8 @@ interface ArchivedTurn {
   workflowTitle: string;
   nodes: WorkbenchNodeItem[];
   reasoningSummary: string;
+  timeline?: RunTimelineItem[];
+  guardDecisions?: ToolGuardDecidedPayload[];
   completedTools: ToolCompletedPayload[];
   textBuffer: string;
   artifacts: ArtifactView[];
@@ -263,6 +264,124 @@ interface ArchivedTurn {
   lastEventOccurredAt?: number | null;
   terminalDurationMs?: number | null;
   contextWindow?: number;
+  modelSpec?: ModelCapabilitySpec | null;
+}
+
+interface ReplyFooterBarProps {
+  copied: boolean;
+  onCopy: () => void;
+  onRegenerate?: () => void;
+  modelSpec?: ModelCapabilitySpec | null;
+  modelFallbackLabel?: string;
+  usage?: UsageUpdatedPayload | null;
+  llmRounds?: number;
+  fallbackNodes?: WorkbenchNodeItem[];
+  firstEventOccurredAt?: number | null;
+  firstTextOccurredAt?: number | null;
+  lastEventOccurredAt?: number | null;
+  terminalDurationMs?: number | null;
+  runCreatedAt?: string | null;
+}
+
+function ReplyFooterBar({
+  copied,
+  onCopy,
+  onRegenerate,
+  modelSpec,
+  modelFallbackLabel,
+  usage,
+  llmRounds,
+  fallbackNodes,
+  firstEventOccurredAt,
+  firstTextOccurredAt,
+  lastEventOccurredAt,
+  terminalDurationMs,
+  runCreatedAt,
+}: ReplyFooterBarProps) {
+  const stats = computeRunTelemetryStats({
+    usage,
+    llmRounds,
+    fallbackNodes,
+    isRunning: false,
+    firstEventOccurredAt,
+    firstTextOccurredAt,
+    lastEventOccurredAt,
+    terminalDurationMs,
+    runCreatedAt,
+  });
+
+  const displayLabel = modelSpec?.label || modelFallbackLabel;
+  const hasTelemetry =
+    Boolean(displayLabel) ||
+    stats.inputTokens > 0 ||
+    stats.outputTokens > 0 ||
+    stats.elapsedSec > 0 ||
+    stats.costMicros > 0;
+
+  return (
+    <div className='flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-t border-[var(--border-subtle)]/45 pt-2 text-[11px] text-[var(--text-muted)]'>
+      <div className='flex items-center gap-1'>
+        <button
+          type='button'
+          title='复制全文到剪贴板'
+          onClick={onCopy}
+          className='inline-flex items-center gap-1 rounded-md border border-transparent px-2 py-1 transition-colors hover:border-[var(--border-subtle)] hover:bg-[var(--bg-subtle)]/70 hover:text-[var(--text-primary)] cursor-pointer'
+        >
+          {copied ? (
+            <Check size={11.5} className='text-[var(--status-success)]' aria-hidden='true' />
+          ) : (
+            <Copy size={11.5} aria-hidden='true' />
+          )}
+          <span>{copied ? '已复制' : '复制'}</span>
+        </button>
+        {onRegenerate ? (
+          <button
+            type='button'
+            title='使用相同指令重新生成'
+            onClick={onRegenerate}
+            className='inline-flex items-center gap-1 rounded-md border border-transparent px-2 py-1 transition-colors hover:border-[var(--border-subtle)] hover:bg-[var(--bg-subtle)]/70 hover:text-[var(--text-primary)] cursor-pointer'
+          >
+            <RefreshCw size={11.5} aria-hidden='true' />
+            <span>重写</span>
+          </button>
+        ) : null}
+      </div>
+
+      {hasTelemetry ? (
+        <div className='flex flex-wrap items-center justify-end gap-x-2.5 gap-y-1 text-[10.5px] text-[var(--text-muted)] tabular-nums'>
+          {displayLabel ? (
+            <span className='inline-flex items-center gap-1 font-medium text-[var(--text-secondary)]'>
+              <ModelBrandIcon
+                name={modelSpec?.upstreamName || displayLabel}
+                provider={modelSpec?.provider}
+                size={11}
+              />
+              <span className='max-w-[140px] truncate'>{displayLabel}</span>
+            </span>
+          ) : null}
+          {stats.inputTokens > 0 || stats.outputTokens > 0 ? (
+            <span title={`输入 ${stats.inputTokens} / 输出 ${stats.outputTokens} tokens`}>
+              ↑{formatTokenCount(stats.inputTokens)} ↓{formatTokenCount(stats.outputTokens)}
+            </span>
+          ) : null}
+          {stats.genSpeed !== null ? (
+            <span title='平均生成速度'>{stats.genSpeed.toFixed(1)} tok/s</span>
+          ) : null}
+          {stats.ttftMs !== null ? (
+            <span title='首字响应延迟'>
+              首字 {stats.ttftMs >= 1000 ? `${(stats.ttftMs / 1000).toFixed(2)}s` : `${Math.round(stats.ttftMs)}ms`}
+            </span>
+          ) : null}
+          {stats.elapsedSec > 0 ? (
+            <span title='总耗时'>{formatDurationLabel(stats.elapsedSec)}</span>
+          ) : null}
+          {stats.costMicros > 0 ? (
+            <span title='本次折合费用'>{formatCnyFromMicros(stats.costMicros)}</span>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
 }
 
 function describeRunFailure(code?: string): { title: string; hint: string } {
@@ -467,7 +586,6 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
   const [historyChecked, setHistoryChecked] = useState(false);
   const [historyMenuOpen, setHistoryMenuOpen] = useState(false);
   const [copiedReply, setCopiedReply] = useState(false);
-  const [savingReplyDoc, setSavingReplyDoc] = useState(false);
   const [showScrollBottom, setShowScrollBottom] = useState(false);
   const historyPopoverRef = useRef<HTMLDivElement | null>(null);
   const historyToggleRef = useRef<HTMLButtonElement | null>(null);
@@ -523,8 +641,6 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState<WorkbenchSettingsTab>('layout');
-  const [thinkOpen, setThinkOpen] = useState(true);
-  const [viewingNodeId, setViewingNodeId] = useState<string | null>(null);
   const [activeQuestionTab, setActiveQuestionTab] = useState(0);
   const [attachedImages, setAttachedImages] = useState<WorkbenchImageAttachment[]>([]);
   const [imageGateNotice, setImageGateNotice] = useState<string | null>(null);
@@ -1078,7 +1194,6 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
       setVerifiedRunId(null);
       setScopeUnknown(false);
       setReview(null);
-      setViewingNodeId(null);
       createIntent.current = null;
       cancelIntent.current = null;
       setHistory([]);
@@ -1326,6 +1441,8 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
           workflowTitle: prevTitle,
           nodes,
           reasoningSummary: snapshot?.reasoningSummary ?? '',
+          timeline: snapshot?.timeline ?? [],
+          guardDecisions: snapshot?.guardDecisions ?? [],
           completedTools: completedTools.map((tool) => {
             const remembered = seenToolsRef.current.get(tool.invocation_id);
             return {
@@ -1345,11 +1462,11 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
           lastEventOccurredAt: snapshot?.lastEventOccurredAt ?? null,
           terminalDurationMs: snapshot?.terminalDurationMs ?? null,
           contextWindow: activeContextWindow,
+          modelSpec: replyModelSpec,
         },
       ]);
       state.clear();
       state.setError(null);
-      setViewingNodeId(null);
       seenToolsRef.current.clear();
       refreshedRunIdRef.current = null;
     }
@@ -1483,7 +1600,6 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
       const created = await api.agent.createRun(createIntent.current.body, createIntent.current.key);
       setVerifiedRunId(created.id);
       setScopeUnknown(false);
-      setViewingNodeId(null);
       setActivePrompt(promptText);
       setInstruction('');
       setMentionedDefinitionId(null);
@@ -1750,50 +1866,6 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
     }
   }, []);
 
-  const handleFollowUpReply = useCallback((text: string) => {
-    const cleaned = text.replace(/\s+/g, ' ').trim();
-    const excerpt = cleaned.length > 44 ? `${cleaned.slice(0, 44)}…` : cleaned;
-    const starter = excerpt ? `基于上文「${excerpt}」，请进一步：` : '请基于上文进一步展开：';
-    setInstruction(starter);
-    setDraftTouched(true);
-    window.requestAnimationFrame(() => {
-      const el = textareaRef.current;
-      if (el) {
-        el.focus();
-        el.setSelectionRange(starter.length, starter.length);
-      }
-    });
-  }, []);
-
-  const handleSaveReplyAsDoc = useCallback(
-    async (text: string) => {
-      if (!props.novelId || !text.trim() || savingReplyDoc) return;
-      setSavingReplyDoc(true);
-      try {
-        const firstHeading = text
-          .split('\n')
-          .map((line) => line.replace(/^#+\s*/, '').trim())
-          .find((line) => line.length > 0);
-        const rawTitle = firstHeading || activePrompt || run?.instruction || '智能体分析笔记';
-        const title = rawTitle.length > 36 ? `${rawTitle.slice(0, 36)}…` : rawTitle;
-        await api.content.createKnowledgeDoc(props.novelId, {
-          category: 'note',
-          title,
-          content: text.trim(),
-          tags: ['AI生成'],
-          pinned: false,
-        });
-        props.onRefreshWorkspace?.();
-        toast.success('已保存至作品文档');
-      } catch (err) {
-        state.handleError(err);
-      } finally {
-        setSavingReplyDoc(false);
-      }
-    },
-    [props.novelId, props.onRefreshWorkspace, savingReplyDoc, activePrompt, run?.instruction, api, state, toast]
-  );
-
   useEffect(() => {
     seenToolsRef.current.clear();
   }, [run?.id]);
@@ -1890,10 +1962,6 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
     () => nodes.find((n) => n.node_key === 'root' || n.role === 'supervisor') ?? nodes[0] ?? null,
     [nodes]
   );
-  const subagentNodes = useMemo(
-    () => (leadNode ? nodes.filter((n) => n.id !== leadNode.id && n.node_key !== 'root') : []),
-    [nodes, leadNode]
-  );
 
   const pendingQuestions = run?.pending_questions ?? [];
   const safeQuestionIdx = Math.min(activeQuestionTab, Math.max(0, pendingQuestions.length - 1));
@@ -1901,23 +1969,18 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
   const activeTools = snapshot ? Array.from(snapshot.activeTools.entries()) : [];
   const completedTools = snapshot?.completedTools ?? [];
   const guardDecisions = snapshot?.guardDecisions ?? [];
-  const touchedChapters =
-    completedTools.some(
-      (tool) =>
-        tool.success &&
-        (tool.tool_key ?? seenToolsRef.current.get(tool.invocation_id)?.key) === 'novel_chapters'
-    ) ||
-    guardDecisions.some((d) => d.tool_key === 'novel_chapters' && d.verdict !== 'reject');
   const usage = snapshot?.usage;
   const totalSteps = completedTools.length + activeTools.length;
-  const activeContextWindow = useMemo(() => {
+  const replyModelSpec = useMemo(() => {
     const matched = modelSpecs.find(
       (m) =>
-        m.id === leadNode?.model_id ||
-        (usage?.model_used && (m.label === usage.model_used || m.upstreamName === usage.model_used))
+        (usage?.model_used && (m.id === usage.model_used || m.upstreamName === usage.model_used || m.label === usage.model_used)) ||
+        (leadNode?.model_used && (m.id === leadNode.model_used || m.upstreamName === leadNode.model_used || m.label === leadNode.model_used)) ||
+        (leadNode?.model_id && m.id === leadNode.model_id)
     );
-    return matched?.contextWindow ?? selectedModel?.contextWindow;
-  }, [modelSpecs, leadNode?.model_id, usage?.model_used, selectedModel?.contextWindow]);
+    return matched ?? selectedModel ?? null;
+  }, [modelSpecs, usage?.model_used, leadNode?.model_used, leadNode?.model_id, selectedModel]);
+  const activeContextWindow = replyModelSpec?.contextWindow;
 
   const resolveTelemetryModelLabel = useCallback(
     (modelUsed?: string | null): string | undefined => {
@@ -2223,47 +2286,80 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                       {t(`agentState.${turn.status}`)}
                     </Badge>
                   </div>
-                  {turn.completedTools.length > 0 ? (
-                    <ToolExecutionTimeline
-                      activeTools={[]}
-                      completedTools={turn.completedTools}
-                      animPack={prefs.animPack}
-                      resolveToolLabel={resolveToolLabel}
-                      onNavigateRelation={(relId) =>
-                        props.onNavigateSyncedResource?.({
-                          novel_id: props.novelId,
-                          resource_type: 'relation',
-                          resource_id: relId,
-                          action: 'updated',
-                        })
-                      }
-                      defaultCollapsed
-                    />
-                  ) : null}
+                  <RunChronologicalStream
+                    timeline={turn.timeline ?? []}
+                    guardDecisions={turn.guardDecisions ?? []}
+                    nodes={turn.nodes}
+                    definitions={catalog.definitions}
+                    leadDefinition={definition}
+                    leadNodeId={turn.nodes.find((n) => n.node_key === 'root' || n.role === 'supervisor')?.id ?? turn.nodes[0]?.id}
+                    modelSpecs={modelSpecs}
+                    selectedModel={turn.modelSpec ?? selectedModel}
+                    artifacts={turn.artifacts}
+                    animPack={prefs.animPack}
+                    isRunActive={false}
+                    fallbackReasoningSummary={turn.reasoningSummary}
+                    fallbackCompletedTools={turn.completedTools}
+                    resolveToolLabel={resolveToolLabel}
+                    resolveNodeTitle={resolveNodeTitle}
+                    resolveNodePhaseText={resolveNodePhaseText}
+                    formatGuardDecision={(verdict, confidencePct) =>
+                      t('agentWorkbench.guardDecision', verdict, confidencePct)
+                    }
+                    onNavigateRelation={(relId) =>
+                      props.onNavigateSyncedResource?.({
+                        novel_id: props.novelId,
+                        resource_type: 'relation',
+                        resource_id: relId,
+                        action: 'updated',
+                      })
+                    }
+                  />
                   {turn.textBuffer ? (
-                    <div className='max-h-48 overflow-auto pt-0.5'>
-                      <MarkdownPreview
-                        content={turn.textBuffer}
-                        className='text-xs leading-relaxed text-[var(--text-secondary)] [&_p]:mb-1.5 [&_p:last-child]:mb-0'
+                    <div className='space-y-2 pt-0.5'>
+                      <div className='max-h-56 overflow-auto'>
+                        <MarkdownPreview
+                          content={turn.textBuffer}
+                          className='text-xs leading-relaxed text-[var(--text-secondary)] [&_p]:mb-1.5 [&_p:last-child]:mb-0'
+                        />
+                      </div>
+                      <ReplyFooterBar
+                        copied={copiedReply}
+                        onCopy={() => void handleCopyReply(turn.textBuffer)}
+                        onRegenerate={
+                          turn.prompt && !offline && !creating
+                            ? () => void executeSubmit(turn.prompt)
+                            : undefined
+                        }
+                        modelSpec={turn.modelSpec ?? selectedModel}
+                        modelFallbackLabel={resolveTelemetryModelLabel(turn.usage?.model_used)}
+                        usage={turn.usage}
+                        llmRounds={turn.llmRounds}
+                        fallbackNodes={turn.nodes}
+                        firstEventOccurredAt={turn.firstEventOccurredAt}
+                        firstTextOccurredAt={turn.firstTextOccurredAt}
+                        lastEventOccurredAt={turn.lastEventOccurredAt}
+                        terminalDurationMs={turn.terminalDurationMs}
                       />
                     </div>
-                  ) : null}
-                  <RunTelemetryStrip
-                    usage={turn.usage}
-                    usageRounds={turn.usageRounds}
-                    llmRounds={turn.llmRounds}
-                    latestInputTokens={turn.latestInputTokens}
-                    totalSteps={turn.completedTools.length}
-                    contextWindow={turn.contextWindow}
-                    isRunning={false}
-                    firstEventOccurredAt={turn.firstEventOccurredAt}
-                    firstTextOccurredAt={turn.firstTextOccurredAt}
-                    lastEventOccurredAt={turn.lastEventOccurredAt}
-                    terminalDurationMs={turn.terminalDurationMs}
-                    resolveModelLabel={resolveTelemetryModelLabel}
-                    resolveNodeLabel={resolveTelemetryNodeLabel}
-                    fallbackNodes={turn.nodes}
-                  />
+                  ) : (
+                    <RunTelemetryStrip
+                      usage={turn.usage}
+                      usageRounds={turn.usageRounds}
+                      llmRounds={turn.llmRounds}
+                      latestInputTokens={turn.latestInputTokens}
+                      totalSteps={turn.completedTools.length}
+                      contextWindow={turn.contextWindow}
+                      isRunning={false}
+                      firstEventOccurredAt={turn.firstEventOccurredAt}
+                      firstTextOccurredAt={turn.firstTextOccurredAt}
+                      lastEventOccurredAt={turn.lastEventOccurredAt}
+                      terminalDurationMs={turn.terminalDurationMs}
+                      resolveModelLabel={resolveTelemetryModelLabel}
+                      resolveNodeLabel={resolveTelemetryNodeLabel}
+                      fallbackNodes={turn.nodes}
+                    />
+                  )}
                   {turnFail ? (
                     <div className='rounded-lg bg-[var(--status-danger-bg)]/80 px-2.5 py-1.5 text-[11px] text-[var(--status-danger)]'>
                       {turnFail.title}：{turnFail.hint}
@@ -2409,32 +2505,26 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                 ) : null}
 
                 <div className='space-y-2.5'>
-                  {/* Reasoning Summary */}
-                  {snapshot?.reasoningSummary || isRunActive ? (
-                    <div className='flex flex-col'>
-                      <button type='button' className='flex w-full items-center justify-between gap-2 rounded-md px-1.5 py-1 text-left text-xs transition-colors hover:bg-[var(--bg-subtle)]/50' onClick={() => setThinkOpen((v) => !v)}>
-                        <span className='flex items-center gap-2 font-medium text-[var(--text-secondary)]'>
-                          <AgentMotionIcon kind='think' pack={prefs.animPack} />
-                          <span className={isRunActive ? 'ink-shimmer-text' : ''}>{isRunActive ? '主控代理思考与任务拆解中…' : '主控思考过程'}</span>
-                        </span>
-                        <span className='inline-flex items-center gap-1 text-[11px] text-[var(--text-muted)]'>{thinkOpen ? <ChevronUp size={12} /> : <ChevronDown size={12} />}</span>
-                      </button>
-                      {thinkOpen && snapshot?.reasoningSummary ? (
-                        <div className='ml-3 mt-1 border-l border-[var(--border-subtle)] pl-3 text-xs leading-relaxed text-[var(--text-secondary)] whitespace-pre-wrap'>
-                          {snapshot.reasoningSummary}
-                        </div>
-                      ) : null}
-                    </div>
-                  ) : null}
-
-                  {/* Active & Completed Tools - blended flat timeline */}
-                  <ToolExecutionTimeline
-                    activeTools={activeTools}
-                    completedTools={completedTools}
+                  {/* Chronological Reasoning, Tools & Subagents Stream */}
+                  <RunChronologicalStream
+                    timeline={snapshot?.timeline ?? []}
                     guardDecisions={guardDecisions}
+                    nodes={nodes}
+                    definitions={catalog.definitions}
+                    leadDefinition={definition}
+                    leadNodeId={leadNode?.id}
+                    modelSpecs={modelSpecs}
+                    selectedModel={selectedModel}
+                    artifacts={artifacts}
                     seenTools={seenToolsRef.current}
                     animPack={prefs.animPack}
+                    isRunActive={isRunActive}
+                    fallbackReasoningSummary={snapshot?.reasoningSummary ?? ''}
+                    fallbackActiveTools={activeTools}
+                    fallbackCompletedTools={completedTools}
                     resolveToolLabel={resolveToolLabel}
+                    resolveNodeTitle={resolveNodeTitle}
+                    resolveNodePhaseText={resolveNodePhaseText}
                     formatGuardDecision={(verdict, confidencePct) =>
                       t('agentWorkbench.guardDecision', verdict, confidencePct)
                     }
@@ -2447,127 +2537,6 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                       })
                     }
                   />
-
-                  {/* Subagent Delegation Thread */}
-                  {subagentNodes.length > 0 ? (
-                    <div className='space-y-1.5'>
-                      <div className='flex items-center justify-between text-[11px] font-semibold text-[var(--text-muted)]'>
-                        <span>子代理协作流水线</span>
-                        <span className='tabular-nums'>
-                          {subagentNodes.filter((n) => n.status === 'succeeded' || n.status === 'completed').length}/{subagentNodes.length}
-                        </span>
-                      </div>
-                      <div className='ml-2.5 space-y-1.5 border-l-2 border-[var(--border-subtle)] pl-3'>
-                        {subagentNodes.map((node, idx) => {
-                          const label = resolveNodeTitle(node, catalog.definitions, definition, idx + 1);
-                          const st = node.status;
-                          const phaseText = resolveNodePhaseText(st, node.phase);
-                          const isSel = viewingNodeId === node.id;
-                          const nodeModelSpec =
-                            (node.model_used ? modelSpecs.find((m) => m.id === node.model_used) : undefined) ??
-                            (node.model_id ? modelSpecs.find((m) => m.id === node.model_id) : undefined) ??
-                            selectedModel;
-                          const nodeTokens = (node.input_tokens ?? 0) + (node.output_tokens ?? 0);
-                          const nodeCostMicros = node.cost_micros ?? 0;
-                          const nodeEffort = node.reasoning_effort
-                            ? THINK_LABELS[node.reasoning_effort as keyof typeof THINK_LABELS] ?? node.reasoning_effort
-                            : '';
-                          const isNodeRunning = st === 'running';
-                          const isNodeDone = st === 'succeeded' || st === 'completed';
-                          const isNodeWarn = st === 'waiting_approval' || st === 'waiting_clarification';
-                          const isNodeFail = st === 'failed' || st === 'cancelled';
-                          const nodeArtifacts = artifacts.filter((a) => a.node_id === node.id);
-
-                          return (
-                            <div
-                              key={node.id}
-                              className={cn(
-                                'overflow-hidden rounded-xl border transition-colors',
-                                isSel
-                                  ? 'border-[var(--action-primary)]/40 bg-[var(--action-primary)]/6'
-                                  : isNodeRunning
-                                    ? 'border-[var(--accent-gold)]/45 bg-[var(--accent-gold-subtle)]/35'
-                                    : 'border-[var(--border-subtle)] bg-[var(--bg-surface)]'
-                              )}
-                            >
-                              <button
-                                type='button'
-                                onClick={() => setViewingNodeId(isSel ? null : node.id)}
-                                className='flex w-full items-center justify-between gap-2 px-2.5 py-2 text-left hover:bg-[var(--bg-subtle)]/50'
-                              >
-                                <span className='flex min-w-0 items-center gap-2'>
-                                  <span className='flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)]'>
-                                    {isNodeRunning ? (
-                                      <AgentMotionIcon
-                                        kind={node.phase === 'act' ? 'radar' : node.phase === 'think' ? 'think' : 'run'}
-                                        pack={prefs.animPack}
-                                      />
-                                    ) : st === 'pending' || st === 'ready' ? (
-                                      <AgentMotionIcon kind='spawn' pack={prefs.animPack} />
-                                    ) : isNodeDone ? (
-                                      <CheckCircle2 size={13} className='text-[var(--status-success)]' aria-hidden='true' />
-                                    ) : isNodeWarn ? (
-                                      <AgentMotionIcon kind='warn' pack={prefs.animPack} />
-                                    ) : isNodeFail ? (
-                                      <AlertTriangle size={13} className='text-[var(--status-danger)]' aria-hidden='true' />
-                                    ) : (
-                                      renderNodeRoleIcon(node, 18)
-                                    )}
-                                  </span>
-                                  <span className='min-w-0'>
-                                    <span className='flex items-center gap-1.5 text-[11.5px] font-semibold text-[var(--text-primary)]'>
-                                      {renderNodeRoleIcon(node, 16)}
-                                      <span className='truncate'>{label}</span>
-                                      <span className='shrink-0 rounded bg-[var(--bg-subtle)] px-1 py-0.5 text-[9.5px] font-medium text-[var(--text-muted)]'>
-                                        子代理
-                                      </span>
-                                    </span>
-                                    <span className={cn('block text-[10px]', isNodeRunning ? 'font-semibold ink-shimmer-text' : 'text-[var(--text-muted)]')}>
-                                      {phaseText}
-                                      {nodeTokens > 0 ? (
-                                        <span className='ml-1.5 tabular-nums opacity-85'>
-                                          · {nodeTokens} tok
-                                          {nodeCostMicros > 0 ? ` / $${(nodeCostMicros / 1_000_000).toFixed(4)}` : ''}
-                                        </span>
-                                      ) : null}
-                                    </span>
-                                  </span>
-                                </span>
-                                {nodeModelSpec ? (
-                                  <span className='inline-flex shrink-0 items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-secondary)]'>
-                                    <ModelBrandIcon
-                                      name={nodeModelSpec.upstreamName || nodeModelSpec.label}
-                                      provider={nodeModelSpec.provider}
-                                      size={11}
-                                    />
-                                    <span className='max-w-[90px] truncate'>{nodeModelSpec.label}</span>
-                                    {nodeEffort ? <span className='opacity-70'>· {nodeEffort}</span> : null}
-                                  </span>
-                                ) : null}
-                              </button>
-                              {isSel ? (
-                                <div className='border-t border-[var(--border-subtle)]/70 bg-[var(--bg-paper)]/85 px-3 py-2 text-[11px] text-[var(--text-secondary)]'>
-                                  {nodeArtifacts.length > 0 ? (
-                                    <div className='space-y-1.5'>
-                                      {nodeArtifacts.map((art) => (
-                                        <div key={art.id} className='whitespace-pre-wrap leading-relaxed text-[var(--text-primary)]'>
-                                          {art.text_content}
-                                        </div>
-                                      ))}
-                                    </div>
-                                  ) : (
-                                    <span>
-                                      角色：{NODE_ROLE_LABELS[node.role] || node.role} · 状态：{phaseText}
-                                    </span>
-                                  )}
-                                </div>
-                              ) : null}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  ) : null}
 
                   {snapshot?.workspaceChanges && snapshot.workspaceChanges.length > 0 ? (
                     <div className='flex flex-wrap items-center gap-1.5 pt-0.5'>
@@ -2612,77 +2581,25 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                       {isRunActive ? (
                         <span className='mt-1 inline-block h-4 w-0.5 animate-pulse bg-[var(--accent-gold)] align-middle' />
                       ) : (
-                        <div className='flex flex-wrap items-center gap-1 pt-1 text-[11px] text-[var(--text-muted)]'>
-                          <button
-                            type='button'
-                            title='复制全文到剪贴板'
-                            onClick={() => void handleCopyReply(snapshot.textBuffer)}
-                            className='inline-flex items-center gap-1 rounded-md border border-transparent px-2 py-1 transition-colors hover:border-[var(--border-subtle)] hover:bg-[var(--bg-subtle)]/70 hover:text-[var(--text-primary)] cursor-pointer'
-                          >
-                            {copiedReply ? (
-                              <Check size={11.5} className='text-[var(--status-success)]' aria-hidden='true' />
-                            ) : (
-                              <Copy size={11.5} aria-hidden='true' />
-                            )}
-                            <span>{copiedReply ? '已复制' : '复制'}</span>
-                          </button>
-                          {(activePrompt || run.instruction || run.prompt) && !offline && !creating ? (
-                            <button
-                              type='button'
-                              title='使用相同指令重新生成'
-                              onClick={() =>
-                                void executeSubmit(activePrompt || run.instruction || run.prompt || '')
-                              }
-                              className='inline-flex items-center gap-1 rounded-md border border-transparent px-2 py-1 transition-colors hover:border-[var(--border-subtle)] hover:bg-[var(--bg-subtle)]/70 hover:text-[var(--text-primary)] cursor-pointer'
-                            >
-                              <RefreshCw size={11.5} aria-hidden='true' />
-                              <span>重写</span>
-                            </button>
-                          ) : null}
-                          {!offline && !creating ? (
-                            <button
-                              type='button'
-                              title='引用此回复继续追问'
-                              onClick={() => handleFollowUpReply(snapshot.textBuffer)}
-                              className='inline-flex items-center gap-1 rounded-md border border-transparent px-2 py-1 transition-colors hover:border-[var(--border-subtle)] hover:bg-[var(--bg-subtle)]/70 hover:text-[var(--text-primary)] cursor-pointer'
-                            >
-                              <MessageSquarePlus size={11.5} aria-hidden='true' />
-                              <span>追问</span>
-                            </button>
-                          ) : null}
-                          {props.chapterId && props.onInsertReplyToChapter ? (
-                            <button
-                              type='button'
-                              title={
-                                props.initialSelection
-                                  ? '用此回复替换编辑器当前选中文本'
-                                  : '将此回复追加到当前章节正文末尾'
-                              }
-                              onClick={() =>
-                                props.onInsertReplyToChapter?.(
-                                  snapshot.textBuffer,
-                                  props.initialSelection ? 'replace_selection' : 'append'
-                                )
-                              }
-                              className='inline-flex items-center gap-1 rounded-md border border-transparent px-2 py-1 transition-colors hover:border-[var(--border-subtle)] hover:bg-[var(--bg-subtle)]/70 hover:text-[var(--action-primary)] cursor-pointer'
-                            >
-                              <FilePlus2 size={11.5} aria-hidden='true' />
-                              <span>{props.initialSelection ? '替换选区' : '插入正文'}</span>
-                            </button>
-                          ) : null}
-                          {props.novelId ? (
-                            <button
-                              type='button'
-                              disabled={savingReplyDoc}
-                              title='保存为作品文档（知识库笔记）'
-                              onClick={() => void handleSaveReplyAsDoc(snapshot.textBuffer)}
-                              className='inline-flex items-center gap-1 rounded-md border border-transparent px-2 py-1 transition-colors hover:border-[var(--border-subtle)] hover:bg-[var(--bg-subtle)]/70 hover:text-[var(--text-primary)] disabled:opacity-45 cursor-pointer'
-                            >
-                              <BookmarkPlus size={11.5} aria-hidden='true' />
-                              <span>{savingReplyDoc ? '保存中…' : '存为文档'}</span>
-                            </button>
-                          ) : null}
-                        </div>
+                        <ReplyFooterBar
+                          copied={copiedReply}
+                          onCopy={() => void handleCopyReply(snapshot.textBuffer)}
+                          onRegenerate={
+                            (activePrompt || run.instruction || run.prompt) && !offline && !creating
+                              ? () => void executeSubmit(activePrompt || run.instruction || run.prompt || '')
+                              : undefined
+                          }
+                          modelSpec={replyModelSpec}
+                          modelFallbackLabel={resolveTelemetryModelLabel(usage?.model_used)}
+                          usage={usage}
+                          llmRounds={snapshot?.llmRounds}
+                          fallbackNodes={nodes}
+                          firstEventOccurredAt={snapshot?.firstEventOccurredAt}
+                          firstTextOccurredAt={snapshot?.firstTextOccurredAt}
+                          lastEventOccurredAt={snapshot?.lastEventOccurredAt}
+                          terminalDurationMs={snapshot?.terminalDurationMs}
+                          runCreatedAt={run?.created_at}
+                        />
                       )}
                     </div>
                   ) : null}
@@ -2726,38 +2643,6 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                   })() : null}
                 </div>
               </div>
-
-              {props.chapterId && touchedChapters && (props.onOpenChapterDiff || props.onRollbackChapter) ? (
-                <div className='flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-canvas)] px-3 py-2 text-xs'>
-                  <span className='text-[11px] font-medium text-[var(--text-secondary)]'>
-                    {t('editor.diffModalTitle')}
-                  </span>
-                  <div className='flex items-center gap-1.5'>
-                    {props.onOpenChapterDiff ? (
-                      <Button
-                        type='button'
-                        size='sm'
-                        variant='outline'
-                        icon={<GitCompare size={12} />}
-                        onClick={props.onOpenChapterDiff}
-                      >
-                        {t('editor.versionDiffBtn')}
-                      </Button>
-                    ) : null}
-                    {props.onRollbackChapter ? (
-                      <Button
-                        type='button'
-                        size='sm'
-                        variant='ghost'
-                        icon={<History size={12} />}
-                        onClick={props.onRollbackChapter}
-                      >
-                        {t('editor.rollbackPrevBtn')}
-                      </Button>
-                    ) : null}
-                  </div>
-                </div>
-              ) : null}
 
               {pendingQuestions.length > 0 && currentQuestion ? (
                 <div className='ink-inline-hitl'>

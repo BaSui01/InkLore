@@ -25,11 +25,81 @@ import {
 export const MAX_BUFFER_EVENTS = 2000;
 export const MAX_BUFFER_BYTES = 2 * 1024 * 1024; // 2MiB
 
+function isTerminalNodeStatus(status: NodeUpdatedPayload["status"]): boolean {
+  return status === "succeeded" || status === "failed" || status === "cancelled" || status === "skipped";
+}
+
+export interface RunTimelineThinkingItem {
+  kind: "thinking";
+  id: string;
+  seq: number;
+  summary: string;
+  status: "thinking" | "done";
+  startedAtMs: number;
+  endedAtMs: number | null;
+}
+
+export interface RunTimelineToolItem {
+  kind: "tool";
+  id: string;
+  seq: number;
+  invocationId: string;
+  nodeId: string;
+  toolKey?: string;
+  toolTitle?: string;
+  argumentsSummary?: string;
+  argumentsPreview?: Record<string, unknown>;
+  targetAgentKey?: string;
+  status: "running" | "succeeded" | "failed";
+  startedAtMs: number;
+  endedAtMs: number | null;
+  durationMs?: number;
+  completed?: ToolCompletedPayload;
+}
+
+export interface RunTimelineActiveSubTool {
+  invocationId: string;
+  toolName: string;
+  toolKey?: string;
+  toolTitle?: string;
+  agentKey?: string;
+  agentTitle?: string;
+  startedAt: number;
+  argumentsSummary?: string;
+  argumentsPreview?: Record<string, unknown>;
+}
+
+export interface RunTimelineSubagentItem {
+  kind: "subagent";
+  id: string;
+  seq: number;
+  nodeId: string;
+  parentNodeId?: string;
+  agentKey?: string;
+  agentTitle?: string;
+  status: NodeUpdatedPayload["status"];
+  startedAtMs: number;
+  endedAtMs: number | null;
+  activeTools: RunTimelineActiveSubTool[];
+  completedTools: ToolCompletedPayload[];
+  inputTokens: number;
+  outputTokens: number;
+  costMicros: number;
+  currency: string;
+  modelUsed?: string;
+}
+
+export type RunTimelineItem =
+  | RunTimelineThinkingItem
+  | RunTimelineToolItem
+  | RunTimelineSubagentItem;
+
 export interface AggregatedRunState {
   runId: string;
   lastSeq: Seq | 0;
   textBuffer: string;
   reasoningSummary: string;
+  timeline: RunTimelineItem[];
   activeTools: Map<
     string,
     {
@@ -75,6 +145,7 @@ export class RunEventBuffer {
 
   private textAccumulator = "";
   private reasoningSummary = "";
+  private timeline: RunTimelineItem[] = [];
   private activeTools = new Map<
     string,
     {
@@ -160,10 +231,13 @@ export class RunEventBuffer {
       this.lastEventAt = now;
     }
 
+    const ts = Number.isFinite(occurredMs) ? occurredMs : now;
+
     switch (event) {
       case "text.delta": {
         const p = payload as { delta: string };
         if (p?.delta) {
+          this.closeOpenThinking(ts);
           if (this.firstTextOccurredAt === null && Number.isFinite(occurredMs)) {
             this.firstTextOccurredAt = occurredMs;
           }
@@ -175,12 +249,27 @@ export class RunEventBuffer {
         const p = payload as { summary: string };
         if (p?.summary) {
           this.reasoningSummary = p.summary;
+          const tail = this.timeline[this.timeline.length - 1];
+          if (tail && tail.kind === "thinking" && tail.status === "thinking") {
+            tail.summary = p.summary;
+          } else {
+            this.timeline.push({
+              kind: "thinking",
+              id: `think-${envelope.seq}`,
+              seq: envelope.seq,
+              summary: p.summary,
+              status: "thinking",
+              startedAtMs: ts,
+              endedAtMs: null,
+            });
+          }
         }
         break;
       }
       case "tool.started": {
         const p = payload as ToolStartedPayload;
         if (p?.invocation_id) {
+          this.closeOpenThinking(ts);
           this.activeTools.set(p.invocation_id, {
             toolName: p.tool_key || p.tool_id,
             toolKey: p.tool_key,
@@ -191,6 +280,39 @@ export class RunEventBuffer {
             argumentsSummary: p.arguments_summary,
             argumentsPreview: p.arguments_preview,
           });
+          const sub = this.findSubagentForTool(p.node_id, p.parent_node_id, p.agent_key, p.agent_title, envelope.seq, ts);
+          if (sub) {
+            if (!sub.activeTools.some((t) => t.invocationId === p.invocation_id)) {
+              sub.activeTools.push({
+                invocationId: p.invocation_id,
+                toolName: p.tool_key || p.tool_id,
+                toolKey: p.tool_key,
+                toolTitle: p.tool_title,
+                agentKey: p.agent_key,
+                agentTitle: p.agent_title,
+                startedAt: ts,
+                argumentsSummary: p.arguments_summary,
+                argumentsPreview: p.arguments_preview,
+              });
+            }
+          } else {
+            const rawTarget = p.arguments_preview?.agent_key;
+            this.timeline.push({
+              kind: "tool",
+              id: `tool-${p.invocation_id}`,
+              seq: envelope.seq,
+              invocationId: p.invocation_id,
+              nodeId: p.node_id,
+              toolKey: p.tool_key ?? p.tool_id,
+              toolTitle: p.tool_title,
+              argumentsSummary: p.arguments_summary,
+              argumentsPreview: p.arguments_preview,
+              targetAgentKey: typeof rawTarget === "string" ? rawTarget : undefined,
+              status: "running",
+              startedAtMs: ts,
+              endedAtMs: null,
+            });
+          }
         }
         break;
       }
@@ -199,7 +321,7 @@ export class RunEventBuffer {
         if (p?.invocation_id) {
           const active = this.activeTools.get(p.invocation_id);
           this.activeTools.delete(p.invocation_id);
-          this.completedTools.push({
+          const merged: ToolCompletedPayload = {
             ...p,
             tool_key: p.tool_key ?? active?.toolKey ?? active?.toolName,
             tool_title: p.tool_title ?? active?.toolTitle,
@@ -207,7 +329,64 @@ export class RunEventBuffer {
             agent_title: p.agent_title ?? active?.agentTitle,
             arguments_summary: p.arguments_summary ?? active?.argumentsSummary,
             arguments_preview: p.arguments_preview ?? active?.argumentsPreview,
-          });
+          };
+          this.completedTools.push(merged);
+
+          let matchedInSub = false;
+          for (const item of this.timeline) {
+            if (item.kind !== "subagent") continue;
+            const subIdx = item.activeTools.findIndex((t) => t.invocationId === p.invocation_id);
+            if (subIdx >= 0 || (p.node_id && item.nodeId === p.node_id)) {
+              if (subIdx >= 0) {
+                const subActive = item.activeTools[subIdx];
+                item.activeTools.splice(subIdx, 1);
+                item.completedTools.push({
+                  ...merged,
+                  tool_key: merged.tool_key ?? subActive.toolKey ?? subActive.toolName,
+                  tool_title: merged.tool_title ?? subActive.toolTitle,
+                  agent_key: merged.agent_key ?? subActive.agentKey,
+                  agent_title: merged.agent_title ?? subActive.agentTitle,
+                  arguments_summary: merged.arguments_summary ?? subActive.argumentsSummary,
+                  arguments_preview: merged.arguments_preview ?? subActive.argumentsPreview,
+                });
+              } else {
+                item.completedTools.push(merged);
+              }
+              matchedInSub = true;
+              break;
+            }
+          }
+
+          if (!matchedInSub) {
+            const toolItem = this.findToolItem(p.invocation_id);
+            if (toolItem) {
+              toolItem.status = p.success ? "succeeded" : "failed";
+              toolItem.endedAtMs = ts;
+              toolItem.durationMs = p.duration_ms;
+              toolItem.completed = merged;
+              if (!toolItem.toolKey) toolItem.toolKey = merged.tool_key;
+              if (!toolItem.toolTitle) toolItem.toolTitle = merged.tool_title;
+            } else {
+              const rawTarget = merged.result_preview?.agent_key ?? merged.arguments_preview?.agent_key;
+              this.timeline.push({
+                kind: "tool",
+                id: `tool-${p.invocation_id}`,
+                seq: envelope.seq,
+                invocationId: p.invocation_id,
+                nodeId: p.node_id,
+                toolKey: merged.tool_key,
+                toolTitle: merged.tool_title,
+                argumentsSummary: merged.arguments_summary,
+                argumentsPreview: merged.arguments_preview,
+                targetAgentKey: typeof rawTarget === "string" ? rawTarget : undefined,
+                status: p.success ? "succeeded" : "failed",
+                startedAtMs: ts,
+                endedAtMs: ts,
+                durationMs: p.duration_ms,
+                completed: merged,
+              });
+            }
+          }
         }
         break;
       }
@@ -234,6 +413,39 @@ export class RunEventBuffer {
         const p = payload as NodeUpdatedPayload;
         if (p?.node_id) {
           this.nodeStates.set(p.node_id, p);
+          if (p.parent_node_id) {
+            this.closeOpenThinking(ts);
+            let sub = this.findSubagentByNodeId(p.node_id);
+            if (!sub) {
+              sub = {
+                kind: "subagent",
+                id: `sub-${p.node_id}`,
+                seq: envelope.seq,
+                nodeId: p.node_id,
+                parentNodeId: p.parent_node_id,
+                agentKey: p.agent_key,
+                agentTitle: p.agent_title,
+                status: p.status,
+                startedAtMs: ts,
+                endedAtMs: isTerminalNodeStatus(p.status) ? ts : null,
+                activeTools: [],
+                completedTools: [],
+                inputTokens: 0,
+                outputTokens: 0,
+                costMicros: 0,
+                currency: "CNY",
+              };
+              this.timeline.push(sub);
+            } else {
+              sub.status = p.status;
+              if (p.agent_key) sub.agentKey = p.agent_key;
+              if (p.agent_title) sub.agentTitle = p.agent_title;
+              if (isTerminalNodeStatus(p.status)) {
+                if (sub.endedAtMs === null) sub.endedAtMs = ts;
+                sub.activeTools = [];
+              }
+            }
+          }
         }
         break;
       }
@@ -243,6 +455,16 @@ export class RunEventBuffer {
         this.latestInputTokens = update.input_tokens ?? 0;
         this.latestCachedTokens = update.cached_tokens ?? 0;
         this.usageRounds.push({ ...update });
+        if (update.node_id) {
+          const sub = this.findSubagentByNodeId(update.node_id);
+          if (sub) {
+            sub.inputTokens += update.input_tokens ?? 0;
+            sub.outputTokens += update.output_tokens ?? 0;
+            sub.costMicros += update.cost_micros ?? 0;
+            if (update.currency) sub.currency = update.currency;
+            if (update.model_used) sub.modelUsed = update.model_used;
+          }
+        }
         this.usage = this.usage ? {
           ...update,
           input_tokens: this.usage.input_tokens + update.input_tokens,
@@ -275,12 +497,84 @@ export class RunEventBuffer {
         if (typeof duration === "number" && Number.isFinite(duration) && duration >= 0) {
           this.terminalDurationMs = duration;
         }
+        this.closeOpenThinking(ts);
         this.isCompleted = true;
         this.terminalEvent = event;
         this.activeTools.clear();
+        for (const item of this.timeline) {
+          if (item.kind === "subagent" && item.activeTools.length > 0) {
+            item.activeTools = [];
+          }
+        }
         break;
       }
     }
+  }
+
+  private closeOpenThinking(ts: number): void {
+    for (const item of this.timeline) {
+      if (item.kind === "thinking" && item.status === "thinking") {
+        item.status = "done";
+        item.endedAtMs = ts;
+      }
+    }
+  }
+
+  private findToolItem(invocationId: string): RunTimelineToolItem | undefined {
+    for (let i = this.timeline.length - 1; i >= 0; i--) {
+      const item = this.timeline[i];
+      if (item.kind === "tool" && item.invocationId === invocationId) {
+        return item;
+      }
+    }
+    return undefined;
+  }
+
+  private findSubagentByNodeId(nodeId: string): RunTimelineSubagentItem | undefined {
+    for (let i = this.timeline.length - 1; i >= 0; i--) {
+      const item = this.timeline[i];
+      if (item.kind === "subagent" && item.nodeId === nodeId) {
+        return item;
+      }
+    }
+    return undefined;
+  }
+
+  private findSubagentForTool(
+    nodeId: string,
+    parentNodeId: string | undefined,
+    agentKey: string | undefined,
+    agentTitle: string | undefined,
+    seq: number,
+    ts: number,
+  ): RunTimelineSubagentItem | undefined {
+    if (nodeId) {
+      const existing = this.findSubagentByNodeId(nodeId);
+      if (existing) return existing;
+    }
+    if (parentNodeId && nodeId) {
+      const created: RunTimelineSubagentItem = {
+        kind: "subagent",
+        id: `sub-${nodeId}`,
+        seq,
+        nodeId,
+        parentNodeId,
+        agentKey,
+        agentTitle,
+        status: "running",
+        startedAtMs: ts,
+        endedAtMs: null,
+        activeTools: [],
+        completedTools: [],
+        inputTokens: 0,
+        outputTokens: 0,
+        costMicros: 0,
+        currency: "CNY",
+      };
+      this.timeline.push(created);
+      return created;
+    }
+    return undefined;
   }
 
   private enforceLimits(): void {
@@ -295,7 +589,7 @@ export class RunEventBuffer {
       this.isTruncated = true;
       // Rebuild only retained display data. Dropping an event without dropping
       // its aggregate would leave unbounded text/tool memory behind.
-      this.textAccumulator = ""; this.reasoningSummary = "";
+      this.textAccumulator = ""; this.reasoningSummary = ""; this.timeline = [];
       this.activeTools.clear(); this.completedTools = []; this.guardDecisions = []; this.nodeStates.clear();
       this.usage = null; this.usageRounds = []; this.llmRounds = 0;
       this.latestInputTokens = 0; this.latestCachedTokens = 0;
@@ -330,6 +624,15 @@ export class RunEventBuffer {
       lastSeq: this.lastSeq,
       textBuffer: this.textAccumulator,
       reasoningSummary: this.reasoningSummary,
+      timeline: this.timeline.map((item) =>
+        item.kind === "subagent"
+          ? {
+              ...item,
+              activeTools: item.activeTools.map((t) => ({ ...t })),
+              completedTools: [...item.completedTools],
+            }
+          : { ...item }
+      ),
       activeTools: new Map(this.activeTools),
       completedTools: [...this.completedTools],
       guardDecisions: [...this.guardDecisions],
@@ -361,6 +664,7 @@ export class RunEventBuffer {
     this.lastSeq = 0;
     this.textAccumulator = "";
     this.reasoningSummary = "";
+    this.timeline = [];
     this.activeTools.clear();
     this.completedTools = [];
     this.guardDecisions = [];

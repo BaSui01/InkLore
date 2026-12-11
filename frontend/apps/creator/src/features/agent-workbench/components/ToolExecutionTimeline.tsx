@@ -36,6 +36,7 @@ export interface ToolExecutionTimelineProps {
   onNavigateRelation?: (relationId?: string) => void;
   compactHeaderLabel?: string;
   defaultCollapsed?: boolean;
+  hideHeader?: boolean;
 }
 
 const ARG_FIELD_LABELS: Record<string, string> = {
@@ -610,6 +611,7 @@ export const ToolExecutionTimeline: React.FC<ToolExecutionTimelineProps> = ({
   onNavigateRelation,
   compactHeaderLabel,
   defaultCollapsed = false,
+  hideHeader = false,
 }) => {
   const [groupOpen, setGroupOpen] = useState(!defaultCollapsed);
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
@@ -660,7 +662,7 @@ export const ToolExecutionTimeline: React.FC<ToolExecutionTimelineProps> = ({
 
   return (
     <div className='space-y-1 bg-transparent'>
-      {totalCount > 0 ? (
+      {!hideHeader && totalCount > 0 ? (
         <div className='flex items-center justify-between gap-2'>
           <button
             type='button'
@@ -723,8 +725,8 @@ export const ToolExecutionTimeline: React.FC<ToolExecutionTimelineProps> = ({
         </div>
       ) : null}
 
-      {groupOpen ? (
-        <div className='ml-2 space-y-0.5 border-l border-[var(--border-subtle)]/65 pl-3'>
+      {hideHeader || groupOpen ? (
+        <div className={cn('space-y-0.5', !hideHeader && 'ml-2 border-l border-[var(--border-subtle)]/65 pl-3')}>
           {activeTools.map(([id, tool]) => {
             const toolKey = tool.toolKey ?? tool.toolName;
             const toolLabel = resolveToolLabel(toolKey, tool.toolTitle);

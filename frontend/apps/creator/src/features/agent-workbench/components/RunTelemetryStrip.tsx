@@ -79,12 +79,122 @@ function useAnimatedNumber(target: number, durationMs = 260): number {
   return display;
 }
 
-function formatDurationLabel(sec: number): string {
+export function formatDurationLabel(sec: number): string {
   if (!Number.isFinite(sec) || sec <= 0) return "0.0s";
   if (sec < 60) return `${sec.toFixed(1)}s`;
   const mins = Math.floor(sec / 60);
   const rem = Math.round(sec % 60);
   return `${mins}m${rem.toString().padStart(2, "0")}s`;
+}
+
+export interface ComputedTelemetryStats {
+  inputTokens: number;
+  outputTokens: number;
+  cachedTokens: number;
+  reasoningTokens: number;
+  costMicros: number;
+  rounds: number;
+  elapsedSec: number;
+  genSpeed: number | null;
+  ttftMs: number | null;
+}
+
+export function computeRunTelemetryStats(params: {
+  usage: UsageUpdatedPayload | null | undefined;
+  llmRounds?: number;
+  fallbackNodes?: TelemetryNodeFallback[];
+  isRunning?: boolean;
+  firstEventOccurredAt?: number | null;
+  firstTextOccurredAt?: number | null;
+  lastEventOccurredAt?: number | null;
+  terminalDurationMs?: number | null;
+  runCreatedAt?: string | null;
+  nowMs?: number;
+}): ComputedTelemetryStats {
+  const {
+    usage,
+    llmRounds = 0,
+    fallbackNodes = [],
+    isRunning = false,
+    firstEventOccurredAt,
+    firstTextOccurredAt,
+    lastEventOccurredAt,
+    terminalDurationMs,
+    runCreatedAt,
+    nowMs = Date.now(),
+  } = params;
+
+  let fallbackAgg: {
+    input_tokens: number;
+    output_tokens: number;
+    cost_micros: number;
+    rounds: number;
+  } | null = null;
+
+  if (!usage && fallbackNodes.length > 0) {
+    let input = 0;
+    let output = 0;
+    let cost = 0;
+    let modelCount = 0;
+    for (const n of fallbackNodes) {
+      input += n.input_tokens ?? 0;
+      output += n.output_tokens ?? 0;
+      cost += n.cost_micros ?? 0;
+      if ((n.input_tokens ?? 0) + (n.output_tokens ?? 0) > 0 || n.model_used) {
+        modelCount += 1;
+      }
+    }
+    if (input > 0 || output > 0 || cost > 0) {
+      fallbackAgg = { input_tokens: input, output_tokens: output, cost_micros: cost, rounds: modelCount };
+    }
+  }
+
+  const inputTokens = usage?.input_tokens ?? fallbackAgg?.input_tokens ?? 0;
+  const outputTokens = usage?.output_tokens ?? fallbackAgg?.output_tokens ?? 0;
+  const cachedTokens = usage?.cached_tokens ?? 0;
+  const reasoningTokens = usage?.reasoning_tokens ?? 0;
+  const costMicros = usage?.cost_micros ?? fallbackAgg?.cost_micros ?? 0;
+  const rounds = llmRounds > 0 ? llmRounds : fallbackAgg?.rounds ?? (usage ? 1 : 0);
+
+  const parsedCreatedMs = runCreatedAt ? Date.parse(runCreatedAt) : NaN;
+  const createdMs = Number.isFinite(parsedCreatedMs) ? parsedCreatedMs : null;
+
+  let elapsedSec = 0;
+  if (terminalDurationMs != null && terminalDurationMs > 0) {
+    elapsedSec = terminalDurationMs / 1000;
+  } else if (isRunning) {
+    const start = firstEventOccurredAt ?? createdMs;
+    if (start && nowMs > start) elapsedSec = (nowMs - start) / 1000;
+  } else if (firstEventOccurredAt && lastEventOccurredAt && lastEventOccurredAt > firstEventOccurredAt) {
+    elapsedSec = (lastEventOccurredAt - firstEventOccurredAt) / 1000;
+  }
+
+  let genSpeed: number | null = null;
+  if (outputTokens > 0) {
+    const genWindow =
+      firstTextOccurredAt && lastEventOccurredAt && lastEventOccurredAt > firstTextOccurredAt
+        ? (lastEventOccurredAt - firstTextOccurredAt) / 1000
+        : elapsedSec;
+    const denom = genWindow >= 0.2 ? genWindow : elapsedSec;
+    if (denom >= 0.2) genSpeed = outputTokens / denom;
+  }
+
+  const ttftMs =
+    firstEventOccurredAt && firstTextOccurredAt && firstTextOccurredAt >= firstEventOccurredAt
+      ? firstTextOccurredAt - firstEventOccurredAt
+      : null;
+
+  return {
+    inputTokens,
+    outputTokens,
+    cachedTokens,
+    reasoningTokens,
+    costMicros,
+    rounds,
+    elapsedSec,
+    genSpeed,
+    ttftMs,
+  };
 }
 
 function ContextRing({ pct }: { pct: number }) {
@@ -209,86 +319,45 @@ export const RunTelemetryStrip: React.FC<RunTelemetryStripProps> = ({
     return () => window.clearInterval(id);
   }, [isRunning]);
 
-  const fallbackAgg = useMemo(() => {
-    if (usage || fallbackNodes.length === 0) return null;
-    let input = 0;
-    let output = 0;
-    let cost = 0;
-    let modelCount = 0;
-    for (const n of fallbackNodes) {
-      input += n.input_tokens ?? 0;
-      output += n.output_tokens ?? 0;
-      cost += n.cost_micros ?? 0;
-      if ((n.input_tokens ?? 0) + (n.output_tokens ?? 0) > 0 || n.model_used) {
-        modelCount += 1;
-      }
-    }
-    if (input === 0 && output === 0 && cost === 0) return null;
-    return {
-      input_tokens: input,
-      output_tokens: output,
-      cached_tokens: 0,
-      reasoning_tokens: 0,
-      cost_micros: cost,
-      rounds: modelCount,
-    };
-  }, [usage, fallbackNodes]);
+  const stats = useMemo(
+    () =>
+      computeRunTelemetryStats({
+        usage,
+        llmRounds,
+        fallbackNodes,
+        isRunning,
+        firstEventOccurredAt,
+        firstTextOccurredAt,
+        lastEventOccurredAt,
+        terminalDurationMs,
+        runCreatedAt,
+        nowMs,
+      }),
+    [
+      usage,
+      llmRounds,
+      fallbackNodes,
+      isRunning,
+      firstEventOccurredAt,
+      firstTextOccurredAt,
+      lastEventOccurredAt,
+      terminalDurationMs,
+      runCreatedAt,
+      nowMs,
+    ]
+  );
 
-  const inputTokens = usage?.input_tokens ?? fallbackAgg?.input_tokens ?? 0;
-  const outputTokens = usage?.output_tokens ?? fallbackAgg?.output_tokens ?? 0;
-  const cachedTokens = usage?.cached_tokens ?? fallbackAgg?.cached_tokens ?? 0;
-  const reasoningTokens = usage?.reasoning_tokens ?? fallbackAgg?.reasoning_tokens ?? 0;
-  const costMicros = usage?.cost_micros ?? fallbackAgg?.cost_micros ?? 0;
-  const rounds = llmRounds > 0 ? llmRounds : fallbackAgg?.rounds ?? (usage ? 1 : 0);
-
-  const createdMs = useMemo(() => {
-    if (!runCreatedAt) return null;
-    const parsed = Date.parse(runCreatedAt);
-    return Number.isFinite(parsed) ? parsed : null;
-  }, [runCreatedAt]);
-
-  const elapsedSec = useMemo(() => {
-    if (terminalDurationMs != null && terminalDurationMs > 0) {
-      return terminalDurationMs / 1000;
-    }
-    if (isRunning) {
-      const start = firstEventOccurredAt ?? createdMs;
-      if (start && nowMs > start) {
-        return (nowMs - start) / 1000;
-      }
-      return 0;
-    }
-    if (
-      firstEventOccurredAt &&
-      lastEventOccurredAt &&
-      lastEventOccurredAt > firstEventOccurredAt
-    ) {
-      return (lastEventOccurredAt - firstEventOccurredAt) / 1000;
-    }
-    return 0;
-  }, [terminalDurationMs, isRunning, firstEventOccurredAt, lastEventOccurredAt, createdMs, nowMs]);
-
-  const genSpeed = useMemo(() => {
-    if (outputTokens <= 0) return null;
-    const genWindow =
-      firstTextOccurredAt && lastEventOccurredAt && lastEventOccurredAt > firstTextOccurredAt
-        ? (lastEventOccurredAt - firstTextOccurredAt) / 1000
-        : elapsedSec;
-    const denom = genWindow >= 0.2 ? genWindow : elapsedSec;
-    if (denom < 0.2) return null;
-    return outputTokens / denom;
-  }, [outputTokens, firstTextOccurredAt, lastEventOccurredAt, elapsedSec]);
-
-  const ttftMs = useMemo(() => {
-    if (
-      firstEventOccurredAt &&
-      firstTextOccurredAt &&
-      firstTextOccurredAt >= firstEventOccurredAt
-    ) {
-      return firstTextOccurredAt - firstEventOccurredAt;
-    }
-    return null;
-  }, [firstEventOccurredAt, firstTextOccurredAt]);
+  const {
+    inputTokens,
+    outputTokens,
+    cachedTokens,
+    reasoningTokens,
+    costMicros,
+    rounds,
+    elapsedSec,
+    genSpeed,
+    ttftMs,
+  } = stats;
 
   const contextTokens = latestInputTokens > 0 ? latestInputTokens : inputTokens;
   const contextPct =

@@ -6,9 +6,29 @@ export interface MarkdownPreviewProps {
   className?: string;
 }
 
+const TABLE_SEPARATOR_RE = /^\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)*\|?$/;
+
+function splitTableRow(line: string): string[] {
+  let inner = line.trim();
+  if (inner.startsWith("|")) inner = inner.slice(1);
+  if (inner.endsWith("|")) inner = inner.slice(0, -1);
+  return inner.split("|").map((cell) => cell.trim());
+}
+
+function parseTableAlignments(line: string): Array<"left" | "center" | "right"> {
+  return splitTableRow(line).map((cell) => {
+    const trimmed = cell.trim();
+    const startsColon = trimmed.startsWith(":");
+    const endsColon = trimmed.endsWith(":");
+    if (startsColon && endsColon) return "center";
+    if (endsColon) return "right";
+    return "left";
+  });
+}
+
 function renderInlineTokens(text: string, keyPrefix: string): React.ReactNode[] {
   const nodes: React.ReactNode[] = [];
-  const pattern = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\*[^*\n]+\*|\[[^\]\n]+\]\(https?:\/\/[^\s)]+\))/g;
+  const pattern = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\*[^*\n]+\*|\[[^\]\n]+\]\(https?:\/\/[^\s)]+\)|—\[[^\]\n]+\](?:→|—|->)?)/g;
   let lastIndex = 0;
   let match: RegExpExecArray | null;
   let seq = 0;
@@ -58,6 +78,25 @@ function renderInlineTokens(text: string, keyPrefix: string): React.ReactNode[] 
       } else {
         nodes.push(token);
       }
+    } else if (token.startsWith("—[")) {
+      const relMatch = /^—\[([^\]\n]+)\](→|—|->)?$/.exec(token);
+      if (relMatch) {
+        const endSymbol = relMatch[2] === "—" ? "—" : "→";
+        nodes.push(
+          <span
+            key={tokenKey}
+            className="mx-1 inline-flex items-center gap-1 align-baseline font-normal"
+          >
+            <span className="text-[var(--text-muted)]" aria-hidden="true">·</span>
+            <span className="rounded bg-[var(--action-primary)]/10 px-1.5 py-px text-[0.88em] font-medium text-[var(--action-primary)]">
+              {relMatch[1].trim()}
+            </span>
+            <span className="text-[var(--text-muted)]" aria-hidden="true">{endSymbol}</span>
+          </span>
+        );
+      } else {
+        nodes.push(token);
+      }
     }
     lastIndex = pattern.lastIndex;
   }
@@ -87,7 +126,8 @@ export function MarkdownPreview({ content, className }: MarkdownPreviewProps) {
     codeBuffer = [];
   };
 
-  lines.forEach((rawLine, idx) => {
+  for (let idx = 0; idx < lines.length; idx++) {
+    const rawLine = lines[idx];
     const trimmed = rawLine.trim();
     if (trimmed.startsWith("```")) {
       if (inCode) {
@@ -96,21 +136,83 @@ export function MarkdownPreview({ content, className }: MarkdownPreviewProps) {
       } else {
         inCode = true;
       }
-      return;
+      continue;
     }
     if (inCode) {
       codeBuffer.push(rawLine);
-      return;
+      continue;
     }
 
     if (!trimmed) {
       blocks.push(<div key={`sp-${idx}`} className="h-2.5" />);
-      return;
+      continue;
+    }
+
+    const nextTrimmed = idx + 1 < lines.length ? lines[idx + 1].trim() : "";
+    if (trimmed.includes("|") && nextTrimmed.includes("|") && TABLE_SEPARATOR_RE.test(nextTrimmed)) {
+      const headers = splitTableRow(trimmed);
+      const alignments = parseTableAlignments(nextTrimmed);
+      const bodyRows: string[][] = [];
+      let endIdx = idx + 1;
+      while (endIdx + 1 < lines.length) {
+        const candidate = lines[endIdx + 1].trim();
+        if (!candidate || !candidate.includes("|") || candidate.startsWith("```")) {
+          break;
+        }
+        bodyRows.push(splitTableRow(candidate));
+        endIdx += 1;
+      }
+      blocks.push(
+        <div
+          key={`tbl-${idx}`}
+          className="my-2.5 overflow-x-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-paper)]/55"
+        >
+          <table className="w-full border-collapse text-left text-xs">
+            <thead className="bg-[var(--bg-subtle)]/55">
+              <tr className="border-b border-[var(--border-subtle)]">
+                {headers.map((head, colIdx) => {
+                  const align = alignments[colIdx] ?? "left";
+                  return (
+                    <th
+                      key={`th-${idx}-${colIdx}`}
+                      style={{ textAlign: align }}
+                      className="px-2.5 py-1.5 font-semibold text-[var(--text-primary)] whitespace-nowrap"
+                    >
+                      {renderInlineTokens(head, `th-${idx}-${colIdx}`)}
+                    </th>
+                  );
+                })}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[var(--border-subtle)]/65">
+              {bodyRows.map((row, rowIdx) => (
+                <tr key={`tr-${idx}-${rowIdx}`} className="transition-colors hover:bg-[var(--bg-subtle)]/30">
+                  {headers.map((_, colIdx) => {
+                    const align = alignments[colIdx] ?? "left";
+                    const cellText = row[colIdx] ?? "";
+                    return (
+                      <td
+                        key={`td-${idx}-${rowIdx}-${colIdx}`}
+                        style={{ textAlign: align }}
+                        className="px-2.5 py-1.5 align-top text-[var(--text-secondary)]"
+                      >
+                        {renderInlineTokens(cellText, `td-${idx}-${rowIdx}-${colIdx}`)}
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      );
+      idx = endIdx;
+      continue;
     }
 
     if (trimmed === "---" || trimmed === "***" || trimmed === "___") {
       blocks.push(<hr key={`hr-${idx}`} className="my-4 border-0 border-t border-[var(--border-subtle)]" />);
-      return;
+      continue;
     }
 
     if (trimmed.startsWith("#### ")) {
@@ -119,7 +221,7 @@ export function MarkdownPreview({ content, className }: MarkdownPreviewProps) {
           {renderInlineTokens(trimmed.slice(5), `h4-${idx}`)}
         </h4>
       );
-      return;
+      continue;
     }
     if (trimmed.startsWith("### ")) {
       blocks.push(
@@ -127,7 +229,7 @@ export function MarkdownPreview({ content, className }: MarkdownPreviewProps) {
           {renderInlineTokens(trimmed.slice(4), `h3-${idx}`)}
         </h3>
       );
-      return;
+      continue;
     }
     if (trimmed.startsWith("## ")) {
       blocks.push(
@@ -138,7 +240,7 @@ export function MarkdownPreview({ content, className }: MarkdownPreviewProps) {
           {renderInlineTokens(trimmed.slice(3), `h2-${idx}`)}
         </h2>
       );
-      return;
+      continue;
     }
     if (trimmed.startsWith("# ")) {
       blocks.push(
@@ -149,7 +251,7 @@ export function MarkdownPreview({ content, className }: MarkdownPreviewProps) {
           {renderInlineTokens(trimmed.slice(2), `h1-${idx}`)}
         </h1>
       );
-      return;
+      continue;
     }
 
     if (trimmed.startsWith("> ")) {
@@ -161,7 +263,7 @@ export function MarkdownPreview({ content, className }: MarkdownPreviewProps) {
           {renderInlineTokens(trimmed.slice(2), `bq-${idx}`)}
         </blockquote>
       );
-      return;
+      continue;
     }
 
     const leadingSpaces = rawLine.length - rawLine.trimStart().length;
@@ -182,7 +284,7 @@ export function MarkdownPreview({ content, className }: MarkdownPreviewProps) {
           <span className="min-w-0 flex-1">{renderInlineTokens(ulMatch[1], `ul-${idx}`)}</span>
         </div>
       );
-      return;
+      continue;
     }
 
     const olMatch = /^(\d+\.)\s+(.*)$/.exec(trimmed);
@@ -199,7 +301,7 @@ export function MarkdownPreview({ content, className }: MarkdownPreviewProps) {
           <span className="min-w-0 flex-1">{renderInlineTokens(olMatch[2], `ol-${idx}`)}</span>
         </div>
       );
-      return;
+      continue;
     }
 
     blocks.push(
@@ -207,7 +309,7 @@ export function MarkdownPreview({ content, className }: MarkdownPreviewProps) {
         {renderInlineTokens(rawLine, `p-${idx}`)}
       </p>
     );
-  });
+  }
 
   if (inCode) {
     flushCode("code-end");

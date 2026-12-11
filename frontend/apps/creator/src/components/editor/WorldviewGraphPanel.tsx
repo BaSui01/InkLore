@@ -2259,7 +2259,7 @@ export function WorldviewGraphPanel({
                           <button
                             key={`hop2-${hop.targetNode.id}`}
                             type="button"
-                            title={`${inspectedNode.label} —[${hop.firstPredicate}]— ${hop.bridgeNode.label} —[${hop.secondPredicate}]— ${hop.targetNode.label}`}
+                            title={`${inspectedNode.label}（${hop.firstPredicate}）→ ${hop.bridgeNode.label}（${hop.secondPredicate}）→ ${hop.targetNode.label}`}
                             onClick={() => setTraceTargetId(hop.targetNode.id)}
                             className={cn(
                               "inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[10.5px] transition-colors cursor-pointer",
