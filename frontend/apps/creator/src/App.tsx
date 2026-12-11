@@ -1,6 +1,6 @@
 import React, { Suspense, lazy, useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { BarChart3, BookOpen, Check, ChevronDown, Compass, Feather, Globe, Languages, Library, LogOut, Moon, Search, SlidersHorizontal, Sun, User, X } from "lucide-react";
-import { AppShell, type AppNavItem, Button, ErrorBoundary, SegmentedControl, ThemeProvider, cn, useAppShell, useImeComposition, useTheme } from "@inklore/ui";
+import { AppShell, type AppNavItem, AuthenticatedAssetProvider, Button, ErrorBoundary, SegmentedControl, ThemeProvider, cn, useAppShell, useImeComposition, useTheme } from "@inklore/ui";
 import { I18nProvider, useI18n } from "@inklore/i18n";
 import { creatorZhCN } from "@inklore/i18n/locales/creator-zh-CN";
 import { type AgentApprovalMode, type Novel } from "@inklore/contracts";
@@ -799,15 +799,20 @@ function CreatorContent() {
 const loadCreatorEnDict = () =>
   import("@inklore/i18n/locales/creator-en-US").then((m) => m.creatorEnUS);
 
+const loadCreatorFileBlob = (fileId: string, signal?: AbortSignal) =>
+  getApiSDK().files.downloadBlob(fileId, signal).then((result) => result.blob);
+
 export function CreatorApp() {
   return (
     <I18nProvider zhDict={creatorZhCN} loadEnDict={loadCreatorEnDict}>
       <ThemeProvider audience="creator" defaultMode="light">
         <ErrorBoundary fullScreen>
           <CreatorSessionProvider>
-            <WorkspaceSyncProvider>
-              <CreatorContent />
-            </WorkspaceSyncProvider>
+            <AuthenticatedAssetProvider loadFileBlob={loadCreatorFileBlob}>
+              <WorkspaceSyncProvider>
+                <CreatorContent />
+              </WorkspaceSyncProvider>
+            </AuthenticatedAssetProvider>
           </CreatorSessionProvider>
         </ErrorBoundary>
       </ThemeProvider>

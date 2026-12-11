@@ -16,6 +16,7 @@ import {
   Wand2,
 } from "lucide-react";
 import {
+  AuthenticatedImage,
   Button,
   Badge,
   Drawer,
@@ -243,7 +244,7 @@ function CharacterAvatar({
       <div
         className={`${className} relative overflow-hidden shrink-0 border border-[var(--border-decorative)] bg-[var(--bg-paper)]`}
       >
-        <img
+        <AuthenticatedImage
           src={`/v1/platform/files/${encodeURIComponent(fileId)}/download`}
           alt={name}
           loading="lazy"
@@ -1572,7 +1573,7 @@ export function WorldviewRoute({ novelId: initialNovelId, onOpenAgentAssist }: W
                                   : "border-[var(--border-decorative)] hover:border-[var(--border-control)]"
                               }`}
                             >
-                              <img
+                              <AuthenticatedImage
                                 src={`/v1/platform/files/${encodeURIComponent(asset.file_id)}/download`}
                                 alt={asset.caption || editingChar.name}
                                 loading="lazy"

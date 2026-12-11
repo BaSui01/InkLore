@@ -66,8 +66,8 @@ export function ConfirmChapterModal({
 
     Promise.all([
       api.worldview.getWorldRevision(novelId),
-      api.worldview.listCharacters(novelId, 100).catch(() => [] as Character[]),
-      api.worldview.listLore(novelId, 100).catch(() => [] as LoreEntry[]),
+      api.worldview.listCharacters(novelId, 100),
+      api.worldview.listLore(novelId, 100),
     ])
       .then(([revRes, chars, lore]) => {
         if (!active) return;

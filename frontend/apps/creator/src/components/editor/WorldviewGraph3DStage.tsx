@@ -7,7 +7,7 @@ import React, {
 } from "react";
 import * as THREE from "three";
 import { Camera } from "lucide-react";
-import { cn } from "@inklore/ui";
+import { AuthenticatedImage, cn } from "@inklore/ui";
 import {
   edgeSemanticAccent,
   edgeSemanticLabel,
@@ -1116,7 +1116,7 @@ const WorldviewGraph3DStage = forwardRef<WorldviewGraph3DHandle, WorldviewGraph3
                 )}
               >
                 {portraitOk ? (
-                  <img
+                  <AuthenticatedImage
                     src={`/v1/platform/files/${encodeURIComponent(node.portraitFileId!)}/download`}
                     alt={node.label}
                     loading="lazy"

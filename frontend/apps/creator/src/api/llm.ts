@@ -1,5 +1,5 @@
 import type { LlmAPI } from "@inklore/contracts";
-import { ApiClient, getApiSDK } from "@inklore/transport";
+import { getApiSDK } from "@inklore/transport";
 
 export type CreatorWalletRange = "auto" | "24h" | "7d" | "30d" | "all";
 
@@ -62,7 +62,8 @@ function isAbortSignal(value: unknown): value is AbortSignal {
 export async function getCreatorWalletSummary(
   signalOrOpts?: AbortSignal | CreatorWalletQueryOptions
 ): Promise<CreatorWalletSummary> {
-  const session = getApiSDK().getSession();
+  const sdk = getApiSDK();
+  const session = sdk.getSession();
   if (!session) {
     throw new Error("Auth session unavailable");
   }
@@ -80,7 +81,7 @@ export async function getCreatorWalletSummary(
     params.set("range", opts.range);
   }
   const query = params.toString();
-  const client = new ApiClient({ session });
+  const client = sdk.getClient();
   const res = await client.request<undefined, CreatorWalletSummary>({
     operationId: "llm_get_creator_wallet",
     method: "GET",

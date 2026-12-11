@@ -12,7 +12,7 @@ import {
   UserCog,
   X,
 } from "lucide-react";
-import { Button, useTheme } from "@inklore/ui";
+import { AuthenticatedImage, Button, useTheme } from "@inklore/ui";
 import { useI18n } from "@inklore/i18n";
 import { useCreatorSession } from "../../context/CreatorSessionContext";
 import { type HomePageView } from "../../navigation";
@@ -202,7 +202,7 @@ export function HomeHeader({ activePage, onSelectPage, onOpenAgentSettings }: Ho
                 >
                   <span className="home-avatar" aria-hidden="true">
                     {avatarUrl && !avatarFailed ? (
-                      <img
+                      <AuthenticatedImage
                         src={avatarUrl}
                         alt={displayName}
                         decoding="async"
@@ -222,7 +222,7 @@ export function HomeHeader({ activePage, onSelectPage, onOpenAgentSettings }: Ho
                     <div className="home-account-dropdown-head">
                       <span className="home-avatar is-lg" aria-hidden="true">
                         {avatarUrl && !avatarFailed ? (
-                          <img
+                          <AuthenticatedImage
                             src={avatarUrl}
                             alt={displayName}
                             loading="lazy"

@@ -13,6 +13,7 @@ import {
   Users,
 } from "lucide-react";
 import {
+  AuthenticatedImage,
   Badge,
   Button,
   ConfirmDialog,
@@ -683,7 +684,7 @@ export function SidebarWorldviewTab({
               <div className="flex items-start gap-2.5">
                 <div className="w-11 aspect-[3/4] rounded-md overflow-hidden border border-[var(--border-subtle)] bg-[var(--bg-paper)] shrink-0 flex items-center justify-center">
                   {novel.cover_file_id ? (
-                    <img
+                    <AuthenticatedImage
                       src={`/v1/platform/files/${encodeURIComponent(novel.cover_file_id)}/download`}
                       alt={novel.title}
                       loading="lazy"
@@ -795,7 +796,7 @@ export function SidebarWorldviewTab({
                     <div className="flex items-center gap-2 min-w-0">
                       <span className="h-6 w-6 rounded-full overflow-hidden bg-[var(--action-primary)]/12 text-[var(--action-primary)] text-[11px] font-bold flex items-center justify-center shrink-0">
                         {c.portrait_file_id ? (
-                          <img
+                          <AuthenticatedImage
                             src={`/v1/platform/files/${encodeURIComponent(c.portrait_file_id)}/download`}
                             alt={c.name}
                             loading="lazy"

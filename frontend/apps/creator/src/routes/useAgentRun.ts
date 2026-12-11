@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, type AgentRun, type ArtifactView, type WorkspaceChangedPayload, isApiError } from "@inklore/contracts";
-import { getApiSDK, StreamClient, RunEventBuffer, type AggregatedRunState, type ConnectionState, type StreamSubscription } from "@inklore/transport";
+import { getApiSDK, reportSafeDiagnostic, StreamClient, RunEventBuffer, type AggregatedRunState, type ConnectionState, type StreamSubscription } from "@inklore/transport";
 import { getCreatorWalletSummary, type CreatorWalletSummary } from "../api/llm";
 
 export const terminalRun = (status: AgentRun["status"]) => ["succeeded", "completed", "failed", "cancelled"].includes(status);
@@ -158,7 +158,7 @@ export function useAgentRun(
     if (!id) return;
     const currentGeneration = generation.current;
     setRestoring(true);
-    void refresh(id).catch(() => {}).finally(() => {
+    void refresh(id).catch((err) => reportSafeDiagnostic("creator.agent_run_restore_failed", err)).finally(() => {
       // Hiding the still-mounted panel must not strand restoration state.
       // A true clear/unmount increments the generation and fences stale work.
       if (currentGeneration === generation.current) setRestoring(false);
@@ -204,7 +204,7 @@ export function useAgentRun(
           (event.event === "node.updated" && Boolean(nodePayload?.parent_node_id || nodePayload?.agent_key)) ||
           (!novelId && event.event === "tool.completed")
         ) {
-          void refresh(run.id).catch(() => {});
+          void refresh(run.id).catch((err) => reportSafeDiagnostic("creator.agent_run_event_refresh_failed", err));
         }
       },
       onConnection: value => {
@@ -232,7 +232,7 @@ export function useAgentRun(
         setStale(true);
         void refresh(run.id).then(fresh => {
           if (alive && fresh && !terminalRun(fresh.status)) { cursor.current = 0; eventBuffer.current = new RunEventBuffer(fresh.id); eventBuffer.current.markTruncated(); setRestart(value => value + 1); }
-        }).catch(() => {});
+        }).catch((err) => reportSafeDiagnostic("creator.agent_run_cursor_expired_refresh_failed", err));
       },
       onTerminal: event => {
         if (!alive) return;
@@ -242,7 +242,7 @@ export function useAgentRun(
           return;
         }
         settledWalletRunId.current = run.id;
-        void refresh(run.id).catch(() => {});
+        void refresh(run.id).catch((err) => reportSafeDiagnostic("creator.agent_run_terminal_refresh_failed", err));
         void refreshWallet();
       },
     });
@@ -252,7 +252,7 @@ export function useAgentRun(
 
   useEffect(() => {
     if (!open || !run?.id || terminalRun(run.status)) return;
-    const reconcile = () => { if (navigator.onLine && document.visibilityState === "visible") void refresh(run.id).catch(() => {}); };
+    const reconcile = () => { if (navigator.onLine && document.visibilityState === "visible") void refresh(run.id).catch((err) => reportSafeDiagnostic("creator.agent_run_reconcile_failed", err)); };
     const timer = setInterval(reconcile, 15_000);
     window.addEventListener("online", reconcile); document.addEventListener("visibilitychange", reconcile);
     return () => { clearInterval(timer); window.removeEventListener("online", reconcile); document.removeEventListener("visibilitychange", reconcile); };

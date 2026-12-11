@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronRight, Languages, Moon, SlidersHorizontal, Sun, Upload, User } from "lucide-react";
-import { Button, Input, Modal, useTheme, useToast } from "@inklore/ui";
+import { AuthenticatedImage, Button, Input, Modal, useTheme, useToast } from "@inklore/ui";
 import { useI18n } from "@inklore/i18n";
-import { safeErrorText } from "@inklore/transport";
+import { getApiSDK, safeErrorText } from "@inklore/transport";
 import { useCreatorSession } from "../../context/CreatorSessionContext";
 import { HomeNotice } from "./HomeNotice";
 
@@ -57,87 +57,11 @@ export function ProfileSettingsModal({ open, onClose, onOpenAgentSettings }: Pro
     setUploading(true);
     setUploadPct(0);
     setError(null);
-    const chunkSize = 1024 * 1024; // 1 MiB chunks
-    const sessionKey = `inklore.avatar.upload.${file.name}.${file.size}.${file.lastModified}`;
-    const jsonFetch = async <T,>(url: string, init?: RequestInit): Promise<T> => {
-      const res = await fetch(url, {
-        credentials: "include",
-        ...init,
-        headers: {
-          "Content-Type": "application/json",
-          ...(init?.headers ?? {}),
-        },
-      });
-      const payload = (await res.json().catch(() => null)) as { data?: T; error?: { message?: string } } | null;
-      if (!res.ok || !payload?.data) {
-        throw new Error(payload?.error?.message || `HTTP ${res.status}`);
-      }
-      return payload.data;
-    };
     try {
-      let uploadId = "";
-      let uploadedParts = new Set<number>();
-      try {
-        const cached = sessionStorage.getItem(sessionKey);
-        if (cached) {
-          const existing = await jsonFetch<{ upload_id: string; status: string; parts: Array<{ part_number: number }> }>(
-            `/v1/platform/files/uploads/${encodeURIComponent(cached)}`
-          );
-          if (existing.status === "uploading") {
-            uploadId = existing.upload_id;
-            uploadedParts = new Set(existing.parts.map((p: { part_number: number }) => p.part_number));
-          }
-        }
-      } catch {
-        // Start a fresh upload session if resume lookup fails
-      }
-
-      if (!uploadId) {
-        const init = await jsonFetch<{ upload_id: string }>("/v1/platform/files/uploads", {
-          method: "POST",
-          body: JSON.stringify({
-            filename: file.name,
-            media_type: file.type || "image/png",
-            purpose: "avatar",
-            total_bytes: file.size,
-            chunk_size: chunkSize,
-          }),
-        });
-        uploadId = init.upload_id;
-        try {
-          sessionStorage.setItem(sessionKey, uploadId);
-        } catch {
-          // Ignore storage errors
-        }
-      }
-
-      const totalParts = Math.max(1, Math.ceil(file.size / chunkSize));
-      for (let partNumber = 1; partNumber <= totalParts; partNumber++) {
-        if (!uploadedParts.has(partNumber)) {
-          const start = (partNumber - 1) * chunkSize;
-          const end = Math.min(file.size, start + chunkSize);
-          const slice = file.slice(start, end);
-          const res = await fetch(`/v1/platform/files/uploads/${encodeURIComponent(uploadId)}/parts/${partNumber}`, {
-            method: "PUT",
-            credentials: "include",
-            body: slice,
-          });
-          if (!res.ok) {
-            throw new Error(`Upload part ${partNumber} failed (${res.status})`);
-          }
-        }
-        setUploadPct(Math.round((partNumber / totalParts) * 100));
-      }
-
-      const completed = await jsonFetch<{ id: string }>(
-        `/v1/platform/files/uploads/${encodeURIComponent(uploadId)}/complete`,
-        { method: "POST", body: "{}" }
-      );
-      try {
-        sessionStorage.removeItem(sessionKey);
-      } catch {
-        // Ignore storage errors
-      }
+      const completed = await getApiSDK().files.uploadChunked(file, "avatar", {
+        chunkSize: 1024 * 1024,
+        onProgress: (pct) => setUploadPct(pct),
+      });
       setAvatarUrl(`/v1/platform/files/${completed.id}/download`);
       setAvatarBroken(false);
       toast.success(t("home.profile.avatarUploadDone"));
@@ -196,7 +120,7 @@ export function ProfileSettingsModal({ open, onClose, onOpenAgentSettings }: Pro
         <div className="flex items-center gap-3">
           <span className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full border border-[var(--border-decorative)] bg-[var(--bg-subtle)] text-sm font-semibold text-[var(--action-primary)]">
             {avatarUrl.trim() && !avatarBroken ? (
-              <img
+              <AuthenticatedImage
                 src={avatarUrl.trim()}
                 alt={displayName || t("home.author")}
                 loading="lazy"
@@ -246,7 +170,7 @@ export function ProfileSettingsModal({ open, onClose, onOpenAgentSettings }: Pro
         <div className="flex items-center gap-3.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] p-3">
           <span className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-2xl border border-[var(--border-decorative)] bg-[var(--bg-subtle)] text-base font-bold text-[var(--action-primary)]">
             {avatarUrl.trim() && !avatarBroken ? (
-              <img
+              <AuthenticatedImage
                 src={avatarUrl.trim()}
                 alt={displayName || t("home.author")}
                 loading="lazy"

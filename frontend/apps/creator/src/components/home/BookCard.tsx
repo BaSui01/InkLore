@@ -14,6 +14,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { type Novel } from "@inklore/contracts";
+import { AuthenticatedImage } from "@inklore/ui";
 import { NovelProgress } from "../NovelProgress";
 import { useI18n } from "@inklore/i18n";
 
@@ -100,7 +101,7 @@ export function BookCard({
         <div className={`home-book-cover${showCoverImage ? " has-image" : ""}`} aria-hidden="true">
           {showCoverImage ? (
             <>
-              <img
+              <AuthenticatedImage
                 src={coverUrl}
                 alt={novel.title}
                 loading="lazy"

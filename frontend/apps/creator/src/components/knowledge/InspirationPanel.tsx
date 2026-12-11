@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Check, FileText, Plus, RefreshCw, Sparkles, Trash2, X } from "lucide-react";
+import { Archive, FileText, Plus, RefreshCw, RotateCcw, Sparkles, Trash2 } from "lucide-react";
 import type {
   InspirationAnalysis,
   InspirationAsset,
@@ -28,18 +28,21 @@ export function InspirationPanel({ novelId }: InspirationPanelProps) {
   // Asset creation form
   const [assetTitle, setAssetTitle] = useState("");
   const [assetAuthor, setAssetAuthor] = useState("");
+  const [assetRightsStatus, setAssetRightsStatus] = useState<"owned" | "licensed" | "public_domain" | "unknown">("owned");
+  const [assetSourceNote, setAssetSourceNote] = useState("作者自有参考样本");
   const [assetText, setAssetText] = useState("");
   const [creatingAsset, setCreatingAsset] = useState(false);
 
   // Analysis creation form
   const [selectedAssetId, setSelectedAssetId] = useState("");
-  const [analysisKind, setAnalysisKind] = useState<"style" | "outline" | "pacing" | "hooks" | "ideas">("style");
+  const [analysisKind, setAnalysisKind] = useState<"deconstruction" | "style" | "ideas">("style");
   const [analysisBrief, setAnalysisBrief] = useState("");
   const [runningAnalysis, setRunningAnalysis] = useState(false);
   const [activeReport, setActiveReport] = useState<InspirationReport | null>(null);
 
   // Manual card creation
   const [cardTitle, setCardTitle] = useState("");
+  const [cardCategory, setCardCategory] = useState<"opening" | "conflict" | "twist" | "cliffhanger" | "setting">("opening");
   const [cardBody, setCardBody] = useState("");
   const [savingCard, setSavingCard] = useState(false);
 
@@ -72,7 +75,8 @@ export function InspirationPanel({ novelId }: InspirationPanelProps) {
   }, [loadAll]);
 
   const handleCreateAsset = async () => {
-    if (!assetTitle.trim() || !assetText.trim() || creatingAsset) return;
+    const trimmedSourceNote = assetSourceNote.trim();
+    if (!assetTitle.trim() || !assetText.trim() || !trimmedSourceNote || creatingAsset) return;
     setCreatingAsset(true);
     setError(null);
     try {
@@ -81,7 +85,8 @@ export function InspirationPanel({ novelId }: InspirationPanelProps) {
         source_kind: "paste",
         paste_text: assetText.trim(),
         author: assetAuthor.trim() || undefined,
-        rights_status: "personal_study",
+        source_note: trimmedSourceNote,
+        rights_status: assetRightsStatus,
       });
       setAssets((prev) => [created, ...prev]);
       setSelectedAssetId(created.id);
@@ -107,8 +112,12 @@ export function InspirationPanel({ novelId }: InspirationPanelProps) {
   };
 
   const handleCreateAnalysis = async () => {
-    if (!analysisBrief.trim() || runningAnalysis) return;
     const asset = assets.find((a) => a.id === selectedAssetId);
+    if (!analysisBrief.trim() || runningAnalysis) return;
+    if (analysisKind !== "ideas" && !asset) {
+      setError(new Error("文风与整章拆解分析必须绑定已录入的参考样本"));
+      return;
+    }
     setRunningAnalysis(true);
     setError(null);
     try {
@@ -146,9 +155,9 @@ export function InspirationPanel({ novelId }: InspirationPanelProps) {
       const created = await api.inspiration.createCard({
         ...(novelId ? { novel_id: novelId } : {}),
         title: cardTitle.trim(),
-        category: "technique",
+        category: cardCategory,
         body: cardBody.trim(),
-        source_kind: "manual",
+        source_kind: "original",
       });
       setCards((prev) => [created, ...prev]);
       setCardTitle("");
@@ -161,14 +170,14 @@ export function InspirationPanel({ novelId }: InspirationPanelProps) {
     }
   };
 
-  const handleCardState = async (card: InspirationCard, nextState: "approved" | "rejected") => {
+  const handleCardState = async (card: InspirationCard, nextState: "suggested" | "archived") => {
     try {
       const updated = await api.inspiration.setCardState(card.id, {
         expected_revision: card.revision,
         state: nextState,
       });
       setCards((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
-      toast.success(nextState === "approved" ? "已采纳为写作准则" : "已拒绝该灵感卡片");
+      toast.success(nextState === "suggested" ? "已恢复灵感卡片为待采纳状态" : "已归档该灵感卡片");
     } catch (err) {
       setError(err);
     }
@@ -211,6 +220,21 @@ export function InspirationPanel({ novelId }: InspirationPanelProps) {
               onChange={(e) => setAssetAuthor(e.target.value)}
               placeholder="原作者（可选）"
             />
+            <select
+              value={assetRightsStatus}
+              onChange={(e) => setAssetRightsStatus(e.target.value as typeof assetRightsStatus)}
+              className="h-9 rounded-lg border border-[var(--border-decorative)] bg-[var(--bg-surface)] px-2 text-xs"
+            >
+              <option value="owned">版权归属：原创自有</option>
+              <option value="licensed">版权归属：已获授权</option>
+              <option value="public_domain">版权归属：公有领域</option>
+              <option value="unknown">版权归属：待确认</option>
+            </select>
+            <Input
+              value={assetSourceNote}
+              onChange={(e) => setAssetSourceNote(e.target.value)}
+              placeholder="来源说明（必填，如：自有草稿 / 授权节选）"
+            />
           </div>
           <Textarea
             rows={3}
@@ -223,7 +247,7 @@ export function InspirationPanel({ novelId }: InspirationPanelProps) {
               size="sm"
               variant="primary"
               loading={creatingAsset}
-              disabled={!assetTitle.trim() || !assetText.trim()}
+              disabled={!assetTitle.trim() || !assetText.trim() || !assetSourceNote.trim()}
               icon={<Plus className="w-3.5 h-3.5" />}
               onClick={() => void handleCreateAsset()}
             >
@@ -279,9 +303,7 @@ export function InspirationPanel({ novelId }: InspirationPanelProps) {
                 className="h-9 rounded-lg border border-[var(--border-decorative)] bg-[var(--bg-surface)] px-2 text-xs"
               >
                 <option value="style">文风与句式拆解</option>
-                <option value="outline">结构与冲突拆解</option>
-                <option value="pacing">节奏与张力拆解</option>
-                <option value="hooks">开篇钩子与卡点</option>
+                <option value="deconstruction">结构与冲突拆解</option>
                 <option value="ideas">脑洞发散提案</option>
               </select>
             </div>
@@ -296,7 +318,7 @@ export function InspirationPanel({ novelId }: InspirationPanelProps) {
                 size="sm"
                 variant="outline"
                 loading={runningAnalysis}
-                disabled={!analysisBrief.trim()}
+                disabled={!analysisBrief.trim() || (analysisKind !== "ideas" && !selectedAssetId)}
                 onClick={() => void handleCreateAnalysis()}
               >
                 发起分析
@@ -348,11 +370,24 @@ export function InspirationPanel({ novelId }: InspirationPanelProps) {
             </div>
           </div>
           <div className="space-y-2">
-            <Input
-              value={cardTitle}
-              onChange={(e) => setCardTitle(e.target.value)}
-              placeholder="技法卡名称（如：冷硬短句开场 / 情绪蓄力三拍）"
-            />
+            <div className="grid grid-cols-1 sm:grid-cols-[1fr_140px] gap-2">
+              <Input
+                value={cardTitle}
+                onChange={(e) => setCardTitle(e.target.value)}
+                placeholder="技法卡名称（如：冷硬短句开场 / 情绪蓄力三拍）"
+              />
+              <select
+                value={cardCategory}
+                onChange={(e) => setCardCategory(e.target.value as typeof cardCategory)}
+                className="h-9 rounded-lg border border-[var(--border-decorative)] bg-[var(--bg-surface)] px-2 text-xs"
+              >
+                <option value="opening">开篇钩子</option>
+                <option value="conflict">冲突设计</option>
+                <option value="twist">反转铺垫</option>
+                <option value="cliffhanger">章末悬念</option>
+                <option value="setting">世界观设定</option>
+              </select>
+            </div>
             <Textarea
               rows={2}
               value={cardBody}
@@ -384,28 +419,28 @@ export function InspirationPanel({ novelId }: InspirationPanelProps) {
                   <div className="flex items-center gap-1.5">
                     <Badge
                       size="sm"
-                      variant={card.state === "approved" ? "success" : card.state === "rejected" ? "danger" : "default"}
+                      variant={card.state === "suggested" ? "success" : card.state === "archived" ? "default" : "danger"}
                     >
                       {card.state}
                     </Badge>
-                    {card.state !== "approved" && (
+                    {card.state !== "suggested" && (
                       <Button
                         size="icon"
                         variant="ghost"
-                        title="采纳"
-                        onClick={() => void handleCardState(card, "approved")}
+                        title="恢复为建议卡片"
+                        onClick={() => void handleCardState(card, "suggested")}
                       >
-                        <Check className="w-3.5 h-3.5 text-[var(--status-success)]" />
+                        <RotateCcw className="w-3.5 h-3.5 text-[var(--status-success)]" />
                       </Button>
                     )}
-                    {card.state !== "rejected" && (
+                    {card.state !== "archived" && (
                       <Button
                         size="icon"
                         variant="ghost"
-                        title="拒绝"
-                        onClick={() => void handleCardState(card, "rejected")}
+                        title="归档"
+                        onClick={() => void handleCardState(card, "archived")}
                       >
-                        <X className="w-3.5 h-3.5 text-[var(--status-danger)]" />
+                        <Archive className="w-3.5 h-3.5 text-[var(--text-muted)]" />
                       </Button>
                     )}
                   </div>

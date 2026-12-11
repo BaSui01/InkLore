@@ -9,7 +9,7 @@ import {
   SlidersHorizontal,
   X,
 } from "lucide-react";
-import { Badge, Button, Input, useToast } from "@inklore/ui";
+import { AuthenticatedImage, Badge, Button, Input, useToast } from "@inklore/ui";
 import { getApiSDK, reportSafeDiagnostic, safeErrorText } from "@inklore/transport";
 import { useTranslation } from "@inklore/i18n";
 import type { KnowledgeCategory, KnowledgeDoc, MediaAsset } from "@inklore/contracts";
@@ -222,14 +222,32 @@ export function DocsDetailPanel({
             </>
           )}
           {mode === "media_asset" && media && (
-            <a
-              href={mediaUrl}
-              download
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border-control)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] transition-colors"
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              icon={<Download className="w-3.5 h-3.5" />}
+              onClick={() => {
+                void getApiSDK()
+                  .files.downloadBlob(media.file_id)
+                  .then((result) => {
+                    const objectUrl = URL.createObjectURL(result.blob);
+                    const anchor = document.createElement("a");
+                    anchor.href = objectUrl;
+                    anchor.download = result.filename || `${media.file_id}.bin`;
+                    document.body.appendChild(anchor);
+                    anchor.click();
+                    anchor.remove();
+                    setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+                  })
+                  .catch((err) => {
+                    reportSafeDiagnostic("creator.docs_panel_download_media_failed", err);
+                    toast.error(safeErrorText(err, t));
+                  });
+              }}
             >
-              <Download className="w-3.5 h-3.5" />
-              <span>下载原图</span>
-            </a>
+              下载原图
+            </Button>
           )}
         </div>
       </div>
@@ -365,7 +383,7 @@ export function DocsDetailPanel({
       {mode === "media_asset" && media && (
         <div className="flex-1 min-h-0 overflow-y-auto px-5 sm:px-8 py-6 space-y-5 select-text w-full">
           <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/45 p-4 flex items-center justify-center w-full">
-            <img
+            <AuthenticatedImage
               src={mediaUrl}
               alt={media.caption || media.kind}
               loading="lazy"

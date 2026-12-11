@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertCircle, Archive, BookOpen, Copy, FileUp, ImagePlus, RotateCcw, Sparkles, Trash2 } from "lucide-react";
 import { ApiError, type Novel, type UpdateNovelInput } from "@inklore/contracts";
 import { getApiSDK } from "@inklore/transport";
-import { Button, ErrorPresenter, Input, Modal, Textarea, useToast } from "@inklore/ui";
+import { AuthenticatedImage, Button, ErrorPresenter, Input, Modal, Textarea, useToast } from "@inklore/ui";
 import { useI18n } from "@inklore/i18n";
 import { CopyNovelModal, ImportNovelModal } from "./NovelCopyImportModals";
 
@@ -477,7 +477,7 @@ export function NovelSettingsModal({
           <div className="space-y-2.5">
             <div className="relative aspect-[3/4] w-full overflow-hidden rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-paper)] flex flex-col items-center justify-center text-center">
               {coverUrl && !coverImgFailed ? (
-                <img
+                <AuthenticatedImage
                   src={coverUrl}
                   alt={title || novel.title}
                   loading="lazy"

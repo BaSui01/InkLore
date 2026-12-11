@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from "react";
 import { FileCode2, Image as ImageIcon, Pencil, Pin, Plus, Trash2 } from "lucide-react";
 import {
+  AuthenticatedImage,
   Badge,
   Button,
   ConfirmDialog,
@@ -454,7 +455,7 @@ export function SidebarDocsTab({
                           <ImageIcon className="w-5 h-5" />
                         </div>
                       ) : (
-                        <img
+                        <AuthenticatedImage
                           src={imgUrl}
                           alt={asset.caption || asset.kind}
                           loading="lazy"
@@ -591,7 +592,7 @@ export function SidebarDocsTab({
         {previewMedia && (
           <div className="space-y-3">
             <div className="rounded-xl overflow-hidden border border-[var(--border-decorative)] bg-[var(--bg-paper)]">
-              <img
+              <AuthenticatedImage
                 src={`/v1/platform/files/${encodeURIComponent(previewMedia.file_id)}/download`}
                 alt={previewMedia.caption || previewMedia.kind}
                 loading="lazy"
