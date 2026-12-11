@@ -2,34 +2,14 @@ import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
-  Bookmark,
-  BookMarked,
-  BookOpen,
-  Bot,
+  ArrowUpRight,
   CheckCircle2,
   ChevronRight,
   ChevronsUpDown,
-  Clapperboard,
-  Compass,
-  FilePenLine,
-  FilePlus2,
-  FileSearch,
-  FolderPlus,
-  GitBranch,
-  GitFork,
-  Globe,
-  HelpCircle,
-  Search,
   ShieldCheck,
-  Sparkles,
-  Trash2,
-  Unlink2,
-  UserPlus,
-  Users,
-  Wrench,
 } from 'lucide-react';
 import type { ToolCompletedPayload, ToolGuardDecidedPayload } from '@inklore/contracts';
-import { Badge, cn } from '@inklore/ui';
+import { AgentAvatarIcon, Badge, cn } from '@inklore/ui';
 import { AgentMotionIcon } from './AgentMotionIcons';
 import type { AgentMotionPack } from '../types';
 
@@ -186,144 +166,207 @@ function resolveActionFromPreviews(
   return fromRes;
 }
 
-function resolveToolIconSpec(
-  toolKey?: string | null,
-  action?: string,
-  failed?: boolean
-): { icon: React.ReactNode; accentVar: string } {
-  let icon: React.ReactNode;
-  let accentVar = 'var(--text-secondary)';
+type ToolGlyphKind =
+  | 'search'
+  | 'relation_link'
+  | 'relation_unlink'
+  | 'entity'
+  | 'chapter_write'
+  | 'outline'
+  | 'compliance'
+  | 'image'
+  | 'subagent'
+  | 'project'
+  | 'knowledge'
+  | 'delete'
+  | 'ask'
+  | 'web'
+  | 'generic';
 
+function resolveToolGlyphKind(
+  toolKey?: string | null,
+  action?: string
+): { kind: ToolGlyphKind; color: string } {
   switch (toolKey) {
     case 'novel_worldview':
       switch (action) {
         case 'upsert_relation':
         case 'batch_upsert_relations':
-          icon = <GitFork size={12} aria-hidden='true' />;
-          accentVar = 'var(--action-primary)';
-          break;
+          return { kind: 'relation_link', color: 'var(--action-primary)' };
         case 'delete_relation':
-          icon = <Unlink2 size={12} aria-hidden='true' />;
-          accentVar = 'var(--status-danger)';
-          break;
+          return { kind: 'relation_unlink', color: 'var(--status-danger)' };
         case 'upsert_character':
-          icon = <UserPlus size={12} aria-hidden='true' />;
-          accentVar = 'var(--status-warning)';
-          break;
+          return { kind: 'entity', color: 'var(--accent-gold-text)' };
         case 'upsert_lore':
-          icon = <BookMarked size={12} aria-hidden='true' />;
-          accentVar = 'var(--status-success)';
-          break;
+          return { kind: 'knowledge', color: 'var(--status-success)' };
         case 'check_facts':
-          icon = <ShieldCheck size={12} aria-hidden='true' />;
-          accentVar = 'var(--status-success)';
-          break;
+          return { kind: 'compliance', color: 'var(--status-success)' };
         default:
-          icon = <Search size={12} aria-hidden='true' />;
-          accentVar = 'var(--status-info)';
-          break;
+          return { kind: 'search', color: 'var(--status-info)' };
       }
-      break;
     case 'novel_project':
-      icon =
-        action === 'create' || action === 'upsert_volume' ? (
-          <FolderPlus size={12} aria-hidden='true' />
-        ) : (
-          <BookOpen size={12} aria-hidden='true' />
-        );
-      accentVar = 'var(--action-primary)';
-      break;
+      return { kind: 'project', color: 'var(--action-primary)' };
     case 'novel_chapters':
-      if (action === 'create' || action === 'write_draft') {
-        icon = <FilePenLine size={12} aria-hidden='true' />;
-        accentVar = 'var(--status-warning)';
-      } else {
-        icon = <FileSearch size={12} aria-hidden='true' />;
-        accentVar = 'var(--status-info)';
+      if (action === 'create' || action === 'write_draft' || action === 'update') {
+        return { kind: 'chapter_write', color: 'var(--accent-gold-text)' };
       }
-      break;
+      return { kind: 'search', color: 'var(--status-info)' };
     case 'novel_chapter_delete':
-      icon = <Trash2 size={12} aria-hidden='true' />;
-      accentVar = 'var(--status-danger)';
-      break;
+      return { kind: 'delete', color: 'var(--status-danger)' };
     case 'novel_outline':
-      if (action === 'upsert_clue') {
-        icon = <Bookmark size={12} aria-hidden='true' />;
-      } else if (action === 'upsert_scene') {
-        icon = <Clapperboard size={12} aria-hidden='true' />;
-      } else {
-        icon = <GitBranch size={12} aria-hidden='true' />;
-      }
-      accentVar = 'var(--status-info)';
-      break;
+      return { kind: 'outline', color: 'var(--status-info)' };
     case 'novel_knowledge':
-      icon =
-        action === 'save_note' ? (
-          <FilePlus2 size={12} aria-hidden='true' />
-        ) : (
-          <BookMarked size={12} aria-hidden='true' />
-        );
-      accentVar = 'var(--status-success)';
-      break;
+      return { kind: 'knowledge', color: 'var(--status-success)' };
     case 'novel_generate_image':
-      icon = <Sparkles size={12} aria-hidden='true' />;
-      accentVar = 'var(--status-warning)';
-      break;
+      return { kind: 'image', color: 'var(--accent-gold-text)' };
     case 'list_subagents':
-      icon = <Users size={12} aria-hidden='true' />;
-      accentVar = 'var(--status-info)';
-      break;
     case 'delegate_subagent':
-      icon = <Bot size={12} aria-hidden='true' />;
-      accentVar = 'var(--action-primary)';
-      break;
+      return { kind: 'subagent', color: 'var(--action-primary)' };
     case 'ask_user':
-      icon = <HelpCircle size={12} aria-hidden='true' />;
-      accentVar = 'var(--status-warning)';
-      break;
+      return { kind: 'ask', color: 'var(--status-warning)' };
     case 'web_research':
-      icon = <Globe size={12} aria-hidden='true' />;
-      accentVar = 'var(--status-info)';
-      break;
+      return { kind: 'web', color: 'var(--status-info)' };
     default:
-      icon = <Wrench size={12} aria-hidden='true' />;
-      accentVar = 'var(--text-secondary)';
-      break;
+      return { kind: 'generic', color: 'var(--text-secondary)' };
   }
-
-  if (failed) {
-    accentVar = 'var(--status-danger)';
-  }
-  return { icon, accentVar };
 }
 
-function ToolIconBadge({
+/** Frameless 14px hand-drawn dual-tone inline SVG glyph fused directly into the paper canvas. */
+function ToolGlyph({
   toolKey,
   action,
   failed,
-  size = 'md',
+  targetAgentKey,
+  size = 14,
 }: {
   toolKey?: string | null;
   action?: string;
   failed?: boolean;
-  size?: 'sm' | 'md';
+  targetAgentKey?: string;
+  size?: number;
 }) {
-  const { icon, accentVar } = resolveToolIconSpec(toolKey, action, failed);
-  return (
-    <span
-      style={{
-        backgroundColor: `color-mix(in srgb, ${accentVar} 11%, var(--bg-paper))`,
-        borderColor: `color-mix(in srgb, ${accentVar} 26%, transparent)`,
-        color: accentVar,
-      }}
-      className={cn(
-        'inline-flex shrink-0 items-center justify-center rounded-md border',
-        size === 'sm' ? 'h-4 w-4' : 'h-5 w-5'
-      )}
-    >
-      {icon}
-    </span>
-  );
+  if (toolKey === 'delegate_subagent' && targetAgentKey) {
+    return (
+      <AgentAvatarIcon
+        definitionKey={targetAgentKey}
+        size={Math.max(14, size + 1)}
+        animated={false}
+      />
+    );
+  }
+
+  const resolved = resolveToolGlyphKind(toolKey, action);
+  const stroke = failed ? 'var(--status-danger)' : resolved.color;
+  const props = {
+    width: size,
+    height: size,
+    viewBox: '0 0 16 16',
+    fill: 'none',
+    className: 'shrink-0',
+    'aria-hidden': true as const,
+  };
+
+  switch (resolved.kind) {
+    case 'search':
+      return (
+        <svg {...props}>
+          <circle cx='7' cy='7' r='4.2' stroke={stroke} strokeWidth='1.4' fill={stroke} fillOpacity='0.08' />
+          <path d='M10.2 10.2L13.5 13.5' stroke={stroke} strokeWidth='1.5' strokeLinecap='round' />
+        </svg>
+      );
+    case 'relation_link':
+      return (
+        <svg {...props}>
+          <path d='M4.5 11.2C5.2 7.2 7.5 4.8 11.5 4.8' stroke={stroke} strokeWidth='1.4' strokeLinecap='round' />
+          <circle cx='4.2' cy='11.5' r='2' fill={stroke} fillOpacity='0.22' stroke={stroke} strokeWidth='1.3' />
+          <circle cx='11.8' cy='4.5' r='2' fill={stroke} fillOpacity='0.9' />
+        </svg>
+      );
+    case 'relation_unlink':
+      return (
+        <svg {...props}>
+          <path d='M4 11.5L6.5 9M9.5 6.5L12 4' stroke={stroke} strokeWidth='1.4' strokeLinecap='round' />
+          <path d='M6.5 6.5L9.5 9.5' stroke={stroke} strokeWidth='1.3' strokeLinecap='round' opacity='0.7' />
+          <circle cx='3.8' cy='11.8' r='1.7' stroke={stroke} strokeWidth='1.3' />
+          <circle cx='12.2' cy='3.8' r='1.7' stroke={stroke} strokeWidth='1.3' />
+        </svg>
+      );
+    case 'entity':
+      return (
+        <svg {...props}>
+          <circle cx='8' cy='5.2' r='2.4' fill={stroke} fillOpacity='0.18' stroke={stroke} strokeWidth='1.35' />
+          <path d='M3.3 13.2C3.9 10.7 5.7 9.5 8 9.5C10.3 9.5 12.1 10.7 12.7 13.2' stroke={stroke} strokeWidth='1.35' strokeLinecap='round' />
+        </svg>
+      );
+    case 'chapter_write':
+      return (
+        <svg {...props}>
+          <path d='M11.8 2.5L13.5 4.2L6.2 11.5L3.2 12.8L4.5 9.8L11.8 2.5Z' fill={stroke} fillOpacity='0.16' stroke={stroke} strokeWidth='1.3' strokeLinejoin='round' />
+          <path d='M9.8 4.5L11.5 6.2' stroke={stroke} strokeWidth='1.2' strokeLinecap='round' />
+        </svg>
+      );
+    case 'outline':
+      return (
+        <svg {...props}>
+          <path d='M2.5 11.5L6 6.5L9.5 9.2L13.5 4' stroke={stroke} strokeWidth='1.4' strokeLinecap='round' strokeLinejoin='round' />
+          <circle cx='6' cy='6.5' r='1.3' fill={stroke} />
+          <circle cx='13.5' cy='4' r='1.3' fill={stroke} />
+        </svg>
+      );
+    case 'compliance':
+      return (
+        <svg {...props}>
+          <path d='M8 2.2L12.8 4.1V7.9C12.8 10.7 10.8 12.8 8 13.8C5.2 12.8 3.2 10.7 3.2 7.9V4.1L8 2.2Z' fill={stroke} fillOpacity='0.12' stroke={stroke} strokeWidth='1.35' />
+          <path d='M5.8 8.1L7.3 9.6L10.3 6.5' stroke={stroke} strokeWidth='1.4' strokeLinecap='round' strokeLinejoin='round' />
+        </svg>
+      );
+    case 'image':
+      return (
+        <svg {...props}>
+          <rect x='2.5' y='3' width='11' height='10' rx='2' stroke={stroke} strokeWidth='1.3' fill={stroke} fillOpacity='0.08' />
+          <path d='M3.5 11L6.5 7.8L8.8 10L10.6 8.3L12.8 11' stroke={stroke} strokeWidth='1.3' strokeLinecap='round' strokeLinejoin='round' />
+          <circle cx='10.4' cy='5.6' r='1' fill={stroke} />
+        </svg>
+      );
+    case 'subagent':
+      return (
+        <svg {...props}>
+          <circle cx='8' cy='4' r='1.8' fill={stroke} />
+          <path d='M8 5.8V8.2M8 8.2L4.2 11.2M8 8.2L11.8 11.2' stroke={stroke} strokeWidth='1.3' strokeLinecap='round' />
+          <circle cx='4' cy='11.8' r='1.6' stroke={stroke} strokeWidth='1.3' fill={stroke} fillOpacity='0.15' />
+          <circle cx='12' cy='11.8' r='1.6' stroke={stroke} strokeWidth='1.3' fill={stroke} fillOpacity='0.15' />
+        </svg>
+      );
+    case 'knowledge':
+    case 'project':
+      return (
+        <svg {...props}>
+          <path d='M3.2 3.2H11.6C12.3 3.2 12.8 3.7 12.8 4.4V12.8H4.4C3.7 12.8 3.2 12.3 3.2 11.6V3.2Z' fill={stroke} fillOpacity='0.1' stroke={stroke} strokeWidth='1.3' />
+          <path d='M5.6 6.2H10.4M5.6 8.8H9.2' stroke={stroke} strokeWidth='1.25' strokeLinecap='round' />
+        </svg>
+      );
+    case 'delete':
+      return (
+        <svg {...props}>
+          <path d='M3.5 4.5H12.5M6 4.5V3.2H10V4.5M5 4.5L5.5 12.5H10.5L11 4.5' stroke={stroke} strokeWidth='1.3' strokeLinecap='round' strokeLinejoin='round' />
+        </svg>
+      );
+    case 'ask':
+      return (
+        <svg {...props}>
+          <circle cx='8' cy='8' r='5.5' stroke={stroke} strokeWidth='1.3' fill={stroke} fillOpacity='0.1' />
+          <path d='M6.7 6.4C6.9 5.6 7.4 5.2 8.1 5.2C8.9 5.2 9.4 5.7 9.4 6.4C9.4 7.1 8.5 7.5 8 8.1V8.9' stroke={stroke} strokeWidth='1.3' strokeLinecap='round' />
+          <circle cx='8' cy='10.8' r='0.7' fill={stroke} />
+        </svg>
+      );
+    default:
+      return (
+        <svg {...props}>
+          <circle cx='8' cy='8' r='5.2' stroke={stroke} strokeWidth='1.3' strokeDasharray='4 2.5' />
+          <circle cx='8' cy='8' r='1.7' fill={stroke} />
+        </svg>
+      );
+  }
 }
 
 function formatDuration(ms?: number): string | null {
@@ -508,7 +551,7 @@ function RelationPreviewList({
 }) {
   if (items.length === 0) return null;
   return (
-    <div className={cn('flex flex-wrap items-center gap-1.5', indented && 'ml-7 mb-1')}>
+    <div className={cn('flex flex-wrap items-center gap-x-3 gap-y-1 py-0.5', indented && 'ml-5')}>
       {items.map((rel, idx) => {
         const clickable = !isDelete && Boolean(onNavigateRelation);
         return (
@@ -519,27 +562,35 @@ function RelationPreviewList({
             onClick={() => onNavigateRelation?.(rel.id)}
             title={clickable ? '点击在全书关系图谱中定位高亮' : undefined}
             className={cn(
-              'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10.5px] transition-colors',
+              'group/rel inline-flex items-center gap-1.5 text-[11px] transition-colors',
               isDelete
-                ? 'border-[var(--status-danger)]/30 bg-[var(--status-danger-bg)]/50 text-[var(--status-danger)] line-through opacity-85'
-                : 'border-[var(--border-subtle)] bg-[var(--bg-paper)]/85 text-[var(--text-primary)]',
-              clickable && 'hover:border-[var(--action-primary)]/60 hover:bg-[var(--action-primary)]/8 cursor-pointer'
+                ? 'text-[var(--status-danger)] line-through opacity-80'
+                : 'text-[var(--text-secondary)]',
+              clickable && 'hover:text-[var(--action-primary)] cursor-pointer'
             )}
           >
-            <span className='font-semibold max-w-[82px] truncate'>{rel.subject_name}</span>
-            <ArrowRight size={10} className='shrink-0 text-[var(--text-muted)]' aria-hidden='true' />
-            <span className='rounded bg-[var(--action-primary)]/10 px-1 py-0 text-[10px] font-medium text-[var(--action-primary)] max-w-[108px] truncate'>
+            <span className='font-semibold text-[var(--text-primary)] max-w-[84px] truncate'>
+              {rel.subject_name}
+            </span>
+            <span className='text-[var(--text-muted)]' aria-hidden='true'>—</span>
+            <span className='rounded bg-[var(--action-primary)]/10 px-1 py-px text-[10px] font-medium text-[var(--action-primary)] max-w-[112px] truncate'>
               {rel.predicate}
             </span>
             <ArrowRight size={10} className='shrink-0 text-[var(--text-muted)]' aria-hidden='true' />
-            <span className='font-semibold max-w-[82px] truncate'>{rel.object_name}</span>
+            <span className='font-semibold text-[var(--text-primary)] max-w-[84px] truncate'>
+              {rel.object_name}
+            </span>
             {rel.weight !== undefined ? (
-              <span className='font-mono text-[9.5px] text-[var(--text-muted)] tabular-nums'>
-                {rel.weight}
+              <span className='font-mono text-[10px] text-[var(--text-muted)] tabular-nums'>
+                · {rel.weight}
               </span>
             ) : null}
             {clickable ? (
-              <Compass size={10} className='shrink-0 text-[var(--action-primary)] opacity-75' aria-hidden='true' />
+              <ArrowUpRight
+                size={11}
+                className='shrink-0 text-[var(--action-primary)] opacity-60 transition-opacity group-hover/rel:opacity-100'
+                aria-hidden='true'
+              />
             ) : null}
           </button>
         );
@@ -635,20 +686,23 @@ export const ToolExecutionTimeline: React.FC<ToolExecutionTimelineProps> = ({
               </span>
             ) : null}
             {!groupOpen && completedTools.length > 0 ? (
-              <span className='ml-1 hidden sm:inline-flex items-center gap-1'>
+              <span className='ml-1 hidden sm:inline-flex items-center gap-1.5 opacity-85'>
                 {completedTools.slice(0, 4).map((tool, i) => {
                   const tk = tool.tool_key ?? seenTools?.get(tool.invocation_id)?.key;
                   const act = resolveActionFromPreviews(
                     tool.arguments_preview as Record<string, unknown> | undefined,
                     tool.result_preview as Record<string, unknown> | undefined
                   );
+                  const rawArgAgent = (tool.arguments_preview as Record<string, unknown> | undefined)?.agent_key;
+                  const targetAgentKey = typeof rawArgAgent === 'string' ? rawArgAgent : undefined;
                   return (
-                    <ToolIconBadge
+                    <ToolGlyph
                       key={`${tool.invocation_id}-mini-${i}`}
                       toolKey={tk}
                       action={act}
                       failed={!tool.success}
-                      size='sm'
+                      targetAgentKey={targetAgentKey}
+                      size={12}
                     />
                   );
                 })}
@@ -660,7 +714,7 @@ export const ToolExecutionTimeline: React.FC<ToolExecutionTimelineProps> = ({
             <button
               type='button'
               onClick={toggleAllCompleted}
-              className='inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-subtle)]/60 hover:text-[var(--text-primary)] cursor-pointer'
+              className='inline-flex shrink-0 items-center gap-1 px-1 py-0.5 text-[10.5px] font-medium text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)] cursor-pointer'
             >
               <ChevronsUpDown size={11} aria-hidden='true' />
               <span>{allCompletedExpanded ? '全部收起' : '全部展开'}</span>
@@ -670,13 +724,15 @@ export const ToolExecutionTimeline: React.FC<ToolExecutionTimelineProps> = ({
       ) : null}
 
       {groupOpen ? (
-        <div className='ml-1.5 space-y-1 border-l border-[var(--border-subtle)]/85 pl-3'>
+        <div className='ml-2 space-y-0.5 border-l border-[var(--border-subtle)]/65 pl-3'>
           {activeTools.map(([id, tool]) => {
             const toolKey = tool.toolKey ?? tool.toolName;
             const toolLabel = resolveToolLabel(toolKey, tool.toolTitle);
             const argSummary = tool.argumentsSummary;
             const primaryTitle = argSummary || toolLabel;
             const action = resolveActionFromPreviews(tool.argumentsPreview);
+            const rawArgAgent = tool.argumentsPreview?.agent_key;
+            const targetAgentKey = typeof rawArgAgent === 'string' ? rawArgAgent : undefined;
             const hasArgsPreview = Boolean(tool.argumentsPreview && Object.keys(tool.argumentsPreview).length > 0);
             const isExpanded = Boolean(expandedIds[`active-${id}`]);
 
@@ -687,16 +743,16 @@ export const ToolExecutionTimeline: React.FC<ToolExecutionTimelineProps> = ({
                   onClick={() => hasArgsPreview && toggleItem(`active-${id}`)}
                   title={argSummary ? `${toolLabel} · ${argSummary}` : toolLabel}
                   className={cn(
-                    'flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-xs transition-colors',
-                    hasArgsPreview ? 'hover:bg-[var(--bg-subtle)]/55 cursor-pointer' : 'cursor-default'
+                    'flex w-full items-center justify-between gap-2 rounded px-1 py-0.5 text-left text-xs transition-colors',
+                    hasArgsPreview ? 'hover:bg-[var(--bg-subtle)]/35 cursor-pointer' : 'cursor-default'
                   )}
                 >
                   <span className='flex min-w-0 items-center gap-2'>
                     <AgentMotionIcon kind='radar' pack={animPack} />
-                    <ToolIconBadge toolKey={toolKey} action={action} />
+                    <ToolGlyph toolKey={toolKey} action={action} targetAgentKey={targetAgentKey} />
                     {tool.agentTitle ? (
-                      <span className='shrink-0 rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-secondary)]'>
-                        {tool.agentTitle}
+                      <span className='shrink-0 text-[10.5px] font-semibold text-[var(--text-secondary)]'>
+                        [{tool.agentTitle}]
                       </span>
                     ) : null}
                     <span className='truncate font-medium ink-shimmer-text'>{primaryTitle}</span>
@@ -712,9 +768,9 @@ export const ToolExecutionTimeline: React.FC<ToolExecutionTimelineProps> = ({
                     ) : null}
                   </span>
                 </button>
-                <div className='mx-2 ink-sweep-track'><div className='ink-sweep-bar' /></div>
+                <div className='mx-1 ink-sweep-track'><div className='ink-sweep-bar' /></div>
                 {isExpanded && hasArgsPreview && tool.argumentsPreview ? (
-                  <div className='ml-6 mt-1 mb-2 rounded-lg border border-[var(--border-subtle)]/80 bg-[var(--bg-canvas)]/75 p-2.5 space-y-1.5 text-[11px]'>
+                  <div className='ml-5 mt-1 mb-2 border-l border-[var(--border-subtle)]/80 pl-3 py-0.5 space-y-1.5 text-[11px]'>
                     <div className='text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]'>
                       调用参数
                     </div>
@@ -734,17 +790,15 @@ export const ToolExecutionTimeline: React.FC<ToolExecutionTimelineProps> = ({
             const durationText = formatDuration(tool.duration_ms);
             const argSummary = tool.arguments_summary;
             const primaryTitle = argSummary || toolLabel;
-            const action = resolveActionFromPreviews(
-              tool.arguments_preview as Record<string, unknown> | undefined,
-              tool.result_preview as Record<string, unknown> | undefined
-            );
+            const rawArgsPreview = tool.arguments_preview as Record<string, unknown> | undefined;
+            const rawResPreview = tool.result_preview as Record<string, unknown> | undefined;
+            const action = resolveActionFromPreviews(rawArgsPreview, rawResPreview);
+            const rawTargetAgentKey = rawResPreview?.agent_key ?? rawArgsPreview?.agent_key;
+            const targetAgentKey = typeof rawTargetAgentKey === 'string' ? rawTargetAgentKey : undefined;
             const resSummary =
               tool.result_summary ||
               (tool.error_code ? `失败：${tool.error_code}` : tool.success ? '已完成' : '执行失败');
-            const hasArgsPreview = Boolean(
-              tool.arguments_preview && Object.keys(tool.arguments_preview).length > 0
-            );
-            const rawResPreview = tool.result_preview as Record<string, unknown> | undefined;
+            const hasArgsPreview = Boolean(rawArgsPreview && Object.keys(rawArgsPreview).length > 0);
             const inlineRelations =
               toolKey === 'novel_worldview'
                 ? extractInlineRelations(rawResPreview)
@@ -755,7 +809,7 @@ export const ToolExecutionTimeline: React.FC<ToolExecutionTimelineProps> = ({
               action === 'delete_relation';
             const isDeleteRelation = action === 'delete_relation';
 
-            // Avoid duplicating inline relation pills as raw objects inside PreviewKeyValueList when pills already show them
+            // Avoid duplicating inline relation pills as raw objects inside PreviewKeyValueList
             const filteredResPreview = filterPreviewForInlineRelations(rawResPreview, inlineRelations.length > 0);
             const hasResPreview = Boolean(
               filteredResPreview && Object.keys(filteredResPreview).length > 0
@@ -768,13 +822,18 @@ export const ToolExecutionTimeline: React.FC<ToolExecutionTimelineProps> = ({
                   onClick={() => toggleItem(rowKey)}
                   aria-expanded={isExpanded}
                   title={argSummary ? `${toolLabel} · ${argSummary}` : toolLabel}
-                  className='flex w-full items-center justify-between gap-2 rounded-md px-1.5 py-1 text-left text-xs transition-colors hover:bg-[var(--bg-subtle)]/55 cursor-pointer'
+                  className='flex w-full items-center justify-between gap-2 rounded px-1 py-1 text-left text-xs transition-colors hover:bg-[var(--bg-subtle)]/35 cursor-pointer'
                 >
-                  <span className='flex min-w-0 items-center gap-1.5'>
-                    <ToolIconBadge toolKey={toolKey} action={action} failed={!tool.success} />
+                  <span className='flex min-w-0 items-center gap-2'>
+                    <ToolGlyph
+                      toolKey={toolKey}
+                      action={action}
+                      failed={!tool.success}
+                      targetAgentKey={targetAgentKey}
+                    />
                     {tool.agent_title ? (
-                      <span className='shrink-0 rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-secondary)]'>
-                        {tool.agent_title}
+                      <span className='shrink-0 text-[10.5px] font-semibold text-[var(--text-secondary)]'>
+                        [{tool.agent_title}]
                       </span>
                     ) : null}
                     <span className='truncate font-medium text-[var(--text-primary)]'>
@@ -822,9 +881,9 @@ export const ToolExecutionTimeline: React.FC<ToolExecutionTimelineProps> = ({
                 ) : null}
 
                 {isExpanded ? (
-                  <div className='ml-6 mt-1 mb-2 rounded-lg border border-[var(--border-subtle)]/80 bg-[var(--bg-canvas)]/75 p-2.5 space-y-2.5 text-[11px]'>
+                  <div className='ml-5 mt-1 mb-2 border-l border-[var(--border-subtle)]/80 pl-3 py-0.5 space-y-2.5 text-[11px]'>
                     {inlineRelations.length > 0 ? (
-                      <div className='space-y-1.5'>
+                      <div className='space-y-1'>
                         <div className='text-[10px] font-semibold tracking-wide text-[var(--text-muted)]'>
                           {isRelationMutation ? `关系变更 (${inlineRelations.length})` : `命中关系链路 (${inlineRelations.length})`}
                         </div>
@@ -841,8 +900,8 @@ export const ToolExecutionTimeline: React.FC<ToolExecutionTimelineProps> = ({
                       <div className='text-[10px] font-semibold tracking-wide text-[var(--text-muted)]'>
                         调用参数
                       </div>
-                      {hasArgsPreview && tool.arguments_preview ? (
-                        <PreviewKeyValueList data={tool.arguments_preview} labels={ARG_FIELD_LABELS} />
+                      {hasArgsPreview && rawArgsPreview ? (
+                        <PreviewKeyValueList data={rawArgsPreview} labels={ARG_FIELD_LABELS} />
                       ) : argSummary ? (
                         <div className='text-[var(--text-secondary)]'>{argSummary}</div>
                       ) : (

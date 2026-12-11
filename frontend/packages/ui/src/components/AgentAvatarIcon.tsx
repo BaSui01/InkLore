@@ -1,6 +1,8 @@
 import { useId } from "react";
 
 export type AgentIconKind =
+  | "chief_orchestrator"
+  | "workflow"
   | "compliance_reviewer"
   | "prose_polisher"
   | "chapter_writer"
@@ -20,6 +22,8 @@ export interface AgentAvatarIconProps {
 }
 
 const KNOWN_KEYS = new Set<AgentIconKind>([
+  "chief_orchestrator",
+  "workflow",
   "compliance_reviewer",
   "prose_polisher",
   "chapter_writer",
@@ -37,6 +41,20 @@ export function resolveAgentIconKind(
 ): AgentIconKind {
   if (definitionKey && KNOWN_KEYS.has(definitionKey as AgentIconKind)) {
     return definitionKey as AgentIconKind;
+  }
+  if (role === "workflow") return "workflow";
+
+  const combined = `${definitionKey ?? ""} ${nodeKey ?? ""}`.toLowerCase();
+  if (combined.includes("workflow") || combined.includes("pipeline")) {
+    return "workflow";
+  }
+  if (
+    combined.includes("orchestrat") ||
+    combined.includes("chief") ||
+    combined.includes("总控") ||
+    combined.includes("编排")
+  ) {
+    return "chief_orchestrator";
   }
 
   const kinds = taskKinds ?? [];
@@ -57,10 +75,9 @@ export function resolveAgentIconKind(
     case "structure":
       return "outline_planner";
     case "supervisor":
-      return "novel_architect";
+      return "chief_orchestrator";
   }
 
-  const combined = `${definitionKey ?? ""} ${nodeKey ?? ""}`.toLowerCase();
   if (
     combined.includes("compliance") ||
     combined.includes("audit") ||
@@ -75,7 +92,6 @@ export function resolveAgentIconKind(
   if (combined.includes("outline") || combined.includes("structure")) return "outline_planner";
   if (
     combined.includes("architect") ||
-    combined.includes("supervisor") ||
     combined.includes("inspir")
   ) {
     return "novel_architect";
@@ -104,6 +120,136 @@ export function AgentAvatarIcon({
     size !== undefined ? (className ? `shrink-0 ${className}` : "shrink-0") : className ?? "w-7 h-7";
   const sizeProps = size !== undefined ? { width: size, height: size } : {};
   const cls = (name: string) => (animated ? name : undefined);
+
+  if (kind === "chief_orchestrator") {
+    const gradRing = `${uid}-orch-ring`;
+    const gradOrbit = `${uid}-orch-orbit`;
+    const gradCore = `${uid}-orch-core`;
+    return (
+      <svg viewBox="0 0 64 64" fill="none" className={svgClassName} {...sizeProps} aria-hidden="true">
+        <defs>
+          <linearGradient id={gradRing} x1="10" y1="10" x2="54" y2="54" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor="#10B981" />
+            <stop offset="55%" stopColor="#0D9488" />
+            <stop offset="100%" stopColor="#D97706" />
+          </linearGradient>
+          <linearGradient id={gradOrbit} x1="14" y1="16" x2="50" y2="48" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor="#F59E0B" />
+            <stop offset="100%" stopColor="#10B981" />
+          </linearGradient>
+          <radialGradient id={gradCore} cx="42%" cy="38%" r="65%">
+            <stop offset="0%" stopColor="#ECFDF5" />
+            <stop offset="55%" stopColor="#10B981" />
+            <stop offset="100%" stopColor="#047857" />
+          </radialGradient>
+        </defs>
+        <g className={cls("inklore-agent-spin")}>
+          <circle
+            cx="32"
+            cy="32"
+            r="23.5"
+            stroke={`url(#${gradRing})`}
+            strokeOpacity="0.68"
+            strokeWidth="1.6"
+            strokeDasharray="11 5"
+          />
+          <circle cx="32" cy="8.5" r="3" fill="#F59E0B" stroke="#FFFFFF" strokeWidth="1" />
+          <circle cx="52.4" cy="43.8" r="2.7" fill="#10B981" stroke="#FFFFFF" strokeWidth="1" />
+          <circle cx="11.6" cy="43.8" r="2.7" fill="#38BDF8" stroke="#FFFFFF" strokeWidth="1" />
+        </g>
+        <g className={cls("inklore-agent-spin-rev")}>
+          <ellipse
+            cx="32"
+            cy="32"
+            rx="16.5"
+            ry="11"
+            transform="rotate(-24 32 32)"
+            stroke={`url(#${gradOrbit})`}
+            strokeOpacity="0.58"
+            strokeWidth="1.4"
+            strokeDasharray="7 4"
+          />
+        </g>
+        <g className={cls("inklore-agent-float")}>
+          <path
+            d="M32 18L42.5 25V39L32 46L21.5 39V25L32 18Z"
+            fill="#A7F3D0"
+            fillOpacity="0.32"
+            stroke={`url(#${gradRing})`}
+            strokeWidth="1.6"
+            strokeLinejoin="round"
+          />
+          <path d="M32 18L42.5 25L32 32L21.5 25L32 18Z" fill="#FFFFFF" opacity="0.45" />
+          <path d="M32 32L42.5 25V39L32 46V32Z" fill="#0D9488" opacity="0.22" />
+          <circle
+            cx="32"
+            cy="32"
+            r="5"
+            fill={`url(#${gradCore})`}
+            stroke="#FFFFFF"
+            strokeWidth="1.2"
+            className={cls("inklore-agent-pulse")}
+          />
+        </g>
+      </svg>
+    );
+  }
+
+  if (kind === "workflow") {
+    const gradLine = `${uid}-wf-line`;
+    return (
+      <svg viewBox="0 0 64 64" fill="none" className={svgClassName} {...sizeProps} aria-hidden="true">
+        <defs>
+          <linearGradient id={gradLine} x1="12" y1="16" x2="52" y2="48" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor="#0D9488" />
+            <stop offset="55%" stopColor="#10B981" />
+            <stop offset="100%" stopColor="#F59E0B" />
+          </linearGradient>
+        </defs>
+        <path
+          d="M17 20C27 20 23 32 32 32C41 32 37 44 47 44"
+          stroke={`url(#${gradLine})`}
+          strokeWidth="2.1"
+          strokeLinecap="round"
+          strokeDasharray="6 3.5"
+          className={cls("inklore-agent-dash")}
+        />
+        <g className={cls("inklore-agent-float")}>
+          <path
+            d="M16 12L23 19L16 26L9 19L16 12Z"
+            fill="#99F6E4"
+            fillOpacity="0.65"
+            stroke="#0D9488"
+            strokeWidth="1.6"
+            strokeLinejoin="round"
+          />
+          <path d="M16 12L23 19L16 26V12Z" fill="#0D9488" opacity="0.26" />
+        </g>
+        <g className={cls("inklore-agent-float-delay")}>
+          <path
+            d="M32 24L40 32L32 40L24 32L32 24Z"
+            fill="#A7F3D0"
+            fillOpacity="0.7"
+            stroke="#10B981"
+            strokeWidth="1.7"
+            strokeLinejoin="round"
+          />
+          <path d="M32 24L40 32L32 40V24Z" fill="#10B981" opacity="0.3" />
+        </g>
+        <g className={cls("inklore-agent-float-delay2")}>
+          <path
+            d="M48 37L55 44L48 51L41 44L48 37Z"
+            fill="#FDE68A"
+            fillOpacity="0.72"
+            stroke="#D97706"
+            strokeWidth="1.6"
+            strokeLinejoin="round"
+          />
+          <path d="M48 37L55 44L48 51V37Z" fill="#F59E0B" opacity="0.3" />
+        </g>
+      </svg>
+    );
+  }
 
   if (kind === "compliance_reviewer") {
     const gradStroke = `${uid}-comp-a`;

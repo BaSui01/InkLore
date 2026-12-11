@@ -17,3 +17,4 @@ export {
   toModelCapabilitySpecs,
 } from "./utils/modelSpecs";
 export * from "./utils/orchestrationCatalog";
+export { resolveAgentSpecialty } from "./utils/agentMeta";

@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   ArrowUp,
+  AtSign,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -51,7 +52,10 @@ import { HomeApprovalModeDropdown } from '../components/home/HomeComposerDropdow
 import { MarkdownPreview } from '../components/editor/MarkdownPreview';
 import {
   AgentMotionIcon,
+  isDefinitionCompatibleWithScene,
+  isOrchestratorDefinition,
   ModelCapabilityCascade,
+  resolveAgentSpecialty,
   resolveDefaultOrchestrator,
   resolveDefaultWorkflow,
   resolveEffectiveAgentModel,
@@ -423,6 +427,11 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
     props.initialApprovalMode ?? 'decision_auto'
   );
   const [instruction, setInstruction] = useState('');
+  const [mentionedDefinitionId, setMentionedDefinitionId] = useState<string | null>(null);
+  const [mentionMenuOpen, setMentionMenuOpen] = useState(false);
+  const [mentionQuery, setMentionQuery] = useState('');
+  const [mentionActiveIdx, setMentionActiveIdx] = useState(0);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const [activePrompt, setActivePrompt] = useState('');
   const [conversationTurns, setConversationTurns] = useState<ArchivedTurn[]>([]);
   const [draftTouched, setDraftTouched] = useState(false);
@@ -654,18 +663,76 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
     [catalog.workflows, autoOrchestrator, orchestrationScene]
   );
 
+  const mentionCandidates = useMemo(() => {
+    const specialists = catalog.definitions.filter(
+      (item) =>
+        item.id !== autoOrchestrator?.id &&
+        item.definition_key !== 'chief_orchestrator' &&
+        !isOrchestratorDefinition(item) &&
+        isDefinitionCompatibleWithScene(item, orchestrationScene)
+    );
+    return specialists.length > 0
+      ? specialists
+      : catalog.definitions.filter((item) => isDefinitionCompatibleWithScene(item, orchestrationScene));
+  }, [catalog.definitions, autoOrchestrator?.id, orchestrationScene]);
+
+  const filteredMentionCandidates = useMemo(() => {
+    const q = mentionQuery.trim().toLowerCase();
+    if (!q) return mentionCandidates;
+    return mentionCandidates.filter((item) => {
+      const specialty = resolveAgentSpecialty(item).toLowerCase();
+      return (
+        item.title.toLowerCase().includes(q) ||
+        (item.definition_key ?? '').toLowerCase().includes(q) ||
+        specialty.includes(q)
+      );
+    });
+  }, [mentionCandidates, mentionQuery]);
+
+  const mentionedDefinition = useMemo(
+    () =>
+      mentionedDefinitionId
+        ? catalog.definitions.find((item) => item.id === mentionedDefinitionId) ?? null
+        : null,
+    [catalog.definitions, mentionedDefinitionId]
+  );
+
+  const selectMentionCandidate = useCallback(
+    (item: CatalogDefinition) => {
+      setMentionedDefinitionId(item.id);
+      setMentionMenuOpen(false);
+      setMentionQuery('');
+      setMentionActiveIdx(0);
+      setInstruction((prev) => {
+        const el = textareaRef.current;
+        const caret = el?.selectionStart ?? prev.length;
+        const before = prev.slice(0, caret);
+        const match = before.match(/(^|\s)@([^\s@]{0,24})$/);
+        if (!match) return prev;
+        const prefix = before.slice(0, before.length - match[0].length + match[1].length);
+        const suffix = prev.slice(caret);
+        return `${prefix}${suffix}`;
+      });
+      setSelectorTouched(true);
+      window.requestAnimationFrame(() => textareaRef.current?.focus());
+    },
+    []
+  );
+
   const effectiveDefinition = useMemo(() => {
+    if (mentionedDefinition) return mentionedDefinition;
     if (orchestrationMode === 'auto') {
       return autoOrchestrator ?? catalog.definitions.find((item) => item.id === definitionId) ?? catalog.definitions[0];
     }
     return catalog.definitions.find((item) => item.id === definitionId) ?? autoOrchestrator ?? catalog.definitions[0];
-  }, [orchestrationMode, autoOrchestrator, catalog.definitions, definitionId]);
+  }, [mentionedDefinition, orchestrationMode, autoOrchestrator, catalog.definitions, definitionId]);
 
   const effectiveWorkflowId = useMemo(() => {
+    if (mentionedDefinition) return '';
     if (orchestrationMode === 'auto') return autoWorkflow?.id ?? '';
     if (orchestrationMode === 'workflow') return workflowId;
     return '';
-  }, [orchestrationMode, autoWorkflow?.id, workflowId]);
+  }, [mentionedDefinition, orchestrationMode, autoWorkflow?.id, workflowId]);
 
   const definition = effectiveDefinition;
   const policies = useMemo(
@@ -1378,6 +1445,9 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
       setViewingNodeId(null);
       setActivePrompt(promptText);
       setInstruction('');
+      setMentionedDefinitionId(null);
+      setMentionMenuOpen(false);
+      setMentionQuery('');
       state.adopt(created);
       createIntent.current = null;
       setUncertain(false);
@@ -2388,11 +2458,71 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
         <div className='shrink-0 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-2.5'>
           <form
             onSubmit={submit}
-            className='flex flex-col rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-paper)] transition-colors focus-within:border-[var(--action-primary)] focus-within:ring-2 focus-within:ring-[var(--focus-ring)]/20'
+            className='relative flex flex-col rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-paper)] transition-colors focus-within:border-[var(--action-primary)] focus-within:ring-2 focus-within:ring-[var(--focus-ring)]/20'
             onKeyDown={(event) => {
               if (event.key === 'Enter' && ime.shouldBlockKeyAction(event)) { event.preventDefault(); event.stopPropagation(); }
             }}
           >
+            {mentionMenuOpen && !isRunActive ? (
+              <div
+                role='listbox'
+                aria-label='点名专职子代理'
+                className='absolute bottom-full left-0 right-0 z-40 mb-1.5 overflow-hidden rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-surface)]/95 shadow-lg backdrop-blur-md'
+              >
+                <div className='flex items-center justify-between border-b border-[var(--border-subtle)] px-3 py-1.5 text-[10.5px] font-semibold text-[var(--text-muted)]'>
+                  <span>点名专职子代理（仅本次生效，发送后自动回到编排）</span>
+                  {mentionQuery ? (
+                    <span className='font-mono text-[var(--action-primary)]'>@{mentionQuery}</span>
+                  ) : null}
+                </div>
+                {filteredMentionCandidates.length > 0 ? (
+                  <div className='max-h-52 overflow-y-auto p-1'>
+                    {filteredMentionCandidates.map((item, idx) => {
+                      const active = idx === mentionActiveIdx;
+                      return (
+                        <button
+                          key={item.id}
+                          type='button'
+                          role='option'
+                          aria-selected={active}
+                          onMouseEnter={() => setMentionActiveIdx(idx)}
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            selectMentionCandidate(item);
+                          }}
+                          className={cn(
+                            'flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left transition-colors cursor-pointer',
+                            active
+                              ? 'bg-[var(--action-primary)]/10 text-[var(--text-primary)]'
+                              : 'hover:bg-[var(--bg-subtle)]/65 text-[var(--text-primary)]'
+                          )}
+                        >
+                          <AgentAvatarIcon
+                            definitionKey={item.definition_key}
+                            taskKinds={item.task_kinds}
+                            role={item.node_role}
+                            size={20}
+                            animated={false}
+                          />
+                          <span className='min-w-0 flex-1'>
+                            <span className='block truncate text-[12px] font-semibold'>
+                              {item.title}
+                            </span>
+                            <span className='block truncate text-[10.5px] text-[var(--text-muted)]'>
+                              {resolveAgentSpecialty(item)}
+                            </span>
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className='px-3 py-3 text-center text-[11px] text-[var(--text-muted)]'>
+                    未找到匹配的子代理
+                  </div>
+                )}
+              </div>
+            ) : null}
             <input
               ref={imageInputRef}
               type='file'
@@ -2472,14 +2602,54 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                   </button>
                 </div>
               ) : null}
+              {mentionedDefinition ? (
+                <div className='mb-1.5 flex items-center justify-between gap-2 border-b border-[var(--border-subtle)]/75 pb-1.5 text-[11px]'>
+                  <span className='inline-flex min-w-0 items-center gap-1.5 text-[var(--action-primary)]'>
+                    <AgentAvatarIcon
+                      definitionKey={mentionedDefinition.definition_key}
+                      taskKinds={mentionedDefinition.task_kinds}
+                      role={mentionedDefinition.node_role}
+                      size={15}
+                      animated={false}
+                    />
+                    <span className='truncate font-semibold'>@{mentionedDefinition.title}</span>
+                    <span className='shrink-0 text-[10px] text-[var(--text-muted)]'>
+                      · 仅本次生效
+                    </span>
+                  </span>
+                  <button
+                    type='button'
+                    onClick={() => setMentionedDefinitionId(null)}
+                    aria-label='取消本次子代理点名'
+                    className='rounded p-0.5 text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] cursor-pointer'
+                  >
+                    <X size={11} aria-hidden='true' />
+                  </button>
+                </div>
+              ) : null}
               <textarea
+                ref={textareaRef}
                 id='agent-wb-instruction'
                 rows={2}
                 maxLength={16000}
                 disabled={creating || uncertain || isRunActive}
-                placeholder='输入创作指令，按 Enter 发送，Shift+Enter 换行…'
+                placeholder='输入创作指令，敲 @ 点名子代理，Enter 发送…'
                 value={instruction}
-                onChange={(e) => { setInstruction(e.target.value); setDraftTouched(true); }}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setInstruction(val);
+                  setDraftTouched(true);
+                  const caret = e.target.selectionStart ?? val.length;
+                  const match = val.slice(0, caret).match(/(?:^|\s)@([^\s@]{0,24})$/);
+                  if (match && mentionCandidates.length > 0) {
+                    setMentionMenuOpen(true);
+                    setMentionQuery(match[1] ?? '');
+                    setMentionActiveIdx(0);
+                  } else {
+                    setMentionMenuOpen(false);
+                    setMentionQuery('');
+                  }
+                }}
                 onPaste={(e) => {
                   const itemFiles = Array.from(e.clipboardData?.items ?? [])
                     .filter((item) => item.kind === 'file' && item.type.startsWith('image/'))
@@ -2494,6 +2664,43 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                   void appendImageFiles(images);
                 }}
                 onKeyDown={(e) => {
+                  if (mentionMenuOpen) {
+                    if (e.key === 'Escape') {
+                      e.preventDefault();
+                      setMentionMenuOpen(false);
+                      return;
+                    }
+                    if (filteredMentionCandidates.length > 0) {
+                      if (e.key === 'ArrowDown') {
+                        e.preventDefault();
+                        setMentionActiveIdx((i) => (i + 1) % filteredMentionCandidates.length);
+                        return;
+                      }
+                      if (e.key === 'ArrowUp') {
+                        e.preventDefault();
+                        setMentionActiveIdx(
+                          (i) => (i - 1 + filteredMentionCandidates.length) % filteredMentionCandidates.length
+                        );
+                        return;
+                      }
+                      if (
+                        (e.key === 'Enter' || e.key === 'Tab') &&
+                        !e.nativeEvent.isComposing &&
+                        !ime.isComposingRef.current
+                      ) {
+                        e.preventDefault();
+                        const picked =
+                          filteredMentionCandidates[mentionActiveIdx] ?? filteredMentionCandidates[0];
+                        if (picked) selectMentionCandidate(picked);
+                        return;
+                      }
+                    }
+                  }
+                  if (e.key === 'Backspace' && instruction === '' && mentionedDefinitionId) {
+                    e.preventDefault();
+                    setMentionedDefinitionId(null);
+                    return;
+                  }
                   if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && !ime.isComposingRef.current) {
                     e.preventDefault(); e.currentTarget.form?.requestSubmit();
                   }
@@ -2510,7 +2717,11 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                   definitions={catalog.definitions}
                   workflows={catalog.workflows}
                   mode={orchestrationMode}
-                  definitionId={definition?.id ?? definitionId}
+                  definitionId={
+                    orchestrationMode === 'auto'
+                      ? (autoOrchestrator?.id ?? definitionId)
+                      : definitionId || (autoOrchestrator?.id ?? '')
+                  }
                   workflowId={effectiveWorkflowId}
                   models={modelSpecs}
                   agentModelPrefs={prefs.agentModelPrefs}
@@ -2589,6 +2800,29 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
               </div>
 
               <div className='flex shrink-0 items-center gap-1.5'>
+                {mentionCandidates.length > 0 ? (
+                  <button
+                    type='button'
+                    disabled={creating || uncertain || isRunActive}
+                    onClick={() => {
+                      setMentionMenuOpen((v) => !v);
+                      setMentionQuery('');
+                      setMentionActiveIdx(0);
+                      window.requestAnimationFrame(() => textareaRef.current?.focus());
+                    }}
+                    aria-label='点名专职子代理（仅本次生效）'
+                    title='点名专职子代理（仅本次生效）'
+                    className={cn(
+                      'inline-flex h-7 w-7 items-center justify-center rounded-lg border text-[11px] font-semibold transition-colors',
+                      mentionedDefinition || mentionMenuOpen
+                        ? 'border-[var(--action-primary)]/45 bg-[var(--action-primary)]/10 text-[var(--action-primary)]'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-paper)] text-[var(--text-secondary)] hover:border-[var(--border-control)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)]',
+                      (creating || uncertain || isRunActive) && 'cursor-not-allowed opacity-50'
+                    )}
+                  >
+                    <AtSign size={13} aria-hidden='true' />
+                  </button>
+                ) : null}
                 <button
                   type='button'
                   disabled={!supportsVision || offline || creating || uncertain || isRunActive}

@@ -1,22 +1,13 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import {
-  Check,
-  ChevronDown,
-  Crown,
-  GitBranch,
-  Sparkles,
-  Wrench,
-} from "lucide-react";
+import { Check, ChevronDown, X } from "lucide-react";
 import type { CatalogDefinition, CatalogWorkflow } from "@inklore/contracts";
 import { useI18n } from "@inklore/i18n";
-import { ModelBrandIcon } from "@inklore/ui";
-import {
-  renderAgentIcon,
-  useDropdownController,
-} from "../../../components/home/HomeComposerDropdowns";
+import { AgentAvatarIcon, ModelBrandIcon } from "@inklore/ui";
+import { useDropdownController } from "../../../components/home/HomeComposerDropdowns";
 import type { AgentModelOverridePref } from "../store/useWorkbenchPrefs";
 import type { ModelCapabilitySpec } from "../types";
+import { resolveAgentSpecialty } from "../utils/agentMeta";
 import {
   isDefinitionCompatibleWithScene,
   isOrchestratorDefinition,
@@ -62,30 +53,30 @@ export const WorkbenchOrchestratorDropdown: React.FC<WorkbenchOrchestratorDropdo
 }) => {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
-  const [browseTab, setBrowseTab] = useState<"agent" | "workflow">(
-    mode === "workflow" ? "workflow" : "agent"
+  const [browseTab, setBrowseTab] = useState<"auto" | "agent" | "workflow">(
+    mode === "workflow" ? "workflow" : mode === "manual" ? "agent" : "auto"
   );
   const popoverId = useId();
   const selectedOptionRef = useRef<HTMLButtonElement | null>(null);
   const scene: OrchestrationScene = hasChapterResource ? "chapter" : "workspace";
 
   const { containerRef, triggerRef, popoverRef, popoverStyle, placement } =
-    useDropdownController(open, setOpen, 404, 460, preferredPlacement, 560);
+    useDropdownController(open, setOpen, 420, 460, preferredPlacement, 560);
 
   useEffect(() => {
     if (!open) return;
-    setBrowseTab(mode === "workflow" && workflows.length > 0 ? "workflow" : "agent");
+    setBrowseTab(
+      mode === "workflow" && workflows.length > 0
+        ? "workflow"
+        : mode === "manual"
+          ? "agent"
+          : "auto"
+    );
     const raf = window.requestAnimationFrame(() => {
       selectedOptionRef.current?.scrollIntoView({ block: "nearest" });
     });
     return () => window.cancelAnimationFrame(raf);
   }, [open, mode, workflows.length]);
-
-  const resolveKindLabel = (kind: string): string => {
-    const i18nKey = `home.hub.taskKind.${kind}`;
-    const translated = t(i18nKey);
-    return translated === i18nKey ? kind : translated;
-  };
 
   const autoOrchestrator = useMemo(
     () => resolveDefaultOrchestrator(definitions, scene),
@@ -112,6 +103,22 @@ export const WorkbenchOrchestratorDropdown: React.FC<WorkbenchOrchestratorDropdo
     [definitions, scene]
   );
 
+  // Exclude the lead orchestrator from the sub-agent tab so users never see a duplicate entry
+  const specialistDefinitions = useMemo(() => {
+    const specialists = sortedDefinitions.filter(
+      (item) =>
+        item.id !== autoOrchestrator?.id &&
+        item.definition_key !== "chief_orchestrator" &&
+        !isOrchestratorDefinition(item)
+    );
+    return specialists.length > 0 ? specialists : sortedDefinitions;
+  }, [sortedDefinitions, autoOrchestrator?.id]);
+
+  const compatibleSpecialists = useMemo(
+    () => specialistDefinitions.filter((item) => isDefinitionCompatibleWithScene(item, scene)),
+    [specialistDefinitions, scene]
+  );
+
   const sortedWorkflows = useMemo(
     () => sortCatalogWorkflows(workflows, scene),
     [workflows, scene]
@@ -119,9 +126,7 @@ export const WorkbenchOrchestratorDropdown: React.FC<WorkbenchOrchestratorDropdo
 
   const modelMap = useMemo(() => {
     const map = new Map<string, ModelCapabilitySpec>();
-    for (const m of models) {
-      map.set(m.id, m);
-    }
+    for (const m of models) map.set(m.id, m);
     return map;
   }, [models]);
 
@@ -134,18 +139,11 @@ export const WorkbenchOrchestratorDropdown: React.FC<WorkbenchOrchestratorDropdo
           ? activeDef.title
           : t("agentWorkbench.orchestrationAutoMode");
 
-  const triggerSub =
-    mode === "auto"
-      ? autoWorkflow?.title ?? autoOrchestrator?.title ?? t("agentWorkbench.orchestrationAutoSub")
-      : mode === "workflow" && activeWorkflow
-        ? activeWorkflow.node_count
-          ? t("agentWorkbench.workflowNodeCount", String(activeWorkflow.node_count))
-          : undefined
-        : undefined;
-
   const activeCustomModelId =
     mode === "manual" && activeDef ? agentModelPrefs?.[activeDef.id]?.modelId : undefined;
   const activeCustomModel = activeCustomModelId ? modelMap.get(activeCustomModelId) : undefined;
+  const stackedSpecialists = compatibleSpecialists.slice(0, 3);
+  const canQuickReset = !disabled && (mode === "manual" || mode === "workflow");
 
   const popoverNode =
     open && popoverStyle ? (
@@ -158,78 +156,34 @@ export const WorkbenchOrchestratorDropdown: React.FC<WorkbenchOrchestratorDropdo
         style={popoverStyle}
         className="home-composer-popover"
       >
-        <div className="home-composer-popover-head">
-          <span>{t("agentWorkbench.definition")}</span>
-          <span className="home-composer-popover-count">
-            {browseTab === "workflow" ? workflows.length : definitions.length}
-          </span>
-        </div>
-
-        {/* Auto Orchestration Mode Card (always anchored at top) */}
-        <div className="home-composer-popover-auto-wrap">
+        <div
+          className="home-composer-popover-tabs"
+          data-cols={workflows.length > 0 ? "3" : "2"}
+          role="tablist"
+          aria-label={t("agentWorkbench.definition")}
+        >
           <button
             type="button"
-            className={`home-composer-popover-option${mode === "auto" ? " is-selected" : ""}`}
-            onClick={() => {
-              onSelectAutoMode();
-              setOpen(false);
-            }}
+            role="tab"
+            aria-selected={browseTab === "auto"}
+            className={`home-composer-popover-tab${browseTab === "auto" ? " is-active" : ""}`}
+            onClick={() => setBrowseTab("auto")}
           >
-            <span className={`home-composer-option-tile${mode === "auto" ? " is-selected" : ""}`}>
-              <Sparkles size={15} aria-hidden="true" />
-            </span>
-            <span className="min-w-0 flex-1">
-              <span className="flex items-center justify-between gap-2">
-                <span className="flex items-center gap-1.5 min-w-0">
-                  <span className="truncate text-[12.5px] font-semibold text-[var(--text-primary)]">
-                    {t("agentWorkbench.orchestrationAutoMode")}
-                  </span>
-                  <span className="home-approval-tag is-emerald">
-                    {t("home.hub.agentAutoBadge")}
-                  </span>
-                </span>
-                {mode === "auto" ? (
-                  <Check size={14} className="shrink-0 text-[var(--action-primary)]" aria-hidden="true" />
-                ) : null}
-              </span>
-              {autoOrchestrator ? (
-                <span className="mt-1 flex flex-wrap items-center gap-1">
-                  <span className="home-composer-option-tag inline-flex items-center gap-1">
-                    <Crown size={10} aria-hidden="true" />
-                    <span>{autoOrchestrator.title}</span>
-                  </span>
-                  {autoOrchestrator.can_delegate ? (
-                    <span className="home-composer-option-tag inline-flex items-center gap-1">
-                      <Wrench size={10} aria-hidden="true" />
-                      <span>{t("agentWorkbench.orchestrationToolsBadge")}</span>
-                    </span>
-                  ) : null}
-                  {autoWorkflow ? (
-                    <span className="home-composer-option-tag inline-flex items-center gap-1">
-                      <GitBranch size={10} aria-hidden="true" />
-                      <span>{autoWorkflow.title}</span>
-                    </span>
-                  ) : null}
-                </span>
-              ) : null}
-            </span>
+            <AgentAvatarIcon definitionKey="chief_orchestrator" size={14} animated={false} />
+            <span>{t("agentWorkbench.orchestrationAutoMode")}</span>
           </button>
-        </div>
-
-        {/* Mode Tabs: Single Agent vs Workflow */}
-        {workflows.length > 0 ? (
-          <div className="home-composer-popover-tabs" role="tablist" aria-label={t("agentWorkbench.definition")}>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={browseTab === "agent"}
-              className={`home-composer-popover-tab${browseTab === "agent" ? " is-active" : ""}`}
-              onClick={() => setBrowseTab("agent")}
-            >
-              <Sparkles size={12} aria-hidden="true" />
-              <span>{t("agentWorkbench.orchestrationManualTab")}</span>
-              <span className="home-composer-popover-count">{definitions.length}</span>
-            </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={browseTab === "agent"}
+            className={`home-composer-popover-tab${browseTab === "agent" ? " is-active" : ""}`}
+            onClick={() => setBrowseTab("agent")}
+          >
+            <AgentAvatarIcon definitionKey="chapter_writer" size={14} animated={false} />
+            <span>{t("agentWorkbench.orchestrationManualTab")}</span>
+            <span className="home-composer-popover-count">{specialistDefinitions.length}</span>
+          </button>
+          {workflows.length > 0 ? (
             <button
               type="button"
               role="tab"
@@ -237,16 +191,99 @@ export const WorkbenchOrchestratorDropdown: React.FC<WorkbenchOrchestratorDropdo
               className={`home-composer-popover-tab${browseTab === "workflow" ? " is-active" : ""}`}
               onClick={() => setBrowseTab("workflow")}
             >
-              <GitBranch size={12} aria-hidden="true" />
+              <AgentAvatarIcon definitionKey="workflow" size={14} animated={false} />
               <span>{t("agentWorkbench.orchestrationWorkflowTab")}</span>
               <span className="home-composer-popover-count">{workflows.length}</span>
             </button>
-          </div>
-        ) : null}
+          ) : null}
+        </div>
 
-        {/* Scrollable List */}
         <div className="home-composer-popover-list">
-          {browseTab === "workflow" && workflows.length > 0 ? (
+          {browseTab === "auto" ? (
+            <div className="space-y-2.5 p-1">
+              <button
+                type="button"
+                className={`home-composer-popover-option${mode === "auto" ? " is-selected" : ""}`}
+                onClick={() => {
+                  onSelectAutoMode();
+                  setOpen(false);
+                }}
+              >
+                <span className="shrink-0 pt-0.5">
+                  <AgentAvatarIcon definitionKey="chief_orchestrator" size={32} animated={open} />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-center justify-between gap-2">
+                    <span className="flex items-center gap-1.5 min-w-0">
+                      <span className="truncate text-[12.5px] font-semibold text-[var(--text-primary)]">
+                        {t("agentWorkbench.orchestrationAutoMode")}
+                      </span>
+                      <span className="home-approval-tag is-emerald">
+                        {t("home.hub.agentAutoBadge")}
+                      </span>
+                    </span>
+                    {mode === "auto" ? (
+                      <Check size={14} className="shrink-0 text-[var(--action-primary)]" aria-hidden="true" />
+                    ) : null}
+                  </span>
+                  <span className="mt-1 block text-[11px] leading-relaxed text-[var(--text-secondary)]">
+                    {autoWorkflow
+                      ? `由总控编排官动态调度，默认联动「${autoWorkflow.title}」`
+                      : "由总控编排官自动拆解任务并调度专职子代理；输入框敲 @ 可单轮点名"}
+                  </span>
+                </span>
+              </button>
+
+              {specialistDefinitions.length > 0 ? (
+                <div className="border-t border-[var(--border-subtle)] pt-2">
+                  <div className="mb-1.5 flex items-center justify-between px-1 text-[10.5px] font-semibold text-[var(--text-muted)]">
+                    <span>编辑部待命子代理 ({specialistDefinitions.length})</span>
+                    <span className="font-normal">点击直连锁定</span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {specialistDefinitions.map((item) => {
+                      const compatible = isDefinitionCompatibleWithScene(item, scene);
+                      const isLocked = mode === "manual" && item.id === definitionId;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          disabled={!compatible}
+                          onClick={() => {
+                            onSelectDefinition(item.id);
+                            setOpen(false);
+                          }}
+                          className={`flex items-start gap-2 rounded-lg border px-2 py-1.5 text-left transition-colors ${
+                            isLocked
+                              ? "border-[var(--action-primary)]/40 bg-[var(--action-primary)]/8"
+                              : "border-[var(--border-subtle)]/70 bg-[var(--bg-paper)]/65 hover:border-[var(--border-control)] hover:bg-[var(--bg-subtle)]/60"
+                          }${!compatible ? " opacity-45 cursor-not-allowed" : " cursor-pointer"}`}
+                        >
+                          <span className="shrink-0 pt-0.5">
+                            <AgentAvatarIcon
+                              definitionKey={item.definition_key}
+                              taskKinds={item.task_kinds}
+                              role={item.node_role}
+                              size={20}
+                              animated={false}
+                            />
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-[11.5px] font-semibold text-[var(--text-primary)]">
+                              {item.title}
+                            </span>
+                            <span className="block truncate text-[10px] text-[var(--text-muted)]">
+                              {compatible ? resolveAgentSpecialty(item) : t("home.hub.agentChapterOnly")}
+                            </span>
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          ) : browseTab === "workflow" && workflows.length > 0 ? (
             sortedWorkflows.map((wf) => {
               const selected = mode === "workflow" && wf.id === workflowId;
               const compatible = isWorkflowCompatibleWithScene(wf, scene);
@@ -254,8 +291,6 @@ export const WorkbenchOrchestratorDropdown: React.FC<WorkbenchOrchestratorDropdo
                 .map((node) => node.definition_title || node.node_key)
                 .filter(Boolean)
                 .join(" → ");
-              const sceneKey =
-                wf.scene === "workspace" || wf.scene === "chapter" ? wf.scene : "general";
 
               return (
                 <button
@@ -271,8 +306,8 @@ export const WorkbenchOrchestratorDropdown: React.FC<WorkbenchOrchestratorDropdo
                     setOpen(false);
                   }}
                 >
-                  <span className={`home-composer-option-tile${selected ? " is-selected" : ""}`}>
-                    <GitBranch size={15} aria-hidden="true" />
+                  <span className="shrink-0 pt-0.5">
+                    <AgentAvatarIcon definitionKey="workflow" size={24} animated={false} />
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="flex items-center justify-between gap-2">
@@ -290,23 +325,14 @@ export const WorkbenchOrchestratorDropdown: React.FC<WorkbenchOrchestratorDropdo
                         <Check size={14} className="shrink-0 text-[var(--action-primary)]" aria-hidden="true" />
                       ) : null}
                     </span>
-                    <span className="mt-1 flex flex-wrap items-center gap-1">
+                    <span className="mt-0.5 flex items-center gap-2 text-[10.5px] text-[var(--text-muted)]">
                       {wf.node_count ? (
-                        <span className="home-composer-option-tag">
-                          {t("agentWorkbench.workflowNodeCount", String(wf.node_count))}
-                        </span>
+                        <span>{t("agentWorkbench.workflowNodeCount", String(wf.node_count))}</span>
                       ) : null}
-                      <span className="home-composer-option-tag">
-                        {t(`agentWorkbench.workflowScene.${sceneKey}`)}
-                      </span>
-                      {!compatible ? (
-                        <span className="home-composer-option-tag">
-                          {t("home.hub.agentChapterOnly")}
-                        </span>
-                      ) : null}
+                      {!compatible ? <span>· {t("home.hub.agentChapterOnly")}</span> : null}
                     </span>
                     {chainPreview ? (
-                      <span className="mt-1 block truncate text-[10.5px] text-[var(--text-muted)]">
+                      <span className="mt-0.5 block truncate text-[10.5px] text-[var(--text-secondary)]">
                         {chainPreview}
                       </span>
                     ) : null}
@@ -315,12 +341,11 @@ export const WorkbenchOrchestratorDropdown: React.FC<WorkbenchOrchestratorDropdo
               );
             })
           ) : (
-            sortedDefinitions.map((item) => {
+            specialistDefinitions.map((item) => {
               const selected = mode === "manual" && item.id === definitionId;
               const override = agentModelPrefs?.[item.id];
               const customModel = override?.modelId ? modelMap.get(override.modelId) : undefined;
               const compatible = isDefinitionCompatibleWithScene(item, scene);
-              const orchestrator = isOrchestratorDefinition(item);
 
               return (
                 <button
@@ -336,8 +361,14 @@ export const WorkbenchOrchestratorDropdown: React.FC<WorkbenchOrchestratorDropdo
                     setOpen(false);
                   }}
                 >
-                  <span className={`home-composer-option-tile${selected ? " is-selected" : ""}`}>
-                    {renderAgentIcon(item, 22)}
+                  <span className="shrink-0 pt-0.5">
+                    <AgentAvatarIcon
+                      definitionKey={item.definition_key}
+                      taskKinds={item.task_kinds}
+                      role={item.node_role}
+                      size={24}
+                      animated={false}
+                    />
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="flex items-center justify-between gap-2">
@@ -345,14 +376,14 @@ export const WorkbenchOrchestratorDropdown: React.FC<WorkbenchOrchestratorDropdo
                         <span className="truncate text-[12px] font-semibold text-[var(--text-primary)]">
                           {item.title}
                         </span>
-                        {item.is_default_orchestrator ? (
-                          <span className="home-approval-tag is-emerald inline-flex items-center gap-0.5">
-                            <Crown size={9} aria-hidden="true" />
-                            <span>{t("agentWorkbench.defaultOrchestratorBadge")}</span>
-                          </span>
-                        ) : orchestrator ? (
-                          <span className="home-approval-tag">
-                            {t("agentWorkbench.orchestratorBadge")}
+                        {customModel ? (
+                          <span className="home-composer-option-model">
+                            <ModelBrandIcon
+                              name={customModel.upstreamName || customModel.label}
+                              provider={customModel.provider}
+                              size={10}
+                            />
+                            <span className="max-w-[96px] truncate">{customModel.label}</span>
                           </span>
                         ) : null}
                       </span>
@@ -360,32 +391,8 @@ export const WorkbenchOrchestratorDropdown: React.FC<WorkbenchOrchestratorDropdo
                         <Check size={14} className="shrink-0 text-[var(--action-primary)]" aria-hidden="true" />
                       ) : null}
                     </span>
-                    <span className="mt-1 flex flex-wrap items-center gap-1">
-                      {item.task_kinds.slice(0, 3).map((kind) => (
-                        <span key={kind} className="home-composer-option-tag">
-                          {resolveKindLabel(kind)}
-                        </span>
-                      ))}
-                      {item.can_delegate ? (
-                        <span className="home-composer-option-tag">
-                          {t("agentWorkbench.canDelegateBadge")}
-                        </span>
-                      ) : null}
-                      {!compatible ? (
-                        <span className="home-composer-option-tag">
-                          {t("home.hub.agentChapterOnly")}
-                        </span>
-                      ) : null}
-                      {customModel ? (
-                        <span className="home-composer-option-model">
-                          <ModelBrandIcon
-                            name={customModel.upstreamName || customModel.label}
-                            provider={customModel.provider}
-                            size={11}
-                          />
-                          <span className="max-w-[110px] truncate">{customModel.label}</span>
-                        </span>
-                      ) : null}
+                    <span className="mt-0.5 block truncate text-[10.5px] text-[var(--text-muted)]">
+                      {compatible ? resolveAgentSpecialty(item) : t("home.hub.agentChapterOnly")}
                     </span>
                   </span>
                 </button>
@@ -397,50 +404,94 @@ export const WorkbenchOrchestratorDropdown: React.FC<WorkbenchOrchestratorDropdo
     ) : null;
 
   return (
-    <div ref={containerRef} className="relative">
-      <button
-        ref={triggerRef}
-        type="button"
-        disabled={disabled || (definitions.length === 0 && workflows.length === 0)}
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        aria-controls={open ? popoverId : undefined}
-        aria-label={t("agentWorkbench.definition")}
-        title={triggerSub ? `${triggerTitle} · ${triggerSub}` : triggerTitle}
-        onClick={() => setOpen((v) => !v)}
-        className={`home-composer-dropdown-trigger${open ? " is-open" : ""}`}
-      >
-        <span className="home-composer-dropdown-icon">
-          {mode === "auto" ? (
-            <Sparkles size={13} aria-hidden="true" />
-          ) : mode === "workflow" && activeWorkflow ? (
-            <GitBranch size={13} aria-hidden="true" />
-          ) : activeDef ? (
-            renderAgentIcon(activeDef, 17)
-          ) : (
-            <Sparkles size={13} aria-hidden="true" />
-          )}
-        </span>
-        <span className="max-w-[152px] truncate">{triggerTitle}</span>
-        {triggerSub ? (
-          <span className="hidden sm:inline shrink-0 max-w-[116px] truncate rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-secondary)]">
-            {triggerSub}
-          </span>
-        ) : null}
-        {activeCustomModel ? (
-          <span
-            className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--action-primary)]"
-            title={`${t("home.hub.agentCustomModel")}: ${activeCustomModel.label}`}
-          />
-        ) : null}
-        <ChevronDown
-          size={12}
-          aria-hidden="true"
-          className={`shrink-0 text-[var(--text-muted)] transition-transform duration-150 ${
-            open ? "rotate-180" : ""
+    <div ref={containerRef} className="relative flex items-center">
+      <div className="inline-flex items-center">
+        <button
+          ref={triggerRef}
+          type="button"
+          disabled={disabled || (definitions.length === 0 && workflows.length === 0)}
+          aria-haspopup="dialog"
+          aria-expanded={open}
+          aria-controls={open ? popoverId : undefined}
+          aria-label={t("agentWorkbench.definition")}
+          title={
+            mode === "auto"
+              ? `${triggerTitle} · 自动调度 ${compatibleSpecialists.length} 位专职子代理`
+              : triggerTitle
+          }
+          onClick={() => setOpen((v) => !v)}
+          className={`home-composer-dropdown-trigger${open ? " is-open" : ""}${
+            canQuickReset ? " rounded-r-none border-r-0 pr-1.5" : ""
           }`}
-        />
-      </button>
+        >
+          <span className="home-composer-dropdown-icon">
+            {mode === "auto" ? (
+              <AgentAvatarIcon definitionKey="chief_orchestrator" size={17} animated={false} />
+            ) : mode === "workflow" && activeWorkflow ? (
+              <AgentAvatarIcon definitionKey="workflow" size={17} animated={false} />
+            ) : activeDef ? (
+              <AgentAvatarIcon
+                definitionKey={activeDef.definition_key}
+                taskKinds={activeDef.task_kinds}
+                role={activeDef.node_role}
+                size={17}
+                animated={false}
+              />
+            ) : (
+              <AgentAvatarIcon definitionKey="chief_orchestrator" size={17} animated={false} />
+            )}
+          </span>
+          <span className="max-w-[132px] truncate">{triggerTitle}</span>
+          {mode === "auto" && stackedSpecialists.length > 0 ? (
+            <span className="hidden sm:inline-flex items-center pl-0.5" aria-hidden="true">
+              {stackedSpecialists.map((sp, i) => (
+                <span
+                  key={sp.id}
+                  className={`inline-flex h-4 w-4 items-center justify-center rounded-full bg-[var(--bg-surface)] ring-1 ring-[var(--border-subtle)] ${
+                    i > 0 ? "-ml-1.5" : ""
+                  }`}
+                >
+                  <AgentAvatarIcon
+                    definitionKey={sp.definition_key}
+                    taskKinds={sp.task_kinds}
+                    role={sp.node_role}
+                    size={12}
+                    animated={false}
+                  />
+                </span>
+              ))}
+            </span>
+          ) : null}
+          {activeCustomModel ? (
+            <span
+              className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--action-primary)]"
+              title={`${t("home.hub.agentCustomModel")}: ${activeCustomModel.label}`}
+            />
+          ) : null}
+          <ChevronDown
+            size={12}
+            aria-hidden="true"
+            className={`shrink-0 text-[var(--text-muted)] transition-transform duration-150 ${
+              open ? "rotate-180" : ""
+            }`}
+          />
+        </button>
+
+        {canQuickReset ? (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onSelectAutoMode();
+            }}
+            aria-label="切回智能编排"
+            title="切回智能编排"
+            className="inline-flex h-[28px] items-center justify-center rounded-r-[8px] border border-[var(--border-subtle)] bg-[var(--bg-paper)] px-1.5 text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)] cursor-pointer"
+          >
+            <X size={11} aria-hidden="true" />
+          </button>
+        ) : null}
+      </div>
 
       {popoverNode && typeof document !== "undefined"
         ? createPortal(popoverNode, document.body)
