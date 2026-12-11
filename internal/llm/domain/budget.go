@@ -192,16 +192,51 @@ type CreatorWalletReceipt struct {
 	CreatedAt         string         `json:"created_at"`
 }
 
+type CreatorWalletTrendPoint struct {
+	Bucket            string `json:"bucket"`
+	Label             string `json:"label"`
+	RequestCount      int64  `json:"request_count"`
+	InputTokens       int64  `json:"input_tokens"`
+	OutputTokens      int64  `json:"output_tokens"`
+	CachedInputTokens int64  `json:"cached_input_tokens"`
+	CostNanoUSD       int64  `json:"cost_nano_usd"`
+	CostMicros        int64  `json:"cost_micros"`
+}
+
+type CreatorWalletModelStat struct {
+	ModelID           string `json:"model_id"`
+	RequestCount      int64  `json:"request_count"`
+	InputTokens       int64  `json:"input_tokens"`
+	OutputTokens      int64  `json:"output_tokens"`
+	CachedInputTokens int64  `json:"cached_input_tokens"`
+	CostNanoUSD       int64  `json:"cost_nano_usd"`
+	CostMicros        int64  `json:"cost_micros"`
+}
+
+type CreatorWalletAnalytics struct {
+	Range             string                    `json:"range"`
+	Granularity       string                    `json:"granularity"`
+	TotalRequests     int64                     `json:"total_requests"`
+	TotalInputTokens  int64                     `json:"total_input_tokens"`
+	TotalOutputTokens int64                     `json:"total_output_tokens"`
+	TotalCachedTokens int64                     `json:"total_cached_tokens"`
+	TotalCostNanoUSD  int64                     `json:"total_cost_nano_usd"`
+	TotalCostMicros   int64                     `json:"total_cost_micros"`
+	Series            []CreatorWalletTrendPoint `json:"series"`
+	ByModel           []CreatorWalletModelStat  `json:"by_model"`
+}
+
 type CreatorWalletSummary struct {
-	Wallet               UserWallet             `json:"wallet"`
-	GroupName            string                 `json:"group_name"`
-	GroupRatio           float64                `json:"group_ratio"`
-	PreConsumeMultiplier float64                `json:"pre_consume_multiplier"`
-	USDToCNYRate         float64                `json:"usd_to_cny_rate"`
-	RecentReceipts       []CreatorWalletReceipt `json:"recent_receipts"`
-	ReceiptsTotal        int64                  `json:"receipts_total"`
-	ReceiptsPage         int                    `json:"receipts_page"`
-	ReceiptsPageSize     int                    `json:"receipts_page_size"`
+	Wallet               UserWallet              `json:"wallet"`
+	GroupName            string                  `json:"group_name"`
+	GroupRatio           float64                 `json:"group_ratio"`
+	PreConsumeMultiplier float64                 `json:"pre_consume_multiplier"`
+	USDToCNYRate         float64                 `json:"usd_to_cny_rate"`
+	RecentReceipts       []CreatorWalletReceipt  `json:"recent_receipts"`
+	ReceiptsTotal        int64                   `json:"receipts_total"`
+	ReceiptsPage         int                     `json:"receipts_page"`
+	ReceiptsPageSize     int                     `json:"receipts_page_size"`
+	Analytics            *CreatorWalletAnalytics `json:"analytics,omitempty"`
 }
 
 type BillingGroupListQuery struct {
@@ -273,6 +308,7 @@ type WalletRepository interface {
 	AdjustWallet(context.Context, string, string, WalletAdjustInput, time.Time) (UserWallet, error)
 	GetCreatorWalletSummary(context.Context, string, string) (CreatorWalletSummary, error)
 	GetCreatorWalletSummaryPage(context.Context, string, string, int, int) (CreatorWalletSummary, error)
+	GetCreatorWalletSummaryQuery(context.Context, string, string, int, int, string) (CreatorWalletSummary, error)
 }
 
 // DependencyGap identifies missing trusted inputs without inventing a policy or receipt.

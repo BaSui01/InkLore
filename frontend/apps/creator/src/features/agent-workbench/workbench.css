@@ -100,3 +100,37 @@ html[data-anim="reduced"] .ink-sweep-bar {
     overflow-y: auto;
   }
 }
+
+.settings-theme-preview-light {
+  background: #faf9f6;
+  border: 1px solid #dddad0;
+  color: #1e2420;
+}
+.settings-theme-preview-light .settings-preview-bar {
+  background: #ffffff;
+  border-bottom: 1px solid #ece8dc;
+}
+.settings-theme-preview-light .settings-preview-block {
+  background: #fffdf7;
+  border: 1px solid #ece8dc;
+}
+.settings-theme-preview-light .settings-preview-accent {
+  background: #2f5748;
+}
+
+.settings-theme-preview-dark {
+  background: #171a18;
+  border: 1px solid #3e473f;
+  color: #eceee9;
+}
+.settings-theme-preview-dark .settings-preview-bar {
+  background: #202521;
+  border-bottom: 1px solid #303831;
+}
+.settings-theme-preview-dark .settings-preview-block {
+  background: #252b26;
+  border: 1px solid #303831;
+}
+.settings-theme-preview-dark .settings-preview-accent {
+  background: #9bc2a2;
+}

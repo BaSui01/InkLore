@@ -1,19 +1,28 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   Bot,
+  Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   FileText,
+  Globe,
+  Languages,
   LayoutPanelLeft,
+  Moon,
   RefreshCw,
   RotateCcw,
+  ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
+  Sun,
   Wallet,
+  Wrench,
   X,
 } from "lucide-react";
-import { useTranslation } from "@inklore/i18n";
-import { ErrorPresenter, ModelBrandIcon } from "@inklore/ui";
+import { useI18n } from "@inklore/i18n";
+import { ErrorPresenter, ModelBrandIcon, useTheme } from "@inklore/ui";
 import type {
   AgentApprovalMode,
   CatalogDefinition,
@@ -24,6 +33,7 @@ import {
   formatCnyFromMicros,
   formatUsdFromNano,
   getCreatorWalletSummary,
+  type CreatorWalletRange,
   type CreatorWalletSummary,
 } from "../../../api/llm";
 import type { AgentMotionPack, ModelCapabilitySpec } from "../types";
@@ -41,6 +51,7 @@ import {
 import { renderAgentRoleIcon } from "../utils/agentMeta";
 import { AgentMotionIcon } from "./AgentMotionIcons";
 import { AgentPreferenceCard } from "./AgentPreferenceCard";
+import { BillingAnalyticsCharts } from "./BillingAnalyticsCharts";
 
 export type WorkbenchSettingsTab = "layout" | "editor" | "agent" | "billing" | "appearance";
 
@@ -83,6 +94,8 @@ const MOTION_PACKS: Array<{
   nameEn: string;
   descZh: string;
   descEn: string;
+  tagZh: string;
+  tagEn: string;
 }> = [
   {
     id: "ink_flow",
@@ -90,6 +103,8 @@ const MOTION_PACKS: Array<{
     nameEn: "Ink Flow (Default)",
     descZh: "暖金双弧旋转、流光标题与扫频进度条",
     descEn: "Warm-gold dual arcs, shimmer titles, and sweep bar",
+    tagZh: "东方书卷气质",
+    tagEn: "Editorial Signature",
   },
   {
     id: "minimal_pulse",
@@ -97,6 +112,8 @@ const MOTION_PACKS: Array<{
     nameEn: "Minimal Pulse",
     descZh: "克制单色呼吸光点，关闭文字流光",
     descEn: "Calm breathing dots with no text shimmer",
+    tagZh: "沉浸低干扰",
+    tagEn: "Low Distraction",
   },
   {
     id: "orbital_radar",
@@ -104,6 +121,8 @@ const MOTION_PACKS: Array<{
     nameEn: "Orbital Radar",
     descZh: "双轨星环与雷达扫描扇面，强化多代理感知",
     descEn: "Counter-rotating rings and radar sweep",
+    tagZh: "多代理编排感",
+    tagEn: "Multi-Agent Telemetry",
   },
   {
     id: "reduced",
@@ -111,6 +130,40 @@ const MOTION_PACKS: Array<{
     nameEn: "Reduced Motion",
     descZh: "静态线性图标，关闭所有连续动画",
     descEn: "Static icons with continuous motion disabled",
+    tagZh: "零动态干扰",
+    tagEn: "Accessibility Safe",
+  },
+];
+
+const APPROVAL_OPTIONS: Array<{
+  value: AgentApprovalMode;
+  labelKey: string;
+  descZh: string;
+  descEn: string;
+}> = [
+  {
+    value: "decision_auto",
+    labelKey: "approvalMode.decision_auto",
+    descZh: "由判别式模型智能代审常规写操作",
+    descEn: "Decision model auto-vets routine writes",
+  },
+  {
+    value: "yolo",
+    labelKey: "approvalMode.yolo",
+    descZh: "无确认阻断，适合连续自动生成",
+    descEn: "No pauses for autonomous generation",
+  },
+  {
+    value: "high_risk_only",
+    labelKey: "approvalMode.high_risk_only",
+    descZh: "仅删除或覆盖等高风险操作需确认",
+    descEn: "Prompt only before destructive edits",
+  },
+  {
+    value: "review_all",
+    labelKey: "approvalMode.review_all",
+    descZh: "全部写入操作均需作者逐项确认",
+    descEn: "Review every write action manually",
   },
 ];
 
@@ -165,7 +218,12 @@ function formatBillingGroupName(groupName: string, groupCode: string, zh: boolea
   return groupCode;
 }
 
-function formatBillingGroupMeta(groupCode: string, groupName: string, ratio: number, zh: boolean): string {
+function formatBillingGroupMeta(
+  groupCode: string,
+  groupName: string,
+  ratio: number,
+  zh: boolean
+): string {
   const code = groupCode.trim();
   const ratioLabel = zh ? `倍率 ${ratio}x` : `${ratio}x Multiplier`;
   if (!code || code.toLowerCase() === "default" || code === groupName.trim()) {
@@ -203,7 +261,9 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
   onResetWidths,
   onClose,
 }) => {
-  const { t } = useTranslation();
+  const { t, locale, setLocale } = useI18n();
+  const { mode: themeMode, setMode: setThemeMode } = useTheme();
+
   const [tab, setTab] = useState<WorkbenchSettingsTab>(initialTab);
   const [draftAgentPrefs, setDraftAgentPrefs] = useState<Record<string, AgentModelOverridePref>>(
     () => prefs.agentModelPrefs ?? {}
@@ -212,12 +272,21 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
     () => workspacePrefs ?? {}
   );
   const [agentDirty, setAgentDirty] = useState(false);
+
+  // Billing pagination & analytics query state
   const [receiptsPage, setReceiptsPage] = useState(1);
   const [receiptsPageSize, setReceiptsPageSize] = useState(10);
+  const [analyticsRange, setAnalyticsRange] = useState<CreatorWalletRange>("all");
   const [pagedWallet, setPagedWallet] = useState<CreatorWalletSummary | null>(null);
   const [pagedLoading, setPagedLoading] = useState(false);
   const [pagedError, setPagedError] = useState<unknown>(null);
   const [billingRefreshSeq, setBillingRefreshSeq] = useState(0);
+
+  // Custom dropdown open states
+  const [pageSizeDropdownOpen, setPageSizeDropdownOpen] = useState(false);
+  const [decisionDropdownOpen, setDecisionDropdownOpen] = useState(false);
+  const pageSizeDropdownRef = useRef<HTMLDivElement>(null);
+  const decisionDropdownRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (open) {
@@ -226,8 +295,17 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
       setDraftWsPrefs(workspacePrefs ?? {});
       setAgentDirty(false);
       setReceiptsPage(1);
+      setPageSizeDropdownOpen(false);
+      setDecisionDropdownOpen(false);
     }
   }, [open, initialTab]);
+
+  useEffect(() => {
+    if (open && !agentDirty) {
+      setDraftAgentPrefs(prefs.agentModelPrefs ?? {});
+      setDraftWsPrefs(workspacePrefs ?? {});
+    }
+  }, [open, agentDirty, prefs.agentModelPrefs, workspacePrefs]);
 
   useEffect(() => {
     if (!open || tab !== "billing") return;
@@ -238,6 +316,7 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
       signal: controller.signal,
       page: receiptsPage,
       pageSize: receiptsPageSize,
+      range: analyticsRange,
     })
       .then((summary) => {
         if (!controller.signal.aborted) {
@@ -255,28 +334,48 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
         }
       });
     return () => controller.abort();
-  }, [open, tab, receiptsPage, receiptsPageSize, billingRefreshSeq]);
+  }, [open, tab, receiptsPage, receiptsPageSize, analyticsRange, billingRefreshSeq]);
 
-  useEffect(() => {
-    if (open && !agentDirty) {
-      setDraftAgentPrefs(prefs.agentModelPrefs ?? {});
-      setDraftWsPrefs(workspacePrefs ?? {});
-    }
-  }, [open, agentDirty, prefs.agentModelPrefs, workspacePrefs]);
-
+  // Close inner dropdowns first on outside click or Escape; otherwise close modal on Escape
   useEffect(() => {
     if (!open) return;
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        onClose();
+    const handleMouseDown = (event: MouseEvent) => {
+      const target = event.target as Node;
+      if (
+        pageSizeDropdownOpen &&
+        pageSizeDropdownRef.current &&
+        !pageSizeDropdownRef.current.contains(target)
+      ) {
+        setPageSizeDropdownOpen(false);
+      }
+      if (
+        decisionDropdownOpen &&
+        decisionDropdownRef.current &&
+        !decisionDropdownRef.current.contains(target)
+      ) {
+        setDecisionDropdownOpen(false);
       }
     };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      if (pageSizeDropdownOpen || decisionDropdownOpen) {
+        event.stopPropagation();
+        setPageSizeDropdownOpen(false);
+        setDecisionDropdownOpen(false);
+        return;
+      }
+      onClose();
+    };
+    window.addEventListener("mousedown", handleMouseDown);
     window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [open, onClose]);
+    return () => {
+      window.removeEventListener("mousedown", handleMouseDown);
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [open, onClose, pageSizeDropdownOpen, decisionDropdownOpen]);
 
   if (!open) return null;
-  const zh = prefs.lang === "zh";
+  const zh = locale.startsWith("zh") || prefs.lang === "zh";
 
   const updateDraftAgentPref = (defId: string, patch: Partial<AgentModelOverridePref>) => {
     setAgentDirty(true);
@@ -352,36 +451,60 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
     return Boolean(p?.modelId || p?.thinkingEffort || p?.serviceTier);
   }).length;
 
-  const tabs: Array<{ id: WorkbenchSettingsTab; label: string; icon: React.ReactNode }> = [
+  const tabs: Array<{
+    id: WorkbenchSettingsTab;
+    label: string;
+    subtitle: string;
+    icon: React.ReactNode;
+  }> = [
     {
       id: "layout",
       label: zh ? "布局与分栏" : "Layout & Panes",
+      subtitle: zh
+        ? "切换主视图分工、调整三栏宽度并管理侧栏默认显隐"
+        : "Configure pane placement, column widths, and responsive behavior",
       icon: <LayoutPanelLeft size={14} aria-hidden="true" />,
     },
     {
       id: "editor",
       label: zh ? "写作与排版" : "Writing & Typography",
+      subtitle: zh
+        ? "调整正文字号、段落行距与首行缩进，下方可实时预览成文效果"
+        : "Fine-tune body size, line height, and paragraph indentation with live preview",
       icon: <FileText size={14} aria-hidden="true" />,
     },
     {
       id: "agent",
       label: zh ? "模型与代理" : "Models & Agent",
+      subtitle: zh
+        ? "设定默认裁判模型、自治档位、温度与各专业子代理的偏好配置"
+        : "Configure decision model, autonomy tier, temperature, and per-agent defaults",
       icon: <Bot size={14} aria-hidden="true" />,
     },
     {
       id: "billing",
       label: t("agentWorkbench.settingsBillingTab"),
+      subtitle: zh
+        ? "实时余额、周期消耗趋势折线图、模型占比分布与完整分页账单明细"
+        : "Wallet balance, trend charts, model breakdown, and full paginated receipts",
       icon: <Wallet size={14} aria-hidden="true" />,
     },
     {
       id: "appearance",
       label: zh ? "外观与动效" : "Theme & Motion",
+      subtitle: zh
+        ? "切换日间宣纸 / 深邃墨夜主题、界面语言及智能体运行动效方案"
+        : "Switch light/dark theme, interface language, and agent motion style",
       icon: <Sparkles size={14} aria-hidden="true" />,
     },
   ];
 
+  const activeTabMeta = tabs.find((item) => item.id === tab) ?? tabs[0]!;
+
   const resolveModelSpec = (modelId: string) =>
-    models.find((m) => m.id === modelId) ?? null;
+    models.find((m) => m.id === modelId) ??
+    decisionModels.find((m) => m.id === modelId) ??
+    null;
 
   const resolveModelLabel = (modelId: string) =>
     resolveModelSpec(modelId)?.label ?? modelId.slice(0, 8);
@@ -394,24 +517,33 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
     onRefreshWallet?.();
   };
 
+  const selectedDecisionModel = decisionModels.find(
+    (dm) => dm.id === (draftWsPrefs.decision_model_id ?? "")
+  );
+
   const modalContent = (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--overlay-backdrop)] p-4 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
+      aria-label={zh ? "工作台全局设置" : "Workspace Settings"}
       onClick={onClose}
     >
       <div
-        className="flex h-[min(780px,90vh)] w-[min(1080px,94vw)] flex-col overflow-hidden rounded-2xl border border-[var(--border-decorative)] bg-[var(--bg-surface)] shadow-2xl"
+        className="flex h-[min(820px,90vh)] w-[min(1120px,95vw)] flex-col overflow-hidden rounded-2xl border border-[var(--border-decorative)] bg-[var(--bg-surface)] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex h-12 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-5">
-          <span className="text-[13px] font-bold text-[var(--text-primary)]">
-            {zh ? "工作台全局设置" : "Workspace Settings"}
-          </span>
+        {/* Top Modal Header */}
+        <div className="flex h-12 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-5">
+          <div className="flex items-center gap-2">
+            <SlidersHorizontal size={14} className="text-[var(--action-primary)]" aria-hidden="true" />
+            <span className="text-[13.5px] font-bold text-[var(--text-primary)]">
+              {zh ? "工作台全局设置" : "Workspace Settings"}
+            </span>
+          </div>
           <button
             type="button"
-            className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+            className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] cursor-pointer"
             onClick={onClose}
           >
             <X size={15} aria-hidden="true" />
@@ -419,40 +551,110 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
           </button>
         </div>
 
-        <div className="grid min-h-0 flex-1 grid-cols-[176px_1fr] md:grid-cols-[204px_1fr]">
-          <div className="flex flex-col gap-1 border-r border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2.5">
-            {tabs.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold transition-colors ${
-                  tab === item.id
-                    ? "bg-[var(--bg-surface)] text-[var(--action-primary)] ring-1 ring-[var(--border-subtle)] shadow-xs"
-                    : "text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
-                }`}
-                onClick={() => setTab(item.id)}
-              >
-                <span
-                  className={
-                    tab === item.id
-                      ? "text-[var(--action-primary)]"
-                      : "text-[var(--text-muted)]"
-                  }
-                >
-                  {item.icon}
-                </span>
-                <span className="truncate">{item.label}</span>
-              </button>
-            ))}
-          </div>
+        {/* Left Nav + Right Content */}
+        <div className="grid min-h-0 flex-1 grid-cols-[184px_1fr] md:grid-cols-[216px_1fr]">
+          {/* Sidebar Navigation */}
+          <aside className="flex min-h-0 flex-col justify-between border-r border-[var(--border-subtle)] bg-[var(--bg-canvas)]/75 p-3">
+            <div className="space-y-1">
+              <div className="px-2.5 pb-1.5 text-[10px] font-semibold tracking-wider text-[var(--text-muted)] uppercase">
+                {zh ? "控制台偏好" : "Preferences"}
+              </div>
+              {tabs.map((item) => {
+                const active = tab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={`relative flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-semibold transition-all cursor-pointer ${
+                      active
+                        ? "bg-[var(--bg-surface)] text-[var(--action-primary)] ring-1 ring-[var(--border-subtle)] shadow-xs"
+                        : "text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]/70 hover:text-[var(--text-primary)]"
+                    }`}
+                    onClick={() => setTab(item.id)}
+                  >
+                    {active ? (
+                      <span
+                        aria-hidden="true"
+                        className="absolute left-1 top-2 bottom-2 w-0.5 rounded-full bg-[var(--action-primary)]"
+                      />
+                    ) : null}
+                    <span
+                      className={
+                        active ? "text-[var(--action-primary)]" : "text-[var(--text-muted)]"
+                      }
+                    >
+                      {item.icon}
+                    </span>
+                    <span className="truncate">{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
 
-          <div
-            className={
-              tab === "billing"
-                ? "flex min-h-0 flex-col gap-4 overflow-hidden p-5"
-                : "flex min-h-0 flex-col gap-4 overflow-y-auto p-5"
-            }
-          >
+            {/* Bottom Live Summary Pill */}
+            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] p-3 text-[11px] space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[var(--text-muted)]">{zh ? "当前主题" : "Theme"}</span>
+                <span className="font-semibold text-[var(--text-primary)]">
+                  {themeMode === "dark"
+                    ? zh
+                      ? "深邃墨夜"
+                      : "Dark"
+                    : zh
+                      ? "浅色宣纸"
+                      : "Light"}
+                </span>
+              </div>
+              {effectiveWallet ? (
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[var(--text-muted)]">{zh ? "可用余额" : "Balance"}</span>
+                  <span className="font-mono font-bold tabular-nums text-[var(--action-primary)]">
+                    {formatUsdFromNano(effectiveWallet.wallet.balance_nano_usd)}
+                  </span>
+                </div>
+              ) : null}
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[var(--text-muted)]">{zh ? "运行动效" : "Motion"}</span>
+                <span className="truncate font-medium text-[var(--text-secondary)]">
+                  {MOTION_PACKS.find((p) => p.id === prefs.animPack)?.[
+                    zh ? "nameZh" : "nameEn"
+                  ]?.replace("（默认）", "") ?? prefs.animPack}
+                </span>
+              </div>
+            </div>
+          </aside>
+
+          {/* Right Pane Content */}
+          <div className="flex min-h-0 flex-col gap-4 overflow-y-auto p-5">
+            {/* Unified Tab Subheader */}
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] pb-3">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 text-sm font-bold text-[var(--text-primary)]">
+                  <span className="text-[var(--action-primary)]">{activeTabMeta.icon}</span>
+                  <span>{activeTabMeta.label}</span>
+                </div>
+                <p className="mt-0.5 text-[11.5px] text-[var(--text-muted)]">
+                  {activeTabMeta.subtitle}
+                </p>
+              </div>
+              {tab === "billing" ? (
+                <button
+                  type="button"
+                  disabled={effectiveWalletLoading}
+                  onClick={handleRefreshBilling}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-decorative)] bg-[var(--bg-paper)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-subtle)] disabled:opacity-50 cursor-pointer"
+                >
+                  <RefreshCw
+                    size={12}
+                    className={effectiveWalletLoading ? "animate-spin" : ""}
+                    aria-hidden="true"
+                  />
+                  <span>{t("common.refresh")}</span>
+                </button>
+              ) : null}
+            </div>
+
+            {/* TAB 1: LAYOUT */}
             {tab === "layout" ? (
               <div className="flex flex-col gap-4">
                 <div className="flex flex-col gap-2.5">
@@ -470,7 +672,7 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                       className={`group rounded-xl border p-3 text-left transition-all cursor-pointer ${
                         !prefs.agentFirst && !prefs.agentFullWidth
                           ? "border-[var(--action-primary)] bg-[var(--action-primary)]/8 ring-1 ring-[var(--action-primary)]/25"
-                          : "border-[var(--border-decorative)] bg-[var(--bg-paper)] hover:border-[var(--border-decorative)] hover:bg-[var(--bg-subtle)]/50"
+                          : "border-[var(--border-decorative)] bg-[var(--bg-paper)] hover:bg-[var(--bg-subtle)]/50"
                       }`}
                       onClick={() => onUpdate({ agentFirst: false, agentFullWidth: false })}
                     >
@@ -712,64 +914,158 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
               </div>
             ) : null}
 
+            {/* TAB 2: WRITING & TYPOGRAPHY */}
             {tab === "editor" ? (
-              <div className="flex flex-col gap-3">
-                <div className="flex items-center justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] px-3 py-2.5">
-                  <span className="text-xs font-bold text-[var(--text-primary)]">
-                    {zh ? "段落首行缩进两字符" : "First-line indent (2em)"}
-                  </span>
-                  <button
-                    type="button"
-                    className="rounded-md border border-[var(--border-decorative)] px-2.5 py-1 text-xs font-semibold"
-                    onClick={() => onUpdate({ editorIndent: !prefs.editorIndent })}
+              <div className="flex flex-col gap-4">
+                <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
+                  {/* Font Size */}
+                  <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] p-3.5 space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-[var(--text-primary)]">
+                        {zh ? "正文字号" : "Body Font Size"}
+                      </span>
+                      <span className="font-mono text-[11px] font-semibold text-[var(--action-primary)]">
+                        {prefs.editorSize}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2">
+                      {(
+                        [
+                          { value: "14.5px", title: zh ? "紧凑" : "Compact", sub: "14.5px" },
+                          { value: "16px", title: zh ? "标准" : "Standard", sub: "16px" },
+                          { value: "18px", title: zh ? "舒朗" : "Large", sub: "18px" },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          onClick={() => onUpdate({ editorSize: opt.value })}
+                          className={`rounded-lg border px-2.5 py-2 text-left transition-colors cursor-pointer ${
+                            prefs.editorSize === opt.value
+                              ? "border-[var(--action-primary)] bg-[var(--action-primary)]/10 text-[var(--action-primary)]"
+                              : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]/50"
+                          }`}
+                        >
+                          <div className="text-xs font-bold">{opt.title}</div>
+                          <div className="mt-0.5 font-mono text-[10.5px] opacity-80">{opt.sub}</div>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Line Height */}
+                  <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] p-3.5 space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-[var(--text-primary)]">
+                        {zh ? "段落行距" : "Line Height"}
+                      </span>
+                      <span className="font-mono text-[11px] font-semibold text-[var(--action-primary)]">
+                        {prefs.editorLineHeight}×
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2">
+                      {(
+                        [
+                          { value: "1.85", title: zh ? "紧致" : "Tight", sub: "1.85×" },
+                          { value: "2.1", title: zh ? "均衡" : "Balanced", sub: "2.10×" },
+                          { value: "2.35", title: zh ? "宽松" : "Airy", sub: "2.35×" },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          onClick={() => onUpdate({ editorLineHeight: opt.value })}
+                          className={`rounded-lg border px-2.5 py-2 text-left transition-colors cursor-pointer ${
+                            prefs.editorLineHeight === opt.value
+                              ? "border-[var(--action-primary)] bg-[var(--action-primary)]/10 text-[var(--action-primary)]"
+                              : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]/50"
+                          }`}
+                        >
+                          <div className="text-xs font-bold">{opt.title}</div>
+                          <div className="mt-0.5 font-mono text-[10.5px] opacity-80">{opt.sub}</div>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                {/* First-line Indent Switch */}
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={prefs.editorIndent}
+                  onClick={() => onUpdate({ editorIndent: !prefs.editorIndent })}
+                  className="flex items-center justify-between gap-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] px-4 py-3 text-left transition-colors hover:bg-[var(--bg-subtle)]/35 cursor-pointer"
+                >
+                  <div>
+                    <div className="text-xs font-bold text-[var(--text-primary)]">
+                      {zh ? "段落首行缩进两字符（2em）" : "First-line paragraph indent (2em)"}
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                      {zh
+                        ? "符合中文长篇小说出版排版惯例，开启后每段开头自动空两格"
+                        : "Automatically indents the first line of each paragraph by 2em"}
+                    </div>
+                  </div>
+                  <span
+                    aria-hidden="true"
+                    className={`inline-flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition-colors ${
+                      prefs.editorIndent
+                        ? "justify-end bg-[var(--action-primary)]"
+                        : "justify-start bg-[var(--border-subtle)]"
+                    }`}
                   >
-                    {prefs.editorIndent
-                      ? zh
-                        ? "已开启"
-                        : "Enabled"
-                      : zh
-                        ? "已关闭"
-                        : "Disabled"}
-                  </button>
+                    <span className="h-5 w-5 rounded-full bg-[var(--action-on-primary)] shadow-xs" />
+                  </span>
+                </button>
+
+                {/* Live Literary Preview */}
+                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] p-4 space-y-2.5">
+                  <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)]">
+                    <span className="font-bold text-[var(--text-primary)]">
+                      {zh ? "实时正文排版预览" : "Live Manuscript Preview"}
+                    </span>
+                    <span className="font-mono tabular-nums">
+                      {prefs.editorSize} · {prefs.editorLineHeight}× ·{" "}
+                      {prefs.editorIndent
+                        ? zh
+                          ? "缩进 2em"
+                          : "2em indent"
+                        : zh
+                          ? "无缩进"
+                          : "No indent"}
+                    </span>
+                  </div>
+                  <div
+                    className="novel-reading-font rounded-xl border border-[var(--border-subtle)]/80 bg-[var(--bg-surface)] px-5 py-4 text-[var(--text-primary)]"
+                    style={{
+                      fontSize: prefs.editorSize,
+                      lineHeight: prefs.editorLineHeight,
+                    }}
+                  >
+                    <p style={{ textIndent: prefs.editorIndent ? "2em" : "0" }}>
+                      {zh
+                        ? "云海湿雾漫过青石试炼台，沈砚握紧自制测灵铜筒，将校准玉尺贴在岩缝边缘。灵汞液面微微跃动，测得阵内灵压竟比阵外高出四厘有余。"
+                        : "Mist drifted across the cyan stone terrace as Shen Yan pressed his calibrated jade scale along the crevice."}
+                    </p>
+                    <p
+                      className="mt-2"
+                      style={{ textIndent: prefs.editorIndent ? "2em" : "0" }}
+                    >
+                      {zh
+                        ? "他从袖中取出炭笔，在格物手札上记下一行密算公式——修仙一事，原来也可以从一条灵脉的微积分讲起。"
+                        : "He jotted a compact differential relation into his notebook—even immortality bowed to measurement."}
+                    </p>
+                  </div>
                 </div>
               </div>
             ) : null}
 
+            {/* TAB 3: MODELS & AGENT */}
             {tab === "agent" ? (
               <div className="flex flex-col gap-4">
-                <div className="flex items-center justify-between gap-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] px-4 py-3">
-                  <div className="min-w-0">
-                    <div className="text-xs font-bold text-[var(--text-primary)]">
-                      {zh ? "智能体上下文自动折叠" : "Auto-compact context"}
-                    </div>
-                    <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
-                      {zh
-                        ? "接近上限 80% 时自动压缩早期中间结果"
-                        : "Compress older outputs at 80% budget"}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={prefs.autoCompact}
-                    aria-label={zh ? "智能体上下文自动折叠" : "Auto-compact context"}
-                    onClick={() => onUpdate({ autoCompact: !prefs.autoCompact })}
-                    className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition-colors ${
-                      prefs.autoCompact
-                        ? "border-[var(--action-primary)] bg-[var(--action-primary)]"
-                        : "border-[var(--border-decorative)] bg-[var(--bg-canvas)]"
-                    }`}
-                  >
-                    <span
-                      className={`inline-block h-4 w-4 rounded-full bg-white shadow-xs transition-transform duration-150 ${
-                        prefs.autoCompact ? "translate-x-5" : "translate-x-1"
-                      }`}
-                    />
-                  </button>
-                </div>
-
                 {/* Workspace / Novel Execution Strategy Preferences */}
-                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] p-4 space-y-3.5">
+                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] p-4 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-2.5">
                     <div>
                       <div className="text-xs font-bold text-[var(--text-primary)]">
@@ -788,7 +1084,7 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                             type="button"
                             disabled={agentPrefsSaving}
                             onClick={() => onChangePrefScope("global")}
-                            className={`rounded-md px-2.5 py-1 font-semibold transition-colors ${
+                            className={`rounded-md px-2.5 py-1 font-semibold transition-colors cursor-pointer ${
                               prefScope === "global"
                                 ? "bg-[var(--bg-surface)] text-[var(--action-primary)] shadow-2xs"
                                 : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
@@ -800,7 +1096,7 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                             type="button"
                             disabled={agentPrefsSaving}
                             onClick={() => onChangePrefScope("novel")}
-                            className={`rounded-md px-2.5 py-1 font-semibold transition-colors ${
+                            className={`rounded-md px-2.5 py-1 font-semibold transition-colors cursor-pointer ${
                               prefScope === "novel"
                                 ? "bg-[var(--bg-surface)] text-[var(--action-primary)] shadow-2xs"
                                 : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
@@ -815,7 +1111,7 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                           type="button"
                           disabled={agentPrefsSaving}
                           onClick={() => void onResetPlatformDefaults()}
-                          className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-decorative)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] font-semibold text-[var(--text-secondary)] hover:border-[var(--border-control)] hover:text-[var(--text-primary)] disabled:opacity-45"
+                          className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-decorative)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] font-semibold text-[var(--text-secondary)] hover:border-[var(--border-control)] hover:text-[var(--text-primary)] disabled:opacity-45 cursor-pointer"
                         >
                           <RotateCcw size={11} aria-hidden="true" />
                           <span>{t("agentWorkbench.prefResetPlatform")}</span>
@@ -824,59 +1120,195 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                    <div>
-                      <label className="mb-1 block text-[11px] font-semibold text-[var(--text-secondary)]">
+                  {/* Custom Decision Model Dropdown + Segmented Autonomy Pills */}
+                  <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
+                    <div ref={decisionDropdownRef} className="relative">
+                      <label className="mb-1.5 block text-[11px] font-semibold text-[var(--text-secondary)]">
                         {t("agentWorkbench.prefDecisionModel")}
                       </label>
-                      <select
-                        value={draftWsPrefs.decision_model_id ?? ""}
+                      <button
+                        type="button"
                         disabled={agentPrefsSaving}
-                        onChange={(e) => updateDraftWsPrefs({ decision_model_id: e.target.value })}
-                        className="h-9 w-full rounded-lg border border-[var(--border-decorative)] bg-[var(--bg-surface)] px-2.5 text-xs text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--focus-ring)]"
+                        aria-haspopup="listbox"
+                        aria-expanded={decisionDropdownOpen}
+                        onClick={() => setDecisionDropdownOpen((v) => !v)}
+                        className="flex h-9 w-full items-center justify-between gap-2 rounded-lg border border-[var(--border-decorative)] bg-[var(--bg-surface)] px-2.5 text-left text-xs text-[var(--text-primary)] transition-colors hover:border-[var(--border-control)] focus:outline-none focus:ring-2 focus:ring-[var(--focus-ring)] disabled:opacity-50 cursor-pointer"
                       >
-                        <option value="">{t("agentWorkbench.prefPlatformDefault")}</option>
-                        {decisionModels.map((dm) => (
-                          <option key={dm.id} value={dm.id}>
-                            {dm.label} ({dm.upstreamName || dm.provider || "decision"})
-                          </option>
-                        ))}
-                      </select>
+                        <span className="flex min-w-0 items-center gap-2">
+                          {selectedDecisionModel ? (
+                            <>
+                              <ModelBrandIcon
+                                name={
+                                  selectedDecisionModel.upstreamName || selectedDecisionModel.label
+                                }
+                                provider={selectedDecisionModel.provider}
+                                size={14}
+                                className="shrink-0"
+                              />
+                              <span className="truncate font-medium">
+                                {selectedDecisionModel.label}
+                              </span>
+                            </>
+                          ) : (
+                            <span className="truncate text-[var(--text-secondary)]">
+                              {t("agentWorkbench.prefPlatformDefault")}
+                            </span>
+                          )}
+                        </span>
+                        <ChevronDown
+                          size={13}
+                          className={`shrink-0 text-[var(--text-muted)] transition-transform duration-150 ${
+                            decisionDropdownOpen ? "rotate-180" : ""
+                          }`}
+                          aria-hidden="true"
+                        />
+                      </button>
+
+                      {decisionDropdownOpen ? (
+                        <div
+                          role="listbox"
+                          aria-label={t("agentWorkbench.prefDecisionModel")}
+                          className="absolute left-0 right-0 top-[calc(100%+4px)] z-40 max-h-56 overflow-y-auto rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-surface)] p-1 shadow-xl"
+                        >
+                          <button
+                            type="button"
+                            role="option"
+                            aria-selected={!draftWsPrefs.decision_model_id}
+                            onClick={() => {
+                              updateDraftWsPrefs({ decision_model_id: "" });
+                              setDecisionDropdownOpen(false);
+                            }}
+                            className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition-colors cursor-pointer ${
+                              !draftWsPrefs.decision_model_id
+                                ? "bg-[var(--action-primary)]/10 font-semibold text-[var(--action-primary)]"
+                                : "text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]/60"
+                            }`}
+                          >
+                            <span>{t("agentWorkbench.prefPlatformDefault")}</span>
+                            {!draftWsPrefs.decision_model_id ? (
+                              <Check size={13} aria-hidden="true" />
+                            ) : null}
+                          </button>
+                          {decisionModels.map((dm) => {
+                            const selected = draftWsPrefs.decision_model_id === dm.id;
+                            return (
+                              <button
+                                key={dm.id}
+                                type="button"
+                                role="option"
+                                aria-selected={selected}
+                                onClick={() => {
+                                  updateDraftWsPrefs({ decision_model_id: dm.id });
+                                  setDecisionDropdownOpen(false);
+                                }}
+                                className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition-colors cursor-pointer ${
+                                  selected
+                                    ? "bg-[var(--action-primary)]/10 font-semibold text-[var(--action-primary)]"
+                                    : "text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]/60"
+                                }`}
+                              >
+                                <span className="flex min-w-0 items-center gap-2">
+                                  <ModelBrandIcon
+                                    name={dm.upstreamName || dm.label}
+                                    provider={dm.provider}
+                                    size={14}
+                                    className="shrink-0"
+                                  />
+                                  <span className="truncate">{dm.label}</span>
+                                  {dm.provider ? (
+                                    <span className="rounded bg-[var(--bg-canvas)] px-1.5 py-0.5 text-[10px] text-[var(--text-muted)]">
+                                      {dm.provider}
+                                    </span>
+                                  ) : null}
+                                </span>
+                                {selected ? <Check size={13} aria-hidden="true" /> : null}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      ) : null}
                     </div>
 
                     <div>
-                      <label className="mb-1 block text-[11px] font-semibold text-[var(--text-secondary)]">
-                        {t("agentWorkbench.prefAutonomyMode")}
-                      </label>
-                      <select
-                        value={draftWsPrefs.approval_mode ?? "decision_auto"}
-                        disabled={agentPrefsSaving}
-                        onChange={(e) =>
-                          updateDraftWsPrefs({
-                            approval_mode: (e.target.value || "decision_auto") as AgentApprovalMode,
-                          })
-                        }
-                        className="h-9 w-full rounded-lg border border-[var(--border-decorative)] bg-[var(--bg-surface)] px-2.5 text-xs text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--focus-ring)]"
+                      <div className="mb-1.5 flex items-center justify-between">
+                        <span className="text-[11px] font-semibold text-[var(--text-secondary)]">
+                          {t("agentWorkbench.prefAutonomyMode")}
+                        </span>
+                        <span className="text-[10.5px] text-[var(--text-muted)]">
+                          {zh
+                            ? APPROVAL_OPTIONS.find(
+                                (o) => o.value === (draftWsPrefs.approval_mode ?? "decision_auto")
+                              )?.descZh
+                            : APPROVAL_OPTIONS.find(
+                                (o) => o.value === (draftWsPrefs.approval_mode ?? "decision_auto")
+                              )?.descEn}
+                        </span>
+                      </div>
+                      <div
+                        role="group"
+                        aria-label={t("agentWorkbench.prefAutonomyMode")}
+                        className="grid grid-cols-2 gap-1 rounded-lg border border-[var(--border-decorative)] bg-[var(--bg-canvas)] p-1 sm:grid-cols-4"
                       >
-                        <option value="decision_auto">{t("approvalMode.decision_auto")}</option>
-                        <option value="yolo">{t("approvalMode.yolo")}</option>
-                        <option value="high_risk_only">{t("approvalMode.high_risk_only")}</option>
-                        <option value="review_all">{t("approvalMode.review_all")}</option>
-                      </select>
+                        {APPROVAL_OPTIONS.map((opt) => {
+                          const active =
+                            (draftWsPrefs.approval_mode ?? "decision_auto") === opt.value;
+                          return (
+                            <button
+                              key={opt.value}
+                              type="button"
+                              disabled={agentPrefsSaving}
+                              onClick={() => updateDraftWsPrefs({ approval_mode: opt.value })}
+                              title={zh ? opt.descZh : opt.descEn}
+                              className={`truncate rounded-md px-2 py-1.5 text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-50 ${
+                                active
+                                  ? "bg-[var(--bg-surface)] text-[var(--action-primary)] shadow-2xs ring-1 ring-[var(--border-subtle)]"
+                                  : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                              }`}
+                            >
+                              {t(opt.labelKey)}
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
 
-                    <div>
-                      <div className="mb-1 flex items-center justify-between text-[11px]">
+                    {/* Temperature + Presets */}
+                    <div className="rounded-lg border border-[var(--border-subtle)]/80 bg-[var(--bg-surface)] p-3 space-y-2">
+                      <div className="flex items-center justify-between gap-2 text-[11px]">
                         <span className="font-semibold text-[var(--text-secondary)]">
                           {t("agentWorkbench.prefTemperature")}
                         </span>
-                        <span className="font-mono font-semibold text-[var(--action-primary)]">
-                          {draftWsPrefs.temperature != null
-                            ? draftWsPrefs.temperature.toFixed(1)
-                            : t("agentWorkbench.prefTemperatureDefault")}
-                        </span>
+                        <div className="flex items-center gap-1.5">
+                          {[
+                            { label: zh ? "默认" : "Default", val: null },
+                            { label: zh ? "严谨 0.3" : "0.3", val: 0.3 },
+                            { label: zh ? "均衡 0.7" : "0.7", val: 0.7 },
+                            { label: zh ? "发散 1.0" : "1.0", val: 1.0 },
+                          ].map((preset) => {
+                            const selected =
+                              preset.val === null
+                                ? draftWsPrefs.temperature == null
+                                : draftWsPrefs.temperature != null &&
+                                  Math.abs(draftWsPrefs.temperature - preset.val) < 0.05;
+                            return (
+                              <button
+                                key={preset.label}
+                                type="button"
+                                disabled={agentPrefsSaving}
+                                onClick={() => updateDraftWsPrefs({ temperature: preset.val })}
+                                className={`rounded px-1.5 py-0.5 text-[10px] font-semibold transition-colors cursor-pointer ${
+                                  selected
+                                    ? "bg-[var(--action-primary)]/14 text-[var(--action-primary)]"
+                                    : "text-[var(--text-muted)] hover:bg-[var(--bg-subtle)]"
+                                }`}
+                              >
+                                {preset.label}
+                              </button>
+                            );
+                          })}
+                        </div>
                       </div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2.5">
                         <input
                           type="range"
                           min={0}
@@ -887,78 +1319,164 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                           onChange={(e) =>
                             updateDraftWsPrefs({ temperature: Number(e.target.value) })
                           }
-                          className="h-2 flex-1 accent-[var(--action-primary)]"
+                          aria-label={t("agentWorkbench.prefTemperature")}
+                          className="h-2 flex-1 accent-[var(--action-primary)] cursor-pointer"
                         />
-                        {draftWsPrefs.temperature != null ? (
-                          <button
-                            type="button"
-                            disabled={agentPrefsSaving}
-                            onClick={() => updateDraftWsPrefs({ temperature: null })}
-                            className="rounded border border-[var(--border-decorative)] px-2 py-0.5 text-[10px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                          >
-                            {t("agentWorkbench.agentResetOne")}
-                          </button>
-                        ) : null}
+                        <span className="min-w-[56px] text-right font-mono text-[11px] font-semibold tabular-nums text-[var(--action-primary)]">
+                          {draftWsPrefs.temperature != null
+                            ? draftWsPrefs.temperature.toFixed(1)
+                            : t("agentWorkbench.prefTemperatureDefault")}
+                        </span>
                       </div>
                     </div>
 
-                    <div>
-                      <label className="mb-1 block text-[11px] font-semibold text-[var(--text-secondary)]">
+                    {/* Budget Cap */}
+                    <div className="rounded-lg border border-[var(--border-subtle)]/80 bg-[var(--bg-surface)] p-3 space-y-1.5">
+                      <label className="block text-[11px] font-semibold text-[var(--text-secondary)]">
                         {t("agentWorkbench.prefMaxBudgetCny")}
                       </label>
-                      <input
-                        type="number"
-                        min={0}
-                        step="0.1"
-                        disabled={agentPrefsSaving}
-                        placeholder="e.g. 5.00"
-                        value={
-                          draftWsPrefs.max_budget_micros != null && draftWsPrefs.max_budget_micros > 0
-                            ? String(Number((draftWsPrefs.max_budget_micros / 1_000_000).toFixed(4)))
-                            : ""
-                        }
-                        onChange={(e) => {
-                          const raw = e.target.value.trim();
-                          if (!raw) {
-                            updateDraftWsPrefs({ max_budget_micros: null });
-                            return;
+                      <div className="relative flex items-center">
+                        <span className="pointer-events-none absolute left-2.5 font-mono text-xs font-semibold text-[var(--text-muted)]">
+                          ¥
+                        </span>
+                        <input
+                          type="number"
+                          min={0}
+                          step="0.1"
+                          disabled={agentPrefsSaving}
+                          placeholder={zh ? "例如 5.00，留空表示不限制" : "e.g. 5.00 (empty = unlimited)"}
+                          value={
+                            draftWsPrefs.max_budget_micros != null &&
+                            draftWsPrefs.max_budget_micros > 0
+                              ? String(
+                                  Number((draftWsPrefs.max_budget_micros / 1_000_000).toFixed(4))
+                                )
+                              : ""
                           }
-                          const num = Number(raw);
-                          if (Number.isFinite(num) && num >= 0) {
-                            updateDraftWsPrefs({ max_budget_micros: Math.round(num * 1_000_000) });
-                          }
-                        }}
-                        className="h-9 w-full rounded-lg border border-[var(--border-decorative)] bg-[var(--bg-surface)] px-2.5 text-xs font-mono text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--focus-ring)]"
-                      />
+                          onChange={(e) => {
+                            const raw = e.target.value.trim();
+                            if (!raw) {
+                              updateDraftWsPrefs({ max_budget_micros: null });
+                              return;
+                            }
+                            const num = Number(raw);
+                            if (Number.isFinite(num) && num >= 0) {
+                              updateDraftWsPrefs({
+                                max_budget_micros: Math.round(num * 1_000_000),
+                              });
+                            }
+                          }}
+                          className="h-9 w-full rounded-lg border border-[var(--border-decorative)] bg-[var(--bg-canvas)]/50 pl-6 pr-2.5 text-xs font-mono text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--focus-ring)]"
+                        />
+                      </div>
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-5 pt-1">
-                    <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-[var(--text-primary)]">
-                      <input
-                        type="checkbox"
-                        disabled={agentPrefsSaving}
-                        checked={draftWsPrefs.web_search_enabled ?? true}
-                        onChange={(e) =>
-                          updateDraftWsPrefs({ web_search_enabled: e.target.checked })
-                        }
-                        className="h-4 w-4 rounded accent-[var(--action-primary)]"
-                      />
-                      <span>{t("agentWorkbench.prefWebSearch")}</span>
-                    </label>
-                    <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-[var(--text-primary)]">
-                      <input
-                        type="checkbox"
-                        disabled={agentPrefsSaving}
-                        checked={draftWsPrefs.mcp_enabled ?? true}
-                        onChange={(e) => updateDraftWsPrefs({ mcp_enabled: e.target.checked })}
-                        className="h-4 w-4 rounded accent-[var(--action-primary)]"
-                      />
-                      <span>{t("agentWorkbench.prefMcpEnabled")}</span>
-                    </label>
+                  {/* Unified 3-column Capability Toggles */}
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={prefs.autoCompact}
+                      onClick={() => onUpdate({ autoCompact: !prefs.autoCompact })}
+                      className="flex items-center justify-between gap-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-left transition-colors hover:bg-[var(--bg-subtle)]/40 cursor-pointer"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-[var(--text-primary)]">
+                          <ShieldCheck size={12} className="text-[var(--action-primary)]" aria-hidden="true" />
+                          <span className="truncate">
+                            {zh ? "上下文自动折叠" : "Auto-compact context"}
+                          </span>
+                        </div>
+                        <div className="mt-0.5 truncate text-[10.5px] text-[var(--text-muted)]">
+                          {zh ? "接近上限 80% 时压缩早期结果" : "Compress older outputs at 80%"}
+                        </div>
+                      </div>
+                      <span
+                        aria-hidden="true"
+                        className={`inline-flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors ${
+                          prefs.autoCompact
+                            ? "justify-end bg-[var(--action-primary)]"
+                            : "justify-start bg-[var(--border-subtle)]"
+                        }`}
+                      >
+                        <span className="h-4 w-4 rounded-full bg-[var(--action-on-primary)]" />
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="switch"
+                      disabled={agentPrefsSaving}
+                      aria-checked={draftWsPrefs.web_search_enabled ?? true}
+                      onClick={() =>
+                        updateDraftWsPrefs({
+                          web_search_enabled: !(draftWsPrefs.web_search_enabled ?? true),
+                        })
+                      }
+                      className="flex items-center justify-between gap-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-left transition-colors hover:bg-[var(--bg-subtle)]/40 cursor-pointer disabled:opacity-50"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-[var(--text-primary)]">
+                          <Globe size={12} className="text-[var(--action-primary)]" aria-hidden="true" />
+                          <span className="truncate">
+                            {zh ? "联网考据检索" : "Web Research"}
+                          </span>
+                        </div>
+                        <div className="mt-0.5 truncate text-[10.5px] text-[var(--text-muted)]">
+                          {zh ? "允许代理查询实时资料" : "Allow live web lookup"}
+                        </div>
+                      </div>
+                      <span
+                        aria-hidden="true"
+                        className={`inline-flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors ${
+                          (draftWsPrefs.web_search_enabled ?? true)
+                            ? "justify-end bg-[var(--action-primary)]"
+                            : "justify-start bg-[var(--border-subtle)]"
+                        }`}
+                      >
+                        <span className="h-4 w-4 rounded-full bg-[var(--action-on-primary)]" />
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="switch"
+                      disabled={agentPrefsSaving}
+                      aria-checked={draftWsPrefs.mcp_enabled ?? true}
+                      onClick={() =>
+                        updateDraftWsPrefs({
+                          mcp_enabled: !(draftWsPrefs.mcp_enabled ?? true),
+                        })
+                      }
+                      className="flex items-center justify-between gap-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-left transition-colors hover:bg-[var(--bg-subtle)]/40 cursor-pointer disabled:opacity-50"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-[var(--text-primary)]">
+                          <Wrench size={12} className="text-[var(--action-primary)]" aria-hidden="true" />
+                          <span className="truncate">
+                            {zh ? "挂载外部工具" : "External MCP Tools"}
+                          </span>
+                        </div>
+                        <div className="mt-0.5 truncate text-[10.5px] text-[var(--text-muted)]">
+                          {zh ? "按平台授权启用扩展工具" : "Enable configured MCP tools"}
+                        </div>
+                      </div>
+                      <span
+                        aria-hidden="true"
+                        className={`inline-flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors ${
+                          (draftWsPrefs.mcp_enabled ?? true)
+                            ? "justify-end bg-[var(--action-primary)]"
+                            : "justify-start bg-[var(--border-subtle)]"
+                        }`}
+                      >
+                        <span className="h-4 w-4 rounded-full bg-[var(--action-on-primary)]" />
+                      </span>
+                    </button>
                   </div>
                 </div>
 
+                {/* Per-Agent Overrides */}
                 <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] p-4">
                   <div className="mb-3.5 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] pb-3">
                     <div className="min-w-0">
@@ -987,7 +1505,7 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                           type="button"
                           disabled={agentPrefsSaving}
                           onClick={resetAllAgentPrefs}
-                          className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-decorative)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--text-secondary)] transition-colors hover:border-[var(--border-control)] hover:text-[var(--text-primary)] disabled:opacity-45"
+                          className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-decorative)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--text-secondary)] transition-colors hover:border-[var(--border-control)] hover:text-[var(--text-primary)] disabled:opacity-45 cursor-pointer"
                         >
                           <RotateCcw size={11} aria-hidden="true" />
                           <span>{t("agentWorkbench.agentResetAll")}</span>
@@ -995,9 +1513,12 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                       ) : null}
                       <button
                         type="button"
-                        disabled={agentPrefsSaving || (!agentDirty && Boolean(onSavePreferencesBundle ?? onSaveAgentPrefs))}
+                        disabled={
+                          agentPrefsSaving ||
+                          (!agentDirty && Boolean(onSavePreferencesBundle ?? onSaveAgentPrefs))
+                        }
                         onClick={() => void handleSaveAgentPrefs()}
-                        className="shrink-0 rounded-lg bg-[var(--action-primary)] px-3.5 py-1.5 text-[11px] font-semibold text-[var(--action-on-primary)] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
+                        className="shrink-0 rounded-lg bg-[var(--action-primary)] px-3.5 py-1.5 text-[11px] font-semibold text-[var(--action-on-primary)] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
                       >
                         {agentPrefsSaving
                           ? t("agentWorkbench.agentSavingPrefs")
@@ -1063,6 +1584,27 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                   )}
                 </div>
 
+                {/* Sticky Save Bar when dirty */}
+                {agentDirty ? (
+                  <div className="sticky bottom-0 z-30 flex items-center justify-between gap-3 rounded-xl border border-[var(--action-primary)]/35 bg-[var(--bg-surface)]/95 px-4 py-2.5 shadow-lg backdrop-blur-md">
+                    <span className="text-xs font-medium text-[var(--text-primary)]">
+                      {zh
+                        ? "模型与策略配置有未保存的更改"
+                        : "You have unsaved model & policy changes"}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={agentPrefsSaving}
+                      onClick={() => void handleSaveAgentPrefs()}
+                      className="rounded-lg bg-[var(--action-primary)] px-3.5 py-1.5 text-xs font-semibold text-[var(--action-on-primary)] transition-opacity hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                    >
+                      {agentPrefsSaving
+                        ? t("agentWorkbench.agentSavingPrefs")
+                        : t("agentWorkbench.agentSavePrefs")}
+                    </button>
+                  </div>
+                ) : null}
+
                 {workflows.length > 0 ? (
                   <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] p-4">
                     <div className="mb-2.5 text-xs font-bold text-[var(--text-primary)]">
@@ -1077,7 +1619,10 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                           <div className="flex items-center justify-between gap-2 text-[11.5px] font-bold text-[var(--text-primary)]">
                             <span>{wf.title}</span>
                             <span className="text-[10.5px] font-normal tabular-nums text-[var(--text-muted)]">
-                              {t("agentWorkbench.workflowNodeCount", wf.nodes?.length ?? wf.node_count ?? 0)}
+                              {t(
+                                "agentWorkbench.workflowNodeCount",
+                                wf.nodes?.length ?? wf.node_count ?? 0
+                              )}
                             </span>
                           </div>
                           {wf.nodes && wf.nodes.length > 0 ? (
@@ -1111,7 +1656,9 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                                       {resolved.model ? (
                                         <span className="inline-flex items-center gap-1">
                                           <ModelBrandIcon
-                                            name={resolved.model.upstreamName || resolved.model.label}
+                                            name={
+                                              resolved.model.upstreamName || resolved.model.label
+                                            }
                                             provider={resolved.model.provider}
                                             size={12}
                                           />
@@ -1219,28 +1766,9 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
               </div>
             ) : null}
 
+            {/* TAB 4: WALLET, ANALYTICS CHARTS & PAGINATED RECEIPTS */}
             {tab === "billing" ? (
-              <div className="flex min-h-0 flex-1 flex-col gap-3.5">
-                <div className="flex shrink-0 items-center justify-between">
-                  <div className="flex items-center gap-2 text-xs font-bold text-[var(--text-primary)]">
-                    <Wallet size={14} className="text-[var(--action-primary)]" aria-hidden="true" />
-                    <span>{t("agentWorkbench.walletBalance")}</span>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={effectiveWalletLoading}
-                    onClick={handleRefreshBilling}
-                    className="inline-flex items-center gap-1 rounded-md border border-[var(--border-decorative)] px-2 py-1 text-[11px] font-semibold text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-subtle)] disabled:opacity-50 cursor-pointer"
-                  >
-                    <RefreshCw
-                      size={11}
-                      className={effectiveWalletLoading ? "animate-spin" : ""}
-                      aria-hidden="true"
-                    />
-                    <span>{t("common.refresh")}</span>
-                  </button>
-                </div>
-
+              <div className="flex flex-col gap-3.5">
                 {effectiveWalletLoading && !effectiveWallet ? (
                   <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] p-4 text-xs text-[var(--text-muted)]">
                     {t("agentWorkbench.walletLoading")}
@@ -1260,7 +1788,9 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                         onRetry={handleRefreshBilling}
                       />
                     ) : null}
-                    <div className="grid shrink-0 grid-cols-2 gap-2.5 sm:grid-cols-4">
+
+                    {/* 4 KPI Cards */}
+                    <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
                       <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] p-3">
                         <div className="text-[10.5px] text-[var(--text-muted)]">
                           {t("agentWorkbench.walletBalance")}
@@ -1326,6 +1856,20 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                       </div>
                     </div>
 
+                    {/* Interactive Consumption Analytics Charts */}
+                    <BillingAnalyticsCharts
+                      analytics={effectiveWallet.analytics}
+                      range={analyticsRange}
+                      onChangeRange={(nextRange) => {
+                        setAnalyticsRange(nextRange);
+                      }}
+                      loading={pagedLoading}
+                      zh={zh}
+                      resolveModelLabel={resolveModelLabel}
+                      resolveModelSpec={resolveModelSpec}
+                    />
+
+                    {/* Paginated Usage Receipts Table */}
                     {(() => {
                       const rows = effectiveWallet.recent_receipts ?? [];
                       const totalReceipts =
@@ -1350,8 +1894,8 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                           : Math.min(totalReceipts, startIdx + rows.length - 1);
 
                       return (
-                        <div className="flex min-h-[220px] flex-1 flex-col overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)]">
-                          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)]/55 px-3.5 py-2.5">
+                        <div className="flex flex-col overflow-visible rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)]">
+                          <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)]/55 px-3.5 py-2.5 rounded-t-xl">
                             <div className="flex items-center gap-2">
                               <span className="text-xs font-bold text-[var(--text-primary)]">
                                 {zh ? "运行计费明细" : "Usage Billing Receipts"}
@@ -1368,11 +1912,11 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                           </div>
 
                           {rows.length === 0 ? (
-                            <div className="flex flex-1 items-center justify-center p-6 text-center text-xs text-[var(--text-muted)]">
+                            <div className="flex items-center justify-center p-6 text-center text-xs text-[var(--text-muted)]">
                               {t("agentWorkbench.noReceipts")}
                             </div>
                           ) : (
-                            <div className="min-h-0 flex-1 overflow-y-auto">
+                            <div className="max-h-[380px] overflow-y-auto">
                               <table className="w-full border-collapse text-left text-xs">
                                 <thead className="sticky top-0 z-10 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)]/95 backdrop-blur-xs text-[10.5px] font-semibold text-[var(--text-muted)]">
                                   <tr>
@@ -1463,7 +2007,8 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                             </div>
                           )}
 
-                          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)]/55 px-3.5 py-2 text-[11px] text-[var(--text-muted)]">
+                          {/* Pagination Footer with Upward Page Size Dropdown */}
+                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-b-xl border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)]/55 px-3.5 py-2 text-[11px] text-[var(--text-muted)]">
                             <div className="flex items-center gap-2.5">
                               <span className="font-mono tabular-nums">
                                 {totalReceipts > 0
@@ -1474,25 +2019,61 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                                     ? "暂无记录"
                                     : "No records"}
                               </span>
-                              <div className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-0.5">
-                                {[10, 20, 50].map((size) => (
-                                  <button
-                                    key={size}
-                                    type="button"
-                                    onClick={() => {
-                                      setReceiptsPageSize(size);
-                                      setReceiptsPage(1);
-                                    }}
-                                    className={`rounded px-1.5 py-0.5 font-mono text-[10.5px] tabular-nums transition-colors cursor-pointer ${
-                                      receiptsPageSize === size
-                                        ? "bg-[var(--action-primary)] font-semibold text-[var(--action-on-primary)]"
-                                        : "text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]"
+
+                              {/* Page-size Custom Dropdown */}
+                              <div ref={pageSizeDropdownRef} className="relative">
+                                <button
+                                  type="button"
+                                  aria-haspopup="listbox"
+                                  aria-expanded={pageSizeDropdownOpen}
+                                  aria-label={zh ? "每页展示条数" : "Rows per page"}
+                                  onClick={() => setPageSizeDropdownOpen((v) => !v)}
+                                  className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border-decorative)] bg-[var(--bg-surface)] px-2.5 py-1 font-mono text-[11px] font-semibold tabular-nums text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-subtle)] cursor-pointer"
+                                >
+                                  <span>
+                                    {zh ? `每页 ${receiptsPageSize} 条` : `${receiptsPageSize} / page`}
+                                  </span>
+                                  <ChevronDown
+                                    size={12}
+                                    className={`text-[var(--text-muted)] transition-transform duration-150 ${
+                                      pageSizeDropdownOpen ? "rotate-180" : ""
                                     }`}
+                                    aria-hidden="true"
+                                  />
+                                </button>
+
+                                {pageSizeDropdownOpen ? (
+                                  <div
+                                    role="listbox"
+                                    aria-label={zh ? "选择每页条数" : "Select page size"}
+                                    className="absolute bottom-[calc(100%+4px)] left-0 z-40 min-w-[118px] rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-surface)] p-1 shadow-xl"
                                   >
-                                    {size}
-                                    {zh ? "条" : ""}
-                                  </button>
-                                ))}
+                                    {[10, 20, 50, 100].map((size) => {
+                                      const selected = receiptsPageSize === size;
+                                      return (
+                                        <button
+                                          key={size}
+                                          type="button"
+                                          role="option"
+                                          aria-selected={selected}
+                                          onClick={() => {
+                                            setReceiptsPageSize(size);
+                                            setReceiptsPage(1);
+                                            setPageSizeDropdownOpen(false);
+                                          }}
+                                          className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 font-mono text-[11px] tabular-nums transition-colors cursor-pointer ${
+                                            selected
+                                              ? "bg-[var(--action-primary)]/12 font-semibold text-[var(--action-primary)]"
+                                              : "text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]/65 hover:text-[var(--text-primary)]"
+                                          }`}
+                                        >
+                                          <span>{zh ? `${size} 条 / 页` : `${size} rows`}</span>
+                                          {selected ? <Check size={12} aria-hidden="true" /> : null}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                ) : null}
                               </div>
                             </div>
 
@@ -1534,36 +2115,239 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
               </div>
             ) : null}
 
+            {/* TAB 5: APPEARANCE & MOTION */}
             {tab === "appearance" ? (
-              <div className="flex flex-col gap-2.5">
-                <div className="text-xs font-bold text-[var(--text-primary)]">
-                  {zh ? "智能体运行动效方案（实时切换）" : "Agent Motion Style"}
+              <div className="flex flex-col gap-4">
+                {/* Theme & Language Row */}
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                  {/* Light / Dark Theme Cards */}
+                  <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] p-3.5 space-y-2.5">
+                    <div className="text-xs font-bold text-[var(--text-primary)]">
+                      {zh ? "界面主题外观" : "Interface Theme"}
+                    </div>
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setThemeMode("light");
+                          onUpdate({ dark: false });
+                        }}
+                        className={`rounded-xl border p-2.5 text-left transition-all cursor-pointer ${
+                          themeMode !== "dark"
+                            ? "border-[var(--action-primary)] bg-[var(--action-primary)]/8 ring-1 ring-[var(--action-primary)]/25"
+                            : "border-[var(--border-decorative)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)]/40"
+                        }`}
+                      >
+                        <div className="settings-theme-preview-light mb-2 overflow-hidden rounded-lg">
+                          <div className="settings-preview-bar flex h-3 items-center gap-1 px-1.5">
+                            <span className="h-1.5 w-1.5 rounded-full settings-preview-accent" />
+                            <span className="h-1 w-6 rounded bg-current opacity-20" />
+                          </div>
+                          <div className="grid grid-cols-[1fr_2fr] gap-1 p-1.5">
+                            <div className="settings-preview-block h-6 rounded" />
+                            <div className="settings-preview-block h-6 rounded" />
+                          </div>
+                        </div>
+                        <div className="flex items-center justify-between gap-1 text-xs font-bold text-[var(--text-primary)]">
+                          <span className="inline-flex items-center gap-1.5">
+                            <Sun size={12} className="text-[var(--accent-gold)]" aria-hidden="true" />
+                            <span>{zh ? "浅色宣纸" : "Light Paper"}</span>
+                          </span>
+                          {themeMode !== "dark" ? (
+                            <Check size={12} className="text-[var(--action-primary)]" aria-hidden="true" />
+                          ) : null}
+                        </div>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setThemeMode("dark");
+                          onUpdate({ dark: true });
+                        }}
+                        className={`rounded-xl border p-2.5 text-left transition-all cursor-pointer ${
+                          themeMode === "dark"
+                            ? "border-[var(--action-primary)] bg-[var(--action-primary)]/8 ring-1 ring-[var(--action-primary)]/25"
+                            : "border-[var(--border-decorative)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)]/40"
+                        }`}
+                      >
+                        <div className="settings-theme-preview-dark mb-2 overflow-hidden rounded-lg">
+                          <div className="settings-preview-bar flex h-3 items-center gap-1 px-1.5">
+                            <span className="h-1.5 w-1.5 rounded-full settings-preview-accent" />
+                            <span className="h-1 w-6 rounded bg-current opacity-25" />
+                          </div>
+                          <div className="grid grid-cols-[1fr_2fr] gap-1 p-1.5">
+                            <div className="settings-preview-block h-6 rounded" />
+                            <div className="settings-preview-block h-6 rounded" />
+                          </div>
+                        </div>
+                        <div className="flex items-center justify-between gap-1 text-xs font-bold text-[var(--text-primary)]">
+                          <span className="inline-flex items-center gap-1.5">
+                            <Moon size={12} className="text-[var(--action-primary)]" aria-hidden="true" />
+                            <span>{zh ? "深邃墨夜" : "Dark Ink"}</span>
+                          </span>
+                          {themeMode === "dark" ? (
+                            <Check size={12} className="text-[var(--action-primary)]" aria-hidden="true" />
+                          ) : null}
+                        </div>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Language Switcher */}
+                  <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] p-3.5 space-y-2.5">
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-[var(--text-primary)]">
+                      <Languages size={13} className="text-[var(--action-primary)]" aria-hidden="true" />
+                      <span>{zh ? "界面语言" : "Interface Language"}</span>
+                    </div>
+                    <div className="grid grid-cols-1 gap-2">
+                      {[
+                        {
+                          code: "zh-CN" as const,
+                          lang: "zh" as const,
+                          title: "简体中文",
+                          desc: "面向中文长篇创作的术语与排版体例",
+                        },
+                        {
+                          code: "en-US" as const,
+                          lang: "en" as const,
+                          title: "English",
+                          desc: "English workspace labels and telemetry",
+                        },
+                      ].map((item) => {
+                        const active = item.lang === "zh" ? zh : !zh;
+                        return (
+                          <button
+                            key={item.code}
+                            type="button"
+                            onClick={() => {
+                              setLocale(item.code);
+                              onUpdate({ lang: item.lang });
+                            }}
+                            className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-left transition-all cursor-pointer ${
+                              active
+                                ? "border-[var(--action-primary)] bg-[var(--action-primary)]/8 ring-1 ring-[var(--action-primary)]/20"
+                                : "border-[var(--border-decorative)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)]/40"
+                            }`}
+                          >
+                            <div>
+                              <div className="text-xs font-bold text-[var(--text-primary)]">
+                                {item.title}
+                              </div>
+                              <div className="mt-0.5 text-[10.5px] text-[var(--text-muted)]">
+                                {item.desc}
+                              </div>
+                            </div>
+                            {active ? (
+                              <span className="rounded-full bg-[var(--action-primary)]/15 px-2 py-0.5 text-[10px] font-semibold text-[var(--action-primary)]">
+                                {zh ? "已选用" : "Active"}
+                              </span>
+                            ) : null}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
                 </div>
-                <div className="grid grid-cols-2 gap-2.5">
-                  {MOTION_PACKS.map((pk) => (
-                    <button
-                      key={pk.id}
-                      type="button"
-                      className={`flex flex-col gap-1.5 rounded-xl border p-3 text-left ${
-                        prefs.animPack === pk.id
-                          ? "border-[var(--action-primary)] bg-[var(--action-primary)]/8"
-                          : "border-[var(--border-decorative)] bg-[var(--bg-paper)]"
-                      }`}
-                      onClick={() => onUpdate({ animPack: pk.id })}
-                    >
-                      <div className="flex items-center gap-2">
-                        <AgentMotionIcon kind="think" pack={pk.id} />
-                        <AgentMotionIcon kind="run" pack={pk.id} />
-                        <AgentMotionIcon kind="spawn" pack={pk.id} />
-                        <span className="text-xs font-bold text-[var(--action-primary)]">
-                          {zh ? pk.nameZh : pk.nameEn}
-                        </span>
+
+                {/* Motion Pack Selector */}
+                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-[var(--text-primary)]">
+                      {zh ? "智能体运行动效方案（实时切换）" : "Agent Motion Style"}
+                    </span>
+                    <span className="text-[11px] text-[var(--text-muted)]">
+                      {zh ? "影响思维推演、工具执行与派发动画" : "Controls thinking & execution motion"}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    {MOTION_PACKS.map((pk) => {
+                      const active = prefs.animPack === pk.id;
+                      return (
+                        <button
+                          key={pk.id}
+                          type="button"
+                          className={`flex flex-col gap-2 rounded-xl border p-3 text-left transition-all cursor-pointer ${
+                            active
+                              ? "border-[var(--action-primary)] bg-[var(--action-primary)]/8 ring-1 ring-[var(--action-primary)]/25"
+                              : "border-[var(--border-decorative)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)]/40"
+                          }`}
+                          onClick={() => onUpdate({ animPack: pk.id })}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                              <AgentMotionIcon kind="think" pack={pk.id} />
+                              <AgentMotionIcon kind="run" pack={pk.id} />
+                              <AgentMotionIcon kind="spawn" pack={pk.id} />
+                              <span className="text-xs font-bold text-[var(--text-primary)]">
+                                {zh ? pk.nameZh : pk.nameEn}
+                              </span>
+                            </div>
+                            <span
+                              className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
+                                active
+                                  ? "bg-[var(--action-primary)]/15 text-[var(--action-primary)]"
+                                  : "bg-[var(--bg-canvas)] text-[var(--text-muted)]"
+                              }`}
+                            >
+                              {active ? (zh ? "当前" : "Active") : zh ? pk.tagZh : pk.tagEn}
+                            </span>
+                          </div>
+                          <span className="text-[11px] text-[var(--text-muted)]">
+                            {zh ? pk.descZh : pk.descEn}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Live Motion Stage Preview */}
+                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-[var(--text-primary)]">
+                      {zh ? "实时动效预览舞台" : "Live Motion Preview Stage"}
+                    </span>
+                    <span className="text-[10.5px] font-medium text-[var(--action-primary)]">
+                      {MOTION_PACKS.find((p) => p.id === prefs.animPack)?.[
+                        zh ? "nameZh" : "nameEn"
+                      ] ?? prefs.animPack}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                    {[
+                      {
+                        kind: "think" as const,
+                        title: zh ? "深度推演中" : "Reasoning",
+                        sub: zh ? "上下文锚定与情节推算" : "Context synthesis",
+                      },
+                      {
+                        kind: "run" as const,
+                        title: zh ? "工具执行中" : "Tool Calling",
+                        sub: zh ? "写入设定账本与章纲" : "Updating canon & outline",
+                      },
+                      {
+                        kind: "spawn" as const,
+                        title: zh ? "派发子代理" : "Delegating",
+                        sub: zh ? "长篇主笔并行起草正文" : "Parallel drafting worker",
+                      },
+                    ].map((stage) => (
+                      <div
+                        key={stage.kind}
+                        className="flex items-center gap-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2.5"
+                      >
+                        <AgentMotionIcon kind={stage.kind} pack={prefs.animPack} />
+                        <div className="min-w-0">
+                          <div className="truncate text-[11.5px] font-semibold text-[var(--text-primary)]">
+                            {stage.title}
+                          </div>
+                          <div className="mt-0.5 truncate text-[10px] text-[var(--text-muted)]">
+                            {stage.sub}
+                          </div>
+                        </div>
                       </div>
-                      <span className="text-[11px] text-[var(--text-muted)]">
-                        {zh ? pk.descZh : pk.descEn}
-                      </span>
-                    </button>
-                  ))}
+                    ))}
+                  </div>
                 </div>
               </div>
             ) : null}

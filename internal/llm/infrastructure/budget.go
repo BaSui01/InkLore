@@ -1645,10 +1645,23 @@ func (r *BudgetRepository) AdjustWallet(ctx context.Context, tenant, userID stri
 }
 
 func (r *BudgetRepository) GetCreatorWalletSummary(ctx context.Context, tenant, userID string) (d.CreatorWalletSummary, error) {
-	return r.GetCreatorWalletSummaryPage(ctx, tenant, userID, 1, 20)
+	return r.GetCreatorWalletSummaryQuery(ctx, tenant, userID, 1, 20, "auto")
 }
 
 func (r *BudgetRepository) GetCreatorWalletSummaryPage(ctx context.Context, tenant, userID string, page, pageSize int) (d.CreatorWalletSummary, error) {
+	return r.GetCreatorWalletSummaryQuery(ctx, tenant, userID, page, pageSize, "auto")
+}
+
+func normalizeWalletAnalyticsRange(rangeKey string) string {
+	switch strings.ToLower(strings.TrimSpace(rangeKey)) {
+	case "24h", "7d", "30d", "all":
+		return strings.ToLower(strings.TrimSpace(rangeKey))
+	default:
+		return "auto"
+	}
+}
+
+func (r *BudgetRepository) GetCreatorWalletSummaryQuery(ctx context.Context, tenant, userID string, page, pageSize int, rangeKey string) (d.CreatorWalletSummary, error) {
 	if page < 1 {
 		page = 1
 	}
@@ -1657,6 +1670,7 @@ func (r *BudgetRepository) GetCreatorWalletSummaryPage(ctx context.Context, tena
 	} else if pageSize > 100 {
 		pageSize = 100
 	}
+	rangeKey = normalizeWalletAnalyticsRange(rangeKey)
 	db, err := r.budgetDB(ctx, false)
 	if err != nil {
 		return d.CreatorWalletSummary{}, err
@@ -1777,6 +1791,12 @@ func (r *BudgetRepository) GetCreatorWalletSummaryPage(ctx context.Context, tena
 			CreatedAt:         timeutil.FormatAPI(rec.CreatedAt),
 		})
 	}
+
+	analytics, err := queryCreatorWalletAnalytics(db, tenant, userID, rangeKey)
+	if err != nil {
+		return d.CreatorWalletSummary{}, err
+	}
+
 	return d.CreatorWalletSummary{
 		Wallet:               wallet,
 		GroupName:            row.GroupName,
@@ -1787,7 +1807,163 @@ func (r *BudgetRepository) GetCreatorWalletSummaryPage(ctx context.Context, tena
 		ReceiptsTotal:        totalReceipts,
 		ReceiptsPage:         page,
 		ReceiptsPageSize:     pageSize,
+		Analytics:            analytics,
 	}, nil
+}
+
+func queryCreatorWalletAnalytics(db *gorm.DB, tenant, userID, rangeKey string) (*d.CreatorWalletAnalytics, error) {
+	now := time.Now().UTC()
+	var since *time.Time
+	switch rangeKey {
+	case "24h":
+		t := now.Add(-24 * time.Hour)
+		since = &t
+	case "7d":
+		t := now.Add(-7 * 24 * time.Hour)
+		since = &t
+	case "30d":
+		t := now.Add(-30 * 24 * time.Hour)
+		since = &t
+	}
+
+	whereClause := "tenant_id=? AND actor_user_id=?"
+	args := []any{tenant, userID}
+	if since != nil {
+		whereClause += " AND created_at>=?"
+		args = append(args, *since)
+	}
+
+	var modelRows []struct {
+		ModelID           string
+		RequestCount      int64
+		InputTokens       int64
+		OutputTokens      int64
+		CachedInputTokens int64
+		CostNanoUSD       int64
+		CostMicros        int64
+	}
+	if err := db.Raw(`SELECT model_id,
+			COUNT(*) AS request_count,
+			COALESCE(SUM(input_tokens),0) AS input_tokens,
+			COALESCE(SUM(output_tokens),0) AS output_tokens,
+			COALESCE(SUM(cached_input_tokens),0) AS cached_input_tokens,
+			COALESCE(SUM(cost_nano_usd),0) AS cost_nano_usd,
+			COALESCE(SUM(cost_micros),0) AS cost_micros
+		FROM llm_usage_records
+		WHERE `+whereClause+`
+		GROUP BY model_id
+		ORDER BY cost_nano_usd DESC, request_count DESC`, args...).Scan(&modelRows).Error; err != nil {
+		return nil, err
+	}
+
+	byModel := make([]d.CreatorWalletModelStat, 0, len(modelRows))
+	analytics := &d.CreatorWalletAnalytics{
+		Range:       rangeKey,
+		Granularity: "hour",
+		Series:      make([]d.CreatorWalletTrendPoint, 0),
+		ByModel:     byModel,
+	}
+	for _, mr := range modelRows {
+		analytics.TotalRequests += mr.RequestCount
+		analytics.TotalInputTokens += mr.InputTokens
+		analytics.TotalOutputTokens += mr.OutputTokens
+		analytics.TotalCachedTokens += mr.CachedInputTokens
+		analytics.TotalCostNanoUSD += mr.CostNanoUSD
+		analytics.TotalCostMicros += mr.CostMicros
+		analytics.ByModel = append(analytics.ByModel, d.CreatorWalletModelStat{
+			ModelID:           mr.ModelID,
+			RequestCount:      mr.RequestCount,
+			InputTokens:       mr.InputTokens,
+			OutputTokens:      mr.OutputTokens,
+			CachedInputTokens: mr.CachedInputTokens,
+			CostNanoUSD:       mr.CostNanoUSD,
+			CostMicros:        mr.CostMicros,
+		})
+	}
+
+	var hourlyRows []struct {
+		Bucket            string
+		RequestCount      int64
+		InputTokens       int64
+		OutputTokens      int64
+		CachedInputTokens int64
+		CostNanoUSD       int64
+		CostMicros        int64
+	}
+	if err := db.Raw(`SELECT to_char(date_trunc('hour', created_at AT TIME ZONE 'Asia/Shanghai'), 'YYYY-MM-DD HH24:00') AS bucket,
+			COUNT(*) AS request_count,
+			COALESCE(SUM(input_tokens),0) AS input_tokens,
+			COALESCE(SUM(output_tokens),0) AS output_tokens,
+			COALESCE(SUM(cached_input_tokens),0) AS cached_input_tokens,
+			COALESCE(SUM(cost_nano_usd),0) AS cost_nano_usd,
+			COALESCE(SUM(cost_micros),0) AS cost_micros
+		FROM llm_usage_records
+		WHERE `+whereClause+`
+		GROUP BY 1
+		ORDER BY 1 ASC`, args...).Scan(&hourlyRows).Error; err != nil {
+		return nil, err
+	}
+
+	distinctDays := make(map[string]struct{}, len(hourlyRows))
+	for _, hr := range hourlyRows {
+		if len(hr.Bucket) >= 10 {
+			distinctDays[hr.Bucket[:10]] = struct{}{}
+		}
+	}
+
+	useHourly := rangeKey == "24h" || len(distinctDays) <= 2
+	if useHourly {
+		analytics.Granularity = "hour"
+		singleDay := len(distinctDays) <= 1
+		for _, hr := range hourlyRows {
+			label := hr.Bucket
+			if len(hr.Bucket) >= 16 {
+				if singleDay {
+					label = hr.Bucket[11:16]
+				} else {
+					label = hr.Bucket[5:7] + "/" + hr.Bucket[8:10] + " " + hr.Bucket[11:16]
+				}
+			}
+			analytics.Series = append(analytics.Series, d.CreatorWalletTrendPoint{
+				Bucket:            hr.Bucket,
+				Label:             label,
+				RequestCount:      hr.RequestCount,
+				InputTokens:       hr.InputTokens,
+				OutputTokens:      hr.OutputTokens,
+				CachedInputTokens: hr.CachedInputTokens,
+				CostNanoUSD:       hr.CostNanoUSD,
+				CostMicros:        hr.CostMicros,
+			})
+		}
+		return analytics, nil
+	}
+
+	analytics.Granularity = "day"
+	dayIndex := make(map[string]int, len(distinctDays))
+	for _, hr := range hourlyRows {
+		dateKey := hr.Bucket
+		label := hr.Bucket
+		if len(hr.Bucket) >= 10 {
+			dateKey = hr.Bucket[:10]
+			label = hr.Bucket[5:7] + "/" + hr.Bucket[8:10]
+		}
+		idx, exists := dayIndex[dateKey]
+		if !exists {
+			idx = len(analytics.Series)
+			dayIndex[dateKey] = idx
+			analytics.Series = append(analytics.Series, d.CreatorWalletTrendPoint{
+				Bucket: dateKey,
+				Label:  label,
+			})
+		}
+		analytics.Series[idx].RequestCount += hr.RequestCount
+		analytics.Series[idx].InputTokens += hr.InputTokens
+		analytics.Series[idx].OutputTokens += hr.OutputTokens
+		analytics.Series[idx].CachedInputTokens += hr.CachedInputTokens
+		analytics.Series[idx].CostNanoUSD += hr.CostNanoUSD
+		analytics.Series[idx].CostMicros += hr.CostMicros
+	}
+	return analytics, nil
 }
 
 func ensureCreatorWalletRow(db *gorm.DB, tenantID, userID string, now time.Time) error {

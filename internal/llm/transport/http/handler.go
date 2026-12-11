@@ -779,6 +779,7 @@ func (h *Handler) creatorWallet(c *gin.Context) {
 		return
 	}
 	page, pageSize := 1, 20
+	rangeKey := "auto"
 	for key, vals := range query {
 		switch key {
 		case "page":
@@ -803,12 +804,25 @@ func (h *Handler) creatorWallet(c *gin.Context) {
 				return
 			}
 			pageSize = v
+		case "range":
+			if len(vals) != 1 {
+				response.Fail(c, bad())
+				return
+			}
+			candidate := strings.ToLower(strings.TrimSpace(vals[0]))
+			switch candidate {
+			case "auto", "24h", "7d", "30d", "all":
+				rangeKey = candidate
+			default:
+				response.Fail(c, bad())
+				return
+			}
 		default:
 			response.Fail(c, bad())
 			return
 		}
 	}
-	out, err := h.Budget.GetCreatorWalletSummaryPage(c.Request.Context(), p, page, pageSize)
+	out, err := h.Budget.GetCreatorWalletSummaryQuery(c.Request.Context(), p, page, pageSize, rangeKey)
 	if err != nil {
 		response.Fail(c, err)
 		return
