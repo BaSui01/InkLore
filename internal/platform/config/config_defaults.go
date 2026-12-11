@@ -244,7 +244,6 @@ func (c *Config) setDefaults() {
 	if c.BackgroundTask.StatsAggregationIntervalMinutes <= 0 {
 		c.BackgroundTask.StatsAggregationIntervalMinutes = 15
 	}
-	c.setVideoPollingDefaults()
 	if c.BackgroundTask.StatsAggregationLookbackDays <= 0 {
 		c.BackgroundTask.StatsAggregationLookbackDays = 7
 	}

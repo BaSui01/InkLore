@@ -24,10 +24,6 @@ type Config struct {
 	WebSocket      WebSocketConfig      `yaml:"websocket"`
 	Queue          QueueConfig          `yaml:"queue"`
 	ModelRuntime   ModelRuntimeConfig   `yaml:"model_runtime"`
-	// Cutout 抠图与图像分割外部服务配置
-	Cutout CutoutConfig `yaml:"cutout"`
-	// FeishuSync 飞书表格款式数据同步配置
-	FeishuSync FeishuSyncConfig `yaml:"feishu_sync"`
 	// MCPServer 内部 MCP 基础安全配置
 	MCPServer MCPServerConfig `yaml:"mcp_server"`
 	// WebSearch 外部网络检索（Firecrawl / Tavily / Searxng）配置
@@ -246,24 +242,6 @@ type RateLimitConfig struct {
 	TrustedProxyCIDRs []string `yaml:"trusted_proxy_cidrs"`
 	AICapacity        int      `yaml:"ai_capacity"`
 	AIPerMinute       int      `yaml:"ai_per_minute"`
-}
-
-// CutoutConfig 抠图与图像分割外部服务配置
-type CutoutConfig struct {
-	Enabled        bool   `yaml:"enabled"`
-	WorkerURL      string `yaml:"worker_url"`
-	Model          string `yaml:"model"`
-	AuthToken      string `yaml:"auth_token"`
-	TimeoutSeconds int    `yaml:"timeout_seconds"`
-}
-
-// FeishuSyncConfig 飞书表格款式数据同步配置
-type FeishuSyncConfig struct {
-	AppID     string `yaml:"app_id"`
-	AppSecret string `yaml:"app_secret"`
-	SheetURL  string `yaml:"sheet_url"`
-	SheetName string `yaml:"sheet_name"`
-	SheetKind string `yaml:"sheet_kind"`
 }
 
 // MCPServerConfig 内部 MCP 基础安全与鉴权配置

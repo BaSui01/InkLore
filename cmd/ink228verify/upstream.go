@@ -60,7 +60,7 @@ func checkMockUpstream(ctx context.Context, db *gorm.DB, resolver llminfra.Tenan
 		return db.WithContext(ctx).Exec("UPDATE llm_channels SET base_url=? WHERE tenant_id=? AND id=?", baseURL, f.tenant, f.channel).Error
 	}
 	for i, f := range fixtures {
-		if err := update(f, "ollama", servers[i].server.URL+"/v1"); err != nil {
+		if err := update(f, "openai", servers[i].server.URL+"/v1"); err != nil {
 			return fmt.Errorf("set isolated provider endpoint: %w", err)
 		}
 	}
@@ -138,10 +138,10 @@ func checkCatalogSSRFPreflight(ctx context.Context) error {
 	secure := httptest.NewTLSServer(handler)
 	defer secure.Close()
 
-	// Even an operator-supplied explicit Ollama URL must not inherit the
-	// default omitted-URL local exception.
+	// Even an operator-supplied explicit private/local URL must not inherit a
+	// local exception in catalog SSRF validation.
 	for _, endpoint := range []string{plain.URL + "/v1", secure.URL + "/v1"} {
-		for _, protocol := range []string{"openai", "anthropic", "gemini", "ollama"} {
+		for _, protocol := range []string{"openai", "responses", "anthropic", "gemini", "interactions"} {
 			_, err := llminfra.FetchUpstreamModels(ctx, llmdomain.UpstreamModelsQuery{
 				Protocol: protocol, BaseURL: endpoint, APIKey: "ci-only-not-a-secret",
 			})

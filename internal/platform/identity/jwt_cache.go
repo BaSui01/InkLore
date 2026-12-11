@@ -3,6 +3,7 @@ package identity
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"reflect"
 	"slices"
 	"sync"
@@ -265,7 +266,9 @@ func (c *authCache) invalidateSessions(ctx context.Context, sessionIDs []string)
 		pipe.Del(rctx, authCacheSessionPrefix+sid)
 		pipe.Set(rctx, authCacheRevokedPrefix+sid, "1", AccessLifetime)
 	}
-	_, _ = pipe.Exec(rctx)
+	if _, err := pipe.Exec(rctx); err != nil {
+		slog.ErrorContext(ctx, "authCache redis session revocation failed", "count", len(unique), "error", err)
+	}
 }
 
 func (c *authCache) invalidateUser(ctx context.Context, tenantID, userID string) {
@@ -285,7 +288,9 @@ func (c *authCache) invalidateUser(ctx context.Context, tenantID, userID string)
 		pipe.Del(rctx, authCacheSessionPrefix+sid)
 		pipe.Set(rctx, authCacheRevokedPrefix+sid, "1", AccessLifetime)
 	}
-	_, _ = pipe.Exec(rctx)
+	if _, err := pipe.Exec(rctx); err != nil {
+		slog.ErrorContext(ctx, "authCache redis user session invalidation failed", "tenant_id", tenantID, "count", len(sids), "error", err)
+	}
 }
 
 func (s *Service) invalidateSession(ctx context.Context, sessionID string) {

@@ -96,6 +96,7 @@ func Open(ctx context.Context, opts Options) (*gorm.DB, error) {
 
 	// SQL parameters and PostgreSQL error detail can contain private payloads.
 	// Emit only safe operation metadata; never interpolate driver errors or SQL.
+	telemetry.slowThreshMs.Store(opts.SlowThreshold.Milliseconds())
 	gormLog := safeSQLLogger{level: gormlogger.Warn, slow: opts.SlowThreshold}
 
 	db, err := gorm.Open(postgres.Open(opts.DSN), &gorm.Config{

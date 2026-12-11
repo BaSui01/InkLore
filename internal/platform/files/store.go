@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net/http"
 	"time"
 
 	"github.com/google/uuid"
@@ -169,8 +170,11 @@ func (s *Service) Open(ctx context.Context, p identity.Principal, id string) (Op
 			return Opened{}, err
 		}
 		defer func() { _ = resp.Body.Close() }()
-		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone {
 			return Opened{}, missing()
+		}
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return Opened{}, pe.Wrap(fmt.Errorf("object store returned status %d", resp.StatusCode), http.StatusBadGateway, "platform.storage_unavailable", "platform.storage_unavailable")
 		}
 		data, err := io.ReadAll(io.LimitReader(resp.Body, OutputLimit+1))
 		if err != nil {

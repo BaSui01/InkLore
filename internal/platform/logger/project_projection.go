@@ -37,7 +37,9 @@ func isProjectedEvent(msg string) bool {
 		"llm_upstream_failed",
 		"llm_breaker_tripped",
 		"mcp_call_failed",
-		"agent_node_failed":
+		"agent_node_failed",
+		"database_slow_query",
+		"database_query_failed":
 		return true
 	default:
 		return false

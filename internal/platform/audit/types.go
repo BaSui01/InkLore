@@ -97,6 +97,7 @@ const (
 	ActionRevokeSessions      = "platform.sessions_revoked"
 	ActionBootstrap           = "system.bootstrap"
 	ActionPasswordChanged     = "auth.password_changed"
+	ActionProfileUpdated      = "auth.profile_updated"
 	ActionTenantSwitched      = "auth.tenant_switched"
 	ActionMailSettingsUpdated = "platform.mail_settings_updated"
 	ActionMailTestSent        = "platform.mail_test_sent"
