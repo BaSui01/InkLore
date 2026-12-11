@@ -393,6 +393,9 @@ func buildToolArgsPreview(toolKey string, rawArgs json.RawMessage) (string, map[
 		}
 		return "委派子智能体", preview
 	case "ask_user":
+		if items, ok := parsed["questions"].([]any); ok && len(items) >= 2 {
+			return fmt.Sprintf("向作者发起确认提问（共 %d 项）", len(items)), preview
+		}
 		return "向作者发起确认提问", preview
 	case "web_research":
 		target := truncatePreviewRunes(previewString(parsed, "query", "url"), 26)

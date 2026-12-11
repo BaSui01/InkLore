@@ -382,7 +382,8 @@ func (e *ToolExecutor) ToolExecutionStatus(ctx context.Context, tenantID string,
 	}
 	if view.ToolKey == d.ClarificationToolKey {
 		if view.SideEffect == string(d.SideEffectReadOnly) && !view.ApprovalRequired &&
-			sameSchema(view.InputSchema, d.ClarificationInputSchema) && sameSchema(view.OutputSchema, d.ClarificationOutputSchema) {
+			(sameSchema(view.InputSchema, d.ClarificationInputSchema) || sameSchema(view.InputSchema, d.ClarificationLegacyInputSchema)) &&
+			sameSchema(view.OutputSchema, d.ClarificationOutputSchema) {
 			return d.ToolExecutionAvailable
 		}
 		return d.ToolExecutionNotBound

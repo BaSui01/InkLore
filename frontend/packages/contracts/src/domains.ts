@@ -781,10 +781,22 @@ export interface CreateRunInput {
   approval_mode?: AgentApprovalMode;
 }
 
-export type QuestionResponseSchema =
-  | { type: "string"; enum: string[] }
+export type ScalarOrArrayQuestionSchema =
+  | { type: "string"; enum: string[]; allow_custom?: boolean }
   | { type: "string"; minLength?: number; maxLength: number }
-  | { type: "array"; uniqueItems: true; items: { type: "string"; enum: string[] }; minItems?: number; maxItems: number };
+  | { type: "array"; uniqueItems: true; items: { type: "string"; enum: string[] }; minItems?: number; maxItems: number; allow_custom?: boolean };
+
+export interface SubQuestionSpec {
+  id: string;
+  tab_label: string;
+  prompt: string;
+  response_schema: ScalarOrArrayQuestionSchema;
+  options: Array<{ value: string; label_key: string }>;
+}
+
+export type QuestionResponseSchema =
+  | ScalarOrArrayQuestionSchema
+  | { type: "object"; questions: SubQuestionSpec[] };
 
 export interface AgentQuestion {
   id: string;
@@ -808,7 +820,7 @@ export interface AgentQuestion {
 export interface AnswerQuestionInput {
   expected_revision: number;
   question_version: 1;
-  answer: string | string[];
+  answer: string | string[] | Record<string, string | string[]>;
 }
 
 export interface CatalogTaskPolicy {

@@ -85,6 +85,64 @@ func TestNormalizeClarificationArguments_ValidAndNormalized(t *testing.T) {
 		if len(got.Options) != 2 || got.Options[0].Value != "动作细节" || got.Options[1].LabelKey != "option_2" {
 			t.Fatalf("expected synthesized options, got %+v", got.Options)
 		}
+		if got.ResponseSchema.AllowCustom == nil || !*got.ResponseSchema.AllowCustom {
+			t.Fatalf("expected choice schema allow_custom defaulted to true")
+		}
+	})
+
+	t.Run("normalizes multi-question batch with string options and defaults allow_custom", func(t *testing.T) {
+		raw := json.RawMessage(`{
+			"context_summary": "请确认以下设定方向",
+			"questions": [
+				{
+					"id": "identity",
+					"tab_label": "前世职业",
+					"prompt": "主角前世更偏向哪类一线技术背景？",
+					"response_schema": {"type": "string"},
+					"options": ["水电仪表维修工", "精密机械修表技工"]
+				},
+				{
+					"tab_label": "大竹峰侧重",
+					"prompt": "初期大竹峰日常想重点描写哪些元素？",
+					"response_schema": {"type": "array", "minItems": 1},
+					"options": [{"value": "竹屋实验室", "label": "竹屋实验室"}, {"value": "同门日常", "label_key": "opt_daily"}]
+				}
+			]
+		}`)
+		got, err := normalizeClarificationArguments(raw)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got.ResponseSchema.Type != "object" || len(got.ResponseSchema.Questions) != 2 {
+			t.Fatalf("expected batch object with 2 questions, got %+v", got.ResponseSchema)
+		}
+		q1 := got.ResponseSchema.Questions[0]
+		if q1.ID != "identity" || q1.TabLabel != "前世职业" || q1.ResponseSchema.AllowCustom == nil || !*q1.ResponseSchema.AllowCustom {
+			t.Fatalf("unexpected q1: %+v", q1)
+		}
+		q2 := got.ResponseSchema.Questions[1]
+		if q2.ID != "q2" || q2.ResponseSchema.MaxItems == nil || *q2.ResponseSchema.MaxItems != 2 {
+			t.Fatalf("unexpected q2: %+v", q2)
+		}
+		if _, err := (d.Question{AskQuestionInput: got}).ValidateAnswer(json.RawMessage(`{"identity":"矿山电工","q2":["师徒拌嘴"]}`)); err != nil {
+			t.Fatalf("expected batch custom answers accepted, got %v", err)
+		}
+	})
+
+	t.Run("unwraps single item questions array into scalar question", func(t *testing.T) {
+		raw := json.RawMessage(`{
+			"context_summary": "背景",
+			"questions": [
+				{"prompt": "只问这一题", "response_schema": {"type": "string"}, "options": ["方案A", "方案B"]}
+			]
+		}`)
+		got, err := normalizeClarificationArguments(raw)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got.ResponseSchema.Type != "string" || len(got.Options) != 2 || !strings.Contains(got.ContextSummary, "只问这一题") {
+			t.Fatalf("expected single question unwrap, got %+v", got)
+		}
 	})
 }
 

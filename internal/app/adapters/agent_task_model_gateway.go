@@ -364,11 +364,13 @@ func buildClarificationToolDescription(title string) string {
 	}
 	return base + `。调用规范（必须严格遵守）：
 1. 必须单独调用此工具，不得与任何其他工具在同一轮并发调用。
-2. title_key、help_key 与 options[].label_key 仅允许 ASCII 标识符 ^[a-zA-Z0-9_.-]{1,160}$（例如 "agentQuestion.title"、"agentQuestion.help"、"option_1"），禁止放入中文或空格；请将面向作者的问题说明写入 context_summary（<=1000字），将选项显示文本写入 options[].value（<=200字）。
-3. response_schema 仅允许以下三种形态，且禁止包含 description、title 或其他多余字段：
-   - 自由文本：{"type":"string","minLength":1,"maxLength":2000}，同时 options 必须为 []；
-   - 单选：{"type":"string","enum":["选项A","选项B"]}（2~20项），且 options 必须按相同顺序包含完全一致的 value；
-   - 多选：{"type":"array","uniqueItems":true,"items":{"type":"string","enum":["选项A","选项B"]},"minItems":1,"maxItems":2}，且 options 与 enum 完全一致。`
+2. 当需要同时确认 2~6 个关联问题时，请使用 questions 数组在一次调用中全部发给作者（避免多轮频繁打断），每项包含：id（如 "q1"）、tab_label（<=12字的简短标签）、prompt（清晰问题说明）、response_schema 与 options；可选在顶层 context_summary（<=2000字）补充整体背景。
+3. 单题提问时，title_key、help_key 与 options[].label_key 仅允许 ASCII 标识符 ^[a-zA-Z0-9_.-]{1,160}$（例如 "agentQuestion.title"、"agentQuestion.help"、"option_1"）；面向作者的说明写入 context_summary，选项文案写入 options[].value（<=200字）。
+4. 每道题的 response_schema 仅允许三种形态，且禁止额外键：
+   - 自由文本：{"type":"string","minLength":1,"maxLength":2000}，同时 options 为 []；
+   - 单选：{"type":"string","enum":["选项A","选项B"]}（2~20项），与 options[].value 一致；
+   - 多选：{"type":"array","uniqueItems":true,"items":{"type":"string","enum":["选项A","选项B"]},"minItems":1,"maxItems":2}，与 options[].value 一致。
+5. 单选与多选题会自动在前端提供「其他，自行填写」自定义输入框，因此无需在 options 中额外编造“其他（请自填）”占位选项。`
 }
 
 func tokenInput(usage *llmdomain.TokenUsage) int {

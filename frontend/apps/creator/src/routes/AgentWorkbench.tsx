@@ -392,32 +392,47 @@ function UserPromptBubble({
   onCancelConfirm,
   onRollback,
 }: UserPromptBubbleProps) {
+  const [hovered, setHovered] = useState(false);
+  const showRollbackIcon = hovered || isConfirming;
+
   return (
-    <div className='group flex flex-col items-end gap-1.5'>
-      <div className='flex max-w-full items-center justify-end gap-1.5'>
-        <button
-          type='button'
-          title='回滚到此轮次'
-          disabled={disabled || rollingBack}
-          onClick={onToggleConfirm}
-          className={cn(
-            'inline-flex shrink-0 items-center gap-1 rounded-md border border-[var(--border-subtle)]/80 bg-[var(--bg-surface)] px-2 py-1 text-[10.5px] font-medium text-[var(--text-muted)] transition-all hover:border-[var(--border-control)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer',
-            isConfirming
-              ? 'opacity-100 border-[var(--action-primary)]/40 text-[var(--action-primary)]'
-              : 'opacity-80 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 focus:opacity-100'
-          )}
-        >
-          <RotateCcw size={10.5} aria-hidden='true' />
-          <span>回滚</span>
-        </button>
+    <div
+      className='flex flex-col items-end gap-1'
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      onFocus={() => setHovered(true)}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+          setHovered(false);
+        }
+      }}
+    >
+      <div className='relative flex max-w-full flex-col items-end'>
         <div className='max-w-[88%] rounded-2xl rounded-br-sm bg-[var(--action-primary)] px-3.5 py-2 text-xs leading-relaxed text-[var(--action-on-primary)]'>
           {prompt}
         </div>
+        {showRollbackIcon ? (
+          <div className='absolute top-full right-0.5 z-10 pt-0.5'>
+            <button
+              type='button'
+              title='回滚到此轮次'
+              aria-label='回滚到此轮次'
+              disabled={disabled || rollingBack}
+              onClick={onToggleConfirm}
+              className={cn(
+                'inline-flex h-5 w-5 items-center justify-center rounded-md bg-[var(--bg-canvas)]/90 text-[var(--text-muted)] backdrop-blur-sm transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer',
+                isConfirming && 'bg-[var(--action-primary)]/12 text-[var(--action-primary)]'
+              )}
+            >
+              <RotateCcw size={12} aria-hidden='true' />
+            </button>
+          </div>
+        ) : null}
       </div>
       {isConfirming ? (
         <div
           role='alert'
-          className='flex max-w-[92%] flex-wrap items-center justify-end gap-2 rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-surface)] px-3 py-2 text-[11px] text-[var(--text-secondary)] shadow-sm'
+          className='mt-6 flex max-w-[92%] flex-wrap items-center justify-end gap-2 rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-surface)] px-3 py-2 text-[11px] text-[var(--text-secondary)] shadow-sm'
         >
           <span>
             {hasChapterChanges
@@ -3010,6 +3025,9 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                     sourceChanged={currentQuestion.source_revision !== activeResourceRevision}
                     onRefresh={() => state.refresh()}
                     onDenied={state.handleError}
+                    renderMarkdown={(content) => (
+                      <MarkdownPreview content={content} className='text-[13px] leading-relaxed' />
+                    )}
                   />
                 </div>
               ) : null}

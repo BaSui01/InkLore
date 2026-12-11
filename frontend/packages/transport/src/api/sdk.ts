@@ -63,6 +63,7 @@ import {
   WorldRevisionResponse,
   AgentRun,
   AgentQuestion,
+  ScalarOrArrayQuestionSchema,
   AgentApproval,
   ApprovalDecisionInput,
   AnswerQuestionInput,
@@ -113,20 +114,40 @@ function requireNovel(value: Novel, novelId: string): Novel {
   return value;
 }
 
+function validateScalarOrArrayQuestionSchema(schema: ScalarOrArrayQuestionSchema) {
+  if (!schema || !["string", "array"].includes(schema.type)) {
+    throw new NetworkError("Invalid question schema type");
+  }
+  const choices = schema.type === "array" ? schema.items?.enum : "enum" in schema ? schema.enum : null;
+  if (schema.type === "array" && (schema.uniqueItems !== true || !Number.isInteger(schema.maxItems) || schema.maxItems < 1 || schema.maxItems > 20 || !choices)) throw new NetworkError("Invalid multiple choice schema");
+  if (choices && (!Array.isArray(choices) || choices.length < 2 || choices.length > 20 || choices.some(choice => typeof choice !== "string") || new Set(choices).size !== choices.length)) throw new NetworkError("Invalid question choices");
+  if (schema.type === "string" && !("enum" in schema) && (!Number.isInteger(schema.maxLength) || schema.maxLength < 1 || schema.maxLength > 4000)) throw new NetworkError("Invalid text question schema");
+}
+
 function requireQuestion(value: AgentQuestion, runId: string, questionId: string): AgentQuestion {
   if (!value || value.id !== questionId || value.run_id !== runId || !isValidRevision(value.revision) || value.question_version !== 1 ||
       !["open", "answered", "expired", "cancelled"].includes(value.status) || !value.response_schema ||
-      !["string", "array"].includes(value.response_schema.type) || !Array.isArray(value.options) ||
+      !["string", "array", "object"].includes(value.response_schema.type) || !Array.isArray(value.options) ||
       typeof value.title_key !== "string" || typeof value.help_key !== "string" || typeof value.context_summary !== "string" ||
       !isValidRevision(value.source_revision) || !/^[a-f0-9]{64}$/.test(value.source_hash) || !Number.isFinite(Date.parse(value.expires_at)) ||
       !value.options.every(option => option && typeof option.value === "string" && typeof option.label_key === "string")) {
     throw new NetworkError("Incomplete question response");
   }
   const schema = value.response_schema;
-  const choices = schema.type === "array" ? schema.items?.enum : "enum" in schema ? schema.enum : null;
-  if (schema.type === "array" && (schema.uniqueItems !== true || !Number.isInteger(schema.maxItems) || schema.maxItems < 1 || schema.maxItems > 20 || !choices)) throw new NetworkError("Invalid multiple choice schema");
-  if (choices && (!Array.isArray(choices) || choices.length < 2 || choices.length > 20 || choices.some(choice => typeof choice !== "string") || new Set(choices).size !== choices.length)) throw new NetworkError("Invalid question choices");
-  if (schema.type === "string" && !("enum" in schema) && (!Number.isInteger(schema.maxLength) || schema.maxLength < 1 || schema.maxLength > 4000)) throw new NetworkError("Invalid text question schema");
+  if (schema.type === "object") {
+    if (!Array.isArray(schema.questions) || schema.questions.length < 2 || schema.questions.length > 6) {
+      throw new NetworkError("Invalid batch question schema");
+    }
+    for (const sub of schema.questions) {
+      if (!sub || typeof sub.id !== "string" || !sub.id || typeof sub.tab_label !== "string" || typeof sub.prompt !== "string" ||
+          !Array.isArray(sub.options) || !sub.options.every(option => option && typeof option.value === "string" && typeof option.label_key === "string")) {
+        throw new NetworkError("Invalid sub-question response");
+      }
+      validateScalarOrArrayQuestionSchema(sub.response_schema);
+    }
+    return value;
+  }
+  validateScalarOrArrayQuestionSchema(schema);
   return value;
 }
 
