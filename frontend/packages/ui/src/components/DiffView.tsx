@@ -37,6 +37,8 @@ export interface DiffViewProps {
   rightLabel?: string;
   onSelectResolution?: (resolvedText: string) => void;
   readOnly?: boolean;
+  hideSnapshotHeader?: boolean;
+  fullBleed?: boolean;
 }
 
 /** 纯函数：逐行简单 LCS 差异比较算法 */
@@ -113,6 +115,8 @@ export function DiffView({
   rightLabel,
   onSelectResolution: _onSelectResolution,
   readOnly: _readOnly = true,
+  hideSnapshotHeader = false,
+  fullBleed = false,
 }: DiffViewProps) {
   const { t } = useTranslation();
   const [viewMode, setViewMode] = useState<"split" | "unified">("split");
@@ -322,7 +326,12 @@ export function DiffView({
     return (
       <div
         role="status"
-        className="rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-surface)] p-8 text-center text-sm text-[var(--text-secondary)] flex flex-col items-center justify-center gap-3"
+        className={cn(
+          "p-8 text-center text-sm text-[var(--text-secondary)] flex flex-col items-center justify-center gap-3",
+          fullBleed
+            ? "flex-1 min-h-0 w-full bg-[var(--bg-paper)]"
+            : "rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-surface)]"
+        )}
       >
         {!hasError && <LoadingSpinner size={20} className="text-[var(--action-primary)]" />}
         <span>{hasError ? t("common.failed") : t("common.loading")}</span>
@@ -331,73 +340,102 @@ export function DiffView({
   }
 
   return (
-    <div className="diff-view-container rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-surface)] overflow-hidden text-[var(--text-primary)]">
+    <div
+      className={cn(
+        "diff-view-container overflow-hidden text-[var(--text-primary)]",
+        fullBleed
+          ? "flex-1 min-h-0 flex flex-col w-full h-full bg-[var(--bg-paper)]"
+          : "rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-surface)]"
+      )}
+    >
       {/* Toolbar & Snapshot Labels */}
-      <div className="flex flex-col gap-2.5 px-3.5 py-2.5 sm:px-4 sm:py-3 bg-[var(--bg-subtle)] border-b border-[var(--border-decorative)]">
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs sm:text-[13px] font-semibold">
-          <div className="flex flex-wrap items-center gap-2 min-w-0">
-            <span className="text-[var(--text-primary)] truncate">
-              {leftLabel || t("diff.base")}{" "}
-              <span className="font-mono text-xs text-[var(--text-muted)] tabular-nums">
-                (rev: {left.revision})
+      <div
+        className={cn(
+          "flex flex-col gap-2.5 shrink-0",
+          fullBleed
+            ? "px-4 py-2 bg-[var(--bg-surface)]/45 border-b border-[var(--border-subtle)]"
+            : "px-3.5 py-2.5 sm:px-4 sm:py-3 bg-[var(--bg-subtle)] border-b border-[var(--border-decorative)]"
+        )}
+      >
+        {!hideSnapshotHeader && (
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs sm:text-[13px] font-semibold">
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
+              <span className="text-[var(--text-primary)] truncate">
+                {leftLabel || t("diff.base")}{" "}
+                <span className="font-mono text-xs text-[var(--text-muted)] tabular-nums">
+                  (rev: {left.revision})
+                </span>
               </span>
-            </span>
-            <span className="text-[var(--text-muted)]" aria-hidden="true">/</span>
-            <span className="text-[var(--text-primary)] truncate">
-              {rightLabel || t("diff.proposed")}{" "}
-              <span className="font-mono text-xs text-[var(--text-muted)] tabular-nums">
-                (rev: {right.revision})
+              <span className="text-[var(--text-muted)]" aria-hidden="true">/</span>
+              <span className="text-[var(--text-primary)] truncate">
+                {rightLabel || t("diff.proposed")}{" "}
+                <span className="font-mono text-xs text-[var(--text-muted)] tabular-nums">
+                  (rev: {right.revision})
+                </span>
               </span>
-            </span>
-          </div>
+            </div>
 
-          {/* Summary counts */}
-          <div className="flex items-center gap-2 font-mono text-xs tabular-nums shrink-0">
-            <span className="px-1.5 py-0.5 rounded bg-[var(--diff-add-bg)] text-[var(--status-success)] font-semibold">
-              +{addedCount}
-            </span>
-            <span className="px-1.5 py-0.5 rounded bg-[var(--diff-remove-bg)] text-[var(--status-danger)] font-semibold">
-              -{removedCount}
-            </span>
+            {/* Summary counts */}
+            <div className="flex items-center gap-2 font-mono text-xs tabular-nums shrink-0">
+              <span className="px-1.5 py-0.5 rounded bg-[var(--diff-add-bg)] text-[var(--status-success)] font-semibold">
+                +{addedCount}
+              </span>
+              <span className="px-1.5 py-0.5 rounded bg-[var(--diff-remove-bg)] text-[var(--status-danger)] font-semibold">
+                -{removedCount}
+              </span>
+            </div>
           </div>
-        </div>
+        )}
 
         {/* Interactive Controls */}
         <div className="flex flex-wrap items-center justify-between gap-2">
-          {/* Desktop Split / Unified Toggle (hidden on <640px where Unified is automatic) */}
-          <div
-            className="hidden sm:inline-flex items-center rounded-lg border border-[var(--border-decorative)] bg-[var(--bg-surface)] p-0.5"
-            role="group"
-            aria-label={t("diff.title")}
-          >
-            <button
-              type="button"
-              onClick={() => setViewMode("split")}
-              aria-pressed={viewMode === "split"}
-              className={cn(
-                "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer",
-                viewMode === "split"
-                  ? "bg-[var(--bg-subtle)] text-[var(--text-primary)] shadow-2xs"
-                  : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-              )}
+          <div className="flex items-center gap-2.5">
+            {/* Desktop Split / Unified Toggle (hidden on <640px where Unified is automatic) */}
+            <div
+              className="hidden sm:inline-flex items-center rounded-lg border border-[var(--border-decorative)] bg-[var(--bg-surface)] p-0.5"
+              role="group"
+              aria-label={t("diff.title")}
             >
-              <Columns2 className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>{t("ui.diffSplit")}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode("unified")}
-              aria-pressed={viewMode === "unified"}
-              className={cn(
-                "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer",
-                viewMode === "unified"
-                  ? "bg-[var(--bg-subtle)] text-[var(--text-primary)] shadow-2xs"
-                  : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-              )}
-            >
-              <Rows3 className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>{t("ui.diffUnified")}</span>
-            </button>
+              <button
+                type="button"
+                onClick={() => setViewMode("split")}
+                aria-pressed={viewMode === "split"}
+                className={cn(
+                  "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer",
+                  viewMode === "split"
+                    ? "bg-[var(--bg-subtle)] text-[var(--text-primary)] shadow-2xs"
+                    : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                )}
+              >
+                <Columns2 className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{t("ui.diffSplit")}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode("unified")}
+                aria-pressed={viewMode === "unified"}
+                className={cn(
+                  "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer",
+                  viewMode === "unified"
+                    ? "bg-[var(--bg-subtle)] text-[var(--text-primary)] shadow-2xs"
+                    : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                )}
+              >
+                <Rows3 className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{t("ui.diffUnified")}</span>
+              </button>
+            </div>
+
+            {hideSnapshotHeader && (
+              <div className="flex items-center gap-1.5 font-mono text-xs tabular-nums shrink-0">
+                <span className="px-1.5 py-0.5 rounded bg-[var(--diff-add-bg)] text-[var(--status-success)] font-semibold">
+                  +{addedCount}
+                </span>
+                <span className="px-1.5 py-0.5 rounded bg-[var(--diff-remove-bg)] text-[var(--status-danger)] font-semibold">
+                  -{removedCount}
+                </span>
+              </div>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5 ml-auto">
@@ -454,9 +492,14 @@ export function DiffView({
       </div>
 
       {/* Diff Body */}
-      <div className="max-h-[600px] overflow-y-auto font-mono text-xs sm:text-[13px] leading-[22px]">
+      <div
+        className={cn(
+          "overflow-y-auto font-mono text-xs sm:text-[13px] leading-[22px]",
+          fullBleed ? "flex-1 min-h-0 flex flex-col bg-[var(--bg-paper)]" : "max-h-[600px]"
+        )}
+      >
         {effectiveMode === "unified" ? (
-          <div>
+          <div className={fullBleed ? "flex-1" : undefined}>
             {unifiedItems.map((entry) => {
               if (entry.kind === "fold") {
                 return (
@@ -520,7 +563,7 @@ export function DiffView({
             })}
           </div>
         ) : (
-          <div>
+          <div className={fullBleed ? "flex-1 min-h-full flex flex-col" : undefined}>
             {splitItems.map((entry) => {
               if (entry.kind === "fold") {
                 return (
@@ -606,6 +649,12 @@ export function DiffView({
                 </div>
               );
             })}
+            {fullBleed && (
+              <div className="flex-1 min-h-[48px] grid grid-cols-2" aria-hidden="true">
+                <div className="border-r border-[var(--border-subtle)]" />
+                <div />
+              </div>
+            )}
           </div>
         )}
       </div>

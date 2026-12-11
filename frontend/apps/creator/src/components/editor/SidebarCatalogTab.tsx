@@ -3,7 +3,6 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
-  Clock3,
   FileText,
   FolderPlus,
   GripVertical,
@@ -498,10 +497,10 @@ export function SidebarCatalogTab({
           void handleDropChapter({ kind: "chapter", id: chap.id });
         }}
         className={cn(
-          "group relative rounded-xl border transition-colors",
+          "group relative rounded-md transition-colors",
           isSelected
-            ? "bg-[var(--action-primary)]/10 border-[var(--action-primary)]/35 shadow-2xs"
-            : "border-transparent hover:bg-[var(--bg-subtle)]/70",
+            ? "bg-[var(--action-primary)]/12 text-[var(--action-primary)]"
+            : "hover:bg-[var(--bg-subtle)]/65 text-[var(--text-primary)]",
           isDragOver && "border-t-2 border-t-[var(--action-primary)]",
           draggingChapterId === chap.id && "opacity-55"
         )}
@@ -514,7 +513,7 @@ export function SidebarCatalogTab({
             e.stopPropagation();
             startInlineRenameChapter(chap);
           }}
-          className="w-full text-left p-2 pr-14 space-y-1 cursor-pointer"
+          className="w-full text-left px-1.5 py-1.5 cursor-pointer"
           role="button"
           tabIndex={0}
           onKeyDown={(e) => {
@@ -524,17 +523,17 @@ export function SidebarCatalogTab({
             }
           }}
         >
-          <div className="flex items-start gap-1.5">
+          <div className="flex items-center gap-1.5 min-w-0">
             <GripVertical
-              className="w-3 h-3 mt-0.5 shrink-0 text-[var(--text-muted)]/60 opacity-0 group-hover:opacity-100 cursor-grab"
+              className="w-3 h-3 shrink-0 text-[var(--text-muted)]/60 opacity-0 group-hover:opacity-100 cursor-grab"
               aria-hidden="true"
             />
             <span
               className={cn(
-                "px-1.5 py-0.5 rounded font-mono font-bold text-[10px] tabular-nums shrink-0",
+                "w-4 text-center font-mono text-[10px] tabular-nums shrink-0",
                 isSelected
-                  ? "bg-[var(--action-primary)] text-[var(--action-on-primary)]"
-                  : "bg-[var(--bg-subtle)] text-[var(--text-secondary)]"
+                  ? "font-bold text-[var(--action-primary)]"
+                  : "text-[var(--text-muted)]"
               )}
             >
               {chap.order_index || idx + 1}
@@ -574,8 +573,11 @@ export function SidebarCatalogTab({
               </div>
             ) : (
               <div
-                className="flex-1 font-medium text-[var(--text-primary)] line-clamp-1 leading-snug"
-                title="双击可快速重命名"
+                className={cn(
+                  "flex-1 min-w-0 truncate text-xs leading-snug",
+                  isSelected ? "font-semibold text-[var(--action-primary)]" : "font-medium text-[var(--text-primary)]"
+                )}
+                title={chap.outline_summary ? `${chap.title} — ${chap.outline_summary}` : `${chap.title}（双击重命名）`}
               >
                 {chap.title}
               </div>
@@ -587,33 +589,17 @@ export function SidebarCatalogTab({
             )}
             {chap.status === "confirmed" && (
               <CheckCircle2
-                className="w-3.5 h-3.5 shrink-0 text-[var(--status-success)]"
+                className="w-3 h-3 shrink-0 text-[var(--status-success)]"
                 aria-label="已定稿"
               />
             )}
-          </div>
-          {(chap.outline_summary || chap.story_time) && (
-            <div className="pl-6 space-y-0.5">
-              {chap.story_time && (
-                <div className="inline-flex items-center gap-1 text-[10px] text-[var(--text-muted)]">
-                  <Clock3 className="w-2.5 h-2.5 shrink-0" />
-                  <span className="truncate">{chap.story_time}</span>
-                </div>
-              )}
-              {chap.outline_summary && (
-                <p className="text-[11px] text-[var(--text-secondary)] line-clamp-1">
-                  {chap.outline_summary}
-                </p>
-              )}
-            </div>
-          )}
-          <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)] font-mono tabular-nums pl-6">
-            <span>{chap.word_count.toLocaleString()} 字</span>
-            <span>rev.{chap.revision}</span>
+            <span className="shrink-0 text-[10px] font-mono tabular-nums text-[var(--text-muted)] group-hover:opacity-0 transition-opacity">
+              {chap.word_count.toLocaleString()}字
+            </span>
           </div>
         </div>
 
-        <div className="absolute right-1.5 top-1.5 flex items-center gap-0.5 opacity-80 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+        <div className="absolute right-1 top-1/2 -translate-y-1/2 flex items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity bg-[var(--bg-surface)]/90 rounded px-0.5">
           <button
             type="button"
             title="编辑章节元数据"
@@ -701,18 +687,15 @@ export function SidebarCatalogTab({
           </div>
         </div>
       ) : (
-        <div className="space-y-2">
+        <div className="space-y-1.5">
           {sortedVolumes.map((vol) => {
             const volChapters = filteredChapters.filter((c) => c.volume_id === vol.id);
             const collapsed = Boolean(collapsedVolIds[vol.id]);
             return (
-              <div
-                key={vol.id}
-                className="rounded-xl border border-[var(--border-decorative)]/80 bg-[var(--bg-subtle)]/35 overflow-hidden"
-              >
+              <div key={vol.id} className="space-y-0.5">
                 <div
                   className={cn(
-                    "group flex items-center justify-between gap-1 px-2 py-1.5 bg-[var(--bg-subtle)]/55",
+                    "group flex items-center justify-between gap-1 px-1.5 py-1 rounded-md hover:bg-[var(--bg-subtle)]/65 transition-colors",
                     dragOverTarget?.kind === "volume" && dragOverTarget.id === vol.id && "ring-2 ring-inset ring-[var(--action-primary)]"
                   )}
                   onDragOver={(e) => {
@@ -767,7 +750,7 @@ export function SidebarCatalogTab({
                         e.stopPropagation();
                         startInlineRenameVolume(vol);
                       }}
-                      title="单击折叠 / 双击重命名分卷"
+                      title={vol.summary ? `${vol.title} — ${vol.summary}` : "单击折叠 / 双击重命名分卷"}
                       className="flex items-center gap-1.5 min-w-0 flex-1 text-left cursor-pointer"
                     >
                       {collapsed ? (
@@ -775,7 +758,7 @@ export function SidebarCatalogTab({
                       ) : (
                         <ChevronDown className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
                       )}
-                      <span className="font-semibold text-[var(--text-primary)] truncate">
+                      <span className="font-semibold text-xs text-[var(--text-primary)] truncate">
                         {vol.title}
                       </span>
                       <span className="text-[10px] font-mono tabular-nums text-[var(--text-muted)] shrink-0">
@@ -783,7 +766,7 @@ export function SidebarCatalogTab({
                       </span>
                     </button>
                   )}
-                  <div className="flex items-center gap-0.5 shrink-0">
+                  <div className="flex items-center gap-0.5 shrink-0 opacity-70 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
                     <button
                       type="button"
                       title="在此卷新建章节"
@@ -815,15 +798,10 @@ export function SidebarCatalogTab({
                 </div>
 
                 {!collapsed && (
-                  <div className="p-1 space-y-1">
-                    {vol.summary && (
-                      <p className="px-2 pt-0.5 text-[11px] text-[var(--text-muted)] line-clamp-2">
-                        {vol.summary}
-                      </p>
-                    )}
+                  <div className="ml-2.5 pl-2 border-l border-[var(--border-subtle)]/80 space-y-0.5">
                     {volChapters.length === 0 ? (
-                      <div className="px-2 py-2 text-[11px] text-[var(--text-muted)] text-center">
-                        {normalizedQuery ? "无匹配章节" : "本卷暂无章节"}
+                      <div className="px-2 py-1 text-[11px] text-[var(--text-muted)]/80">
+                        {normalizedQuery ? "无匹配章节" : "暂无章节"}
                       </div>
                     ) : (
                       volChapters.map((chap, idx) => renderChapterRow(chap, idx))
@@ -835,11 +813,13 @@ export function SidebarCatalogTab({
           })}
 
           {unassignedChapters.length > 0 && (
-            <div className="rounded-xl border border-[var(--border-decorative)]/80 bg-[var(--bg-subtle)]/35 p-1 space-y-1">
+            <div className="space-y-0.5 pt-1">
               <div className="px-2 py-1 text-[11px] font-semibold text-[var(--text-secondary)]">
                 {t("ws.unassigned")} ({unassignedChapters.length})
               </div>
-              {unassignedChapters.map((chap, idx) => renderChapterRow(chap, idx))}
+              <div className="ml-2.5 pl-2 border-l border-[var(--border-subtle)]/80 space-y-0.5">
+                {unassignedChapters.map((chap, idx) => renderChapterRow(chap, idx))}
+              </div>
             </div>
           )}
         </div>

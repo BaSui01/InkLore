@@ -3,6 +3,7 @@ import { ArrowLeft, Clock, History, RotateCcw } from "lucide-react";
 import { Badge, Button, DiffView, ErrorPresenter, cn } from "@inklore/ui";
 import type { ChapterVersionSummary } from "@inklore/contracts";
 import { getApiSDK } from "@inklore/transport";
+import { useTranslation } from "@inklore/i18n";
 
 export interface ChapterVersionPanelProps {
   chapterId: string;
@@ -16,6 +17,85 @@ export interface ChapterVersionPanelProps {
   onBackToEditor: () => void;
 }
 
+function formatVersionLabel(rev: number, isEn: boolean): string {
+  return isEn ? `Version ${rev}` : `第 ${rev} 版`;
+}
+
+function formatVersionSource(
+  source: string | undefined,
+  isLatest: boolean,
+  isEn: boolean
+): string {
+  if (isLatest) return isEn ? "Current" : "当前版本";
+  const key = (source || "").toLowerCase();
+  if (isEn) {
+    switch (key) {
+      case "create":
+      case "created":
+      case "init":
+        return "Created";
+      case "save":
+      case "manual":
+      case "manual_save":
+      case "draft":
+        return "Saved";
+      case "autosave":
+      case "auto_save":
+      case "auto":
+        return "Autosave";
+      case "confirm":
+      case "confirmed":
+      case "finalize":
+        return "Confirmed";
+      case "rollback":
+        return "Rollback";
+      case "agent":
+      case "adopt":
+      case "ai":
+        return "Agent";
+      default:
+        return "Snapshot";
+    }
+  }
+  switch (key) {
+    case "create":
+    case "created":
+    case "init":
+      return "新建章节";
+    case "save":
+    case "manual":
+    case "manual_save":
+    case "draft":
+      return "保存草稿";
+    case "autosave":
+    case "auto_save":
+    case "auto":
+      return "自动保存";
+    case "confirm":
+    case "confirmed":
+    case "finalize":
+      return "定稿确认";
+    case "rollback":
+      return "版本回滚";
+    case "agent":
+    case "adopt":
+    case "ai":
+      return "智能体写入";
+    default:
+      return "历史快照";
+  }
+}
+
+function formatShortTime(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "--/-- --:--";
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const dd = String(d.getDate()).padStart(2, "0");
+  const hh = String(d.getHours()).padStart(2, "0");
+  const mi = String(d.getMinutes()).padStart(2, "0");
+  return `${mm}/${dd} ${hh}:${mi}`;
+}
+
 export function ChapterVersionPanel({
   chapterId,
   chapterTitle,
@@ -27,6 +107,8 @@ export function ChapterVersionPanel({
   onRollbackVersion,
   onBackToEditor,
 }: ChapterVersionPanelProps) {
+  const { locale } = useTranslation();
+  const isEn = locale.startsWith("en");
   const api = getApiSDK();
   const [selectedId, setSelectedId] = useState<string>("");
   const [leftBody, setLeftBody] = useState<string>("");
@@ -88,16 +170,22 @@ export function ChapterVersionPanel({
             onClick={onBackToEditor}
             className="shrink-0"
           >
-            {chapterTitle ? `返回正文 · ${chapterTitle}` : "返回正文"}
+            {chapterTitle
+              ? isEn
+                ? `Back · ${chapterTitle}`
+                : `返回正文 · ${chapterTitle}`
+              : isEn
+                ? "Back to Editor"
+                : "返回正文"}
           </Button>
           <span className="h-4 w-px bg-[var(--border-subtle)] shrink-0" aria-hidden="true" />
           <div className="flex items-center gap-2 min-w-0">
             <History className="w-4 h-4 text-[var(--action-primary)] shrink-0" />
             <h2 className="truncate text-sm sm:text-base font-bold text-[var(--text-primary)]">
-              版本时光轴
+              {isEn ? "Version Timeline" : "版本时光轴"}
             </h2>
             <span className="font-mono text-[11px] text-[var(--text-muted)] tabular-nums shrink-0">
-              {versions.length} 个快照
+              {isEn ? `${versions.length} snapshots` : `${versions.length} 个快照`}
             </span>
           </div>
         </div>
@@ -112,52 +200,59 @@ export function ChapterVersionPanel({
             icon={<RotateCcw className="w-3.5 h-3.5" />}
             onClick={() => onRollbackVersion(selectedVersion.id)}
           >
-            回滚到 rev.{selectedVersion.chapter_revision}
+            {isEn
+              ? `Rollback to v${selectedVersion.chapter_revision}`
+              : `回滚到第 ${selectedVersion.chapter_revision} 版`}
           </Button>
         )}
       </div>
 
       {/* Inline Full-Bleed Body */}
       <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
-        {/* Left Version Snapshot List */}
-        <div className="w-full lg:w-[230px] shrink-0 border-b lg:border-b-0 lg:border-r border-[var(--border-subtle)] bg-[var(--bg-surface)]/30 p-2.5 overflow-y-auto space-y-1.5 max-h-[200px] lg:max-h-none">
+        {/* Left Flat Localized Version List */}
+        <div className="w-full lg:w-[210px] shrink-0 border-b lg:border-b-0 lg:border-r border-[var(--border-subtle)] bg-[var(--bg-surface)]/25 overflow-y-auto divide-y divide-[var(--border-subtle)]/50 max-h-[200px] lg:max-h-none">
           {versions.length === 0 ? (
-            <p className="p-4 text-center text-xs text-[var(--text-muted)]">暂无历史版本记录</p>
+            <p className="p-4 text-center text-xs text-[var(--text-muted)]">
+              {isEn ? "No version history" : "暂无历史版本记录"}
+            </p>
           ) : (
             versions.map((ver, idx) => {
               const active = ver.id === selectedId;
+              const isLatest = idx === 0;
               return (
                 <button
                   key={ver.id}
                   type="button"
+                  title={new Date(ver.created_at).toLocaleString()}
                   onClick={() => setSelectedId(ver.id)}
                   className={cn(
-                    "w-full text-left rounded-lg border px-2.5 py-2 text-xs transition-colors cursor-pointer",
+                    "w-full text-left px-3 py-2.5 text-xs transition-colors cursor-pointer border-l-2",
                     active
-                      ? "border-[var(--action-primary)]/45 bg-[var(--action-primary)]/10"
-                      : "border-transparent hover:bg-[var(--bg-subtle)]"
+                      ? "border-l-[var(--action-primary)] bg-[var(--action-primary)]/8"
+                      : "border-l-transparent hover:bg-[var(--bg-subtle)]/55"
                   )}
                 >
                   <div className="flex items-center justify-between gap-1.5">
-                    <span className="font-mono font-semibold text-[var(--text-primary)] tabular-nums">
-                      rev.{ver.chapter_revision}
+                    <span
+                      className={cn(
+                        "font-semibold tabular-nums",
+                        active ? "text-[var(--action-primary)]" : "text-[var(--text-primary)]"
+                      )}
+                    >
+                      {formatVersionLabel(ver.chapter_revision, isEn)}
                     </span>
-                    {idx === 0 ? (
-                      <Badge size="sm" variant="info">
-                        当前版本
-                      </Badge>
-                    ) : (
-                      <Badge size="sm" variant="secondary">
-                        {ver.source || "save"}
-                      </Badge>
-                    )}
+                    <Badge size="sm" variant={isLatest ? "info" : "secondary"}>
+                      {formatVersionSource(ver.source, isLatest, isEn)}
+                    </Badge>
                   </div>
                   <div className="mt-1 flex items-center justify-between text-[11px] text-[var(--text-muted)] tabular-nums">
-                    <span className="inline-flex items-center gap-1">
-                      <Clock className="w-3 h-3" />
-                      {new Date(ver.created_at).toLocaleString()}
+                    <span className="inline-flex items-center gap-1 font-mono">
+                      <Clock className="w-3 h-3 opacity-70" />
+                      {formatShortTime(ver.created_at)}
                     </span>
-                    <span>{ver.word_count.toLocaleString()} 字</span>
+                    <span className="font-mono">
+                      {isEn ? `${ver.word_count.toLocaleString()} w` : `${ver.word_count.toLocaleString()} 字`}
+                    </span>
                   </div>
                 </button>
               );
@@ -165,15 +260,19 @@ export function ChapterVersionPanel({
           )}
         </div>
 
-        {/* Right Full-Width Diff Viewer */}
-        <div className="flex-1 min-w-0 min-h-0 overflow-y-auto p-4 sm:p-5 flex flex-col gap-3">
-          {diffError != null && <ErrorPresenter error={diffError} variant="inline" />}
+        {/* Right Full-Bleed Diff Viewer */}
+        <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden bg-[var(--bg-paper)]">
+          {diffError != null && (
+            <div className="shrink-0 p-3 border-b border-[var(--border-subtle)]">
+              <ErrorPresenter error={diffError} variant="inline" />
+            </div>
+          )}
           <DiffView
             left={{
               resourceId: selectedId || "history",
               revision: selectedVersion?.chapter_revision ?? 0,
               contentHash: selectedVersion?.content_hash ?? "",
-              text: loadingDiff ? "正在加载版本差异..." : leftBody,
+              text: loadingDiff ? (isEn ? "Loading diff..." : "正在加载版本差异...") : leftBody,
               status: loadingDiff ? "loading" : "loaded",
             }}
             right={{
@@ -183,8 +282,8 @@ export function ChapterVersionPanel({
               text: currentBody,
               status: "loaded",
             }}
-            leftLabel={isLatestSelected ? "最新快照" : "历史版本"}
-            rightLabel="当前正文"
+            hideSnapshotHeader
+            fullBleed
             readOnly
           />
         </div>
