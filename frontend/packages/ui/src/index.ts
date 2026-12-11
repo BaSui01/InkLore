@@ -23,6 +23,7 @@ export * from "./components/AppShell";
 export * from "./components/FilterToolbar";
 export * from "./components/UnifiedPagination";
 export * from "./components/ErrorPresenter";
+export * from "./components/ErrorBoundary";
 export * from "./components/PageGate";
 export * from "./components/StatusBanner";
 export * from "./components/DiffView";

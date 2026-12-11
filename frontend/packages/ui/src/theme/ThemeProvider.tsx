@@ -64,6 +64,8 @@ export function ThemeProvider({
     defaultSurface ?? (audience === "admin" ? "glass" : "solid");
   const keySuffix = audience === "admin" ? "_v2" : "";
   const themeStorageKey = `inklore_${audience}_theme${keySuffix}`;
+  const accentStorageKey = `inklore_${audience}_accent${keySuffix}`;
+  const surfaceStorageKey = `inklore_${audience}_surface${keySuffix}`;
 
   const [mode, setModeState] = useState<ThemeMode>(() => {
     if (typeof localStorage !== "undefined") {
@@ -167,6 +169,28 @@ export function ThemeProvider({
       statusInfo: accentPalette.statusInfo,
     };
   }, [audience, mode, accentPalette]);
+
+  // 跨标签页同步主题、强调色与表面材质设置
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key === themeStorageKey) {
+        if (event.newValue === "light" || event.newValue === "dark") {
+          setModeState(event.newValue);
+        }
+      } else if (event.key === accentStorageKey) {
+        if (isValidAccent(event.newValue)) {
+          setAccentState(event.newValue);
+        }
+      } else if (event.key === surfaceStorageKey && audience !== "admin") {
+        if (event.newValue === "glass" || event.newValue === "solid") {
+          setSurfaceState(event.newValue);
+        }
+      }
+    };
+    window.addEventListener("storage", handleStorage);
+    return () => window.removeEventListener("storage", handleStorage);
+  }, [audience, themeStorageKey, accentStorageKey, surfaceStorageKey]);
 
   // 同步提交 CSS 变量与 color-scheme，避免首屏闪烁
   useIsomorphicLayoutEffect(() => {
@@ -280,6 +304,21 @@ export function ThemeProvider({
     } else {
       root.classList.remove("dark");
       root.classList.remove("dark-mode");
+    }
+
+    // 同步浏览器移动端顶栏 theme-color
+    if (typeof document !== "undefined" && document.head) {
+      document.head
+        .querySelectorAll('meta[name="theme-color"]:not(#inklore-theme-color)')
+        .forEach((el) => el.remove());
+      let metaTheme = document.getElementById("inklore-theme-color") as HTMLMetaElement | null;
+      if (!metaTheme) {
+        metaTheme = document.createElement("meta");
+        metaTheme.id = "inklore-theme-color";
+        metaTheme.name = "theme-color";
+        document.head.appendChild(metaTheme);
+      }
+      metaTheme.content = tokens.bgCanvas;
     }
   }, [audience, mode, accent, surface, tokens, accentPalette]);
 

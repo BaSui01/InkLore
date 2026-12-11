@@ -1,6 +1,7 @@
 /* @inklore/ui — Shared Fluid Motion, Reduced Motion & Transparency Rules */
 
 :root {
+  accent-color: var(--action-primary);
   --ease-fluid: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-snap: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-exit: cubic-bezier(0.4, 0, 1, 1);
@@ -166,7 +167,6 @@
   transition:
     opacity 150ms var(--ease-exit),
     transform 150ms var(--ease-exit);
-  will-change: opacity, transform;
   pointer-events: none;
 }
 
@@ -176,6 +176,7 @@
   transition:
     opacity 180ms var(--ease-fluid),
     transform 220ms var(--ease-snap);
+  will-change: opacity, transform;
   pointer-events: auto;
 }
 
@@ -313,6 +314,15 @@ h3 {
   contain-intrinsic-size: auto 56px;
 }
 
+.inklore-control:user-invalid {
+  border-color: var(--status-danger);
+}
+
+.inklore-control:user-invalid:focus {
+  border-color: var(--status-danger);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--status-danger) 22%, transparent);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .inklore-card:hover .inklore-card-surface,
   .inklore-card:active .inklore-card-surface {
@@ -387,10 +397,23 @@ h3 {
 
 [data-surface="glass"] body {
   background-color: var(--bg-canvas);
+}
+
+[data-surface="glass"] body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
   background-image:
     radial-gradient(ellipse 75% 55% at 8% -6%, var(--ambient-a, rgba(47, 87, 72, 0.12)), transparent 62%),
     radial-gradient(ellipse 65% 50% at 94% 4%, var(--ambient-b, rgba(198, 146, 58, 0.08)), transparent 58%);
-  background-attachment: fixed;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  [data-surface="glass"] body::before {
+    display: none;
+  }
 }
 
 [data-surface="glass"] .inklore-glass-canvas {
@@ -629,5 +652,37 @@ html[data-anim="reduced"] .inklore-agent-dash {
   .inklore-agent-compass,
   .inklore-agent-dash {
     animation: none !important;
+  }
+}
+
+@media (forced-colors: active) {
+  [data-surface="glass"] body::before {
+    display: none;
+  }
+
+  .inklore-glass,
+  .inklore-glass-sidebar,
+  .inklore-glass-header,
+  .inklore-glass-modal,
+  .inklore-glass-card,
+  .inklore-glass-popover {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    background-color: Canvas !important;
+    color: CanvasText !important;
+    border: 1px solid CanvasText !important;
+    box-shadow: none !important;
+  }
+
+  .inklore-pulse-dot {
+    background-color: Highlight !important;
+    border: 1px solid CanvasText;
+  }
+
+  .inklore-control:focus-visible,
+  a:focus-visible,
+  button:focus-visible {
+    outline: 2px solid Highlight !important;
+    outline-offset: 2px;
   }
 }
