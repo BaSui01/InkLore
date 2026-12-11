@@ -3,20 +3,11 @@ import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   ArrowDown,
-  ArrowUp,
-  AtSign,
   Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
-  History,
-  ImagePlus,
-  Maximize2,
-  Minimize2,
   RotateCcw,
-  Settings,
-  Square,
-  SquarePen,
   X,
 } from 'lucide-react';
 import {
@@ -24,8 +15,6 @@ import {
   type AgentApprovalMode,
   type ArtifactView,
   type CatalogDefinition,
-  type CatalogWorkflow,
-  type CatalogTaskPolicy,
   type Chapter,
   type CreateRunInput,
   type LlmModel,
@@ -38,7 +27,6 @@ import {
   isApiError,
   isNetworkError,
 } from '@inklore/contracts';
-import type { RunTimelineItem } from '@inklore/transport';
 import { useWorkspaceSync } from '../context/WorkspaceSyncContext';
 import { useTranslation } from '@inklore/i18n';
 import {
@@ -46,25 +34,18 @@ import {
   Badge,
   Button,
   ErrorPresenter,
-  ModelBrandIcon,
   cn,
   useImeComposition,
   useToast,
   useUnsavedGuard,
 } from '@inklore/ui';
-import { getApiSDK, safeErrorText } from '@inklore/transport';
+import { getApiSDK, reportSafeDiagnostic, safeErrorText } from '@inklore/transport';
 import { QuestionCard, RunApprovals } from '@inklore/run-ui';
-import { formatCnyFromMicros, formatUsdFromNano } from '../api/llm';
-import { HomeApprovalModeDropdown } from '../components/home/HomeComposerDropdowns';
 import { MarkdownPreview } from '../components/editor/MarkdownPreview';
 import {
   AgentMotionIcon,
-  computeRunTelemetryStats,
-  formatDurationLabel,
-  formatTokenCount,
   isDefinitionCompatibleWithScene,
   isOrchestratorDefinition,
-  ModelCapabilityCascade,
   resolveActionFromPreviews,
   resolveAgentSpecialty,
   resolveDefaultOrchestrator,
@@ -73,12 +54,9 @@ import {
   resolveToolMotionKind,
   RunChronologicalStream,
   RunTelemetryStrip,
-  THINK_LABELS,
-  TIER_LABELS,
   toDecisionModelSpecs,
   toModelCapabilitySpecs,
   useAgentModelPreferences,
-  WorkbenchOrchestratorDropdown,
   WorkbenchSettingsModal,
   type ModelCapabilitySpec,
   type MotionIconKind,
@@ -87,6 +65,39 @@ import {
   type WorkbenchImageAttachment,
   type WorkbenchSettingsTab,
 } from '../features/agent-workbench';
+import { AgentWorkbenchComposer } from '../features/agent-workbench/components/AgentWorkbenchComposer';
+import { AgentWorkbenchHeader } from '../features/agent-workbench/components/AgentWorkbenchHeader';
+import {
+  ALL_WORKBENCH_TASK_KINDS,
+  CHAPTER_TASK_KINDS,
+  DEFAULT_WORKBENCH_WIDTH,
+  DISMISS_DISTANCE_PX,
+  DISMISS_VELOCITY_PX_PER_MS,
+  DRAG_START_THRESHOLD_PX,
+  MAX_WORKBENCH_IMAGES,
+  MAX_WORKBENCH_IMAGE_BYTES,
+  MAX_WORKBENCH_WIDTH,
+  MIN_WORKBENCH_WIDTH,
+  NODE_KEY_LABELS,
+  NOVEL_TASK_KINDS,
+  ReplyFooterBar,
+  SUBAGENT_DEF_LABELS,
+  UserPromptBubble,
+  clampWidth,
+  describeRunFailure,
+  emptyCatalog,
+  hashText,
+  readFileAsDataUrl,
+  renderNodeRoleIcon,
+  resolveNodePhaseText,
+  resolveNodeTitle,
+  resolveToolLabel,
+  taskKindLabel,
+  type ArchivedTurn,
+  type CatalogState,
+  type SheetDragSession,
+  type WorkbenchNodeItem,
+} from '../features/agent-workbench/components/agentWorkbenchHelpers';
 import { terminalRun, useAgentRun } from './useAgentRun';
 
 export interface AgentWorkbenchProps {
@@ -123,528 +134,6 @@ export interface AgentWorkbenchProps {
     selection: AgentWorkbenchProps['initialSelection'],
     sourceSnapshot: string
   ) => void;
-}
-
-const SUBAGENT_DEF_LABELS: Record<string, string> = {
-  chief_orchestrator: '总控编排官',
-  chapter_writer: '长篇正文主笔',
-  worldview_archivist: '世界观与考据档案员',
-  outline_architect: '大纲与结构策划',
-  style_editor: '文风润色师',
-  compliance_auditor: '质检与合规审校官',
-  novel_architect: '小说架构引导官',
-  art_director: '视觉与美术导演',
-};
-
-const NODE_KEY_LABELS: Record<string, string> = {
-  architect_lead: '小说架构总控',
-  outline_design: '大纲结构策划',
-  worldview_build: '世界观档案构建',
-  consistency_check: '一致性与合规审校',
-  structure_plan: '章节结构规划',
-  draft_chapter: '正文起草',
-  polish_prose: '文风润色',
-  compliance_review: '合规质检',
-  audit_baseline: '基线审校',
-  rewrite_draft: '定向改写',
-  final_polish: '终稿精修',
-  root: '主控代理',
-};
-
-const NODE_ROLE_LABELS: Record<string, string> = {
-  supervisor: '主控架构师',
-  structure: '结构策划',
-  writer: '正文主笔',
-  polisher: '文风润色',
-  reviewer: '合规审校',
-};
-
-const TOOL_KEY_LABELS: Record<string, string> = {
-  novel_project: '小说与分卷管理',
-  novel_chapters: '章节读写与草稿',
-  novel_chapter_delete: '删除章节',
-  novel_outline: '大纲与伏笔管理',
-  novel_worldview: '角色卡、设定与关系图',
-  novel_knowledge: '小说知识库与资料',
-  novel_generate_image: 'AI 封面与插画',
-  web_research: '全网考据与抓取',
-  web_search: '联网检索',
-  ask_user: '向作者澄清',
-  delegate_subagent: '委派子智能体',
-  list_subagents: '查询可用子智能体',
-};
-
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-interface WorkbenchNodeItem {
-  id: string;
-  node_key?: string;
-  role: string;
-  definition_key?: string;
-  model_id?: string | null;
-  model_used?: string | null;
-  reasoning_effort?: string;
-  service_tier?: string;
-  input_tokens?: number;
-  output_tokens?: number;
-  cost_micros?: number;
-  rsi_rounds?: number;
-  rsi_scores?: unknown[];
-  status: string;
-  phase?: string;
-}
-
-function resolveNodeTitle(
-  node: WorkbenchNodeItem,
-  definitions: CatalogDefinition[],
-  fallbackDef: CatalogDefinition | undefined,
-  index: number
-): string {
-  if (node.definition_key) {
-    const matched = definitions.find((d) => d.definition_key === node.definition_key);
-    if (matched?.title) return matched.title;
-  }
-  if (node.node_key && NODE_KEY_LABELS[node.node_key]) {
-    return NODE_KEY_LABELS[node.node_key];
-  }
-  if (node.role && NODE_ROLE_LABELS[node.role]) {
-    return NODE_ROLE_LABELS[node.role];
-  }
-  if (fallbackDef?.title) return fallbackDef.title;
-  return `代理节点 #${index + 1}`;
-}
-
-function resolveNodePhaseText(status: string, phase?: string): string {
-  if (status === 'running') {
-    if (phase === 'think') return '深度思考中';
-    if (phase === 'act') return '调用工具中';
-    if (phase === 'observe') return '汇总结果中';
-    return '执行中';
-  }
-  if (status === 'queued') return '排队调度中';
-  if (status === 'pending' || status === 'ready') return '等待执行';
-  if (status === 'retry_wait') return '等待重试中';
-  if (status === 'cancelling') return '正在取消';
-  if (status === 'succeeded' || status === 'completed') return '已完成';
-  if (status === 'waiting_approval') return '待确认';
-  if (status === 'waiting_clarification') return '待补充';
-  if (status === 'failed') return '失败';
-  if (status === 'cancelled') return '已取消';
-  if (status === 'skipped') return '已跳过';
-  return status;
-}
-
-function resolveToolLabel(toolKey?: string | null, toolTitle?: string | null): string {
-  const key = toolKey?.trim() ?? '';
-  if (key && TOOL_KEY_LABELS[key]) return TOOL_KEY_LABELS[key];
-  const title = toolTitle?.trim() ?? '';
-  if (title && !UUID_PATTERN.test(title)) return title;
-  if (key && !UUID_PATTERN.test(key)) return key;
-  return '内置工具';
-}
-
-function renderNodeRoleIcon(
-  node: Pick<WorkbenchNodeItem, 'definition_key' | 'node_key' | 'role'> & { task_kinds?: string[] },
-  size = 18
-) {
-  return (
-    <AgentAvatarIcon
-      definitionKey={node.definition_key}
-      taskKinds={node.task_kinds}
-      role={node.role}
-      nodeKey={node.node_key}
-      size={size}
-    />
-  );
-}
-
-interface ArchivedTurn {
-  id: string;
-  prompt: string;
-  status: string;
-  errorCode?: string;
-  workflowTitle: string;
-  nodes: WorkbenchNodeItem[];
-  reasoningSummary: string;
-  timeline?: RunTimelineItem[];
-  guardDecisions?: ToolGuardDecidedPayload[];
-  completedTools: ToolCompletedPayload[];
-  textBuffer: string;
-  artifacts: ArtifactView[];
-  usage?: UsageUpdatedPayload | null;
-  usageRounds?: UsageUpdatedPayload[];
-  llmRounds?: number;
-  latestInputTokens?: number;
-  firstEventOccurredAt?: number | null;
-  firstTextOccurredAt?: number | null;
-  lastEventOccurredAt?: number | null;
-  terminalDurationMs?: number | null;
-  contextWindow?: number;
-  modelSpec?: ModelCapabilitySpec | null;
-  chapterId?: string;
-  preRunChapterRevision?: number | null;
-  workspaceChanges?: WorkspaceChangedPayload[];
-  createdAt?: string | null;
-}
-
-interface ReplyFooterBarProps {
-  modelSpec?: ModelCapabilitySpec | null;
-  modelFallbackLabel?: string;
-  usage?: UsageUpdatedPayload | null;
-  llmRounds?: number;
-  fallbackNodes?: WorkbenchNodeItem[];
-  firstEventOccurredAt?: number | null;
-  firstTextOccurredAt?: number | null;
-  lastEventOccurredAt?: number | null;
-  terminalDurationMs?: number | null;
-  runCreatedAt?: string | null;
-}
-
-function ReplyFooterBar({
-  modelSpec,
-  modelFallbackLabel,
-  usage,
-  llmRounds,
-  fallbackNodes,
-  firstEventOccurredAt,
-  firstTextOccurredAt,
-  lastEventOccurredAt,
-  terminalDurationMs,
-  runCreatedAt,
-}: ReplyFooterBarProps) {
-  const stats = computeRunTelemetryStats({
-    usage,
-    llmRounds,
-    fallbackNodes,
-    isRunning: false,
-    firstEventOccurredAt,
-    firstTextOccurredAt,
-    lastEventOccurredAt,
-    terminalDurationMs,
-    runCreatedAt,
-  });
-
-  const displayLabel = modelSpec?.label || modelFallbackLabel;
-  const hasTelemetry =
-    Boolean(displayLabel) ||
-    stats.inputTokens > 0 ||
-    stats.outputTokens > 0 ||
-    stats.elapsedSec > 0 ||
-    stats.costMicros > 0;
-
-  if (!hasTelemetry) return null;
-
-  return (
-    <div className='flex flex-wrap items-center justify-start gap-x-2.5 gap-y-1 border-t border-[var(--border-subtle)]/45 pt-2 text-[10.5px] text-[var(--text-muted)] tabular-nums'>
-      {displayLabel ? (
-        <span className='inline-flex items-center gap-1 font-medium text-[var(--text-secondary)]'>
-          <ModelBrandIcon
-            name={modelSpec?.upstreamName || displayLabel}
-            provider={modelSpec?.provider}
-            size={11}
-          />
-          <span className='max-w-[160px] truncate'>{displayLabel}</span>
-        </span>
-      ) : null}
-      {stats.inputTokens > 0 || stats.outputTokens > 0 ? (
-        <span title={`输入 ${stats.inputTokens} / 输出 ${stats.outputTokens} tokens`}>
-          ↑{formatTokenCount(stats.inputTokens)} ↓{formatTokenCount(stats.outputTokens)}
-        </span>
-      ) : null}
-      {stats.genSpeed !== null ? (
-        <span title='平均生成速度'>{stats.genSpeed.toFixed(1)} tok/s</span>
-      ) : null}
-      {stats.ttftMs !== null ? (
-        <span title='首字响应延迟'>
-          首字 {stats.ttftMs >= 1000 ? `${(stats.ttftMs / 1000).toFixed(2)}s` : `${Math.round(stats.ttftMs)}ms`}
-        </span>
-      ) : null}
-      {stats.elapsedSec > 0 ? (
-        <span title='总耗时'>{formatDurationLabel(stats.elapsedSec)}</span>
-      ) : null}
-      {stats.costMicros > 0 ? (
-        <span title='本次折合费用'>{formatCnyFromMicros(stats.costMicros)}</span>
-      ) : null}
-    </div>
-  );
-}
-
-interface UserPromptBubbleProps {
-  prompt: string;
-  disabled: boolean;
-  rollingBack: boolean;
-  isConfirming: boolean;
-  hasChapterChanges: boolean;
-  chapterNotice: string;
-  onToggleConfirm: () => void;
-  onCancelConfirm: () => void;
-  onRollback: (restoreChapter: boolean) => void;
-}
-
-function UserPromptBubble({
-  prompt,
-  disabled,
-  rollingBack,
-  isConfirming,
-  hasChapterChanges,
-  chapterNotice,
-  onToggleConfirm,
-  onCancelConfirm,
-  onRollback,
-}: UserPromptBubbleProps) {
-  const [hovered, setHovered] = useState(false);
-  const showRollbackIcon = hovered || isConfirming;
-
-  return (
-    <div
-      className='flex flex-col items-end gap-1'
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
-      onFocus={() => setHovered(true)}
-      onBlur={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-          setHovered(false);
-        }
-      }}
-    >
-      <div className='relative flex max-w-full flex-col items-end'>
-        <div className='max-w-[88%] rounded-2xl rounded-br-sm bg-[var(--action-primary)] px-3.5 py-2 text-xs leading-relaxed text-[var(--action-on-primary)]'>
-          {prompt}
-        </div>
-        {showRollbackIcon ? (
-          <div className='absolute top-full right-0.5 z-10 pt-0.5'>
-            <button
-              type='button'
-              title='回滚到此轮次'
-              aria-label='回滚到此轮次'
-              disabled={disabled || rollingBack}
-              onClick={onToggleConfirm}
-              className={cn(
-                'inline-flex h-5 w-5 items-center justify-center rounded-md bg-[var(--bg-canvas)]/90 text-[var(--text-muted)] backdrop-blur-sm transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer',
-                isConfirming && 'bg-[var(--action-primary)]/12 text-[var(--action-primary)]'
-              )}
-            >
-              <RotateCcw size={12} aria-hidden='true' />
-            </button>
-          </div>
-        ) : null}
-      </div>
-      {isConfirming ? (
-        <div
-          role='alert'
-          className='mt-6 flex max-w-[92%] flex-wrap items-center justify-end gap-2 rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-surface)] px-3 py-2 text-[11px] text-[var(--text-secondary)] shadow-sm'
-        >
-          <span>
-            {hasChapterChanges
-              ? chapterNotice
-              : '将回滚此轮对话并将指令填回输入框，可重新编辑发送。'}
-          </span>
-          <div className='flex items-center gap-1.5'>
-            <button
-              type='button'
-              disabled={rollingBack}
-              onClick={onCancelConfirm}
-              className='rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1 text-[10.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer'
-            >
-              取消
-            </button>
-            <button
-              type='button'
-              disabled={rollingBack}
-              onClick={() => onRollback(false)}
-              className='rounded-md border border-[var(--action-primary)]/40 bg-[var(--action-primary)]/10 px-2 py-1 text-[10.5px] font-semibold text-[var(--action-primary)] hover:bg-[var(--action-primary)]/18 cursor-pointer disabled:opacity-50'
-            >
-              {hasChapterChanges ? '仅回滚对话' : '确认回滚'}
-            </button>
-            {hasChapterChanges ? (
-              <button
-                type='button'
-                disabled={rollingBack}
-                onClick={() => onRollback(true)}
-                className='rounded-md bg-[var(--action-primary)] px-2 py-1 text-[10.5px] font-semibold text-[var(--action-on-primary)] hover:opacity-90 cursor-pointer disabled:opacity-50'
-              >
-                {rollingBack ? '回滚中...' : '回滚对话并恢复章节'}
-              </button>
-            ) : null}
-          </div>
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
-function describeRunFailure(
-  code: string | undefined,
-  t: (key: string, ...args: string[]) => string
-): { badge: string; title: string; hint: string } {
-  switch (code) {
-    case 'llm.budget_exceeded':
-      return {
-        badge: t('agentWorkbench.failure.budgetExceeded.badge'),
-        title: t('agentWorkbench.failure.budgetExceeded.title'),
-        hint: t('agentWorkbench.failure.budgetExceeded.hint'),
-      };
-    case 'llm.wallet_insufficient':
-      return {
-        badge: t('agentWorkbench.failure.walletInsufficient.badge'),
-        title: t('agentWorkbench.failure.walletInsufficient.title'),
-        hint: t('agentWorkbench.failure.walletInsufficient.hint'),
-      };
-    case 'llm.provider_not_configured':
-    case 'llm_provider_not_configured':
-      return {
-        badge: t('agentWorkbench.failure.providerNotConfigured.badge'),
-        title: t('agentWorkbench.failure.providerNotConfigured.title'),
-        hint: t('agentWorkbench.failure.providerNotConfigured.hint'),
-      };
-    case 'llm.capacity_exceeded':
-      return {
-        badge: t('agentWorkbench.failure.capacityExceeded.badge'),
-        title: t('agentWorkbench.failure.capacityExceeded.title'),
-        hint: t('agentWorkbench.failure.capacityExceeded.hint'),
-      };
-    case 'llm.capacity_unavailable':
-      return {
-        badge: t('agentWorkbench.failure.capacityUnavailable.badge'),
-        title: t('agentWorkbench.failure.capacityUnavailable.title'),
-        hint: t('agentWorkbench.failure.capacityUnavailable.hint'),
-      };
-    case 'llm.upstream_timeout':
-      return {
-        badge: t('agentWorkbench.failure.upstreamTimeout.badge'),
-        title: t('agentWorkbench.failure.upstreamTimeout.title'),
-        hint: t('agentWorkbench.failure.upstreamTimeout.hint'),
-      };
-    case 'llm.upstream_protocol_error':
-      return {
-        badge: t('agentWorkbench.failure.upstreamProtocolError.badge'),
-        title: t('agentWorkbench.failure.upstreamProtocolError.title'),
-        hint: t('agentWorkbench.failure.upstreamProtocolError.hint'),
-      };
-    case 'agent.budget_exceeded':
-      return {
-        badge: t('agentWorkbench.failure.agentBudgetExceeded.badge'),
-        title: t('agentWorkbench.failure.agentBudgetExceeded.title'),
-        hint: t('agentWorkbench.failure.agentBudgetExceeded.hint'),
-      };
-    case 'llm_call_failed':
-    case 'llm.upstream_outcome_unknown':
-      return {
-        badge: t('agentWorkbench.failure.upstreamDisconnected.badge'),
-        title: t('agentWorkbench.failure.upstreamDisconnected.title'),
-        hint: t('agentWorkbench.failure.upstreamDisconnected.hint'),
-      };
-    case 'agent.execution_outcome_unknown':
-      return {
-        badge: t('agentWorkbench.failure.executionOutcomeUnknown.badge'),
-        title: t('agentWorkbench.failure.executionOutcomeUnknown.title'),
-        hint: t('agentWorkbench.failure.executionOutcomeUnknown.hint'),
-      };
-    case 'agent.loop_detected':
-      return {
-        badge: t('agentWorkbench.failure.loopDetected.badge'),
-        title: t('agentWorkbench.failure.loopDetected.title'),
-        hint: t('agentWorkbench.failure.loopDetected.hint'),
-      };
-    case 'agent.timeout':
-      return {
-        badge: t('agentWorkbench.failure.timeout.badge'),
-        title: t('agentWorkbench.failure.timeout.title'),
-        hint: t('agentWorkbench.failure.timeout.hint'),
-      };
-    case 'agent.invalid_configuration':
-      return {
-        badge: t('agentWorkbench.failure.invalidConfiguration.badge'),
-        title: t('agentWorkbench.failure.invalidConfiguration.title'),
-        hint: t('agentWorkbench.failure.invalidConfiguration.hint'),
-      };
-    default:
-      return {
-        badge: t('agentWorkbench.failure.generic.badge'),
-        title: t('agentWorkbench.failure.generic.title'),
-        hint: code
-          ? t('agentWorkbench.failure.generic.hintWithCode', code)
-          : t('agentWorkbench.failure.generic.hint'),
-      };
-  }
-}
-
-const NOVEL_TASK_KINDS = ['outline_suggest', 'worldview_suggest', 'inspiration_analyze'] as const;
-const CHAPTER_TASK_KINDS = ['chapter_draft', 'chapter_rewrite', 'compliance_audit', 'compliance_rewrite'] as const;
-const ALL_WORKBENCH_TASK_KINDS = [...CHAPTER_TASK_KINDS, ...NOVEL_TASK_KINDS] as const;
-
-function taskKindLabel(kind: string): string {
-  switch (kind) {
-    case 'chapter_draft':
-      return '续写章节';
-    case 'chapter_rewrite':
-      return '润色改写';
-    case 'outline_suggest':
-      return '大纲策划';
-    case 'worldview_suggest':
-      return '世界观推演';
-    case 'inspiration_analyze':
-      return '灵感拆解';
-    case 'compliance_audit':
-      return '合规质检';
-    case 'compliance_rewrite':
-      return '合规改写';
-    default:
-      return kind;
-  }
-}
-
-type CatalogState = {
-  definitions: CatalogDefinition[];
-  workflows: CatalogWorkflow[];
-  policies: CatalogTaskPolicy[];
-};
-
-const emptyCatalog: CatalogState = { definitions: [], workflows: [], policies: [] };
-
-const DEFAULT_WORKBENCH_WIDTH = 520;
-const MIN_WORKBENCH_WIDTH = 380;
-const MAX_WORKBENCH_WIDTH = 2400;
-const DISMISS_DISTANCE_PX = 110;
-const DISMISS_VELOCITY_PX_PER_MS = 0.45;
-const DRAG_START_THRESHOLD_PX = 4;
-const MAX_WORKBENCH_IMAGES = 4;
-const MAX_WORKBENCH_IMAGE_BYTES = 10 * 1024 * 1024;
-
-function readFileAsDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') resolve(reader.result);
-      else reject(new Error('Failed to read image file'));
-    };
-    reader.onerror = () => reject(reader.error ?? new Error('Failed to read image file'));
-    reader.readAsDataURL(file);
-  });
-}
-
-function clampWidth(value: number, min: number, max: number): number {
-  return Math.min(Math.max(value, min), max);
-}
-
-const hashText = async (value: string) => {
-  const digest = await crypto.subtle.digest(
-    'SHA-256',
-    new TextEncoder().encode(value.replace(/\r\n?/g, '\n'))
-  );
-  return Array.from(new Uint8Array(digest), (byte) =>
-    byte.toString(16).padStart(2, '0')
-  ).join('');
-};
-
-interface SheetDragSession {
-  pointerId: number;
-  startY: number;
-  lastY: number;
-  lastTime: number;
-  velocity: number;
-  fromHandle: boolean;
-  active: boolean;
 }
 
 export function AgentWorkbench(props: AgentWorkbenchProps) {
@@ -1814,7 +1303,7 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
       state.handleError(cause);
       if (isApiError(cause) && cause.httpStatus === 409 && cause.code !== 'platform.operation_in_progress') {
         cancelIntent.current = null;
-        void state.refresh().catch(() => {});
+        void state.refresh().catch((err) => reportSafeDiagnostic('creator.agent_workbench_refresh_failed', err));
       }
     } finally {
       cancelLock.current = false;
@@ -2375,228 +1864,47 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
         </div>
       ) : null}
 
-      <header className={cn('relative flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 sm:px-4', isDesktop ? 'h-10' : 'h-11')}>
-          <div className='flex min-w-0 items-center gap-2'>
-            <AgentAvatarIcon
-              definitionKey={definition?.definition_key ?? 'chief_orchestrator'}
-              taskKinds={definition?.task_kinds}
-              size={18}
-              animated={isRunActive}
-            />
-            <h2 id='agent-workbench-title' className='truncate text-xs font-bold text-[var(--text-primary)]'>
-              {t('agentWorkbench.title')}
-            </h2>
-            {(() => {
-              if (!activeRunStatus) return null;
-              const hasActiveSub = Boolean(
-                snapshot?.timeline.some(
-                  (item) =>
-                    item.kind === 'subagent' &&
-                    (item.status === 'running' ||
-                      item.status === 'pending' ||
-                      item.status === 'ready' ||
-                      item.status === 'retry_wait')
-                )
-              );
-              let badgeLabel = t(`agentState.${activeRunStatus}`);
-              let badgeTone: 'primary' | 'warning' | 'danger' | 'neutral' = 'primary';
-              let animateDot = isRunActive;
-
-              if (isRunActive && state.connection === 'reconnecting') {
-                badgeLabel = '重连事件流';
-                badgeTone = 'warning';
-              } else if (activeRunStatus === 'waiting_clarification') {
-                badgeLabel = t('agentState.waiting_clarification');
-                badgeTone = 'warning';
-                animateDot = false;
-              } else if (activeRunStatus === 'waiting_approval') {
-                badgeLabel = t('agentState.waiting_approval');
-                badgeTone = 'warning';
-                animateDot = false;
-              } else if (activeRunStatus === 'queued') {
-                badgeLabel = t('agentState.queued');
-                badgeTone = 'neutral';
-              } else if (activeRunStatus === 'cancelling') {
-                badgeLabel = t('agentState.cancelling');
-                badgeTone = 'warning';
-              } else if (isRunActive) {
-                if (hasActiveSub) badgeLabel = '子代理执行中';
-                else if (activeTools.length > 0) badgeLabel = '调用工具中';
-                else if (snapshot?.textBuffer) badgeLabel = '生成正文中';
-                else if (leadNode?.phase === 'observe') badgeLabel = '整理结果中';
-                else badgeLabel = '思考中';
-                badgeTone = 'primary';
-              } else if (activeRunStatus === 'failed') {
-                badgeLabel = t('agentState.failed');
-                badgeTone = 'danger';
-                animateDot = false;
-              } else if (activeRunStatus === 'cancelled') {
-                badgeLabel = t('agentState.cancelled');
-                badgeTone = 'neutral';
-                animateDot = false;
-              } else {
-                return null;
-              }
-
-              const toneClasses =
-                badgeTone === 'danger'
-                  ? 'bg-[var(--status-danger-bg)] text-[var(--status-danger)]'
-                  : badgeTone === 'warning'
-                    ? 'bg-[var(--status-warning-bg)] text-[var(--status-warning)]'
-                    : badgeTone === 'neutral'
-                      ? 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
-                      : 'bg-[var(--action-primary)]/10 text-[var(--action-primary)]';
-              const dotClasses =
-                badgeTone === 'danger'
-                  ? 'bg-[var(--status-danger)]'
-                  : badgeTone === 'warning'
-                    ? 'bg-[var(--status-warning)]'
-                    : badgeTone === 'neutral'
-                      ? 'bg-[var(--text-muted)]'
-                      : 'bg-[var(--action-primary)]';
-
-              return (
-                <span
-                  data-testid='workbench-run-status-pill'
-                  className={cn(
-                    'inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold',
-                    toneClasses
-                  )}
-                >
-                  <span className={cn('h-1.5 w-1.5 rounded-full', dotClasses, animateDot && 'animate-pulse')} />
-                  <span>{badgeLabel}</span>
-                </span>
-              );
-            })()}
-          </div>
-          <div className='flex items-center gap-0.5'>
-            <Button
-              type='button'
-              variant='ghost'
-              size='icon'
-              disabled={isRunActive || (!run && conversationTurns.length === 0 && !instruction.trim())}
-              onClick={startNewSession}
-              aria-label='新建会话'
-              title='新建空白会话'
-            >
-              <SquarePen size={14} />
-            </Button>
-            {isDesktop && props.onToggleFullWidth ? (
-              <Button
-                type='button'
-                variant={props.isFullWidth ? 'secondary' : 'ghost'}
-                size='icon'
-                onClick={props.onToggleFullWidth}
-                aria-label={props.isFullWidth ? '退出全页展开' : '全页展开工作台'}
-                title={props.isFullWidth ? '退出全页展开' : '全页展开工作台'}
-              >
-                {props.isFullWidth ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
-              </Button>
-            ) : null}
-            <Button
-              ref={historyToggleRef}
-              type='button'
-              variant={historyMenuOpen ? 'secondary' : 'ghost'}
-              size='icon'
-              onClick={() => {
-                const next = !historyMenuOpen;
-                setHistoryMenuOpen(next);
-                if (next) void restoreHistory();
-              }}
-              aria-label='历史会话切换'
-              title='切换历史会话'
-            >
-              <History size={14} />
-            </Button>
-            <Button type='button' variant='ghost' size='icon' onClick={() => openSettings('layout')} aria-label='工作台设置' title='工作台设置与模型偏好'>
-              <Settings size={14} />
-            </Button>
-            <Button type='button' variant='ghost' size='icon' onClick={attemptClose} aria-label={t('common.close')}>
-              <X size={14} />
-            </Button>
-          </div>
-          {historyMenuOpen ? (
-            <div
-              ref={historyPopoverRef}
-              className='absolute right-3 top-11 z-40 w-76 rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-surface)]/95 p-2 shadow-xl backdrop-blur-md space-y-1.5'
-            >
-              <div className='flex items-center justify-between px-2 py-1 text-[11px] font-semibold text-[var(--text-muted)]'>
-                <span>最近会话记录</span>
-                <button
-                  type='button'
-                  disabled={isRunActive}
-                  onClick={startNewSession}
-                  className='inline-flex items-center gap-1 text-[var(--action-primary)] hover:underline disabled:opacity-45 cursor-pointer'
-                >
-                  <SquarePen size={11} aria-hidden='true' />
-                  <span>新建会话</span>
-                </button>
-              </div>
-              <div className='max-h-60 overflow-y-auto space-y-0.5'>
-                {history.length === 0 ? (
-                  <p className='px-2 py-4 text-center text-[11px] text-[var(--text-muted)]'>
-                    {historyChecked ? '暂无历史运行会话' : '正在加载历史会话...'}
-                  </p>
-                ) : (
-                  history.slice(0, 12).map((item) => {
-                    const isSuccess = item.status === 'succeeded' || item.status === 'completed';
-                    const isFailed = item.status === 'failed' || item.status === 'cancelled';
-                    const timeStr = (() => {
-                      const ts = Date.parse(item.created_at);
-                      if (!Number.isFinite(ts)) return '';
-                      return new Date(ts).toLocaleString('zh-CN', {
-                        month: '2-digit',
-                        day: '2-digit',
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      });
-                    })();
-                    return (
-                      <button
-                        key={item.id}
-                        type='button'
-                        onClick={() => {
-                          setHistoryMenuOpen(false);
-                          void state.refresh(item.id).catch(() => {});
-                        }}
-                        className={cn(
-                          'flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-[11.5px] transition-colors cursor-pointer',
-                          run?.id === item.id
-                            ? 'bg-[var(--action-primary)]/12 text-[var(--action-primary)] font-semibold'
-                            : 'hover:bg-[var(--bg-subtle)]/75 text-[var(--text-primary)]'
-                        )}
-                      >
-                        <span className='flex min-w-0 items-center gap-2'>
-                          <span
-                            className={cn(
-                              'h-1.5 w-1.5 shrink-0 rounded-full',
-                              isSuccess
-                                ? 'bg-[var(--status-success)]'
-                                : isFailed
-                                  ? 'bg-[var(--status-danger)]'
-                                  : 'bg-[var(--status-warning)] animate-pulse'
-                            )}
-                          />
-                          <span className='min-w-0'>
-                            <span className='block truncate font-medium'>{taskKindLabel(item.task_kind)}</span>
-                            {timeStr ? (
-                              <span className='block font-mono text-[10px] text-[var(--text-muted)]'>
-                                {timeStr}
-                              </span>
-                            ) : null}
-                          </span>
-                        </span>
-                        <span className='shrink-0 text-[10px] font-medium text-[var(--text-muted)]'>
-                          {t(`agentState.${item.status}`)}
-                        </span>
-                      </button>
-                    );
-                  })
-                )}
-              </div>
-            </div>
-          ) : null}
-        </header>
+        <AgentWorkbenchHeader
+          definition={definition}
+          isDesktop={isDesktop}
+          isFullWidth={props.isFullWidth}
+          onToggleFullWidth={props.onToggleFullWidth}
+          isRunActive={isRunActive}
+          activeRunStatus={activeRunStatus}
+          isReconnecting={state.connection === 'reconnecting'}
+          hasActiveSubagent={Boolean(
+            snapshot?.timeline.some(
+              (item) =>
+                item.kind === 'subagent' &&
+                (item.status === 'running' ||
+                  item.status === 'pending' ||
+                  item.status === 'ready' ||
+                  item.status === 'retry_wait')
+            )
+          )}
+          hasActiveTools={activeTools.length > 0}
+          hasTextBuffer={Boolean(snapshot?.textBuffer)}
+          leadNodePhase={leadNode?.phase}
+          canStartNewSession={!(isRunActive || (!run && conversationTurns.length === 0 && !instruction.trim()))}
+          onStartNewSession={startNewSession}
+          historyToggleRef={historyToggleRef}
+          historyPopoverRef={historyPopoverRef}
+          historyMenuOpen={historyMenuOpen}
+          onToggleHistoryMenu={() => {
+            const next = !historyMenuOpen;
+            setHistoryMenuOpen(next);
+            if (next) void restoreHistory();
+          }}
+          history={history}
+          historyChecked={historyChecked}
+          activeRunId={run?.id}
+          onSelectHistoryRun={(runId) => {
+            setHistoryMenuOpen(false);
+            void state.refresh(runId).catch((err) => reportSafeDiagnostic('creator.agent_workbench_refresh_failed', err));
+          }}
+          onOpenSettings={openSettings}
+          onAttemptClose={attemptClose}
+        />
 
         {confirmingDiscard ? (
           <div role='alert' className='flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--status-warning)]/40 bg-[var(--bg-subtle)] px-4 py-2.5'>
@@ -2634,7 +1942,7 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                   run || state.restoreId
                     ? () => {
                         state.reconnectStream();
-                        void state.refresh().catch(() => {});
+                        void state.refresh().catch((err) => reportSafeDiagnostic('creator.agent_workbench_refresh_failed', err));
                       }
                     : undefined
                 }
@@ -2654,7 +1962,7 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                   type='button'
                   onClick={() => {
                     state.reconnectStream();
-                    void state.refresh().catch(() => {});
+                    void state.refresh().catch((err) => reportSafeDiagnostic('creator.agent_workbench_refresh_failed', err));
                   }}
                   className='shrink-0 rounded px-2 py-0.5 text-[11px] font-semibold underline-offset-2 hover:underline cursor-pointer'
                 >
@@ -2704,7 +2012,7 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
               <div className='flex flex-wrap gap-2'>
                 <Button size='sm' variant='outline' disabled={offline} onClick={() => void restoreHistory()}>{t('common.refresh')}</Button>
                 {history.map((item) => (
-                  <Button key={item.id} size='sm' variant='outline' onClick={() => void state.refresh(item.id).then((v) => { if (v) clearCreatePointer(); }).catch(() => {})}>
+                  <Button key={item.id} size='sm' variant='outline' onClick={() => void state.refresh(item.id).then((v) => { if (v) clearCreatePointer(); }).catch((err) => reportSafeDiagnostic('creator.agent_workbench_refresh_failed', err))}>
                     {t('agentQuestion.resume', item.id, t(`agentState.${item.status}`))}
                   </Button>
                 ))}
@@ -3226,490 +2534,101 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
           ) : null}
         </div>
 
-        <div className={cn(
-          'shrink-0 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-2 sm:px-3.5 sm:py-2.5',
-          !isDesktop && 'pb-[max(0.625rem,env(safe-area-inset-bottom))]'
-        )}>
-          <form
-            onSubmit={submit}
-            className={cn(
-              'relative flex w-full flex-col rounded-2xl border border-[var(--border-decorative)] bg-[var(--bg-paper)] shadow-[0_4px_18px_-8px_rgba(20,25,21,0.10)] transition-colors focus-within:border-[var(--action-primary)] focus-within:ring-2 focus-within:ring-[var(--focus-ring)]/20',
-              isWideContainer && 'mx-auto max-w-[820px]'
-            )}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter' && ime.shouldBlockKeyAction(event)) { event.preventDefault(); event.stopPropagation(); }
-            }}
-          >
-            {mentionMenuOpen && !isRunActive ? (
-              <div
-                role='listbox'
-                aria-label='点名专职子代理'
-                className='absolute bottom-full left-0 right-0 z-40 mb-1.5 overflow-hidden rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-surface)]/95 shadow-lg backdrop-blur-md'
-              >
-                <div className='flex items-center justify-between border-b border-[var(--border-subtle)] px-3 py-1.5 text-[10.5px] font-semibold text-[var(--text-muted)]'>
-                  <span>点名专职子代理（仅本次生效，发送后自动回到编排）</span>
-                  {mentionQuery ? (
-                    <span className='font-mono text-[var(--action-primary)]'>@{mentionQuery}</span>
-                  ) : null}
-                </div>
-                {filteredMentionCandidates.length > 0 ? (
-                  <div className='max-h-52 overflow-y-auto p-1'>
-                    {filteredMentionCandidates.map((item, idx) => {
-                      const active = idx === mentionActiveIdx;
-                      return (
-                        <button
-                          key={item.id}
-                          type='button'
-                          role='option'
-                          aria-selected={active}
-                          onMouseEnter={() => setMentionActiveIdx(idx)}
-                          onMouseDown={(e) => {
-                            e.preventDefault();
-                            selectMentionCandidate(item);
-                          }}
-                          className={cn(
-                            'flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left transition-colors cursor-pointer',
-                            active
-                              ? 'bg-[var(--action-primary)]/10 text-[var(--text-primary)]'
-                              : 'hover:bg-[var(--bg-subtle)]/65 text-[var(--text-primary)]'
-                          )}
-                        >
-                          <AgentAvatarIcon
-                            definitionKey={item.definition_key}
-                            taskKinds={item.task_kinds}
-                            role={item.node_role}
-                            size={20}
-                            animated={false}
-                          />
-                          <span className='min-w-0 flex-1'>
-                            <span className='block truncate text-[12px] font-semibold'>
-                              {item.title}
-                            </span>
-                            <span className='block truncate text-[10.5px] text-[var(--text-muted)]'>
-                              {resolveAgentSpecialty(item)}
-                            </span>
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                ) : (
-                  <div className='px-3 py-3 text-center text-[11px] text-[var(--text-muted)]'>
-                    未找到匹配的子代理
-                  </div>
-                )}
-              </div>
-            ) : null}
-            <input
-              ref={imageInputRef}
-              type='file'
-              accept='image/png,image/jpeg,image/webp,image/gif'
-              multiple
-              className='hidden'
-              onChange={(event) => {
-                const files = Array.from(event.target.files ?? []);
-                event.target.value = '';
-                if (files.length > 0) void appendImageFiles(files);
-              }}
-            />
-            <div className='px-3 pt-2 pb-1'>
-              {props.initialSelection ? (
-                <div className='mb-1.5 flex items-center gap-2 text-[10.5px] text-[var(--action-primary)]'>
-                  <span className='rounded bg-[var(--action-primary)]/10 px-1.5 py-0.5 font-semibold'>{t('agentWorkbench.selectionCount', Array.from(props.initialSelection.text).length)}</span>
-                  <span className='font-mono tabular-nums text-[var(--text-muted)]'>{props.initialSelection.startOffset}–{props.initialSelection.endOffset}</span>
-                </div>
-              ) : null}
-              {attachedImages.length > 0 ? (
-                <div className='mb-2 flex flex-wrap gap-1.5'>
-                  {attachedImages.map((img) => (
-                    <div
-                      key={img.id}
-                      className={cn(
-                        'inline-flex items-center gap-1.5 rounded-lg border px-1.5 py-1 text-[11px]',
-                        visionMismatch
-                          ? 'border-[var(--status-danger)]/50 bg-[var(--status-danger-bg)] text-[var(--status-danger)]'
-                          : 'border-[var(--border-subtle)] bg-[var(--bg-paper)] text-[var(--text-primary)]'
-                      )}
-                    >
-                      <img src={img.dataUrl} alt={img.name} loading='lazy' decoding='async' className='h-6 w-6 rounded object-cover' />
-                      <span className='max-w-[110px] truncate'>{img.name}</span>
-                      <button
-                        type='button'
-                        aria-label={t('agentWorkbench.removeImage', img.name)}
-                        onClick={() => setAttachedImages((prev) => prev.filter((item) => item.id !== img.id))}
-                        className='rounded p-0.5 text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]'
-                      >
-                        <X size={11} aria-hidden='true' />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              ) : null}
-              {visionMismatch ? (
-                <div
-                  role='alert'
-                  className='mb-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--status-danger)]/40 bg-[var(--status-danger-bg)] px-2.5 py-1.5 text-[11px] text-[var(--status-danger)]'
-                >
-                  <span className='flex items-center gap-1.5'>
-                    <AlertTriangle size={12} className='shrink-0' aria-hidden='true' />
-                    <span>{t('agentWorkbench.visionMismatchWarning')}</span>
-                  </span>
-                  <button
-                    type='button'
-                    onClick={() => setAttachedImages([])}
-                    className='rounded border border-[var(--status-danger)]/40 bg-[var(--bg-surface)] px-2 py-0.5 text-[10.5px] font-semibold text-[var(--status-danger)] hover:opacity-90'
-                  >
-                    {t('agentWorkbench.removeAllImages')}
-                  </button>
-                </div>
-              ) : null}
-              {imageGateNotice && !visionMismatch ? (
-                <div
-                  role='status'
-                  className='mb-2 flex items-center justify-between gap-2 rounded-lg border border-[var(--status-warning)]/40 bg-[var(--status-warning-bg)] px-2.5 py-1.5 text-[11px] text-[var(--status-warning)]'
-                >
-                  <span>{imageGateNotice}</span>
-                  <button
-                    type='button'
-                    aria-label={t('common.close')}
-                    onClick={() => setImageGateNotice(null)}
-                    className='rounded p-0.5 hover:opacity-80'
-                  >
-                    <X size={11} aria-hidden='true' />
-                  </button>
-                </div>
-              ) : null}
-              {mentionedDefinition ? (
-                <div className='mb-1.5 flex items-center justify-between gap-2 border-b border-[var(--border-subtle)]/75 pb-1.5 text-[11px]'>
-                  <span className='inline-flex min-w-0 items-center gap-1.5 text-[var(--action-primary)]'>
-                    <AgentAvatarIcon
-                      definitionKey={mentionedDefinition.definition_key}
-                      taskKinds={mentionedDefinition.task_kinds}
-                      role={mentionedDefinition.node_role}
-                      size={15}
-                      animated={false}
-                    />
-                    <span className='truncate font-semibold'>@{mentionedDefinition.title}</span>
-                    <span className='shrink-0 text-[10px] text-[var(--text-muted)]'>
-                      · 仅本次生效
-                    </span>
-                  </span>
-                  <button
-                    type='button'
-                    onClick={() => setMentionedDefinitionId(null)}
-                    aria-label='取消本次子代理点名'
-                    className='rounded p-0.5 text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] cursor-pointer'
-                  >
-                    <X size={11} aria-hidden='true' />
-                  </button>
-                </div>
-              ) : null}
-              <textarea
-                ref={textareaRef}
-                id='agent-wb-instruction'
-                rows={1}
-                maxLength={16000}
-                disabled={creating || uncertain || isRunActive}
-                placeholder='输入创作指令，敲 @ 点名子代理，Enter 发送…'
-                value={instruction}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setInstruction(val);
-                  setDraftTouched(true);
-                  const caret = e.target.selectionStart ?? val.length;
-                  const match = val.slice(0, caret).match(/(?:^|\s)@([^\s@]{0,24})$/);
-                  if (match && mentionCandidates.length > 0) {
-                    setMentionMenuOpen(true);
-                    setMentionQuery(match[1] ?? '');
-                    setMentionActiveIdx(0);
-                  } else {
-                    setMentionMenuOpen(false);
-                    setMentionQuery('');
-                  }
-                }}
-                onPaste={(e) => {
-                  const itemFiles = Array.from(e.clipboardData?.items ?? [])
-                    .filter((item) => item.kind === 'file' && item.type.startsWith('image/'))
-                    .map((item) => item.getAsFile())
-                    .filter((f): f is File => Boolean(f));
-                  const directFiles = Array.from(e.clipboardData?.files ?? []).filter((f) =>
-                    f.type.startsWith('image/')
-                  );
-                  const images = itemFiles.length > 0 ? itemFiles : directFiles;
-                  if (images.length === 0) return;
-                  e.preventDefault();
-                  void appendImageFiles(images);
-                }}
-                onKeyDown={(e) => {
-                  if (mentionMenuOpen) {
-                    if (e.key === 'Escape') {
-                      e.preventDefault();
-                      setMentionMenuOpen(false);
-                      return;
-                    }
-                    if (filteredMentionCandidates.length > 0) {
-                      if (e.key === 'ArrowDown') {
-                        e.preventDefault();
-                        setMentionActiveIdx((i) => (i + 1) % filteredMentionCandidates.length);
-                        return;
-                      }
-                      if (e.key === 'ArrowUp') {
-                        e.preventDefault();
-                        setMentionActiveIdx(
-                          (i) => (i - 1 + filteredMentionCandidates.length) % filteredMentionCandidates.length
-                        );
-                        return;
-                      }
-                      if (
-                        (e.key === 'Enter' || e.key === 'Tab') &&
-                        !e.nativeEvent.isComposing &&
-                        !ime.isComposingRef.current
-                      ) {
-                        e.preventDefault();
-                        const picked =
-                          filteredMentionCandidates[mentionActiveIdx] ?? filteredMentionCandidates[0];
-                        if (picked) selectMentionCandidate(picked);
-                        return;
-                      }
-                    }
-                  }
-                  if (e.key === 'Backspace' && instruction === '' && mentionedDefinitionId) {
-                    e.preventDefault();
-                    setMentionedDefinitionId(null);
-                    return;
-                  }
-                  if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && !ime.isComposingRef.current) {
-                    e.preventDefault(); e.currentTarget.form?.requestSubmit();
-                  }
-                }}
-                onCompositionStart={ime.handleCompositionStart}
-                onCompositionEnd={ime.handleCompositionEnd}
-                className='inklore-field-sizing min-h-[44px] max-h-[168px] overflow-y-auto w-full resize-none border-none bg-transparent text-xs leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none'
-              />
-            </div>
-
-            <div className='flex flex-wrap items-center justify-between gap-1 sm:gap-1.5 border-t border-[var(--border-subtle)] px-2 sm:px-2.5 py-2'>
-              <div className='flex min-w-0 flex-wrap items-center gap-1 sm:gap-1.5'>
-                <WorkbenchOrchestratorDropdown
-                  definitions={catalog.definitions}
-                  workflows={catalog.workflows}
-                  mode={orchestrationMode}
-                  definitionId={
-                    orchestrationMode === 'auto'
-                      ? (autoOrchestrator?.id ?? definitionId)
-                      : definitionId || (autoOrchestrator?.id ?? '')
-                  }
-                  workflowId={effectiveWorkflowId}
-                  models={modelSpecs}
-                  defaultModel={modelSpecs.find((m) => m.id === prefs.modelId) ?? selectedModel ?? null}
-                  agentModelPrefs={prefs.agentModelPrefs}
-                  hasChapterResource={hasChapterResource}
-                  preferredPlacement='up'
-                  disabled={creating || uncertain || isRunActive}
-                  onSelectAutoMode={() => {
-                    setOrchestrationMode('auto');
-                    setWorkflowId('');
-                    if (autoOrchestrator) setDefinitionId(autoOrchestrator.id);
-                    setSelectorTouched(true);
-                    setDraftTouched(true);
-                  }}
-                  onSelectDefinition={(id) => {
-                    setOrchestrationMode('manual');
-                    setWorkflowId('');
-                    setDefinitionId(id);
-                    setSelectorTouched(true);
-                    setDraftTouched(true);
-                  }}
-                  onSelectWorkflow={(id) => {
-                    if (!id) {
-                      setOrchestrationMode('auto');
-                      setWorkflowId('');
-                    } else {
-                      setOrchestrationMode('workflow');
-                      setWorkflowId(id);
-                    }
-                    setSelectorTouched(true);
-                    setDraftTouched(true);
-                  }}
-                />
-                <HomeApprovalModeDropdown
-                  approvalMode={activeApprovalMode}
-                  onSelectApprovalMode={(mode) => {
-                    setApprovalMode(mode);
-                    setSelectorTouched(true);
-                    const nextUrl = new URL(window.location.href);
-                    nextUrl.searchParams.set('approvalMode', mode);
-                    window.history.replaceState({}, '', `${nextUrl.pathname}${nextUrl.search}${nextUrl.hash}`);
-                  }}
-                  disabled={creating || uncertain || isRunActive}
-                  preferredPlacement='up'
-                  activeReviewerModel={(() => {
-                    const reviewerId = effectiveWorkspacePrefs.decision_model_id ?? '';
-                    if (!reviewerId) return null;
-                    const dm = decisionModels.find((m) => m.id === reviewerId);
-                    if (dm) {
-                      return {
-                        label: dm.label,
-                        provider: dm.provider,
-                        upstreamName: dm.upstreamName,
-                        isDecision: true,
-                      };
-                    }
-                    const lm = modelSpecs.find((m) => m.id === reviewerId);
-                    return lm
-                      ? {
-                          label: lm.label,
-                          provider: lm.provider,
-                          upstreamName: lm.upstreamName,
-                          isDecision: false,
-                        }
-                      : null;
-                  })()}
-                  hasPlatformDecisionModel={decisionModels.length > 0}
-                  onOpenReviewerSettings={() => openSettings('agent')}
-                />
-                <ModelCapabilityCascade
-                  models={modelSpecs}
-                  selectedModelId={activeModelId}
-                  selectedThinking={activeThinking}
-                  selectedTier={activeTier}
-                  thinkTitle='思考强度'
-                  tierTitle='响应速度'
-                  thinkLabels={THINK_LABELS}
-                  tierLabels={TIER_LABELS}
-                  selectionInvalid={selectionInvalid}
-                  loading={props.modelsLoaded === false}
-                  disabled={creating || uncertain || isRunActive}
-                  preferredPlacement='up'
-                  onSelect={(next) => {
-                    const targetDefId = effectiveModelDefId;
-                    if (
-                      (orchestrationMode === 'manual' && targetDefId) ||
-                      (targetDefId && prefs.agentModelPrefs?.[targetDefId])
-                    ) {
-                      updatePrefs({
-                        agentModelPrefs: {
-                          ...prefs.agentModelPrefs,
-                          [targetDefId]: {
-                            modelId: next.modelId,
-                            thinkingEffort: next.thinkingEffort,
-                            serviceTier: next.serviceTier,
-                          },
-                        },
-                      });
-                    } else {
-                      updatePrefs(next);
-                    }
-                  }}
-                />
-              </div>
-
-              <div className='flex shrink-0 items-center gap-1.5'>
-                {mentionCandidates.length > 0 ? (
-                  <button
-                    type='button'
-                    disabled={creating || uncertain || isRunActive}
-                    onClick={() => {
-                      setMentionMenuOpen((v) => !v);
-                      setMentionQuery('');
-                      setMentionActiveIdx(0);
-                      window.requestAnimationFrame(() => textareaRef.current?.focus());
-                    }}
-                    aria-label='点名专职子代理（仅本次生效）'
-                    title='点名专职子代理（仅本次生效）'
-                    className={cn(
-                      'inline-flex h-7 w-7 items-center justify-center rounded-lg border text-[11px] font-semibold transition-colors',
-                      mentionedDefinition || mentionMenuOpen
-                        ? 'border-[var(--action-primary)]/45 bg-[var(--action-primary)]/10 text-[var(--action-primary)]'
-                        : 'border-[var(--border-subtle)] bg-[var(--bg-paper)] text-[var(--text-secondary)] hover:border-[var(--border-control)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)]',
-                      (creating || uncertain || isRunActive) && 'cursor-not-allowed opacity-50'
-                    )}
-                  >
-                    <AtSign size={13} aria-hidden='true' />
-                  </button>
-                ) : null}
-                <button
-                  type='button'
-                  disabled={!supportsVision || offline || creating || uncertain || isRunActive}
-                  onClick={() => imageInputRef.current?.click()}
-                  aria-label={
-                    !selectedModel
-                      ? t('agentWorkbench.attachImageNoModel')
-                      : !selectedModel.supportsVision
-                        ? t('agentWorkbench.attachImageNoVision', selectedModel.label)
-                        : t('agentWorkbench.attachImage')
-                  }
-                  title={
-                    !selectedModel
-                      ? t('agentWorkbench.attachImageNoModel')
-                      : !selectedModel.supportsVision
-                        ? t('agentWorkbench.attachImageNoVision', selectedModel.label)
-                        : t('agentWorkbench.attachImageTip')
-                  }
-                  className={cn(
-                    'inline-flex h-7 w-7 items-center justify-center rounded-lg border text-[11px] font-semibold transition-colors',
-                    supportsVision
-                      ? 'border-[var(--border-subtle)] bg-[var(--bg-paper)] text-[var(--text-primary)] hover:border-[var(--border-control)] hover:bg-[var(--bg-surface)]'
-                      : 'cursor-not-allowed border-[var(--border-subtle)] bg-[var(--bg-paper)] text-[var(--text-muted)] opacity-50'
-                  )}
-                >
-                  <ImagePlus size={13} aria-hidden='true' />
-                </button>
-                {isRunActive ? (
-                  <button type='button' disabled={cancelling || offline} onClick={() => void cancel()} aria-label={t('agentWorkbench.cancelRun')} className='grid h-7 w-7 place-items-center rounded-lg bg-[var(--status-danger)] text-white hover:opacity-90 disabled:opacity-50'>
-                    <Square size={11} />
-                  </button>
-                ) : (
-                  <button
-                    type='submit'
-                    disabled={
-                      offline ||
-                      creating ||
-                      (!uncertain &&
-                        (!selectedModel ||
-                          selectionInvalid ||
-                          noModelsAvailable ||
-                          modelMissing ||
-                          visionMismatch ||
-                          !taskKind ||
-                          !policy ||
-                          !instruction.trim() ||
-                          (NOVEL_TASK_KINDS.includes(taskKind as (typeof NOVEL_TASK_KINDS)[number])
-                            ? Boolean(props.novelId) && props.novelRevision === null
-                            : !props.chapterId || props.chapterRevision === null)))
-                    }
-                    aria-label={t('agentWorkbench.createRun')}
-                    className='grid h-7 w-7 place-items-center rounded-lg bg-[var(--action-primary)] text-[var(--action-on-primary)] hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40'
-                  >
-                    <ArrowUp size={13} />
-                  </button>
-                )}
-              </div>
-            </div>
-            {run ? (
-              <RunTelemetryStrip
-                placement='composer-footer'
-                usage={usage}
-                usageRounds={snapshot?.usageRounds}
-                llmRounds={snapshot?.llmRounds}
-                latestInputTokens={snapshot?.latestInputTokens}
-                totalSteps={totalSteps}
-                contextWindow={activeContextWindow}
-                isRunning={isRunActive}
-                streamChars={snapshot?.textBuffer.length ?? 0}
-                firstEventOccurredAt={snapshot?.firstEventOccurredAt}
-                firstTextOccurredAt={snapshot?.firstTextOccurredAt}
-                lastEventOccurredAt={snapshot?.lastEventOccurredAt}
-                terminalDurationMs={snapshot?.terminalDurationMs}
-                runCreatedAt={run.created_at}
-                maxBudgetMicros={effectiveWorkspacePrefs.max_budget_micros}
-                resolveModelLabel={resolveTelemetryModelLabel}
-                resolveNodeLabel={resolveTelemetryNodeLabel}
-                fallbackNodes={nodes}
-              />
-            ) : null}
-          </form>
-        </div>
+        <AgentWorkbenchComposer
+          isDesktop={isDesktop}
+          isWideContainer={isWideContainer}
+          onSubmit={submit}
+          ime={ime}
+          mentionMenuOpen={mentionMenuOpen}
+          setMentionMenuOpen={setMentionMenuOpen}
+          isRunActive={isRunActive}
+          mentionQuery={mentionQuery}
+          setMentionQuery={setMentionQuery}
+          filteredMentionCandidates={filteredMentionCandidates}
+          mentionCandidates={mentionCandidates}
+          mentionActiveIdx={mentionActiveIdx}
+          setMentionActiveIdx={setMentionActiveIdx}
+          selectMentionCandidate={selectMentionCandidate}
+          imageInputRef={imageInputRef}
+          appendImageFiles={appendImageFiles}
+          initialSelection={props.initialSelection}
+          attachedImages={attachedImages}
+          setAttachedImages={setAttachedImages}
+          visionMismatch={visionMismatch}
+          imageGateNotice={imageGateNotice}
+          setImageGateNotice={setImageGateNotice}
+          mentionedDefinition={mentionedDefinition}
+          mentionedDefinitionId={mentionedDefinitionId}
+          setMentionedDefinitionId={setMentionedDefinitionId}
+          textareaRef={textareaRef}
+          creating={creating}
+          uncertain={uncertain}
+          instruction={instruction}
+          setInstruction={setInstruction}
+          setDraftTouched={setDraftTouched}
+          definitions={catalog.definitions}
+          workflows={catalog.workflows}
+          orchestrationMode={orchestrationMode}
+          setOrchestrationMode={setOrchestrationMode}
+          definitionId={definitionId}
+          setDefinitionId={setDefinitionId}
+          setWorkflowId={setWorkflowId}
+          autoOrchestrator={autoOrchestrator ?? undefined}
+          effectiveWorkflowId={effectiveWorkflowId}
+          modelSpecs={modelSpecs}
+          decisionModels={decisionModels}
+          prefs={prefs}
+          updatePrefs={updatePrefs}
+          selectedModel={selectedModel}
+          hasChapterResource={hasChapterResource}
+          setSelectorTouched={setSelectorTouched}
+          activeApprovalMode={activeApprovalMode}
+          setApprovalMode={setApprovalMode}
+          effectiveWorkspacePrefs={effectiveWorkspacePrefs}
+          onOpenSettings={openSettings}
+          activeModelId={activeModelId}
+          activeThinking={activeThinking}
+          activeTier={activeTier}
+          selectionInvalid={selectionInvalid}
+          modelsLoaded={props.modelsLoaded}
+          effectiveModelDefId={effectiveModelDefId}
+          supportsVision={supportsVision}
+          offline={offline}
+          cancelling={cancelling}
+          onCancelRun={cancel}
+          noModelsAvailable={noModelsAvailable}
+          modelMissing={modelMissing}
+          taskKind={taskKind}
+          policy={policy}
+          novelId={props.novelId}
+          novelRevision={props.novelRevision}
+          chapterId={props.chapterId}
+          chapterRevision={props.chapterRevision}
+          hasRun={Boolean(run)}
+          telemetryStripProps={
+            run
+              ? {
+                  usage,
+                  usageRounds: snapshot?.usageRounds,
+                  llmRounds: snapshot?.llmRounds,
+                  latestInputTokens: snapshot?.latestInputTokens,
+                  totalSteps,
+                  contextWindow: activeContextWindow,
+                  isRunning: isRunActive,
+                  streamChars: snapshot?.textBuffer.length ?? 0,
+                  firstEventOccurredAt: snapshot?.firstEventOccurredAt,
+                  firstTextOccurredAt: snapshot?.firstTextOccurredAt,
+                  lastEventOccurredAt: snapshot?.lastEventOccurredAt,
+                  terminalDurationMs: snapshot?.terminalDurationMs,
+                  runCreatedAt: run.created_at,
+                  maxBudgetMicros: effectiveWorkspacePrefs.max_budget_micros,
+                  resolveModelLabel: resolveTelemetryModelLabel,
+                  resolveNodeLabel: resolveTelemetryNodeLabel,
+                  fallbackNodes: nodes,
+                }
+              : null
+          }
+        />
 
         <WorkbenchSettingsModal
           open={settingsOpen}

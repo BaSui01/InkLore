@@ -1,8 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import {
   BookOpen,
-  PanelLeft,
-  PanelRight,
   ArrowLeft,
   Edit3,
   Search,
@@ -12,21 +10,13 @@ import {
   FileText,
   CloudUpload,
   Plus,
-  Download,
   X,
   Maximize2,
-  Minimize2,
 } from "lucide-react";
 import {
   Button,
-  Badge,
-  Modal,
-  ConfirmDialog,
-  Input,
-  Textarea,
   ErrorPresenter,
   StatusBanner,
-  DiffView,
   cn,
   useTheme,
   useToast,
@@ -56,6 +46,19 @@ import { countCodePoints, normalizeLf, downloadEditorDraft } from "./editorText"
 import { EDITOR_FONT_STACKS, useWorkbenchPrefs } from "../features/agent-workbench";
 import { AgentWorkbench } from "./AgentWorkbench";
 import { EditorSidebar } from "../components/editor/EditorSidebar";
+import { EditorTopBar } from "../components/editor/EditorTopBar";
+import { EditorSecondaryModals } from "../components/editor/EditorSecondaryModals";
+import {
+  DEFAULT_SIDEBAR_WIDTH,
+  MAX_SIDEBAR_WIDTH,
+  MIN_SIDEBAR_WIDTH,
+  clampSidebarWidth,
+  deleteChapterRecoveryDrafts,
+  formatRecoveryHHMM,
+  readStoredWorkbenchOpen,
+  writeStoredWorkbenchOpen,
+  type MobileTab,
+} from "../components/editor/editorRouteUtils";
 import { CharacterCardPanel } from "../components/editor/CharacterCardPanel";
 import { WorldviewDetailPanel } from "../components/editor/WorldviewDetailPanel";
 import { WorldviewGraphPanel } from "../components/editor/WorldviewGraphPanel";
@@ -66,11 +69,6 @@ import { useEditorExtraDomains } from "../components/editor/useEditorExtraDomain
 import type { CenterWorkspaceSelection } from "../components/editor/workspaceSelection";
 import { PlainTextEditor, type SelectionAIAction } from "./PlainTextEditor";
 import { CreatorCommandPalette, type CommandPaletteAction } from "../components/CreatorCommandPalette";
-import { ConflictResolutionModal } from "./ConflictResolutionModal";
-import { ConfirmChapterModal } from "./ConfirmChapterModal";
-import { CreatorAgentSettingsModal } from "../components/CreatorAgentSettingsModal";
-import { ComplianceReviewModal } from "./ComplianceReviewModal";
-import { ExportNovelDialog } from "./ExportNovelDialog";
 
 export interface EditorRouteProps {
   novelId: string;
@@ -86,56 +84,6 @@ export interface EditorRouteProps {
   onConsumeAgentLaunch?: () => void;
   onNovelBound?: (novelId: string) => void;
   onBack: () => void;
-}
-
-const WORKBENCH_OPEN_STORAGE_KEY = "inklore.creator.workbenchOpen";
-const DEFAULT_SIDEBAR_WIDTH = 252;
-const MIN_SIDEBAR_WIDTH = 210;
-const MAX_SIDEBAR_WIDTH = 380;
-
-type MobileTab = "chapters" | "writing" | "ai";
-
-function clampSidebarWidth(value: number): number {
-  return Math.min(Math.max(value, MIN_SIDEBAR_WIDTH), MAX_SIDEBAR_WIDTH);
-}
-
-function readStoredWorkbenchOpen(): boolean | null {
-  if (typeof window === "undefined") return null;
-  try {
-    const raw = window.localStorage.getItem(WORKBENCH_OPEN_STORAGE_KEY);
-    if (raw === "1") return true;
-    if (raw === "0") return false;
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-function writeStoredWorkbenchOpen(open: boolean): void {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.setItem(WORKBENCH_OPEN_STORAGE_KEY, open ? "1" : "0");
-  } catch {
-    // Ignore storage quota or private browsing errors
-  }
-}
-
-function formatRecoveryHHMM(isoString: string): string {
-  const date = new Date(isoString);
-  if (Number.isNaN(date.getTime())) return "--:--";
-  return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
-}
-
-async function deleteChapterRecoveryDrafts(
-  repo: RecoveryRepository,
-  tenantId: string,
-  userId: string,
-  novelId: string,
-  chapterId: string
-): Promise<void> {
-  const drafts = await repo.listDrafts(tenantId, userId, novelId);
-  const matching = drafts.filter((item) => item.chapter_id === chapterId);
-  await Promise.all(matching.map((item) => repo.removeDraft(item.recovery_id)));
 }
 
 export function EditorRoute({
@@ -1854,214 +1802,70 @@ export function EditorRoute({
 
   return (
     <div className="h-[100dvh] w-screen flex flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)] select-none">
-      {/* 1. Top Bar */}
-      <header className="min-h-[48px] border-b border-[var(--border-decorative)] px-2.5 sm:px-4 py-1.5 flex items-center justify-between gap-2 text-xs shrink-0 bg-[var(--bg-surface)]/92 backdrop-blur-md">
-        <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            onClick={() => {
-              if (dirtyRef.current || saveInFlightRef.current || saveIntentRef.current) {
-                setSwitchBlocked(true);
-                toast.warning(t("editor.switchBlocked"));
-              } else {
-                onBack();
-              }
-            }}
-            aria-label={t("editor.backHomeTitle")}
-            title={t("editor.backHomeTitle")}
-            className="h-8 w-8 shrink-0"
-          >
-            <ArrowLeft className="w-4 h-4" />
-          </Button>
-
-          {!zenMode && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              onClick={() => {
-                if (isAgentFullPage) {
-                  updateWorkbenchPrefs({ agentFullWidth: false });
-                  setSidebarOpen(true);
-                  if (isDesktop && !isWideDesktop) setWorkbenchOpen(false);
-                  return;
-                }
-                setSidebarOpen((prev) => {
-                  const next = !prev;
-                  if (next && isDesktop && !isWideDesktop) {
-                    setWorkbenchOpen(false);
-                  }
-                  return next;
-                });
-              }}
-              aria-label={sidebarOpen ? t("editor.sidebarCollapse") : t("editor.sidebarExpand")}
-              title={sidebarOpen ? t("editor.sidebarCollapse") : t("editor.sidebarExpand")}
-              className="hidden md:inline-flex h-8 w-8 shrink-0"
-            >
-              <PanelLeft className="w-4 h-4" />
-            </Button>
-          )}
-
-          <div className="hidden md:block h-4 w-px bg-[var(--border-subtle)] mx-0.5 shrink-0" />
-
-          <div className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-[var(--bg-subtle)]/70 border border-[var(--border-subtle)] font-medium min-w-0 max-w-[160px] sm:max-w-[240px]">
-            <BookOpen className="w-3.5 h-3.5 text-[var(--action-primary)] shrink-0" />
-            <span className="truncate text-[var(--text-primary)]">
-              {novel?.title || t("editor.untitledNovel")}
-            </span>
-          </div>
-        </div>
-
-        {/* Right Section */}
-        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2.5 text-[var(--text-secondary)]">
-          <Button
-            type="button"
-            variant={zenMode ? "primary" : "ghost"}
-            size="sm"
-            onClick={() => setZenMode((prev) => !prev)}
-            title={t("editor.zenTitle")}
-            icon={zenMode ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
-            className="hidden md:inline-flex h-7 px-2 text-xs"
-          >
-            {zenMode ? t("editor.zenExit") : t("editor.zenEnter")}
-          </Button>
-          {/* Save Status (only shown while loading, saving, or unsaved) */}
-          {(!isChapterLoaded || saveStatus !== "saved") && (
-            <div className="flex items-center gap-1.5 text-xs font-medium tabular-nums">
-              {!isChapterLoaded ? (
-                <span className="hidden sm:inline text-[var(--text-muted)]" role="status">
-                  {bodyLoading ? t("editor.bodyLoading") : t("editor.bodyUnavailable")}
-                </span>
-              ) : saveStatus === "saving" ? (
-                <span className="inline-flex items-center gap-1 text-[var(--status-warning)]">
-                  <CloudUpload className="w-3.5 h-3.5 animate-pulse" />
-                  <span className="hidden sm:inline">{t("common.saving")}</span>
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1 text-[var(--status-warning)]" role="status">
-                  <span className="h-2 w-2 rounded-full bg-[var(--status-warning)]" aria-hidden="true" />
-                  <span className="hidden sm:inline">{t("editor.unsaved")}</span>
-                </span>
-              )}
-            </div>
-          )}
-
-          <div className="hidden sm:block h-4 w-px bg-[var(--border-subtle)]" />
-
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            disabled={!novel || saveStatus === "saving"}
-            disabledReason={
-              !novel
-                ? t("editor.loadingNovel")
-                : saveStatus === "saving"
-                  ? t("editor.savingDraftWait")
-                  : undefined
+      <EditorTopBar
+        novelTitle={novel?.title}
+        hasNovel={Boolean(novel)}
+        zenMode={zenMode}
+        isChapterLoaded={isChapterLoaded}
+        bodyLoading={bodyLoading}
+        saveStatus={saveStatus}
+        sidebarOpen={sidebarOpen}
+        workbenchOpen={workbenchOpen}
+        loadError={loadError}
+        bodyLoadError={bodyLoadError}
+        saveError={saveError}
+        switchBlocked={switchBlocked}
+        hasUnsavedDraft={Boolean(dirtyRef.current || saveIntentRef.current)}
+        saveIntentActive={Boolean(saveIntentRef.current)}
+        onBackClick={() => {
+          if (dirtyRef.current || saveInFlightRef.current || saveIntentRef.current) {
+            setSwitchBlocked(true);
+            toast.warning(t("editor.switchBlocked"));
+          } else {
+            onBack();
+          }
+        }}
+        onToggleSidebar={() => {
+          if (isAgentFullPage) {
+            updateWorkbenchPrefs({ agentFullWidth: false });
+            setSidebarOpen(true);
+            if (isDesktop && !isWideDesktop) setWorkbenchOpen(false);
+            return;
+          }
+          setSidebarOpen((prev) => {
+            const next = !prev;
+            if (next && isDesktop && !isWideDesktop) {
+              setWorkbenchOpen(false);
             }
-            onClick={() => setExportOpen(true)}
-            icon={<Download className="h-3.5 w-3.5" />}
-            className="hidden sm:inline-flex"
-          >
-            {t("export.title")}
-          </Button>
-
-          <Button
-            type="button"
-            variant={workbenchOpen && !zenMode ? "secondary" : "ghost"}
-            size="sm"
-            aria-pressed={workbenchOpen && !zenMode}
-            aria-label="切换右侧 Agent 栏"
-            title={workbenchOpen && !zenMode ? "收起右侧 Agent 栏" : "展开右侧 Agent 栏"}
-            onClick={() => {
-              if (zenMode) {
-                setZenMode(false);
-                setWorkbenchOpen(true);
-                if (isDesktop && !isWideDesktop) setSidebarOpen(false);
-                writeStoredWorkbenchOpen(true);
-                return;
-              }
-              setWorkbenchOpen((prev) => {
-                const next = !prev;
-                if (next && isDesktop && !isWideDesktop) {
-                  setSidebarOpen(false);
-                }
-                writeStoredWorkbenchOpen(next);
-                return next;
-              });
-            }}
-            icon={<PanelRight className="h-3.5 w-3.5" />}
-            className="hidden md:inline-flex h-7 px-2 text-xs"
-          >
-            Agent 栏
-          </Button>
-        </div>
-      </header>
-
-      {/* Error / Status Banner Region */}
-      {(loadError != null || bodyLoadError != null || saveError != null || switchBlocked) && (
-        <div
-          className="max-h-[38vh] overflow-y-auto border-b border-[var(--border-decorative)] bg-[var(--bg-surface)] px-4 py-2.5 space-y-2"
-          role="region"
-          aria-label={t("common.details")}
-        >
-          {loadError != null && (
-            <ErrorPresenter
-              error={loadError}
-              variant="inline"
-              context={{ operationLabel: t("editor.loadFailed") }}
-              onRetry={() => void loadNovelData()}
-            />
-          )}
-          {bodyLoadError != null && (
-            <ErrorPresenter
-              error={bodyLoadError}
-              variant="inline"
-              context={{ operationLabel: t("editor.bodyUnavailable") }}
-              onRetry={() =>
-                activeChapterRef.current && void loadChapterBody(activeChapterRef.current.id)
-              }
-            />
-          )}
-          {saveError != null && (
-            <>
-              <ErrorPresenter
-                error={saveError}
-                variant="inline"
-                context={{ operationLabel: t("editor.saveFailed"), hasDraft: true }}
-                onRetry={
-                  saveIntentRef.current &&
-                  (!isApiError(saveError) ||
-                    saveError.httpStatus >= 500 ||
-                    saveError.code === "platform.operation_in_progress")
-                    ? () => void handleAutoSave(undefined, true)
-                    : undefined
-                }
-              />
-              {(!isApiError(saveError) ||
-                saveError.httpStatus >= 500 ||
-                saveError.code === "platform.operation_in_progress") && (
-                <p className="text-xs font-medium text-[var(--status-warning)]">
-                  {t("editor.saveUnknown")}
-                </p>
-              )}
-            </>
-          )}
-          {switchBlocked && (
-            <p role="alert" className="text-xs font-medium text-[var(--status-warning)]">
-              {t("editor.switchBlocked")}
-            </p>
-          )}
-          {(dirtyRef.current || saveIntentRef.current) && (
-            <Button variant="outline" size="sm" onClick={downloadDraft}>
-              {t("editor.downloadDraft")}
-            </Button>
-          )}
-        </div>
-      )}
+            return next;
+          });
+        }}
+        onToggleZenMode={() => setZenMode((prev) => !prev)}
+        onOpenExport={() => setExportOpen(true)}
+        onToggleWorkbench={() => {
+          if (zenMode) {
+            setZenMode(false);
+            setWorkbenchOpen(true);
+            if (isDesktop && !isWideDesktop) setSidebarOpen(false);
+            writeStoredWorkbenchOpen(true);
+            return;
+          }
+          setWorkbenchOpen((prev) => {
+            const next = !prev;
+            if (next && isDesktop && !isWideDesktop) {
+              setSidebarOpen(false);
+            }
+            writeStoredWorkbenchOpen(next);
+            return next;
+          });
+        }}
+        onRetryLoadNovel={() => void loadNovelData()}
+        onRetryLoadBody={() =>
+          activeChapterRef.current && void loadChapterBody(activeChapterRef.current.id)
+        }
+        onRetrySave={() => void handleAutoSave(undefined, true)}
+        onDownloadDraft={downloadDraft}
+      />
 
       {/* 2. Workspace Body */}
       <div className="relative flex-1 flex overflow-hidden min-h-0">
@@ -2728,275 +2532,60 @@ export function EditorRoute({
         </div>
       </nav>
 
-      {/* Create Chapter Modal */}
-      <Modal
-        open={createChapterModalOpen}
-        onClose={() => {
-          if (!creatingChapter) setCreateChapterModalOpen(false);
-        }}
-        dirty={Boolean(newChapterTitle.trim())}
-        title="在数据库中创建新章节"
-        footer={
-          <div className="flex w-full items-center justify-end gap-2">
-            <Button
-              variant="ghost"
-              disabled={creatingChapter}
-              onClick={() => setCreateChapterModalOpen(false)}
-            >
-              取消
-            </Button>
-            <Button
-              variant="primary"
-              loading={creatingChapter}
-              disabled={!newChapterTitle.trim()}
-              onClick={handleCreateChapter}
-            >
-              确认创建
-            </Button>
-          </div>
-        }
-      >
-        <div className="space-y-3">
-          {createChapterError != null && (
-            <ErrorPresenter
-              error={createChapterError}
-              variant="inline"
-              context={{ operationLabel: "新建章节" }}
-            />
-          )}
-          <label
-            htmlFor="editor-new-chapter-title"
-            className="block text-xs font-medium text-[var(--text-secondary)]"
-          >
-            章节标题
-          </label>
-          <Input
-            id="editor-new-chapter-title"
-            value={newChapterTitle}
-            onChange={(e) => setNewChapterTitle(e.target.value)}
-            onPressEnter={() => {
-              if (!creatingChapter && newChapterTitle.trim()) {
-                void handleCreateChapter();
-              }
-            }}
-            placeholder="例如：第1章 诸神审判，我以魔血染青天"
-          />
-        </div>
-      </Modal>
-
-      {/* 409 版本冲突解决弹窗 */}
-      {activeChapter && (
-        <ConflictResolutionModal
-          open={conflictModalOpen}
-          chapterId={activeChapter.id}
-          localBody={bodyText}
-          onClose={() => setConflictModalOpen(false)}
-          onUseServer={handleUseServer}
-          onOverwriteWithLocal={handleOverwriteWithLocal}
-        />
-      )}
-
-      {/* 离线草稿对比与恢复弹窗 */}
-      {activeChapter && recoveryDraft && (
-        <Modal
-          open={recoveryDiffOpen}
-          onClose={() => setRecoveryDiffOpen(false)}
-          maxWidth="4xl"
-          title={
-            <div className="flex flex-wrap items-center gap-2">
-              <span>离线草稿对比与恢复</span>
-              <Badge size="sm" variant="warning" className="font-mono tabular-nums">
-                保存于 {formatRecoveryHHMM(recoveryDraft.snapshot.saved_at)}
-              </Badge>
-            </div>
-          }
-          footer={
-            <div className="flex flex-wrap items-center justify-between w-full gap-2">
-              <Button variant="ghost" onClick={() => setRecoveryDiffOpen(false)}>
-                取消
-              </Button>
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  variant="outline"
-                  loading={clearingRecovery}
-                  onClick={() => void handleDismissRecoveryDraft()}
-                >
-                  忽略并清理
-                </Button>
-                <Button variant="primary" onClick={handleRestoreRecoveryDraft}>
-                  恢复本地草稿
-                </Button>
-              </div>
-            </div>
-          }
-        >
-          <div className="space-y-4">
-            <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-              请核对服务端当前版本与本地离线备份的差异。点击「恢复本地草稿」将把本地内容载入编辑器（需手动或自动保存同步至云端）。
-            </p>
-            <DiffView
-              left={{
-                resourceId: activeChapter.id,
-                revision: recoveryDraft.serverRevision,
-                contentHash: "",
-                text: recoveryDraft.serverBody,
-                status: "loaded",
-              }}
-              right={{
-                resourceId: activeChapter.id,
-                revision: recoveryDraft.snapshot.base_revision,
-                contentHash: recoveryDraft.snapshot.base_hash,
-                text: recoveryDraft.snapshot.draft,
-                status: "loaded",
-              }}
-              leftLabel="服务端当前正文"
-              rightLabel={`本地离线草稿 (${formatRecoveryHHMM(recoveryDraft.snapshot.saved_at)})`}
-              readOnly
-            />
-          </div>
-        </Modal>
-      )}
-
-      {/* 章节正式确认与事实入账弹窗 */}
-      {activeChapter && (
-        <ConfirmChapterModal
-          open={confirmModalOpen}
-          novelId={effectiveNovelId}
-          chapter={activeChapter}
-          onClose={() => setConfirmModalOpen(false)}
-          onSuccess={(confirmation) => {
-            const updated = confirmation.chapter;
-            revisionRef.current = updated.revision;
-            setCurrentRevision(updated.revision);
-            setActiveChapter(updated);
-            activeChapterRef.current = updated;
-            setChapters(chapters.map((c) => (c.id === updated.id ? updated : c)));
-            void loadNovelData(effectiveNovelId);
-          }}
-        />
-      )}
-
-      {/* 章节版本差异对比弹窗 */}
-      {activeChapter && (
-        <Modal
-          open={diffModalOpen}
-          onClose={() => setDiffModalOpen(false)}
-          maxWidth="4xl"
-          title={
-            <div className="flex flex-wrap items-center gap-2">
-              <span>{t("editor.diffModalTitle")}</span>
-              {diffPreview ? (
-                <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                  <Badge size="sm" variant="secondary" className="font-mono tabular-nums">
-                    rev.{diffPreview.fromVersion.chapter_revision} · {diffPreview.fromVersion.source}
-                  </Badge>
-                  <span className="text-[var(--text-muted)]">-&gt;</span>
-                  <Badge
-                    size="sm"
-                    variant={diffPreview.toVersion.source === "agent" ? "info" : "default"}
-                    className="font-mono tabular-nums"
-                  >
-                    rev.{diffPreview.toVersion.chapter_revision} · {diffPreview.toVersion.source}
-                  </Badge>
-                </div>
-              ) : null}
-            </div>
-          }
-          footer={
-            <div className="flex w-full items-center justify-between gap-2">
-              <Button variant="ghost" onClick={() => setDiffModalOpen(false)}>
-                {t("common.close")}
-              </Button>
-              <Button
-                variant="outline"
-                icon={<History className="w-3.5 h-3.5" />}
-                disabled={rollbackBlocked}
-                onClick={() => setRollbackConfirmOpen(true)}
-              >
-                {t("editor.rollbackPrevBtn")}
-              </Button>
-            </div>
-          }
-        >
-          <div className="space-y-3">
-            {diffLoading && (
-              <div className="p-8 text-center text-xs text-[var(--text-muted)]" role="status">
-                {t("common.loading")}
-              </div>
-            )}
-            {diffError != null && (
-              <ErrorPresenter
-                error={diffError}
-                variant="inline"
-                onRetry={() => void handleOpenVersionDiff()}
-              />
-            )}
-            {!diffLoading && diffPreview && (
-              <DiffView
-                left={{
-                  resourceId: activeChapter.id,
-                  revision: diffPreview.fromVersion.chapter_revision,
-                  contentHash: diffPreview.fromVersion.content_hash,
-                  text: diffPreview.leftBody,
-                  status: "loaded",
-                }}
-                right={{
-                  resourceId: activeChapter.id,
-                  revision: diffPreview.toVersion.chapter_revision,
-                  contentHash: diffPreview.toVersion.content_hash,
-                  text: diffPreview.rightBody,
-                  status: "loaded",
-                }}
-                leftLabel={`rev.${diffPreview.fromVersion.chapter_revision} (${diffPreview.fromVersion.source})`}
-                rightLabel={`rev.${diffPreview.toVersion.chapter_revision} (${diffPreview.toVersion.source})`}
-                readOnly
-              />
-            )}
-          </div>
-        </Modal>
-      )}
-
-      {/* 回滚上一版确认弹窗 */}
-      <ConfirmDialog
-        open={rollbackConfirmOpen}
-        onClose={() => {
-          if (!rollingBack) setRollbackConfirmOpen(false);
-        }}
-        onConfirm={handleConfirmRollback}
-        variant="warning"
-        loading={rollingBack}
-        title={t("editor.rollbackPrevBtn")}
-        description={t("editor.rollbackConfirm")}
-        confirmText={t("editor.rollbackPrevBtn")}
-        cancelText={t("common.cancel")}
-      />
-
-      <CreatorAgentSettingsModal
-        open={agentModelSettingsOpen}
-        onClose={() => setAgentModelSettingsOpen(false)}
-        models={availableModels}
-        novelId={effectiveNovelId || undefined}
-      />
-
-      {/* Compliance review suggestions require the author to apply them. */}
-      {effectiveNovelId ? (
-        <ExportNovelDialog
-          key={effectiveNovelId}
-          open={exportOpen}
-          novelId={effectiveNovelId}
-          onClose={() => setExportOpen(false)}
-        />
-      ) : null}
-      <ComplianceReviewModal
-        open={complianceModalOpen}
-        onClose={() => setComplianceModalOpen(false)}
+      <EditorSecondaryModals
         api={api}
-        novelId={effectiveNovelId}
-        chapterId={activeChapter?.id || ""}
-        chapterRevision={currentRevision || 1}
-        chapterTitle={activeChapter?.title || ""}
+        effectiveNovelId={effectiveNovelId}
+        activeChapter={activeChapter}
+        currentRevision={currentRevision || 1}
         bodyText={bodyText}
-        onAdoptSuggestion={handleAdoptComplianceSuggestion}
+        availableModels={availableModels}
+        createChapterModalOpen={createChapterModalOpen}
+        creatingChapter={creatingChapter}
+        newChapterTitle={newChapterTitle}
+        createChapterError={createChapterError}
+        onChangeNewChapterTitle={setNewChapterTitle}
+        onCloseCreateChapter={() => setCreateChapterModalOpen(false)}
+        onCreateChapter={handleCreateChapter}
+        conflictModalOpen={conflictModalOpen}
+        onCloseConflictModal={() => setConflictModalOpen(false)}
+        onUseServer={handleUseServer}
+        onOverwriteWithLocal={handleOverwriteWithLocal}
+        recoveryDraft={recoveryDraft}
+        recoveryDiffOpen={recoveryDiffOpen}
+        clearingRecovery={clearingRecovery}
+        onCloseRecoveryDiff={() => setRecoveryDiffOpen(false)}
+        onDismissRecoveryDraft={handleDismissRecoveryDraft}
+        onRestoreRecoveryDraft={handleRestoreRecoveryDraft}
+        confirmModalOpen={confirmModalOpen}
+        onCloseConfirmModal={() => setConfirmModalOpen(false)}
+        onChapterConfirmSuccess={(confirmation) => {
+          const updated = confirmation.chapter;
+          revisionRef.current = updated.revision;
+          setCurrentRevision(updated.revision);
+          setActiveChapter(updated);
+          activeChapterRef.current = updated;
+          setChapters(chapters.map((c) => (c.id === updated.id ? updated : c)));
+          void loadNovelData(effectiveNovelId);
+        }}
+        diffModalOpen={diffModalOpen}
+        diffLoading={diffLoading}
+        diffError={diffError}
+        diffPreview={diffPreview}
+        rollbackBlocked={rollbackBlocked}
+        onCloseDiffModal={() => setDiffModalOpen(false)}
+        onRetryDiff={() => void handleOpenVersionDiff()}
+        onOpenRollbackConfirm={() => setRollbackConfirmOpen(true)}
+        rollbackConfirmOpen={rollbackConfirmOpen}
+        rollingBack={rollingBack}
+        onCloseRollbackConfirm={() => setRollbackConfirmOpen(false)}
+        onConfirmRollback={handleConfirmRollback}
+        agentModelSettingsOpen={agentModelSettingsOpen}
+        onCloseAgentModelSettings={() => setAgentModelSettingsOpen(false)}
+        exportOpen={exportOpen}
+        onCloseExport={() => setExportOpen(false)}
+        complianceModalOpen={complianceModalOpen}
+        onCloseComplianceModal={() => setComplianceModalOpen(false)}
+        onAdoptComplianceSuggestion={handleAdoptComplianceSuggestion}
       />
 
       <CreatorCommandPalette

@@ -3,44 +3,32 @@ import { createPortal } from "react-dom";
 import {
   Check,
   ChevronDown,
-  ChevronLeft,
-  ChevronRight,
   Columns3,
   Cpu,
   CreditCard,
-  Languages,
-  LogOut,
-  Mail,
-  Moon,
   PenLine,
-  RefreshCw,
   RotateCcw,
   Shield,
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
-  Sun,
-  Upload,
   UserRound,
   X,
 } from "lucide-react";
 import { useI18n } from "@inklore/i18n";
-import { ErrorPresenter, ModelBrandIcon, useTheme, useToast } from "@inklore/ui";
+import { ErrorPresenter, ModelBrandIcon, useToast } from "@inklore/ui";
 import type {
-  AgentApprovalMode,
   CatalogDefinition,
   CatalogWorkflow,
   CreatorWorkspacePreferences,
 } from "@inklore/contracts";
 import {
-  formatCnyFromMicros,
-  formatUsdFromNano,
   getCreatorWalletSummary,
   type CreatorWalletRange,
   type CreatorWalletSummary,
 } from "../../../api/llm";
 import { useCreatorSession } from "../../../context/CreatorSessionContext";
-import type { AgentMotionPack, ModelCapabilitySpec } from "../types";
+import type { ModelCapabilitySpec } from "../types";
 import type { PreferenceScopeMode } from "../store/useAgentModelPreferences";
 import {
   DEFAULT_WORKBENCH_PREFS,
@@ -59,9 +47,14 @@ import {
   isValidModelTernarySpec,
 } from "../utils/modelSpecs";
 import { renderAgentRoleIcon } from "../utils/agentMeta";
-import { AgentMotionIcon, MOTION_STAGE_CATALOG } from "./AgentMotionIcons";
 import { AgentPreferenceCard } from "./AgentPreferenceCard";
-import { BillingAnalyticsCharts } from "./BillingAnalyticsCharts";
+import { WorkbenchAccountTab } from "./WorkbenchAccountTab";
+import { WorkbenchAppearanceTab } from "./WorkbenchAppearanceTab";
+import { WorkbenchWalletTab } from "./WorkbenchWalletTab";
+import {
+  APPROVAL_OPTIONS,
+  uploadCreatorAvatarChunked,
+} from "./workbenchSettingsHelpers";
 
 export type WorkbenchSettingsTab =
   | "account"
@@ -104,226 +97,6 @@ export interface WorkbenchSettingsModalProps {
   onClose: () => void;
 }
 
-const MOTION_PACKS: Array<{
-  id: AgentMotionPack;
-  nameZh: string;
-  nameEn: string;
-  tagZh: string;
-  tagEn: string;
-}> = [
-  {
-    id: "ink_flow",
-    nameZh: "墨韵流光",
-    nameEn: "Ink Flow",
-    tagZh: "东方书卷气质",
-    tagEn: "Editorial Signature",
-  },
-  {
-    id: "minimal_pulse",
-    nameZh: "极简呼吸",
-    nameEn: "Minimal Pulse",
-    tagZh: "沉浸低干扰",
-    tagEn: "Low Distraction",
-  },
-  {
-    id: "orbital_radar",
-    nameZh: "星轨雷达",
-    nameEn: "Orbital Radar",
-    tagZh: "多代理编排感",
-    tagEn: "Multi-Agent Telemetry",
-  },
-  {
-    id: "brush_stroke",
-    nameZh: "狼毫落纸",
-    nameEn: "Brush Stroke",
-    tagZh: "宣纸笔锋律动",
-    tagEn: "Calligraphy Nib",
-  },
-  {
-    id: "prism_wave",
-    nameZh: "凌波律动",
-    nameEn: "Prism Wave",
-    tagZh: "三频声谱共振",
-    tagEn: "Harmonic Spectrum",
-  },
-  {
-    id: "clockwork_astrolabe",
-    nameZh: "天工仪轨",
-    nameEn: "Celestial Astrolabe",
-    tagZh: "机械天文刻度",
-    tagEn: "Precision Clockwork",
-  },
-  {
-    id: "zen_ripple",
-    nameZh: "止水涟漪",
-    nameEn: "Zen Ripple",
-    tagZh: "同心静谧扩散",
-    tagEn: "Tranquil Ripple",
-  },
-  {
-    id: "reduced",
-    nameZh: "静默无障碍",
-    nameEn: "Reduced Motion",
-    tagZh: "零动态干扰",
-    tagEn: "Accessibility Safe",
-  },
-];
-
-async function uploadCreatorAvatarChunked(
-  file: File,
-  onProgress: (pct: number) => void
-): Promise<string> {
-  const chunkSize = 1024 * 1024;
-  const jsonFetch = async <T,>(url: string, init?: RequestInit): Promise<T> => {
-    const res = await fetch(url, {
-      credentials: "include",
-      ...init,
-      headers: {
-        "Content-Type": "application/json",
-        ...(init?.headers ?? {}),
-      },
-    });
-    const payload = (await res.json().catch(() => null)) as {
-      data?: T;
-      error?: { message?: string };
-    } | null;
-    if (!res.ok || !payload?.data) {
-      throw new Error(payload?.error?.message || `HTTP ${res.status}`);
-    }
-    return payload.data;
-  };
-
-  const init = await jsonFetch<{ upload_id: string }>("/v1/platform/files/uploads", {
-    method: "POST",
-    body: JSON.stringify({
-      filename: file.name,
-      media_type: file.type || "image/png",
-      purpose: "avatar",
-      total_bytes: file.size,
-      chunk_size: chunkSize,
-    }),
-  });
-  const totalParts = Math.max(1, Math.ceil(file.size / chunkSize));
-  for (let partNumber = 1; partNumber <= totalParts; partNumber++) {
-    const start = (partNumber - 1) * chunkSize;
-    const end = Math.min(file.size, start + chunkSize);
-    const res = await fetch(
-      `/v1/platform/files/uploads/${encodeURIComponent(init.upload_id)}/parts/${partNumber}`,
-      {
-        method: "PUT",
-        credentials: "include",
-        body: file.slice(start, end),
-      }
-    );
-    if (!res.ok) {
-      throw new Error(`Upload part ${partNumber} failed (${res.status})`);
-    }
-    onProgress(Math.round((partNumber / totalParts) * 100));
-  }
-  const completed = await jsonFetch<{ id: string }>(
-    `/v1/platform/files/uploads/${encodeURIComponent(init.upload_id)}/complete`,
-    { method: "POST", body: "{}" }
-  );
-  return `/v1/platform/files/${completed.id}/download`;
-}
-
-const APPROVAL_OPTIONS: Array<{
-  value: AgentApprovalMode;
-  labelKey: string;
-  descZh: string;
-  descEn: string;
-}> = [
-  {
-    value: "decision_auto",
-    labelKey: "approvalMode.decision_auto",
-    descZh: "由判别式模型智能代审常规写操作",
-    descEn: "Decision model auto-vets routine writes",
-  },
-  {
-    value: "yolo",
-    labelKey: "approvalMode.yolo",
-    descZh: "无确认阻断，适合连续自动生成",
-    descEn: "No pauses for autonomous generation",
-  },
-  {
-    value: "high_risk_only",
-    labelKey: "approvalMode.high_risk_only",
-    descZh: "仅删除或覆盖等高风险操作需确认",
-    descEn: "Prompt only before destructive edits",
-  },
-  {
-    value: "review_all",
-    labelKey: "approvalMode.review_all",
-    descZh: "全部写入操作均需作者逐项确认",
-    descEn: "Review every write action manually",
-  },
-];
-
-function formatReceiptTime(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return iso;
-  return date.toLocaleString(undefined, {
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  });
-}
-
-function formatBillingTier(tier: string, zh: boolean): string {
-  const normalized = tier.trim().toLowerCase();
-  if (!normalized) return "";
-  switch (normalized) {
-    case "standard":
-      return zh ? "标准" : "Standard";
-    case "fast":
-      return zh ? "极速" : "Fast";
-    case "ultrafast":
-      return zh ? "超速" : "Ultrafast";
-    case "batch":
-      return zh ? "批处理" : "Batch";
-    case "economy":
-    case "eco":
-      return zh ? "经济" : "Economy";
-    case "priority":
-      return zh ? "优先" : "Priority";
-    default:
-      return tier;
-  }
-}
-
-function formatWalletStatus(status: string, zh: boolean): string {
-  const normalized = status.trim().toLowerCase();
-  if (normalized === "frozen") return zh ? "已冻结" : "Frozen";
-  if (normalized === "disabled") return zh ? "已停用" : "Disabled";
-  return zh ? "正常" : "Active";
-}
-
-function formatBillingGroupName(groupName: string, groupCode: string, zh: boolean): string {
-  const trimmedName = groupName.trim();
-  const trimmedCode = groupCode.trim().toLowerCase();
-  if (trimmedName && trimmedName.toLowerCase() !== "default") return trimmedName;
-  if (!trimmedCode || trimmedCode === "default") {
-    return zh ? "默认分组" : "Default Group";
-  }
-  return groupCode;
-}
-
-function formatBillingGroupMeta(
-  groupCode: string,
-  groupName: string,
-  ratio: number,
-  zh: boolean
-): string {
-  const code = groupCode.trim();
-  const ratioLabel = zh ? `倍率 ${ratio}x` : `${ratio}x Multiplier`;
-  if (!code || code.toLowerCase() === "default" || code === groupName.trim()) {
-    return ratioLabel;
-  }
-  return `${code} · ${ratioLabel}`;
-}
-
 export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
   open,
   prefs,
@@ -353,8 +126,7 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
   onResetWidths,
   onClose,
 }) => {
-  const { t, locale, setLocale } = useI18n();
-  const { mode: themeMode, setMode: setThemeMode } = useTheme();
+  const { t, locale } = useI18n();
   const toast = useToast();
   const { principal, profile, refreshProfile, updateProfile, logout } = useCreatorSession();
 
@@ -829,234 +601,38 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
           {/* Right Pane Content */}
           <div className="flex min-h-0 flex-col gap-4 overflow-y-auto p-5">
             {/* TAB 0: ACCOUNT ("我的") */}
-            {tab === "account" ? (() => {
-              const displayLabel = accountName.trim() || profile?.display_name || principal?.display_name || (zh ? "作者" : "Author");
-              const initialChar = Array.from(displayLabel)[0] || "A";
-              const isOperator =
-                Boolean(principal?.global_roles?.includes("super_admin")) ||
-                Boolean(principal?.roles?.includes("operator"));
-              const billingGroup = effectiveWallet
-                ? formatBillingGroupName(
-                    effectiveWallet.group_name,
-                    effectiveWallet.wallet.group_code,
-                    zh
-                  )
-                : zh
-                  ? "默认套餐"
-                  : "Standard Plan";
-              const billingRatio = effectiveWallet?.group_ratio ?? 1;
-
-              return (
-                <div className="flex flex-col gap-4">
-                  {/* Profile Card */}
-                  <form
-                    onSubmit={(e) => void handleSaveAccount(e)}
-                    className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] p-4 space-y-4"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] pb-3.5">
-                      <div className="flex items-center gap-3.5 min-w-0">
-                        <div className="relative h-14 w-14 shrink-0 overflow-hidden rounded-2xl border border-[var(--border-decorative)] bg-[var(--bg-surface)] flex items-center justify-center text-lg font-bold text-[var(--action-primary)]">
-                          {accountAvatar && !accountAvatarBroken ? (
-                            <img
-                              src={accountAvatar}
-                              alt={displayLabel}
-                              loading="lazy"
-                              decoding="async"
-                              className="h-full w-full object-cover"
-                              onError={() => setAccountAvatarBroken(true)}
-                            />
-                          ) : (
-                            <span>{initialChar}</span>
-                          )}
-                        </div>
-                        <div className="min-w-0 space-y-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="truncate text-sm font-bold text-[var(--text-primary)]">
-                              {displayLabel}
-                            </span>
-                            <span className="inline-flex items-center gap-1 rounded-full bg-[var(--action-primary)]/12 px-2 py-0.5 text-[10px] font-semibold text-[var(--action-primary)]">
-                              <Shield size={10} aria-hidden="true" />
-                              <span>{isOperator ? (zh ? "管理员 · 创作者" : "Operator · Author") : zh ? "创作者" : "Author"}</span>
-                            </span>
-                          </div>
-                          {profile?.email ? (
-                            <div className="flex items-center gap-1.5 text-[11.5px] text-[var(--text-muted)]">
-                              <Mail size={11} aria-hidden="true" />
-                              <span className="truncate">{profile.email}</span>
-                            </div>
-                          ) : null}
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-2">
-                        <input
-                          ref={avatarInputRef}
-                          type="file"
-                          accept="image/png,image/jpeg,image/webp"
-                          className="hidden"
-                          onChange={(e) => {
-                            const f = e.target.files?.[0];
-                            if (f) void handleAvatarUpload(f);
-                            e.target.value = "";
-                          }}
-                        />
-                        <button
-                          type="button"
-                          disabled={accountUploading || accountSaving}
-                          onClick={() => avatarInputRef.current?.click()}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-decorative)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--text-primary)] transition-colors hover:border-[var(--action-primary)] hover:text-[var(--action-primary)] disabled:opacity-50 cursor-pointer"
-                        >
-                          <Upload size={12} aria-hidden="true" />
-                          <span>
-                            {accountUploading
-                              ? `${accountUploadPct}%`
-                              : zh
-                                ? "更换头像"
-                                : "Upload Avatar"}
-                          </span>
-                        </button>
-                      </div>
-                    </div>
-
-                    {accountError != null ? (
-                      <ErrorPresenter error={accountError} variant="inline" />
-                    ) : null}
-
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                      <label className="flex flex-col gap-1">
-                        <span className="text-[11px] font-semibold text-[var(--text-secondary)]">
-                          {zh ? "笔名 / 展示昵称" : "Pen Name"}
-                        </span>
-                        <input
-                          type="text"
-                          value={accountName}
-                          maxLength={60}
-                          onChange={(e) => {
-                            setAccountName(e.target.value);
-                            setAccountDirty(true);
-                          }}
-                          className="h-9 rounded-lg border border-[var(--border-decorative)] bg-[var(--bg-surface)] px-3 text-xs text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--focus-ring)]"
-                        />
-                      </label>
-
-                      <label className="flex flex-col gap-1">
-                        <span className="text-[11px] font-semibold text-[var(--text-secondary)]">
-                          {zh ? "头像地址" : "Avatar URL"}
-                        </span>
-                        <input
-                          type="text"
-                          value={accountAvatar}
-                          maxLength={500}
-                          placeholder="/v1/platform/files/..."
-                          onChange={(e) => {
-                            setAccountAvatar(e.target.value);
-                            setAccountAvatarBroken(false);
-                            setAccountDirty(true);
-                          }}
-                          className="h-9 rounded-lg border border-[var(--border-decorative)] bg-[var(--bg-surface)] px-3 font-mono text-[11px] text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--focus-ring)]"
-                        />
-                      </label>
-                    </div>
-
-                    <div className="flex items-center justify-end gap-2">
-                      <button
-                        type="submit"
-                        disabled={!accountDirty || accountSaving || accountUploading}
-                        className="rounded-lg bg-[var(--action-primary)] px-3.5 py-1.5 text-xs font-semibold text-[var(--action-on-primary)] transition-opacity hover:opacity-90 disabled:opacity-45 cursor-pointer"
-                      >
-                        {accountSaving ? (zh ? "保存中…" : "Saving...") : zh ? "保存个人资料" : "Save Profile"}
-                      </button>
-                    </div>
-                  </form>
-
-                  {/* Plan & Quota Overview Card */}
-                  <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] p-4 space-y-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 text-xs font-bold text-[var(--text-primary)]">
-                        <CreditCard size={14} className="text-[var(--action-primary)]" aria-hidden="true" />
-                        <span>{zh ? "当前计费套餐与额度" : "Active Plan & Quota"}</span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setTab("billing")}
-                        className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-decorative)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] font-semibold text-[var(--action-primary)] transition-colors hover:bg-[var(--bg-subtle)] cursor-pointer"
-                      >
-                        <span>{zh ? "账单与用量分析" : "Billing & Analytics"}</span>
-                        <ChevronRight size={12} aria-hidden="true" />
-                      </button>
-                    </div>
-
-                    {effectiveWallet ? (
-                      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-                        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3">
-                          <div className="text-[10.5px] text-[var(--text-muted)]">
-                            {zh ? "所属套餐分组" : "Billing Plan"}
-                          </div>
-                          <div className="mt-1 flex items-center gap-1.5 text-xs font-bold text-[var(--text-primary)]">
-                            <span>{billingGroup}</span>
-                            <span className="rounded-full bg-[var(--bg-canvas)] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--text-muted)]">
-                              {billingRatio}×
-                            </span>
-                          </div>
-                        </div>
-
-                        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3">
-                          <div className="text-[10.5px] text-[var(--text-muted)]">
-                            {zh ? "当前可用余额" : "Available Balance"}
-                          </div>
-                          <div className="mt-1 font-mono text-sm font-bold tabular-nums text-[var(--action-primary)]">
-                            {formatUsdFromNano(effectiveWallet.wallet.balance_nano_usd)}
-                          </div>
-                        </div>
-
-                        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3">
-                          <div className="text-[10.5px] text-[var(--text-muted)]">
-                            {zh ? "累计已消耗 / 状态" : "Spent / Status"}
-                          </div>
-                          <div className="mt-1 flex items-center gap-2 font-mono text-xs font-semibold tabular-nums text-[var(--text-primary)]">
-                            <span>{formatUsdFromNano(effectiveWallet.wallet.total_consumed_nano_usd)}</span>
-                            <span className="rounded-full bg-[var(--status-success-bg)] px-1.5 py-0.5 text-[10px] text-[var(--status-success)]">
-                              {formatWalletStatus(effectiveWallet.wallet.status, zh)}
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="text-xs text-[var(--text-muted)]">
-                        {effectiveWalletLoading
-                          ? zh
-                            ? "正在加载账户额度…"
-                            : "Loading account balance..."
-                          : zh
-                            ? "暂未获取到钱包快照"
-                            : "Wallet summary unavailable"}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Quick Session Actions */}
-                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] px-4 py-3">
-                    <div className="text-xs font-semibold text-[var(--text-secondary)]">
-                      {zh ? "切换账号或退出当前登录会话" : "Session & Sign Out"}
-                    </div>
-                    <button
-                      type="button"
-                      disabled={loggingOut}
-                      onClick={() => {
-                        setLoggingOut(true);
-                        void logout()
-                          .then(() => onClose())
-                          .finally(() => setLoggingOut(false));
-                      }}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--status-danger)]/35 bg-[var(--status-danger-bg)] px-3 py-1.5 text-xs font-semibold text-[var(--status-danger)] transition-opacity hover:opacity-90 disabled:opacity-50 cursor-pointer"
-                    >
-                      <LogOut size={12} aria-hidden="true" />
-                      <span>{loggingOut ? (zh ? "退出中…" : "Signing out...") : zh ? "退出登录" : "Sign Out"}</span>
-                    </button>
-                  </div>
-                </div>
-              );
-            })() : null}
+            {tab === "account" ? (
+              <WorkbenchAccountTab
+                zh={zh}
+                accountName={accountName}
+                setAccountName={setAccountName}
+                accountAvatar={accountAvatar}
+                setAccountAvatar={setAccountAvatar}
+                accountAvatarBroken={accountAvatarBroken}
+                setAccountAvatarBroken={setAccountAvatarBroken}
+                accountDirty={accountDirty}
+                setAccountDirty={setAccountDirty}
+                accountSaving={accountSaving}
+                accountUploading={accountUploading}
+                accountUploadPct={accountUploadPct}
+                accountError={accountError}
+                avatarInputRef={avatarInputRef}
+                profile={profile}
+                principal={principal}
+                effectiveWallet={effectiveWallet}
+                effectiveWalletLoading={effectiveWalletLoading}
+                loggingOut={loggingOut}
+                onSaveAccount={handleSaveAccount}
+                onAvatarUpload={handleAvatarUpload}
+                onOpenBillingTab={() => setTab("billing")}
+                onLogout={() => {
+                  setLoggingOut(true);
+                  void logout()
+                    .then(() => onClose())
+                    .finally(() => setLoggingOut(false));
+                }}
+              />
+            ) : null}
 
             {/* TAB 1: LAYOUT */}
             {tab === "layout" ? (
@@ -2495,611 +2071,39 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
 
             {/* TAB 4: WALLET, ANALYTICS CHARTS & PAGINATED RECEIPTS */}
             {tab === "billing" ? (
-              <div className="flex flex-col gap-3.5">
-                {effectiveWalletLoading && !effectiveWallet ? (
-                  <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] p-4 text-xs text-[var(--text-muted)]">
-                    {t("agentWorkbench.walletLoading")}
-                  </div>
-                ) : effectiveWalletError != null && !effectiveWallet ? (
-                  <ErrorPresenter
-                    error={effectiveWalletError}
-                    variant="inline"
-                    onRetry={handleRefreshBilling}
-                  />
-                ) : effectiveWallet ? (
-                  <>
-                    {effectiveWalletError != null ? (
-                      <ErrorPresenter
-                        error={effectiveWalletError}
-                        variant="inline"
-                        onRetry={handleRefreshBilling}
-                      />
-                    ) : null}
-
-                    {/* 4 KPI Cards */}
-                    <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-                      <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] p-3">
-                        <div className="text-[10.5px] text-[var(--text-muted)]">
-                          {t("agentWorkbench.walletBalance")}
-                        </div>
-                        <div className="mt-1 font-mono text-base font-bold tabular-nums text-[var(--text-primary)]">
-                          {formatUsdFromNano(effectiveWallet.wallet.balance_nano_usd)}
-                        </div>
-                        <div
-                          className={`mt-1 inline-block rounded px-1.5 py-0.5 text-[10px] font-semibold ${
-                            effectiveWallet.wallet.status === "frozen"
-                              ? "bg-[var(--status-danger-bg)] text-[var(--status-danger)]"
-                              : "bg-[var(--status-success-bg)] text-[var(--status-success)]"
-                          }`}
-                        >
-                          {formatWalletStatus(effectiveWallet.wallet.status, zh)}
-                        </div>
-                      </div>
-
-                      <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] p-3">
-                        <div className="text-[10.5px] text-[var(--text-muted)]">
-                          {t("agentWorkbench.billingGroup")}
-                        </div>
-                        <div className="mt-1 truncate text-xs font-bold text-[var(--text-primary)]">
-                          {formatBillingGroupName(
-                            effectiveWallet.group_name,
-                            effectiveWallet.wallet.group_code,
-                            zh
-                          )}
-                        </div>
-                        <div className="mt-1 font-mono text-[10.5px] tabular-nums text-[var(--text-secondary)]">
-                          {formatBillingGroupMeta(
-                            effectiveWallet.wallet.group_code,
-                            effectiveWallet.group_name,
-                            effectiveWallet.group_ratio,
-                            zh
-                          )}
-                        </div>
-                      </div>
-
-                      <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] p-3">
-                        <div className="text-[10.5px] text-[var(--text-muted)]">
-                          {t("agentWorkbench.totalRecharged")}
-                        </div>
-                        <div className="mt-1 font-mono text-xs font-bold tabular-nums text-[var(--text-primary)]">
-                          {formatUsdFromNano(effectiveWallet.wallet.total_recharged_nano_usd)}
-                        </div>
-                        <div className="mt-1 font-mono text-[10.5px] tabular-nums text-[var(--text-muted)]">
-                          {t("agentWorkbench.preConsumeMultiplier")}:{" "}
-                          {effectiveWallet.pre_consume_multiplier}x
-                        </div>
-                      </div>
-
-                      <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] p-3">
-                        <div className="text-[10.5px] text-[var(--text-muted)]">
-                          {t("agentWorkbench.totalConsumed")}
-                        </div>
-                        <div className="mt-1 font-mono text-xs font-bold tabular-nums text-[var(--text-primary)]">
-                          {formatUsdFromNano(effectiveWallet.wallet.total_consumed_nano_usd)}
-                        </div>
-                        <div className="mt-1 font-mono text-[10.5px] tabular-nums text-[var(--text-muted)]">
-                          {t("agentWorkbench.exchangeRate")}: {effectiveWallet.usd_to_cny_rate}
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Interactive Consumption Analytics Charts */}
-                    <BillingAnalyticsCharts
-                      analytics={effectiveWallet.analytics}
-                      range={analyticsRange}
-                      onChangeRange={(nextRange) => {
-                        setAnalyticsRange(nextRange);
-                      }}
-                      loading={pagedLoading}
-                      zh={zh}
-                      resolveModelLabel={resolveModelLabel}
-                      resolveModelSpec={resolveModelSpec}
-                    />
-
-                    {/* Paginated Usage Receipts Table */}
-                    {(() => {
-                      const rows = effectiveWallet.recent_receipts ?? [];
-                      const totalReceipts =
-                        typeof effectiveWallet.receipts_total === "number" &&
-                        effectiveWallet.receipts_total >= rows.length
-                          ? effectiveWallet.receipts_total
-                          : rows.length;
-                      const currentPage = Math.max(
-                        1,
-                        effectiveWallet.receipts_page ?? receiptsPage
-                      );
-                      const currentPageSize = Math.max(
-                        1,
-                        effectiveWallet.receipts_page_size ?? receiptsPageSize
-                      );
-                      const totalPages = Math.max(1, Math.ceil(totalReceipts / currentPageSize));
-                      const startIdx =
-                        totalReceipts === 0 ? 0 : (currentPage - 1) * currentPageSize + 1;
-                      const endIdx =
-                        totalReceipts === 0
-                          ? 0
-                          : Math.min(totalReceipts, startIdx + rows.length - 1);
-
-                      return (
-                        <div className="flex flex-col overflow-visible rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)]">
-                          <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)]/55 px-3.5 py-2.5 rounded-t-xl">
-                            <div className="flex items-center gap-2">
-                              <span className="text-xs font-bold text-[var(--text-primary)]">
-                                {zh ? "运行计费明细" : "Usage Billing Receipts"}
-                              </span>
-                              <span className="rounded-full bg-[var(--bg-subtle)] px-2 py-0.5 font-mono text-[10.5px] font-semibold tabular-nums text-[var(--text-secondary)]">
-                                {zh ? `共 ${totalReceipts} 条` : `${totalReceipts} total`}
-                              </span>
-                            </div>
-                            <div className="flex items-center gap-2">
-                              {pagedLoading ? (
-                                <span className="text-[11px] text-[var(--text-muted)]">
-                                  {zh ? "加载中..." : "Loading..."}
-                                </span>
-                              ) : null}
-                              <button
-                                type="button"
-                                disabled={effectiveWalletLoading}
-                                onClick={handleRefreshBilling}
-                                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-decorative)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] font-semibold text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-subtle)] disabled:opacity-50 cursor-pointer"
-                              >
-                                <RefreshCw
-                                  size={11}
-                                  className={effectiveWalletLoading ? "animate-spin" : ""}
-                                  aria-hidden="true"
-                                />
-                                <span>{t("common.refresh")}</span>
-                              </button>
-                            </div>
-                          </div>
-
-                          {rows.length === 0 ? (
-                            <div className="flex items-center justify-center p-6 text-center text-xs text-[var(--text-muted)]">
-                              {t("agentWorkbench.noReceipts")}
-                            </div>
-                          ) : (
-                            <div className="max-h-[380px] overflow-y-auto">
-                              <table className="w-full border-collapse text-left text-xs">
-                                <thead className="sticky top-0 z-10 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)]/95 backdrop-blur-xs text-[10.5px] font-semibold text-[var(--text-muted)]">
-                                  <tr>
-                                    <th scope="col" className="px-3.5 py-2 font-semibold">
-                                      {zh ? "模型与档位" : "Model & Tier"}
-                                    </th>
-                                    <th scope="col" className="px-3 py-2 font-semibold">
-                                      {zh ? "Token 用量" : "Tokens"}
-                                    </th>
-                                    <th scope="col" className="px-3 py-2 font-semibold">
-                                      {zh ? "记录时间" : "Recorded At"}
-                                    </th>
-                                    <th scope="col" className="px-3.5 py-2 text-right font-semibold">
-                                      {zh ? "费用" : "Cost"}
-                                    </th>
-                                  </tr>
-                                </thead>
-                                <tbody className="divide-y divide-[var(--border-subtle)]/65">
-                                  {rows.map((receipt) => {
-                                    const modelSpec = resolveModelSpec(receipt.model_id);
-                                    const modelLabel = resolveModelLabel(receipt.model_id);
-                                    const tierLabel = receipt.matched_tier
-                                      ? formatBillingTier(receipt.matched_tier, zh)
-                                      : "";
-                                    const cachePct =
-                                      receipt.input_tokens > 0 && receipt.cached_input_tokens > 0
-                                        ? Math.round(
-                                            (receipt.cached_input_tokens / receipt.input_tokens) *
-                                              100
-                                          )
-                                        : 0;
-                                    return (
-                                      <tr
-                                        key={receipt.usage_id}
-                                        className="transition-colors hover:bg-[var(--bg-subtle)]/45"
-                                      >
-                                        <td className="px-3.5 py-2.5">
-                                          <div className="flex items-center gap-2 min-w-0">
-                                            <ModelBrandIcon
-                                              name={
-                                                modelSpec?.upstreamName ||
-                                                modelSpec?.label ||
-                                                modelLabel
-                                              }
-                                              provider={modelSpec?.provider}
-                                              size={15}
-                                              className="shrink-0"
-                                            />
-                                            <span className="truncate font-semibold text-[var(--text-primary)]">
-                                              {modelLabel}
-                                            </span>
-                                            {tierLabel ? (
-                                              <span className="shrink-0 rounded bg-[var(--accent-gold-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--accent-gold-text)]">
-                                                {tierLabel}
-                                              </span>
-                                            ) : null}
-                                          </div>
-                                        </td>
-                                        <td className="px-3 py-2.5 font-mono text-[11px] tabular-nums text-[var(--text-secondary)]">
-                                          <div className="flex flex-wrap items-center gap-1.5">
-                                            <span>
-                                              ↑{receipt.input_tokens.toLocaleString()} · ↓
-                                              {receipt.output_tokens.toLocaleString()}
-                                            </span>
-                                            {receipt.cached_input_tokens > 0 ? (
-                                              <span className="rounded bg-[var(--action-primary)]/10 px-1.5 py-0.5 text-[10px] font-semibold text-[var(--action-primary)]">
-                                                {zh ? "缓存" : "Cache"} {cachePct}%
-                                              </span>
-                                            ) : null}
-                                          </div>
-                                        </td>
-                                        <td className="px-3 py-2.5 font-mono text-[11px] tabular-nums text-[var(--text-muted)] whitespace-nowrap">
-                                          {formatReceiptTime(receipt.created_at)}
-                                        </td>
-                                        <td className="px-3.5 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
-                                          <div className="text-[11.5px] font-bold text-[var(--text-primary)]">
-                                            {formatUsdFromNano(receipt.cost_nano_usd)}
-                                          </div>
-                                          <div className="text-[10px] text-[var(--text-muted)]">
-                                            {formatCnyFromMicros(receipt.cost_micros)}
-                                          </div>
-                                        </td>
-                                      </tr>
-                                    );
-                                  })}
-                                </tbody>
-                              </table>
-                            </div>
-                          )}
-
-                          {/* Pagination Footer with Upward Page Size Dropdown */}
-                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-b-xl border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)]/55 px-3.5 py-2 text-[11px] text-[var(--text-muted)]">
-                            <div className="flex items-center gap-2.5">
-                              <span className="font-mono tabular-nums">
-                                {totalReceipts > 0
-                                  ? zh
-                                    ? `显示第 ${startIdx}–${endIdx} 条，共 ${totalReceipts} 条`
-                                    : `Showing ${startIdx}–${endIdx} of ${totalReceipts}`
-                                  : zh
-                                    ? "暂无记录"
-                                    : "No records"}
-                              </span>
-
-                              {/* Page-size Custom Dropdown */}
-                              <div ref={pageSizeDropdownRef} className="relative">
-                                <button
-                                  type="button"
-                                  aria-haspopup="listbox"
-                                  aria-expanded={pageSizeDropdownOpen}
-                                  aria-label={zh ? "每页展示条数" : "Rows per page"}
-                                  onClick={() => setPageSizeDropdownOpen((v) => !v)}
-                                  className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border-decorative)] bg-[var(--bg-surface)] px-2.5 py-1 font-mono text-[11px] font-semibold tabular-nums text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-subtle)] cursor-pointer"
-                                >
-                                  <span>
-                                    {zh ? `每页 ${receiptsPageSize} 条` : `${receiptsPageSize} / page`}
-                                  </span>
-                                  <ChevronDown
-                                    size={12}
-                                    className={`text-[var(--text-muted)] transition-transform duration-150 ${
-                                      pageSizeDropdownOpen ? "rotate-180" : ""
-                                    }`}
-                                    aria-hidden="true"
-                                  />
-                                </button>
-
-                                {pageSizeDropdownOpen ? (
-                                  <div
-                                    role="listbox"
-                                    aria-label={zh ? "选择每页条数" : "Select page size"}
-                                    className="absolute bottom-[calc(100%+4px)] left-0 z-40 min-w-[118px] rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-surface)] p-1 shadow-xl"
-                                  >
-                                    {[10, 20, 50, 100].map((size) => {
-                                      const selected = receiptsPageSize === size;
-                                      return (
-                                        <button
-                                          key={size}
-                                          type="button"
-                                          role="option"
-                                          aria-selected={selected}
-                                          onClick={() => {
-                                            setReceiptsPageSize(size);
-                                            setReceiptsPage(1);
-                                            setPageSizeDropdownOpen(false);
-                                          }}
-                                          className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 font-mono text-[11px] tabular-nums transition-colors cursor-pointer ${
-                                            selected
-                                              ? "bg-[var(--action-primary)]/12 font-semibold text-[var(--action-primary)]"
-                                              : "text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]/65 hover:text-[var(--text-primary)]"
-                                          }`}
-                                        >
-                                          <span>{zh ? `${size} 条 / 页` : `${size} rows`}</span>
-                                          {selected ? <Check size={12} aria-hidden="true" /> : null}
-                                        </button>
-                                      );
-                                    })}
-                                  </div>
-                                ) : null}
-                              </div>
-                            </div>
-
-                            <div className="flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                disabled={currentPage <= 1 || pagedLoading}
-                                onClick={() => setReceiptsPage((p) => Math.max(1, p - 1))}
-                                className="inline-flex items-center gap-0.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-subtle)] disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
-                              >
-                                <ChevronLeft size={12} aria-hidden="true" />
-                                <span>{zh ? "上一页" : "Prev"}</span>
-                              </button>
-                              <span className="min-w-[68px] text-center font-mono tabular-nums text-[var(--text-primary)]">
-                                {currentPage} / {totalPages}
-                              </span>
-                              <button
-                                type="button"
-                                disabled={currentPage >= totalPages || pagedLoading}
-                                onClick={() =>
-                                  setReceiptsPage((p) => Math.min(totalPages, p + 1))
-                                }
-                                className="inline-flex items-center gap-0.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-subtle)] disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
-                              >
-                                <span>{zh ? "下一页" : "Next"}</span>
-                                <ChevronRight size={12} aria-hidden="true" />
-                              </button>
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })()}
-                  </>
-                ) : (
-                  <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] p-4 text-xs text-[var(--text-muted)]">
-                    {t("agentWorkbench.walletLoadFailed")}
-                  </div>
-                )}
-              </div>
+              <WorkbenchWalletTab
+                zh={zh}
+                effectiveWallet={effectiveWallet}
+                effectiveWalletLoading={effectiveWalletLoading}
+                effectiveWalletError={effectiveWalletError}
+                pagedLoading={pagedLoading}
+                analyticsRange={analyticsRange}
+                setAnalyticsRange={setAnalyticsRange}
+                receiptsPage={receiptsPage}
+                setReceiptsPage={setReceiptsPage}
+                receiptsPageSize={receiptsPageSize}
+                setReceiptsPageSize={setReceiptsPageSize}
+                pageSizeDropdownOpen={pageSizeDropdownOpen}
+                setPageSizeDropdownOpen={setPageSizeDropdownOpen}
+                pageSizeDropdownRef={pageSizeDropdownRef}
+                resolveModelLabel={resolveModelLabel}
+                resolveModelSpec={resolveModelSpec}
+                onRefreshBilling={handleRefreshBilling}
+              />
             ) : null}
+
+
 
             {/* TAB 5: APPEARANCE & MOTION */}
             {tab === "appearance" ? (
-              <div className="flex flex-col gap-4">
-                {/* Theme & Language Row */}
-                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                  {/* Light / Dark Theme Cards */}
-                  <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] p-3.5 space-y-2.5">
-                    <div className="text-xs font-bold text-[var(--text-primary)]">
-                      {zh ? "界面主题外观" : "Interface Theme"}
-                    </div>
-                    <div className="grid grid-cols-2 gap-2.5">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setThemeMode("light");
-                          onUpdate({ dark: false });
-                        }}
-                        className={`rounded-xl border p-2.5 text-left transition-all cursor-pointer ${
-                          themeMode !== "dark"
-                            ? "border-[var(--action-primary)] bg-[var(--action-primary)]/8 ring-1 ring-[var(--action-primary)]/25"
-                            : "border-[var(--border-decorative)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)]/40"
-                        }`}
-                      >
-                        <div className="settings-theme-preview-light mb-2 overflow-hidden rounded-lg">
-                          <div className="settings-preview-bar flex h-3 items-center gap-1 px-1.5">
-                            <span className="h-1.5 w-1.5 rounded-full settings-preview-accent" />
-                            <span className="h-1 w-6 rounded bg-current opacity-20" />
-                          </div>
-                          <div className="grid grid-cols-[1fr_2fr] gap-1 p-1.5">
-                            <div className="settings-preview-block h-6 rounded" />
-                            <div className="settings-preview-block h-6 rounded" />
-                          </div>
-                        </div>
-                        <div className="flex items-center justify-between gap-1 text-xs font-bold text-[var(--text-primary)]">
-                          <span className="inline-flex items-center gap-1.5">
-                            <Sun size={12} className="text-[var(--accent-gold)]" aria-hidden="true" />
-                            <span>{zh ? "浅色宣纸" : "Light Paper"}</span>
-                          </span>
-                          {themeMode !== "dark" ? (
-                            <Check size={12} className="text-[var(--action-primary)]" aria-hidden="true" />
-                          ) : null}
-                        </div>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setThemeMode("dark");
-                          onUpdate({ dark: true });
-                        }}
-                        className={`rounded-xl border p-2.5 text-left transition-all cursor-pointer ${
-                          themeMode === "dark"
-                            ? "border-[var(--action-primary)] bg-[var(--action-primary)]/8 ring-1 ring-[var(--action-primary)]/25"
-                            : "border-[var(--border-decorative)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)]/40"
-                        }`}
-                      >
-                        <div className="settings-theme-preview-dark mb-2 overflow-hidden rounded-lg">
-                          <div className="settings-preview-bar flex h-3 items-center gap-1 px-1.5">
-                            <span className="h-1.5 w-1.5 rounded-full settings-preview-accent" />
-                            <span className="h-1 w-6 rounded bg-current opacity-25" />
-                          </div>
-                          <div className="grid grid-cols-[1fr_2fr] gap-1 p-1.5">
-                            <div className="settings-preview-block h-6 rounded" />
-                            <div className="settings-preview-block h-6 rounded" />
-                          </div>
-                        </div>
-                        <div className="flex items-center justify-between gap-1 text-xs font-bold text-[var(--text-primary)]">
-                          <span className="inline-flex items-center gap-1.5">
-                            <Moon size={12} className="text-[var(--action-primary)]" aria-hidden="true" />
-                            <span>{zh ? "深邃墨夜" : "Dark Ink"}</span>
-                          </span>
-                          {themeMode === "dark" ? (
-                            <Check size={12} className="text-[var(--action-primary)]" aria-hidden="true" />
-                          ) : null}
-                        </div>
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Language Switcher */}
-                  <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] p-3.5 space-y-2.5">
-                    <div className="flex items-center gap-1.5 text-xs font-bold text-[var(--text-primary)]">
-                      <Languages size={13} className="text-[var(--action-primary)]" aria-hidden="true" />
-                      <span>{zh ? "界面语言" : "Interface Language"}</span>
-                    </div>
-                    <div ref={langDropdownRef} className="relative">
-                      <button
-                        type="button"
-                        aria-haspopup="listbox"
-                        aria-expanded={langDropdownOpen}
-                        onClick={() => setLangDropdownOpen((v) => !v)}
-                        className="flex h-9 w-full items-center justify-between gap-2 rounded-lg border border-[var(--border-decorative)] bg-[var(--bg-surface)] px-3 text-left text-xs text-[var(--text-primary)] transition-colors hover:border-[var(--border-control)] focus:outline-none focus:ring-2 focus:ring-[var(--focus-ring)] cursor-pointer"
-                      >
-                        <span className="flex min-w-0 items-center gap-2">
-                          <span className="truncate font-semibold">
-                            {zh ? "简体中文" : "English"}
-                          </span>
-                          <span className="rounded bg-[var(--bg-canvas)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-muted)]">
-                            {zh ? "zh-CN" : "en-US"}
-                          </span>
-                        </span>
-                        <ChevronDown
-                          size={13}
-                          className={`shrink-0 text-[var(--text-muted)] transition-transform duration-150 ${
-                            langDropdownOpen ? "rotate-180" : ""
-                          }`}
-                          aria-hidden="true"
-                        />
-                      </button>
-
-                      {langDropdownOpen ? (
-                        <div
-                          role="listbox"
-                          aria-label={zh ? "界面语言" : "Interface Language"}
-                          className="absolute left-0 right-0 top-[calc(100%+4px)] z-40 rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-surface)] p-1 shadow-xl"
-                        >
-                          {[
-                            {
-                              code: "zh-CN" as const,
-                              lang: "zh" as const,
-                              title: "简体中文",
-                            },
-                            {
-                              code: "en-US" as const,
-                              lang: "en" as const,
-                              title: "English",
-                            },
-                          ].map((item) => {
-                            const active = item.lang === "zh" ? zh : !zh;
-                            return (
-                              <button
-                                key={item.code}
-                                type="button"
-                                role="option"
-                                aria-selected={active}
-                                onClick={() => {
-                                  setLocale(item.code);
-                                  onUpdate({ lang: item.lang });
-                                  setLangDropdownOpen(false);
-                                }}
-                                className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition-colors cursor-pointer ${
-                                  active
-                                    ? "bg-[var(--action-primary)]/10 font-semibold text-[var(--action-primary)]"
-                                    : "text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]/60"
-                                }`}
-                              >
-                                <span className="flex items-center gap-2">
-                                  <span>{item.title}</span>
-                                  <span className="font-mono text-[10px] text-[var(--text-muted)]">
-                                    {item.code}
-                                  </span>
-                                </span>
-                                {active ? (
-                                  <Check size={13} className="shrink-0" aria-hidden="true" />
-                                ) : null}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      ) : null}
-                    </div>
-                  </div>
-                </div>
-
-                {/* Motion Pack Selector */}
-                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] p-3.5 space-y-2.5">
-                  <div className="text-xs font-bold text-[var(--text-primary)]">
-                    {zh ? "智能体运行动效方案" : "Agent Motion Style"}
-                  </div>
-                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                    {MOTION_PACKS.map((pk) => {
-                      const active = prefs.animPack === pk.id;
-                      return (
-                        <button
-                          key={pk.id}
-                          type="button"
-                          className={`flex flex-col gap-2 rounded-xl border p-3 text-left transition-all cursor-pointer ${
-                            active
-                              ? "border-[var(--action-primary)] bg-[var(--action-primary)]/8 ring-1 ring-[var(--action-primary)]/25"
-                              : "border-[var(--border-decorative)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)]/40"
-                          }`}
-                          onClick={() => onUpdate({ animPack: pk.id })}
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-1.5">
-                              <AgentMotionIcon kind="think" pack={pk.id} />
-                              <AgentMotionIcon kind="radar" pack={pk.id} />
-                              <AgentMotionIcon kind="nib" pack={pk.id} />
-                              <AgentMotionIcon kind="guard" pack={pk.id} />
-                              <AgentMotionIcon kind="spawn" pack={pk.id} />
-                              <span className="ml-1 text-xs font-bold text-[var(--text-primary)]">
-                                {zh ? pk.nameZh : pk.nameEn}
-                              </span>
-                            </div>
-                            <span
-                              className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
-                                active
-                                  ? "bg-[var(--action-primary)]/15 text-[var(--action-primary)]"
-                                  : "bg-[var(--bg-canvas)] text-[var(--text-muted)]"
-                              }`}
-                            >
-                              {active ? (zh ? "当前" : "Active") : zh ? pk.tagZh : pk.tagEn}
-                            </span>
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* Live Motion Stage Preview */}
-                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] p-3.5 space-y-2.5">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-[var(--text-primary)]">
-                      {zh ? "实时动效预览舞台" : "Live Motion Preview Stage"}
-                    </span>
-                    <span className="text-[10.5px] font-medium text-[var(--action-primary)]">
-                      {MOTION_PACKS.find((p) => p.id === prefs.animPack)?.[
-                        zh ? "nameZh" : "nameEn"
-                      ] ?? prefs.animPack}
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
-                    {MOTION_STAGE_CATALOG.map((stage) => (
-                      <div
-                        key={stage.kind}
-                        title={zh ? stage.scopeZh : stage.scopeEn}
-                        className="flex items-center gap-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2"
-                      >
-                        <AgentMotionIcon kind={stage.kind} pack={prefs.animPack} />
-                        <div className="min-w-0">
-                          <div className="truncate text-[11.5px] font-semibold text-[var(--text-primary)]">
-                            {zh ? stage.titleZh : stage.titleEn}
-                          </div>
-                          <div className="truncate text-[10px] text-[var(--text-muted)]">
-                            {zh ? stage.scopeZh : stage.scopeEn}
-                          </div>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              </div>
+              <WorkbenchAppearanceTab
+                zh={zh}
+                prefs={prefs}
+                onUpdate={onUpdate}
+                langDropdownOpen={langDropdownOpen}
+                setLangDropdownOpen={setLangDropdownOpen}
+                langDropdownRef={langDropdownRef}
+              />
             ) : null}
           </div>
         </div>
