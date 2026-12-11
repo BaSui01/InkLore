@@ -697,6 +697,7 @@ export interface AgentRun {
   pending_questions: AgentQuestion[];
   nodes?: AgentRunNode[];
   status: "queued" | "pending" | "running" | "waiting_approval" | "waiting_clarification" | "cancelling" | "succeeded" | "completed" | "failed" | "cancelled";
+  instruction?: string;
   prompt?: string;
   context_assembly?: Record<string, unknown>;
   output?: string;

@@ -15,6 +15,7 @@ export interface WorkbenchPrefs {
   editorOpen: boolean;
   assistantOpen: boolean;
   agentFirst: boolean;
+  agentFullWidth: boolean;
   editorSize: "14.5px" | "16px" | "18px";
   editorLineHeight: "1.85" | "2.1" | "2.35";
   editorIndent: boolean;
@@ -44,11 +45,12 @@ const VALID_THINKING_EFFORTS = new Set<ThinkingEffort>([
 
 export const DEFAULT_WORKBENCH_PREFS: WorkbenchPrefs = {
   navWidth: 252,
-  sideWidth: 440,
+  sideWidth: 480,
   navOpen: true,
   editorOpen: true,
   assistantOpen: true,
-  agentFirst: true,
+  agentFirst: false,
+  agentFullWidth: false,
   editorSize: "16px",
   editorLineHeight: "2.1",
   editorIndent: true,
@@ -177,8 +179,9 @@ function readInitialPrefs(): WorkbenchPrefs {
         ? (parsed.thinkingEffort as ThinkingEffort)
         : DEFAULT_WORKBENCH_PREFS.thinkingEffort,
       agentModelPrefs: sanitizeAgentModelPrefs(parsed.agentModelPrefs),
+      agentFullWidth: Boolean(parsed.agentFullWidth),
       navWidth: clampWidth(parsed.navWidth ?? DEFAULT_WORKBENCH_PREFS.navWidth, 210, 380),
-      sideWidth: clampWidth(parsed.sideWidth ?? DEFAULT_WORKBENCH_PREFS.sideWidth, 360, 780),
+      sideWidth: clampWidth(parsed.sideWidth ?? DEFAULT_WORKBENCH_PREFS.sideWidth, 360, 2400),
     };
   } catch {
     return DEFAULT_WORKBENCH_PREFS;
@@ -220,7 +223,7 @@ export function useWorkbenchPrefs() {
         ...prev,
         ...patch,
         navWidth: patch.navWidth !== undefined ? clampWidth(patch.navWidth, 210, 380) : prev.navWidth,
-        sideWidth: patch.sideWidth !== undefined ? clampWidth(patch.sideWidth, 360, 780) : prev.sideWidth,
+        sideWidth: patch.sideWidth !== undefined ? clampWidth(patch.sideWidth, 360, 2400) : prev.sideWidth,
       };
       if (typeof window !== "undefined") {
         try {
@@ -243,6 +246,7 @@ export function useWorkbenchPrefs() {
       navOpen: true,
       editorOpen: true,
       assistantOpen: true,
+      agentFullWidth: false,
     });
   }, [updatePrefs]);
 

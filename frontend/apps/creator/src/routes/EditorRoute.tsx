@@ -89,38 +89,15 @@ export interface EditorRouteProps {
   onBack: () => void;
 }
 
-const SIDEBAR_WIDTH_KEY = "inklore.creator.editorSidebarWidth";
 const WORKBENCH_OPEN_STORAGE_KEY = "inklore.creator.workbenchOpen";
-const DEFAULT_SIDEBAR_WIDTH = 260;
-const MIN_SIDEBAR_WIDTH = 200;
-const MAX_SIDEBAR_WIDTH = 360;
+const DEFAULT_SIDEBAR_WIDTH = 252;
+const MIN_SIDEBAR_WIDTH = 210;
+const MAX_SIDEBAR_WIDTH = 380;
 
 type MobileTab = "chapters" | "writing" | "ai";
 
 function clampSidebarWidth(value: number): number {
   return Math.min(Math.max(value, MIN_SIDEBAR_WIDTH), MAX_SIDEBAR_WIDTH);
-}
-
-function readStoredSidebarWidth(): number {
-  if (typeof window === "undefined") return DEFAULT_SIDEBAR_WIDTH;
-  try {
-    const raw = window.localStorage.getItem(SIDEBAR_WIDTH_KEY);
-    if (!raw) return DEFAULT_SIDEBAR_WIDTH;
-    const parsed = Number(raw);
-    if (!Number.isFinite(parsed)) return DEFAULT_SIDEBAR_WIDTH;
-    return clampSidebarWidth(Math.round(parsed));
-  } catch {
-    return DEFAULT_SIDEBAR_WIDTH;
-  }
-}
-
-function writeStoredSidebarWidth(width: number): void {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.setItem(SIDEBAR_WIDTH_KEY, String(width));
-  } catch {
-    // Ignore storage quota or private browsing errors
-  }
 }
 
 function readStoredWorkbenchOpen(): boolean | null {
@@ -222,7 +199,6 @@ export function EditorRoute({
       (readStoredWorkbenchOpen() ?? true);
     return !agentStartsOpen;
   });
-  const [sidebarWidth, setSidebarWidth] = useState<number>(readStoredSidebarWidth);
   const [zenMode, setZenMode] = useState(false);
   const [isResizingSidebar, setIsResizingSidebar] = useState(false);
   const [mobileTab, setMobileTab] = useState<MobileTab>("writing");
@@ -303,6 +279,7 @@ export function EditorRoute({
   const [selectionTaskKind, setSelectionTaskKind] = useState<string | null>(null);
   const { versions: syncVersions, subscribeChange } = useWorkspaceSync();
   const { prefs: workbenchPrefs, updatePrefs: updateWorkbenchPrefs } = useWorkbenchPrefs();
+  const sidebarWidth = workbenchPrefs.navWidth;
 
   // 纯文本正文内容（遵循 00基线§2 与 03分册§2）
   const [bodyText, setBodyText] = useState("");
@@ -487,8 +464,7 @@ export function EditorRoute({
       const handlePointerMove = (moveEvent: PointerEvent) => {
         const rect = sidebarEl.getBoundingClientRect();
         const nextWidth = clampSidebarWidth(Math.round(moveEvent.clientX - rect.left));
-        setSidebarWidth(nextWidth);
-        writeStoredSidebarWidth(nextWidth);
+        updateWorkbenchPrefs({ navWidth: nextWidth });
       };
 
       const cleanup = () => {
@@ -503,43 +479,31 @@ export function EditorRoute({
       window.addEventListener("pointerup", cleanup);
       window.addEventListener("pointercancel", cleanup);
     },
-    [isDesktop]
+    [isDesktop, updateWorkbenchPrefs]
   );
 
   const handleSidebarSplitterDoubleClick = useCallback(() => {
-    setSidebarWidth(DEFAULT_SIDEBAR_WIDTH);
-    writeStoredSidebarWidth(DEFAULT_SIDEBAR_WIDTH);
-  }, []);
+    updateWorkbenchPrefs({ navWidth: DEFAULT_SIDEBAR_WIDTH });
+  }, [updateWorkbenchPrefs]);
 
   const handleSidebarSplitterKeyDown = useCallback((e: React.KeyboardEvent<HTMLDivElement>) => {
     if (e.key === "ArrowLeft") {
       e.preventDefault();
-      setSidebarWidth((prev) => {
-        const next = clampSidebarWidth(prev - 10);
-        writeStoredSidebarWidth(next);
-        return next;
-      });
+      updateWorkbenchPrefs({ navWidth: clampSidebarWidth(sidebarWidth - 10) });
     } else if (e.key === "ArrowRight") {
       e.preventDefault();
-      setSidebarWidth((prev) => {
-        const next = clampSidebarWidth(prev + 10);
-        writeStoredSidebarWidth(next);
-        return next;
-      });
+      updateWorkbenchPrefs({ navWidth: clampSidebarWidth(sidebarWidth + 10) });
     } else if (e.key === "Home") {
       e.preventDefault();
-      setSidebarWidth(MIN_SIDEBAR_WIDTH);
-      writeStoredSidebarWidth(MIN_SIDEBAR_WIDTH);
+      updateWorkbenchPrefs({ navWidth: MIN_SIDEBAR_WIDTH });
     } else if (e.key === "End") {
       e.preventDefault();
-      setSidebarWidth(MAX_SIDEBAR_WIDTH);
-      writeStoredSidebarWidth(MAX_SIDEBAR_WIDTH);
+      updateWorkbenchPrefs({ navWidth: MAX_SIDEBAR_WIDTH });
     } else if (e.key === "Enter") {
       e.preventDefault();
-      setSidebarWidth(DEFAULT_SIDEBAR_WIDTH);
-      writeStoredSidebarWidth(DEFAULT_SIDEBAR_WIDTH);
+      updateWorkbenchPrefs({ navWidth: DEFAULT_SIDEBAR_WIDTH });
     }
-  }, []);
+  }, [sidebarWidth, updateWorkbenchPrefs]);
 
   // 正文变动处理
   const handleBodyChange = (newText: string) => {
@@ -1789,8 +1753,17 @@ export function EditorRoute({
       ? t("editor.bodyUnavailable")
       : undefined;
 
-  const showSidebarPanel = zenMode ? false : isDesktop ? sidebarOpen : mobileTab === "chapters";
-  const showMainWritingPanel = isDesktop || mobileTab === "writing" || mobileTab === "ai";
+  const desktopAgentVisible = isDesktop && workbenchOpen && !zenMode;
+  const isAgentFullPage = desktopAgentVisible && workbenchPrefs.agentFullWidth;
+  const isAgentCentered = desktopAgentVisible && !isAgentFullPage && workbenchPrefs.agentFirst;
+  const agentLayoutPlacement: "right" | "center" | "full" = isAgentFullPage
+    ? "full"
+    : isAgentCentered
+      ? "center"
+      : "right";
+
+  const showSidebarPanel = zenMode || isAgentFullPage ? false : isDesktop ? sidebarOpen : mobileTab === "chapters";
+  const showMainWritingPanel = isAgentFullPage ? false : isDesktop || mobileTab === "writing" || mobileTab === "ai";
 
   return (
     <div className="h-[100dvh] w-screen flex flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)] select-none">
@@ -1822,6 +1795,12 @@ export function EditorRoute({
               variant="ghost"
               size="icon"
               onClick={() => {
+                if (isAgentFullPage) {
+                  updateWorkbenchPrefs({ agentFullWidth: false });
+                  setSidebarOpen(true);
+                  if (isDesktop && !isWideDesktop) setWorkbenchOpen(false);
+                  return;
+                }
                 setSidebarOpen((prev) => {
                   const next = !prev;
                   if (next && isDesktop && !isWideDesktop) {
@@ -2034,7 +2013,7 @@ export function EditorRoute({
             ref={sidebarRef}
             style={isDesktop ? { width: `${sidebarWidth}px` } : undefined}
             className={cn(
-              "relative flex flex-col border-[var(--border-decorative)] bg-[var(--bg-surface)] shrink-0 min-h-0",
+              "relative order-1 flex flex-col border-[var(--border-decorative)] bg-[var(--bg-surface)] shrink-0 min-h-0",
               isDesktop ? "border-r" : "w-full flex-1"
             )}
           >
@@ -2120,9 +2099,24 @@ export function EditorRoute({
           </aside>
         )}
 
-        {/* Center Main Writing Area */}
+        {/* Center Main Writing Area (moves to right column when agentFirst is enabled) */}
         {showMainWritingPanel && (
-          <main className="min-w-0 flex-1 flex flex-col overflow-hidden bg-[var(--bg-paper)]">
+          <main
+            style={
+              isAgentCentered
+                ? {
+                    width: `${Math.max(360, workbenchPrefs.sideWidth)}px`,
+                    maxWidth: "calc(100vw - 420px)",
+                  }
+                : undefined
+            }
+            className={cn(
+              "min-w-0 flex flex-col overflow-hidden bg-[var(--bg-paper)]",
+              isAgentCentered
+                ? "order-3 shrink-0 border-l border-[var(--border-decorative)]"
+                : "order-2 flex-1"
+            )}
+          >
             {((remoteChapterUpdateBanner && activeChapter) ||
               (recoveryDraft && isChapterLoaded && activeChapter?.id === recoveryDraft.snapshot.chapter_id)) && (
               <div className="shrink-0 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-2 space-y-2">
@@ -2438,7 +2432,9 @@ export function EditorRoute({
                     onSave={() => void handleAutoSave(bodyText)}
                     onOpenWorkbench={handleOpenWorkbench}
                     onSelectionAction={handleSelectionAIAction}
-                    fontSize={fontSize}
+                    fontSize={parseFloat(workbenchPrefs.editorSize) || fontSize}
+                    lineHeight={parseFloat(workbenchPrefs.editorLineHeight) || 1.9}
+                    textIndent={workbenchPrefs.editorIndent}
                     disabled={bodyLoading}
                   />
                 </>
@@ -2453,6 +2449,11 @@ export function EditorRoute({
 
         <AgentWorkbench
           open={isDesktop ? workbenchOpen && !zenMode : workbenchOpen}
+          layoutPlacement={agentLayoutPlacement}
+          isFullWidth={workbenchPrefs.agentFullWidth}
+          onToggleFullWidth={() =>
+            updateWorkbenchPrefs({ agentFullWidth: !workbenchPrefs.agentFullWidth })
+          }
           novelId={effectiveNovelId}
           novelRevision={novel?.revision ?? null}
           chapterId={activeChapter?.id || ""}

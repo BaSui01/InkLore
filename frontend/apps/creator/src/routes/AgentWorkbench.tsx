@@ -11,6 +11,8 @@ import {
   GitCompare,
   History,
   ImagePlus,
+  Maximize2,
+  Minimize2,
   RotateCcw,
   Settings,
   Square,
@@ -97,6 +99,9 @@ export interface AgentWorkbenchProps {
   initialTaskKind?: string;
   autoStart?: boolean;
   initialSelection?: { text: string; startOffset: number; endOffset: number } | null;
+  layoutPlacement?: 'right' | 'center' | 'full';
+  isFullWidth?: boolean;
+  onToggleFullWidth?: () => void;
   onConsumeLaunch?: () => void;
   onNovelBound?: (novelId: string) => void;
   onRefreshWorkspace?: () => void;
@@ -354,7 +359,7 @@ const emptyCatalog: CatalogState = { definitions: [], workflows: [], policies: [
 
 const DEFAULT_WORKBENCH_WIDTH = 520;
 const MIN_WORKBENCH_WIDTH = 380;
-const MAX_WORKBENCH_WIDTH = 780;
+const MAX_WORKBENCH_WIDTH = 2400;
 const DISMISS_DISTANCE_PX = 110;
 const DISMISS_VELOCITY_PX_PER_MS = 0.45;
 const DRAG_START_THRESHOLD_PX = 4;
@@ -1112,7 +1117,7 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
         const rect = panelEl.getBoundingClientRect();
         const maxAllowed = Math.min(
           MAX_WORKBENCH_WIDTH,
-          Math.max(MIN_WORKBENCH_WIDTH, Math.floor(window.innerWidth * 0.55))
+          Math.max(MIN_WORKBENCH_WIDTH, window.innerWidth - 260)
         );
         const nextWidth = clampWidth(
           Math.round(rect.right - moveEvent.clientX),
@@ -1144,7 +1149,7 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
       if (!isDesktop) return;
       const maxAllowed = Math.min(
         MAX_WORKBENCH_WIDTH,
-        Math.max(MIN_WORKBENCH_WIDTH, Math.floor(window.innerWidth * 0.55))
+        Math.max(MIN_WORKBENCH_WIDTH, window.innerWidth - 260)
       );
       if (e.key === 'ArrowLeft') {
         e.preventDefault();
@@ -1299,7 +1304,7 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
         ...prev,
         {
           id: run.id,
-          prompt: activePrompt || run.prompt || `${taskKind || 'agent_run'} · ${run.id.slice(0, 8)}`,
+          prompt: activePrompt || run.instruction || run.prompt || '',
           status: activeRunStatus ?? run.status,
           errorCode: run.error_code,
           workflowTitle: prevTitle,
@@ -1650,9 +1655,10 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
     return () => { alive = false; };
   }, [run?.id, props.novelId, props.novelRevision, props.chapterId, props.chapterRevision, api, sourceHash, sourceVerified, sourceRefresh, verifiedRunId, state.handleError]);
 
+  const layoutPlacement = props.layoutPlacement ?? 'right';
   const panelStyle: React.CSSProperties | undefined = isDesktop
-    ? props.open
-      ? { width: `${drawerWidth}px`, maxWidth: 'min(780px, calc(100vw - 420px))' }
+    ? props.open && layoutPlacement === 'right'
+      ? { width: `${drawerWidth}px`, maxWidth: 'calc(100vw - 260px)' }
       : undefined
     : isSheetDragging || sheetDragOffset > 0
       ? { transform: `translateY(${sheetDragOffset}px)`, transition: isSheetDragging ? 'none' : 'transform 220ms var(--ease-fluid)' }
@@ -1804,7 +1810,14 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
       className={cn(
         isDesktop
           ? props.open
-            ? 'relative flex h-full min-h-0 min-w-0 shrink-0 flex-col border-l border-[var(--border-decorative)] bg-[var(--bg-surface)] text-[var(--text-primary)] overflow-hidden select-text focus:outline-none'
+            ? cn(
+                'relative flex h-full min-h-0 min-w-0 flex-col bg-[var(--bg-surface)] text-[var(--text-primary)] overflow-hidden select-text focus:outline-none',
+                layoutPlacement === 'right'
+                  ? 'order-3 shrink-0 border-l border-[var(--border-decorative)]'
+                  : layoutPlacement === 'center'
+                    ? 'order-2 flex-1'
+                    : 'order-2 w-full flex-1'
+              )
             : 'hidden'
           : 'relative z-10 flex w-full min-w-0 flex-col bg-[var(--bg-surface)] text-[var(--text-primary)] border-[var(--border-decorative)] shadow-[0_24px_64px_-12px_rgba(20,25,21,0.28)] overflow-hidden select-text focus:outline-none max-h-[88dvh] rounded-t-2xl border-t border-x',
         shake && 'inklore-shake'
@@ -1813,7 +1826,7 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
       aria-modal={isDesktop ? undefined : 'true'}
       aria-labelledby='agent-workbench-title'
     >
-      {isDesktop ? (
+      {isDesktop && layoutPlacement === 'right' ? (
         <div
           role='separator'
           aria-orientation='vertical'
@@ -1830,11 +1843,11 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
         >
           <span aria-hidden='true' className={cn('h-full w-[2px] transition-colors', isResizing ? 'bg-[var(--action-primary)]' : 'bg-transparent group-hover:bg-[var(--action-primary)] group-focus-visible:bg-[var(--action-primary)]')} />
         </div>
-      ) : (
+      ) : !isDesktop ? (
         <div onPointerDown={(e) => startSheetDrag(e, true)} className='flex items-center justify-center pt-2.5 pb-1 shrink-0 cursor-grab active:cursor-grabbing touch-none select-none'>
           <span aria-hidden='true' className='block w-[36px] h-[4px] rounded-full bg-[var(--border-decorative)]' />
         </div>
-      )}
+      ) : null}
 
       <header className={cn('relative flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4', isDesktop ? 'h-10' : 'h-11')}>
           <div className='flex min-w-0 items-center gap-2'>
@@ -1843,6 +1856,18 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
             </h2>
           </div>
           <div className='flex items-center gap-1'>
+            {isDesktop && props.onToggleFullWidth ? (
+              <Button
+                type='button'
+                variant={props.isFullWidth ? 'secondary' : 'ghost'}
+                size='icon'
+                onClick={props.onToggleFullWidth}
+                aria-label={props.isFullWidth ? '退出全页展开' : '全页展开工作台'}
+                title={props.isFullWidth ? '退出全页展开' : '全页展开工作台'}
+              >
+                {props.isFullWidth ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
+              </Button>
+            ) : null}
             <Button
               type='button'
               variant='ghost'
@@ -1968,11 +1993,13 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
             const turnFail = turn.status === 'failed' ? describeRunFailure(turn.errorCode) : null;
             return (
               <div key={turn.id} className='space-y-3 border-b border-[var(--border-subtle)]/70 pb-4 opacity-85'>
-                <div className='flex justify-end'>
-                  <div className='max-w-[88%] rounded-2xl rounded-br-sm bg-[var(--action-primary)] px-3.5 py-2 text-xs leading-relaxed text-[var(--action-on-primary)]'>
-                    {turn.prompt}
+                {turn.prompt ? (
+                  <div className='flex justify-end'>
+                    <div className='max-w-[88%] rounded-2xl rounded-br-sm bg-[var(--action-primary)] px-3.5 py-2 text-xs leading-relaxed text-[var(--action-on-primary)]'>
+                      {turn.prompt}
+                    </div>
                   </div>
-                </div>
+                ) : null}
                 <div className='space-y-2 pt-1 text-xs'>
                   <div className='flex items-center justify-between gap-2'>
                     <span className='flex items-center gap-1.5 font-semibold text-[var(--text-primary)]'>
@@ -2058,11 +2085,17 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                 </div>
               ) : null}
 
-              <div className='flex justify-end'>
-                <div className='max-w-[88%] rounded-2xl rounded-br-sm bg-[var(--action-primary)] px-3.5 py-2 text-xs leading-relaxed text-[var(--action-on-primary)]'>
-                  {activePrompt || run.prompt || instruction.trim() || `${taskKind || 'agent_run'} · ${run.id.slice(0, 8)}`}
-                </div>
-              </div>
+              {(() => {
+                const displayPrompt = (activePrompt || run.instruction || run.prompt || '').trim();
+                if (!displayPrompt) return null;
+                return (
+                  <div className='flex justify-end'>
+                    <div className='max-w-[88%] rounded-2xl rounded-br-sm bg-[var(--action-primary)] px-3.5 py-2 text-xs leading-relaxed text-[var(--action-on-primary)]'>
+                      {displayPrompt}
+                    </div>
+                  </div>
+                );
+              })()}
 
               <div className='space-y-2.5 pt-0.5'>
                 {/* Lead Agent Header - blended into conversation flow */}
@@ -2335,28 +2368,10 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                     </div>
                   ) : null}
 
-                  <RunTelemetryStrip
-                    usage={usage}
-                    usageRounds={snapshot?.usageRounds}
-                    llmRounds={snapshot?.llmRounds}
-                    latestInputTokens={snapshot?.latestInputTokens}
-                    totalSteps={totalSteps}
-                    contextWindow={activeContextWindow}
-                    isRunning={isRunActive}
-                    streamChars={snapshot?.textBuffer.length ?? 0}
-                    firstEventOccurredAt={snapshot?.firstEventOccurredAt}
-                    firstTextOccurredAt={snapshot?.firstTextOccurredAt}
-                    lastEventOccurredAt={snapshot?.lastEventOccurredAt}
-                    terminalDurationMs={snapshot?.terminalDurationMs}
-                    runCreatedAt={run.created_at}
-                    maxBudgetMicros={effectiveWorkspacePrefs.max_budget_micros}
-                    fallbackNodes={nodes}
-                  />
-
                   {/* Run Failure Diagnostic Card */}
                   {activeRunStatus === 'failed' ? (() => {
                     const failInfo = describeRunFailure(run.error_code);
-                    const retryText = activePrompt || run.prompt || '';
+                    const retryText = activePrompt || run.instruction || run.prompt || '';
                     return (
                       <div role='alert' className='space-y-2 rounded-xl border border-[var(--status-danger)]/35 bg-[var(--status-danger-bg)] p-3 text-xs'>
                         <div className='flex items-start justify-between gap-2'>
@@ -2936,6 +2951,26 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                 )}
               </div>
             </div>
+            {run ? (
+              <RunTelemetryStrip
+                placement='composer-footer'
+                usage={usage}
+                usageRounds={snapshot?.usageRounds}
+                llmRounds={snapshot?.llmRounds}
+                latestInputTokens={snapshot?.latestInputTokens}
+                totalSteps={totalSteps}
+                contextWindow={activeContextWindow}
+                isRunning={isRunActive}
+                streamChars={snapshot?.textBuffer.length ?? 0}
+                firstEventOccurredAt={snapshot?.firstEventOccurredAt}
+                firstTextOccurredAt={snapshot?.firstTextOccurredAt}
+                lastEventOccurredAt={snapshot?.lastEventOccurredAt}
+                terminalDurationMs={snapshot?.terminalDurationMs}
+                runCreatedAt={run.created_at}
+                maxBudgetMicros={effectiveWorkspacePrefs.max_budget_micros}
+                fallbackNodes={nodes}
+              />
+            ) : null}
           </form>
         </div>
 

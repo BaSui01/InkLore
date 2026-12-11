@@ -22,6 +22,8 @@ export interface PlainTextEditorProps {
     endUtf16: number
   ) => void;
   fontSize: number;
+  lineHeight?: number;
+  textIndent?: boolean;
   disabled?: boolean;
   placeholder?: string;
 }
@@ -45,6 +47,8 @@ export function PlainTextEditor({
   onOpenWorkbench,
   onSelectionAction,
   fontSize,
+  lineHeight = 1.9,
+  textIndent = false,
   disabled = false,
   placeholder,
 }: PlainTextEditorProps) {
@@ -104,7 +108,11 @@ export function PlainTextEditor({
           isComposingRef.current = false;
         }}
         placeholder={placeholder || t("agentWorkbench.editorPlaceholder")}
-        style={{ fontSize: `${fontSize}px`, lineHeight: 1.9 }}
+        style={{
+          fontSize: `${fontSize}px`,
+          lineHeight,
+          textIndent: textIndent ? "2em" : undefined,
+        }}
         className="novel-reading-font h-full min-h-0 w-full flex-1 resize-none overflow-y-auto border-none bg-transparent px-5 pt-4 pb-16 sm:px-8 sm:pt-6 sm:pb-16 tracking-wide text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)]/75 focus:outline-none selection:bg-[var(--action-primary)]/20 caret-[var(--action-primary)]"
       />
       {selection && (

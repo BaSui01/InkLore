@@ -28,6 +28,7 @@ export interface RunTelemetryStripProps {
   runCreatedAt?: string | null;
   maxBudgetMicros?: number | null;
   fallbackNodes?: TelemetryNodeFallback[];
+  placement?: "inline" | "composer-footer";
   className?: string;
 }
 
@@ -138,6 +139,7 @@ export const RunTelemetryStrip: React.FC<RunTelemetryStripProps> = ({
   runCreatedAt,
   maxBudgetMicros,
   fallbackNodes = [],
+  placement = "inline",
   className,
 }) => {
   const [expanded, setExpanded] = useState(false);
@@ -257,13 +259,143 @@ export const RunTelemetryStrip: React.FC<RunTelemetryStripProps> = ({
 
   if (!hasAnyData) return null;
 
+  const isFooter = placement === "composer-footer";
+
+  const breakdownNode = expanded ? (
+    <div
+      className={cn(
+        "space-y-2 border-l border-[var(--border-subtle)]/80 pl-2.5 py-0.5 text-[10.5px]",
+        isFooter
+          ? "mb-1.5 max-h-48 overflow-y-auto"
+          : "ml-1 mt-1.5"
+      )}
+    >
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-3 gap-y-1 text-[var(--text-secondary)]">
+        <div>
+          <span className="text-[var(--text-muted)]">输入 Token：</span>
+          <span className="text-[var(--text-primary)]">{inputTokens.toLocaleString()}</span>
+        </div>
+        <div>
+          <span className="text-[var(--text-muted)]">输出 Token：</span>
+          <span className="text-[var(--text-primary)]">{outputTokens.toLocaleString()}</span>
+        </div>
+        <div>
+          <span className="text-[var(--text-muted)]">缓存命中：</span>
+          <span className={cachePct && cachePct > 0 ? "text-[var(--action-primary)]" : "text-[var(--text-primary)]"}>
+            {cachedTokens.toLocaleString()}
+            {cachePct !== null ? ` (${cachePct}%)` : ""}
+          </span>
+        </div>
+        {reasoningTokens > 0 ? (
+          <div>
+            <span className="text-[var(--text-muted)]">思考 Token：</span>
+            <span className="text-[var(--text-primary)]">{reasoningTokens.toLocaleString()}</span>
+          </div>
+        ) : null}
+        {contextWindow ? (
+          <div>
+            <span className="text-[var(--text-muted)]">上下文占用：</span>
+            <span className="text-[var(--text-primary)]">
+              {contextTokens.toLocaleString()} / {formatTokenCount(contextWindow)}
+            </span>
+          </div>
+        ) : null}
+        {ttftMs !== null ? (
+          <div>
+            <span className="text-[var(--text-muted)]">首字延迟：</span>
+            <span className="text-[var(--text-primary)]">
+              {ttftMs < 1000 ? `${Math.round(ttftMs)}ms` : `${(ttftMs / 1000).toFixed(2)}s`}
+            </span>
+          </div>
+        ) : null}
+        {genSpeed !== null ? (
+          <div>
+            <span className="text-[var(--text-muted)]">输出速度：</span>
+            <span className="text-[var(--text-primary)]">{genSpeed.toFixed(1)} tok/s</span>
+          </div>
+        ) : null}
+        {elapsedSec > 0 ? (
+          <div>
+            <span className="text-[var(--text-muted)]">执行耗时：</span>
+            <span className="text-[var(--text-primary)]">{formatDurationLabel(elapsedSec)}</span>
+          </div>
+        ) : null}
+        <div>
+          <span className="text-[var(--text-muted)]">轮次 / 步数：</span>
+          <span className="text-[var(--text-primary)]">
+            {rounds} 轮 · {totalSteps} 步
+          </span>
+        </div>
+        {costMicros > 0 ? (
+          <div>
+            <span className="text-[var(--text-muted)]">本次花费：</span>
+            <span className="text-[var(--text-primary)]">
+              {formatCnyFromMicros(costMicros)}
+              {maxBudgetMicros && maxBudgetMicros > 0
+                ? ` / 上限 ${formatCnyFromMicros(maxBudgetMicros)}`
+                : ""}
+            </span>
+          </div>
+        ) : null}
+      </div>
+
+      {usageRounds.length > 0 ? (
+        <div className="space-y-1">
+          <div className="text-[10px] font-sans font-semibold text-[var(--text-muted)]">
+            分轮次用量明细 ({usageRounds.length})
+          </div>
+          <div className="space-y-0.5">
+            {usageRounds.map((round, idx) => {
+              const rCache =
+                round.input_tokens > 0 && round.cached_tokens != null
+                  ? Math.round((round.cached_tokens / round.input_tokens) * 100)
+                  : 0;
+              return (
+                <div
+                  key={`${round.node_id ?? "r"}-${idx}`}
+                  className="flex flex-wrap items-center justify-between gap-x-2 text-[10px] text-[var(--text-secondary)]"
+                >
+                  <span className="inline-flex items-center gap-1.5 min-w-0">
+                    <span className="text-[var(--text-muted)]">#{idx + 1}</span>
+                    {round.model_used ? (
+                      <span className="truncate max-w-[140px] text-[var(--text-primary)]">
+                        {round.model_used}
+                      </span>
+                    ) : null}
+                    {round.node_key ? (
+                      <span className="truncate max-w-[110px] text-[var(--text-muted)]">
+                        · {round.node_key}
+                      </span>
+                    ) : null}
+                  </span>
+                  <span className="inline-flex items-center gap-2 shrink-0">
+                    <span>
+                      ↑{formatTokenCount(round.input_tokens)} ↓{formatTokenCount(round.output_tokens)}
+                    </span>
+                    <span className={rCache > 0 ? "text-[var(--action-primary)]" : "text-[var(--text-muted)]"}>
+                      缓存 {rCache}%
+                    </span>
+                    <span>{formatCnyFromMicros(round.cost_micros)}</span>
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
+    </div>
+  ) : null;
+
   return (
     <div
       className={cn(
-        "mt-2 border-t border-[var(--border-subtle)]/55 pt-1.5 text-[10.5px] font-mono tabular-nums text-[var(--text-muted)]",
+        isFooter
+          ? "border-t border-[var(--border-subtle)]/65 bg-[var(--bg-canvas)]/45 px-2.5 py-1 text-[10.5px] font-mono tabular-nums text-[var(--text-muted)]"
+          : "mt-2 border-t border-[var(--border-subtle)]/55 pt-1.5 text-[10.5px] font-mono tabular-nums text-[var(--text-muted)]",
         className
       )}
     >
+      {isFooter ? breakdownNode : null}
       <button
         type="button"
         onClick={() => setExpanded((v) => !v)}
@@ -335,128 +467,12 @@ export const RunTelemetryStrip: React.FC<RunTelemetryStripProps> = ({
           aria-hidden="true"
           className={cn(
             "shrink-0 text-[var(--text-muted)]/75 transition-transform duration-150 group-hover/tel:text-[var(--text-secondary)]",
-            expanded && "rotate-90"
+            isFooter ? (expanded ? "-rotate-90" : "rotate-0") : expanded && "rotate-90"
           )}
         />
       </button>
 
-      {expanded ? (
-        <div className="ml-1 mt-1.5 space-y-2 border-l border-[var(--border-subtle)]/80 pl-2.5 py-0.5 text-[10.5px]">
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-3 gap-y-1 text-[var(--text-secondary)]">
-            <div>
-              <span className="text-[var(--text-muted)]">输入 Token：</span>
-              <span className="text-[var(--text-primary)]">{inputTokens.toLocaleString()}</span>
-            </div>
-            <div>
-              <span className="text-[var(--text-muted)]">输出 Token：</span>
-              <span className="text-[var(--text-primary)]">{outputTokens.toLocaleString()}</span>
-            </div>
-            <div>
-              <span className="text-[var(--text-muted)]">缓存命中：</span>
-              <span className={cachePct && cachePct > 0 ? "text-[var(--action-primary)]" : "text-[var(--text-primary)]"}>
-                {cachedTokens.toLocaleString()}
-                {cachePct !== null ? ` (${cachePct}%)` : ""}
-              </span>
-            </div>
-            {reasoningTokens > 0 ? (
-              <div>
-                <span className="text-[var(--text-muted)]">思考 Token：</span>
-                <span className="text-[var(--text-primary)]">{reasoningTokens.toLocaleString()}</span>
-              </div>
-            ) : null}
-            {contextWindow ? (
-              <div>
-                <span className="text-[var(--text-muted)]">上下文占用：</span>
-                <span className="text-[var(--text-primary)]">
-                  {contextTokens.toLocaleString()} / {formatTokenCount(contextWindow)}
-                </span>
-              </div>
-            ) : null}
-            {ttftMs !== null ? (
-              <div>
-                <span className="text-[var(--text-muted)]">首字延迟：</span>
-                <span className="text-[var(--text-primary)]">
-                  {ttftMs < 1000 ? `${Math.round(ttftMs)}ms` : `${(ttftMs / 1000).toFixed(2)}s`}
-                </span>
-              </div>
-            ) : null}
-            {genSpeed !== null ? (
-              <div>
-                <span className="text-[var(--text-muted)]">输出速度：</span>
-                <span className="text-[var(--text-primary)]">{genSpeed.toFixed(1)} tok/s</span>
-              </div>
-            ) : null}
-            {elapsedSec > 0 ? (
-              <div>
-                <span className="text-[var(--text-muted)]">执行耗时：</span>
-                <span className="text-[var(--text-primary)]">{formatDurationLabel(elapsedSec)}</span>
-              </div>
-            ) : null}
-            <div>
-              <span className="text-[var(--text-muted)]">轮次 / 步数：</span>
-              <span className="text-[var(--text-primary)]">
-                {rounds} 轮 · {totalSteps} 步
-              </span>
-            </div>
-            {costMicros > 0 ? (
-              <div>
-                <span className="text-[var(--text-muted)]">本次花费：</span>
-                <span className="text-[var(--text-primary)]">
-                  {formatCnyFromMicros(costMicros)}
-                  {maxBudgetMicros && maxBudgetMicros > 0
-                    ? ` / 上限 ${formatCnyFromMicros(maxBudgetMicros)}`
-                    : ""}
-                </span>
-              </div>
-            ) : null}
-          </div>
-
-          {usageRounds.length > 0 ? (
-            <div className="space-y-1">
-              <div className="text-[10px] font-sans font-semibold text-[var(--text-muted)]">
-                分轮次用量明细 ({usageRounds.length})
-              </div>
-              <div className="space-y-0.5">
-                {usageRounds.map((round, idx) => {
-                  const rCache =
-                    round.input_tokens > 0 && round.cached_tokens != null
-                      ? Math.round((round.cached_tokens / round.input_tokens) * 100)
-                      : 0;
-                  return (
-                    <div
-                      key={`${round.node_id ?? "r"}-${idx}`}
-                      className="flex flex-wrap items-center justify-between gap-x-2 text-[10px] text-[var(--text-secondary)]"
-                    >
-                      <span className="inline-flex items-center gap-1.5 min-w-0">
-                        <span className="text-[var(--text-muted)]">#{idx + 1}</span>
-                        {round.model_used ? (
-                          <span className="truncate max-w-[140px] text-[var(--text-primary)]">
-                            {round.model_used}
-                          </span>
-                        ) : null}
-                        {round.node_key ? (
-                          <span className="truncate max-w-[110px] text-[var(--text-muted)]">
-                            · {round.node_key}
-                          </span>
-                        ) : null}
-                      </span>
-                      <span className="inline-flex items-center gap-2 shrink-0">
-                        <span>
-                          ↑{formatTokenCount(round.input_tokens)} ↓{formatTokenCount(round.output_tokens)}
-                        </span>
-                        <span className={rCache > 0 ? "text-[var(--action-primary)]" : "text-[var(--text-muted)]"}>
-                          缓存 {rCache}%
-                        </span>
-                        <span>{formatCnyFromMicros(round.cost_micros)}</span>
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          ) : null}
-        </div>
-      ) : null}
+      {!isFooter ? breakdownNode : null}
     </div>
   );
 };

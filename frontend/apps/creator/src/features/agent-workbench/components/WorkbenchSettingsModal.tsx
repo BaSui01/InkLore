@@ -351,17 +351,33 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
               <>
                 <div className="flex flex-col gap-2">
                   <div className="text-xs font-bold text-[var(--text-primary)]">
-                    {zh ? "主工作区位置切换（智能助手与正文可互换）" : "Swap Center Column"}
+                    {zh ? "主工作区布局与位置切换" : "Workspace Layout & Swap"}
                   </div>
-                  <div className="grid grid-cols-2 gap-2.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                     <button
                       type="button"
-                      className={`rounded-xl border p-3 text-left ${
-                        prefs.agentFirst
+                      className={`rounded-xl border p-3 text-left transition-colors cursor-pointer ${
+                        !prefs.agentFirst && !prefs.agentFullWidth
                           ? "border-[var(--action-primary)] bg-[var(--action-primary)]/8"
-                          : "border-[var(--border-decorative)] bg-[var(--bg-paper)]"
+                          : "border-[var(--border-decorative)] bg-[var(--bg-paper)] hover:bg-[var(--bg-subtle)]/50"
                       }`}
-                      onClick={() => onUpdate({ agentFirst: true })}
+                      onClick={() => onUpdate({ agentFirst: false, agentFullWidth: false })}
+                    >
+                      <div className="text-xs font-bold text-[var(--action-primary)]">
+                        {zh ? "正文编辑居中（传统写作）" : "Manuscript-First"}
+                      </div>
+                      <div className="mt-1 text-[11px] text-[var(--text-muted)]">
+                        {zh ? "正文居中沉浸写作，助手在右侧" : "Distraction-free writing center"}
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      className={`rounded-xl border p-3 text-left transition-colors cursor-pointer ${
+                        prefs.agentFirst && !prefs.agentFullWidth
+                          ? "border-[var(--action-primary)] bg-[var(--action-primary)]/8"
+                          : "border-[var(--border-decorative)] bg-[var(--bg-paper)] hover:bg-[var(--bg-subtle)]/50"
+                      }`}
+                      onClick={() => onUpdate({ agentFirst: true, agentFullWidth: false })}
                     >
                       <div className="text-xs font-bold text-[var(--action-primary)]">
                         {zh ? "智能助手居中（协同优先）" : "Assistant-First"}
@@ -372,18 +388,18 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
                     </button>
                     <button
                       type="button"
-                      className={`rounded-xl border p-3 text-left ${
-                        !prefs.agentFirst
+                      className={`rounded-xl border p-3 text-left transition-colors cursor-pointer ${
+                        prefs.agentFullWidth
                           ? "border-[var(--action-primary)] bg-[var(--action-primary)]/8"
-                          : "border-[var(--border-decorative)] bg-[var(--bg-paper)]"
+                          : "border-[var(--border-decorative)] bg-[var(--bg-paper)] hover:bg-[var(--bg-subtle)]/50"
                       }`}
-                      onClick={() => onUpdate({ agentFirst: false })}
+                      onClick={() => onUpdate({ agentFullWidth: true })}
                     >
                       <div className="text-xs font-bold text-[var(--action-primary)]">
-                        {zh ? "正文编辑居中（传统写作）" : "Manuscript-First"}
+                        {zh ? "智能助手全页（全屏协作）" : "Full-Page Agent"}
                       </div>
                       <div className="mt-1 text-[11px] text-[var(--text-muted)]">
-                        {zh ? "正文居中沉浸写作，助手在右侧" : "Distraction-free writing center"}
+                        {zh ? "工作台铺满整个页面宽度专注协同" : "Expand Agent across full page width"}
                       </div>
                     </button>
                   </div>
