@@ -3,6 +3,7 @@ package application
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 
 	d "InkLore/internal/agent/domain"
@@ -221,14 +222,55 @@ func extractWorkspaceChanges(toolKey, fallbackNovelID, nodeID string, rawArgs js
 			}}
 		case "upsert_relation":
 			obj := mapObj(res, "relation")
-			act := "created"
-			if mapStr(args, "relation_id") != "" {
-				act = "updated"
+			act := mapStr(res, "operation")
+			if act != "created" && act != "updated" {
+				act = mapStr(obj, "operation")
+			}
+			if act != "created" && act != "updated" {
+				act = "created"
+				if mapStr(args, "relation_id") != "" {
+					act = "updated"
+				}
 			}
 			return []d.WorkspaceChangedPayload{{
 				NovelID: novelID, ResourceType: "relation", ResourceID: mapStr(obj, "id"),
 				Action: act, Revision: mapInt64(obj, "revision"),
-				Title:   mapStr(obj, "predicate"),
+				Title:   formatRelationSyncTitle(obj),
+				ToolKey: toolKey, NodeID: nodeID,
+			}}
+		case "batch_upsert_relations":
+			rawRels, _ := res["relations"].([]any)
+			if len(rawRels) == 0 {
+				return nil
+			}
+			limit := len(rawRels)
+			if limit > 12 {
+				limit = 12
+			}
+			out := make([]d.WorkspaceChangedPayload, 0, limit)
+			for i := 0; i < limit; i++ {
+				obj, ok := rawRels[i].(map[string]any)
+				if !ok {
+					continue
+				}
+				act := mapStr(obj, "operation")
+				if act != "created" && act != "updated" {
+					act = "created"
+				}
+				out = append(out, d.WorkspaceChangedPayload{
+					NovelID: novelID, ResourceType: "relation", ResourceID: mapStr(obj, "id"),
+					Action: act, Revision: mapInt64(obj, "revision"),
+					Title:   formatRelationSyncTitle(obj),
+					ToolKey: toolKey, NodeID: nodeID,
+				})
+			}
+			return out
+		case "delete_relation":
+			obj := mapObj(res, "relation")
+			return []d.WorkspaceChangedPayload{{
+				NovelID: novelID, ResourceType: "relation", ResourceID: firstNonEmptyStr(mapStr(obj, "id"), mapStr(args, "relation_id")),
+				Action: "deleted", Revision: mapInt64(obj, "revision"),
+				Title:   formatRelationSyncTitle(obj),
 				ToolKey: toolKey, NodeID: nodeID,
 			}}
 		case "commit_facts":
@@ -327,6 +369,16 @@ func firstNonEmptyStr(vals ...string) string {
 		}
 	}
 	return ""
+}
+
+func formatRelationSyncTitle(obj map[string]any) string {
+	sub := mapStr(obj, "subject_name")
+	pred := firstNonEmptyStr(mapStr(obj, "predicate"), mapStr(obj, "relation_type"))
+	end := mapStr(obj, "object_name")
+	if sub != "" && pred != "" && end != "" {
+		return fmt.Sprintf("%s → %s → %s", sub, pred, end)
+	}
+	return pred
 }
 
 func firstNonEmptyInt64(vals ...int64) int64 {

@@ -100,8 +100,15 @@ func TestAgentNovelWorkspace_UnboundNovelReadReturnsStructuredJSON(t *testing.T)
 	if _, err := ws.NovelOutline(context.Background(), sc, json.RawMessage(`{"action":"read"}`)); err != nil {
 		t.Fatalf("expected novel_outline(read) without novel_id not to fail hard, got: %v", err)
 	}
-	if _, err := ws.NovelWorldview(context.Background(), sc, json.RawMessage(`{"action":"query"}`)); err != nil {
+	resWV, err := ws.NovelWorldview(context.Background(), sc, json.RawMessage(`{"action":"query"}`))
+	if err != nil {
 		t.Fatalf("expected novel_worldview(query) without novel_id not to fail hard, got: %v", err)
+	}
+	if _, hasUnlinked := resWV["unlinked_entities"]; !hasUnlinked {
+		t.Fatalf("expected unlinked_entities field in unbound novel_worldview(query), got %+v", resWV)
+	}
+	if _, err := ws.NovelWorldview(context.Background(), sc, json.RawMessage(`{"action":"batch_upsert_relations","relations":[]}`)); err == nil {
+		t.Fatal("expected empty relations array to return validation error")
 	}
 }
 

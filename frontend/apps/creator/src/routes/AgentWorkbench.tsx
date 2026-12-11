@@ -290,6 +290,11 @@ function describeRunFailure(code?: string): { title: string; hint: string } {
         title: '执行中断，结果未知',
         hint: '模型或工具调用过程发生异常中断，请检查后端日志或稍后重试。',
       };
+    case 'agent.invalid_configuration':
+      return {
+        title: '智能体调用参数或配置无效',
+        hint: '智能体节点配置或工具调用参数未通过校验（例如澄清卡片参数异常），请核对选中范围/配置后重试。',
+      };
     default:
       return {
         title: '智能体运行未完成',
@@ -686,19 +691,78 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
   );
 
   useEffect(() => {
-    if (policies.length > 0 && !policies.some((p) => p.policy_version_id === policyVersionId)) {
+    if (policies.length === 0) return;
+
+    const findPolicyForKinds = (kinds: readonly string[]) => {
+      for (const kind of kinds) {
+        const matched = policies.find((p) => p.task_kinds.includes(kind));
+        if (matched) return { policy: matched, kind };
+      }
+      return null;
+    };
+
+    const currentPolicyValid = policies.some((p) => p.policy_version_id === policyVersionId);
+    const isCurrentNovelTask = NOVEL_TASK_KINDS.includes(
+      taskKind as (typeof NOVEL_TASK_KINDS)[number]
+    );
+    const requestedTaskKind = props.initialTaskKind;
+
+    if (
+      hasChapterResource &&
+      !run &&
+      requestedTaskKind &&
+      CHAPTER_TASK_KINDS.includes(requestedTaskKind as (typeof CHAPTER_TASK_KINDS)[number])
+    ) {
+      const target = findPolicyForKinds([requestedTaskKind]);
+      if (target) {
+        if (target.policy.policy_version_id !== policyVersionId) {
+          setPolicyVersionId(target.policy.policy_version_id);
+        }
+        if (taskKind !== target.kind) {
+          setTaskKind(target.kind);
+        }
+        return;
+      }
+    }
+
+    const shouldPreferChapterTask =
+      hasChapterResource &&
+      !run &&
+      (Boolean(props.initialSelection) ||
+        (!selectorTouched && props.initialAgentRole !== 'architect'));
+
+    if (shouldPreferChapterTask && (!currentPolicyValid || isCurrentNovelTask || !taskKind)) {
+      const target = findPolicyForKinds(CHAPTER_TASK_KINDS);
+      if (target) {
+        if (target.policy.policy_version_id !== policyVersionId) {
+          setPolicyVersionId(target.policy.policy_version_id);
+        }
+        if (taskKind !== target.kind) {
+          setTaskKind(target.kind);
+        }
+        return;
+      }
+    }
+
+    if (!currentPolicyValid) {
       const preferredKinds =
         props.initialAgentRole === 'architect'
           ? [...NOVEL_TASK_KINDS]
           : [...CHAPTER_TASK_KINDS];
-      let preferred: (typeof policies)[number] | undefined;
-      for (const kind of preferredKinds) {
-        preferred = policies.find((p) => p.task_kinds.includes(kind));
-        if (preferred) break;
-      }
-      setPolicyVersionId((preferred ?? policies[0]).policy_version_id);
+      const target = findPolicyForKinds(preferredKinds);
+      setPolicyVersionId((target?.policy ?? policies[0]).policy_version_id);
     }
-  }, [policies, policyVersionId, props.initialAgentRole]);
+  }, [
+    policies,
+    policyVersionId,
+    taskKind,
+    hasChapterResource,
+    run,
+    selectorTouched,
+    props.initialSelection,
+    props.initialAgentRole,
+    props.initialTaskKind,
+  ]);
 
   useEffect(() => {
     if (legalKinds.length > 0 && !legalKinds.includes(taskKind)) {
@@ -707,13 +771,13 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
         return;
       }
       const preferredOrder =
-        props.initialAgentRole === 'architect'
+        props.initialAgentRole === 'architect' && !props.initialSelection
           ? [...NOVEL_TASK_KINDS, ...CHAPTER_TASK_KINDS]
           : [...CHAPTER_TASK_KINDS, ...NOVEL_TASK_KINDS];
       const preferred = preferredOrder.find((k) => legalKinds.includes(k));
       setTaskKind(preferred ?? legalKinds[0]);
     }
-  }, [legalKinds, taskKind, props.initialAgentRole, props.initialTaskKind]);
+  }, [legalKinds, taskKind, props.initialAgentRole, props.initialTaskKind, props.initialSelection]);
 
   useEffect(() => {
     if (props.initialApprovalMode && !run && !selectorTouched) {
@@ -725,6 +789,9 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
 
   useEffect(() => {
     if (!catalogReady || selectorTouched || run || !props.initialAgentRole) return;
+    if (hasChapterResource && (props.initialSelection || (props.initialTaskKind && CHAPTER_TASK_KINDS.includes(props.initialTaskKind as (typeof CHAPTER_TASK_KINDS)[number])))) {
+      return;
+    }
     const preferredKinds =
       props.initialAgentRole === 'architect' ? [...NOVEL_TASK_KINDS] : [...CHAPTER_TASK_KINDS];
     const requestedDef = props.initialDefinitionId
@@ -800,6 +867,9 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
     props.initialAgentRole,
     props.initialDefinitionId,
     props.initialWorkflowId,
+    props.initialSelection,
+    props.initialTaskKind,
+    hasChapterResource,
     selectorTouched,
     run,
     definitionId,
@@ -809,7 +879,8 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
   ]);
 
   useEffect(() => {
-    if (!props.open || !props.initialInstruction || run || draftTouched) return;
+    if (!props.open || !props.initialInstruction || draftTouched) return;
+    if (run && !terminalRun(run.status)) return;
     setInstruction(props.initialInstruction);
     if (!props.autoStart) {
       props.onConsumeLaunch?.();
@@ -1835,6 +1906,14 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                       completedTools={turn.completedTools}
                       animPack={prefs.animPack}
                       resolveToolLabel={resolveToolLabel}
+                      onNavigateRelation={(relId) =>
+                        props.onNavigateSyncedResource?.({
+                          novel_id: props.novelId,
+                          resource_type: 'relation',
+                          resource_id: relId,
+                          action: 'updated',
+                        })
+                      }
                       defaultCollapsed
                     />
                   ) : null}
@@ -1971,6 +2050,14 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                     resolveToolLabel={resolveToolLabel}
                     formatGuardDecision={(verdict, confidencePct) =>
                       t('agentWorkbench.guardDecision', verdict, confidencePct)
+                    }
+                    onNavigateRelation={(relId) =>
+                      props.onNavigateSyncedResource?.({
+                        novel_id: props.novelId,
+                        resource_type: 'relation',
+                        resource_id: relId,
+                        action: 'updated',
+                      })
                     }
                   />
 
@@ -2121,7 +2208,7 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                           >
                             <span className='h-1.5 w-1.5 rounded-full bg-[var(--action-primary)]' />
                             <span>{actionLabel}</span>
-                            <span className='max-w-[140px] truncate text-[var(--text-primary)]'>{targetLabel}</span>
+                            <span className='max-w-[200px] truncate text-[var(--text-primary)]'>{targetLabel}</span>
                           </button>
                         );
                       })}

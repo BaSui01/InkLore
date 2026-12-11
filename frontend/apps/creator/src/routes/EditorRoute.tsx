@@ -1682,8 +1682,11 @@ export function EditorRoute({
           setCenterSelection({ kind: "character", id: change.resource_id });
         } else if (rt === "lore" && change.resource_id) {
           setCenterSelection({ kind: "lore", id: change.resource_id });
-        } else if (rt === "relation" && change.resource_id) {
-          setCenterSelection({ kind: "relation", id: change.resource_id });
+        } else if (rt === "relation") {
+          setCenterSelection({
+            kind: "worldview_graph",
+            focusRelationId: change.resource_id || undefined,
+          });
         }
       } else if (rt === "knowledge_doc" || rt === "media_asset") {
         setActiveTab("docs");

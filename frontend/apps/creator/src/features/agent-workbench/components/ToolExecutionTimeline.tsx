@@ -1,11 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowRight,
   BookMarked,
   BookOpen,
   Bot,
   CheckCircle2,
   ChevronRight,
+  Compass,
   FileText,
   GitBranch,
   Globe,
@@ -42,6 +44,7 @@ export interface ToolExecutionTimelineProps {
   animPack: AgentMotionPack;
   resolveToolLabel: (toolKey?: string | null, toolTitle?: string | null) => string;
   formatGuardDecision?: (verdict: string, confidencePct: number) => string;
+  onNavigateRelation?: (relationId?: string) => void;
   compactHeaderLabel?: string;
   defaultCollapsed?: boolean;
 }
@@ -60,6 +63,15 @@ const ARG_FIELD_LABELS: Record<string, string> = {
   parent_id: '父节点 ID',
   doc_id: '文档 ID',
   entity_id: '实体 ID',
+  relation_id: '关系 ID',
+  subject_id: '主体 ID',
+  subject_name: '主体实体',
+  object_id: '客体 ID',
+  object_name: '客体实体',
+  predicate: '关系谓词',
+  relation_type: '关系类型',
+  weight: '羁绊强度',
+  relations: '批量关系',
   agent_key: '目标子智能体',
   task_prompt: '委派任务',
   context_summary: '交接上下文',
@@ -112,6 +124,12 @@ const RESULT_FIELD_LABELS: Record<string, string> = {
   subagents: '可用子智能体',
   entities: '实体列表',
   relations: '关系列表',
+  relation: '关系链路',
+  unlinked_entities: '未连线实体',
+  saved_count: '保存条数',
+  relations_count: '关系总数',
+  deleted: '已删除',
+  operation: '执行动作',
   facts: '事实条目',
   nodes: '大纲节点',
   clues: '伏笔列表',
@@ -140,9 +158,13 @@ const ACTION_VALUE_LABELS: Record<string, string> = {
   upsert_clue: '保存伏笔',
   upsert_character: '保存角色',
   upsert_lore: '保存设定',
-  upsert_relation: '保存关系',
+  upsert_relation: '维护关系',
+  batch_upsert_relations: '批量维护关系',
+  delete_relation: '删除关系',
   check_facts: '校验事实',
   save_note: '保存笔记',
+  created: '新建',
+  updated: '更新',
 };
 
 function renderToolIcon(toolKey?: string | null) {
@@ -293,6 +315,95 @@ function PreviewKeyValueList({
   );
 }
 
+interface InlineRelationPreviewItem {
+  id?: string;
+  subject_name: string;
+  predicate: string;
+  object_name: string;
+  weight?: number;
+  operation?: string;
+}
+
+function extractInlineRelations(preview?: Record<string, unknown>): InlineRelationPreviewItem[] {
+  if (!preview) return [];
+  const items: InlineRelationPreviewItem[] = [];
+  const pushOne = (raw: unknown) => {
+    if (!raw || typeof raw !== 'object') return;
+    const obj = raw as Record<string, unknown>;
+    const sub = typeof obj.subject_name === 'string' ? obj.subject_name.trim() : '';
+    const pred =
+      (typeof obj.predicate === 'string' && obj.predicate.trim()) ||
+      (typeof obj.relation_type === 'string' && obj.relation_type.trim()) ||
+      '';
+    const end = typeof obj.object_name === 'string' ? obj.object_name.trim() : '';
+    if (!sub || !pred || !end) return;
+    items.push({
+      id: typeof obj.id === 'string' ? obj.id : undefined,
+      subject_name: sub,
+      predicate: pred,
+      object_name: end,
+      weight: typeof obj.weight === 'number' ? obj.weight : undefined,
+      operation: typeof obj.operation === 'string' ? obj.operation : undefined,
+    });
+  };
+  if (preview.relation) pushOne(preview.relation);
+  if (Array.isArray(preview.relations)) {
+    for (const r of preview.relations.slice(0, 6)) pushOne(r);
+  }
+  return items;
+}
+
+function RelationPreviewList({
+  items,
+  isDelete,
+  onNavigateRelation,
+}: {
+  items: InlineRelationPreviewItem[];
+  isDelete?: boolean;
+  onNavigateRelation?: (relationId?: string) => void;
+}) {
+  if (items.length === 0) return null;
+  return (
+    <div className='ml-5 mb-1 flex flex-wrap items-center gap-1.5'>
+      {items.map((rel, idx) => {
+        const clickable = !isDelete && Boolean(onNavigateRelation);
+        return (
+          <button
+            key={`${rel.id ?? idx}-${rel.subject_name}-${rel.predicate}-${rel.object_name}`}
+            type='button'
+            disabled={!clickable}
+            onClick={() => onNavigateRelation?.(rel.id)}
+            title={clickable ? '点击在全书关系图谱中定位高亮' : undefined}
+            className={cn(
+              'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10.5px] transition-colors',
+              isDelete
+                ? 'border-[var(--status-danger)]/30 bg-[var(--status-danger-bg)]/50 text-[var(--status-danger)] line-through opacity-85'
+                : 'border-[var(--border-subtle)] bg-[var(--bg-paper)]/85 text-[var(--text-primary)]',
+              clickable && 'hover:border-[var(--action-primary)]/60 hover:bg-[var(--action-primary)]/8 cursor-pointer'
+            )}
+          >
+            <span className='font-semibold max-w-[78px] truncate'>{rel.subject_name}</span>
+            <ArrowRight size={10} className='shrink-0 text-[var(--text-muted)]' aria-hidden='true' />
+            <span className='rounded bg-[var(--action-primary)]/10 px-1 py-0 text-[10px] font-medium text-[var(--action-primary)] max-w-[96px] truncate'>
+              {rel.predicate}
+            </span>
+            <ArrowRight size={10} className='shrink-0 text-[var(--text-muted)]' aria-hidden='true' />
+            <span className='font-semibold max-w-[78px] truncate'>{rel.object_name}</span>
+            {rel.weight !== undefined ? (
+              <span className='font-mono text-[9.5px] text-[var(--text-muted)] tabular-nums'>
+                {rel.weight}
+              </span>
+            ) : null}
+            {clickable ? (
+              <Compass size={10} className='shrink-0 text-[var(--action-primary)] opacity-75' aria-hidden='true' />
+            ) : null}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 export const ToolExecutionTimeline: React.FC<ToolExecutionTimelineProps> = ({
   activeTools,
   completedTools,
@@ -301,6 +412,7 @@ export const ToolExecutionTimeline: React.FC<ToolExecutionTimelineProps> = ({
   animPack,
   resolveToolLabel,
   formatGuardDecision,
+  onNavigateRelation,
   compactHeaderLabel,
   defaultCollapsed = false,
 }) => {
@@ -420,6 +532,13 @@ export const ToolExecutionTimeline: React.FC<ToolExecutionTimelineProps> = ({
             const hasResPreview = Boolean(
               tool.result_preview && Object.keys(tool.result_preview).length > 0
             );
+            const inlineRelations =
+              toolKey === 'novel_worldview'
+                ? extractInlineRelations(tool.result_preview as Record<string, unknown> | undefined)
+                : [];
+            const isDeleteRelation =
+              tool.result_preview &&
+              (tool.result_preview as Record<string, unknown>).action === 'delete_relation';
 
             return (
               <div key={rowKey} className='group'>
@@ -474,6 +593,14 @@ export const ToolExecutionTimeline: React.FC<ToolExecutionTimelineProps> = ({
                     />
                   </span>
                 </button>
+
+                {inlineRelations.length > 0 ? (
+                  <RelationPreviewList
+                    items={inlineRelations}
+                    isDelete={Boolean(isDeleteRelation)}
+                    onNavigateRelation={onNavigateRelation}
+                  />
+                ) : null}
 
                 {isExpanded ? (
                   <div className='ml-5 mt-0.5 mb-1.5 space-y-2 border-l border-[var(--border-subtle)] pl-3 py-1 text-[11px]'>

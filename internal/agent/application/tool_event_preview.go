@@ -320,7 +320,29 @@ func buildToolArgsPreview(toolKey string, rawArgs json.RawMessage) (string, map[
 			}
 			return "写入世界观设定", preview
 		case "upsert_relation":
-			return "建立角色关系", preview
+			sub := truncatePreviewRunes(previewString(parsed, "subject_name"), 14)
+			obj := truncatePreviewRunes(previewString(parsed, "object_name"), 14)
+			pred := truncatePreviewRunes(previewString(parsed, "predicate", "relation_type"), 14)
+			if sub != "" && obj != "" && pred != "" {
+				return fmt.Sprintf("维护关系「%s → %s → %s」", sub, pred, obj), preview
+			}
+			if pred != "" {
+				return fmt.Sprintf("维护关系「%s」", pred), preview
+			}
+			return "建立或更新实体关系", preview
+		case "batch_upsert_relations":
+			if cnt, ok := previewSliceLen(parsed, "relations"); ok && cnt > 0 {
+				return fmt.Sprintf("批量维护 %d 条关系链路", cnt), preview
+			}
+			return "批量维护关系链路", preview
+		case "delete_relation":
+			sub := truncatePreviewRunes(previewString(parsed, "subject_name"), 14)
+			obj := truncatePreviewRunes(previewString(parsed, "object_name"), 14)
+			pred := truncatePreviewRunes(previewString(parsed, "predicate", "relation_type"), 14)
+			if sub != "" && obj != "" && pred != "" {
+				return fmt.Sprintf("删除关系「%s → %s → %s」", sub, pred, obj), preview
+			}
+			return "删除实体关系链路", preview
 		case "check_facts", "validate":
 			return "校验设定事实一致性", preview
 		}
@@ -465,9 +487,61 @@ func buildToolResultPreview(toolKey string, resultText string, success bool, err
 		return truncatePreviewRunes(trimmedText, 48), preview
 	}
 
-	preview := sanitizePreviewMap(parsed, maxResultPreviewBytes)
+	previewInput := parsed
+	if toolKey == "novel_worldview" {
+		previewInput = compactWorldviewResultForPreview(parsed)
+	}
+	preview := sanitizePreviewMap(previewInput, maxResultPreviewBytes)
 	summary := summarizeToolResultJSON(toolKey, parsed)
 	return summary, preview
+}
+
+func compactWorldviewRelationItem(raw map[string]any) map[string]any {
+	out := make(map[string]any, 6)
+	if id := previewString(raw, "id"); id != "" {
+		out["id"] = id
+	}
+	if s := previewString(raw, "subject_name"); s != "" {
+		out["subject_name"] = truncatePreviewRunes(s, 24)
+	}
+	if p := previewString(raw, "predicate", "relation_type"); p != "" {
+		out["predicate"] = truncatePreviewRunes(p, 24)
+	}
+	if o := previewString(raw, "object_name"); o != "" {
+		out["object_name"] = truncatePreviewRunes(o, 24)
+	}
+	if w, ok := raw["weight"]; ok {
+		out["weight"] = w
+	}
+	if op := previewString(raw, "operation"); op != "" {
+		out["operation"] = op
+	}
+	return out
+}
+
+func compactWorldviewResultForPreview(parsed map[string]any) map[string]any {
+	cloned := make(map[string]any, len(parsed))
+	for k, v := range parsed {
+		cloned[k] = v
+	}
+	if rel := previewMap(parsed, "relation"); rel != nil {
+		cloned["relation"] = compactWorldviewRelationItem(rel)
+	}
+	if arr, ok := parsed["relations"].([]any); ok && len(arr) > 0 {
+		limit := len(arr)
+		if limit > maxPreviewSliceItems {
+			limit = maxPreviewSliceItems
+		}
+		compactArr := make([]any, 0, limit)
+		for i := 0; i < limit; i++ {
+			if item, ok := arr[i].(map[string]any); ok {
+				compactArr = append(compactArr, compactWorldviewRelationItem(item))
+			}
+		}
+		cloned["relations"] = compactArr
+		cloned["relations_count"] = len(arr)
+	}
+	return cloned
 }
 
 func summarizeToolResultJSON(toolKey string, parsed map[string]any) string {
@@ -541,6 +615,34 @@ func summarizeToolResultJSON(toolKey string, parsed map[string]any) string {
 		}
 		return "子智能体协作完成"
 	case "novel_worldview":
+		if action == "delete_relation" {
+			if rel := previewMap(parsed, "relation"); rel != nil {
+				sub := truncatePreviewRunes(previewString(rel, "subject_name"), 12)
+				obj := truncatePreviewRunes(previewString(rel, "object_name"), 12)
+				pred := truncatePreviewRunes(previewString(rel, "predicate", "relation_type"), 12)
+				if sub != "" && obj != "" && pred != "" {
+					return fmt.Sprintf("已删除关系「%s → %s → %s」", sub, pred, obj)
+				}
+			}
+			return "已删除实体关系"
+		}
+		if action == "batch_upsert_relations" {
+			if cnt, ok := previewSliceLen(parsed, "relations"); ok {
+				return fmt.Sprintf("已批量保存 %d 条关系链路", cnt)
+			}
+			return "已批量保存关系链路"
+		}
+		if rel := previewMap(parsed, "relation"); rel != nil {
+			sub := truncatePreviewRunes(previewString(rel, "subject_name"), 12)
+			obj := truncatePreviewRunes(previewString(rel, "object_name"), 12)
+			pred := truncatePreviewRunes(previewString(rel, "predicate", "relation_type"), 12)
+			if sub != "" && obj != "" && pred != "" {
+				return fmt.Sprintf("已保存关系「%s → %s → %s」", sub, pred, obj)
+			}
+			if pred != "" {
+				return fmt.Sprintf("已保存关系「%s」", pred)
+			}
+		}
 		entCount, hasEnt := previewSliceLen(parsed, "entities", "characters")
 		relCount, hasRel := previewSliceLen(parsed, "relations")
 		if hasEnt || hasRel {

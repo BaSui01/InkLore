@@ -56,6 +56,21 @@ func TestBuildToolArgsPreview(t *testing.T) {
 			t.Fatalf("unexpected delegate_subagent summary: %q", delSum)
 		}
 	})
+
+	t.Run("summarizes worldview relation args", func(t *testing.T) {
+		upSum, _ := buildToolArgsPreview("novel_worldview", json.RawMessage(`{"action":"upsert_relation","subject_name":"沈砚","predicate":"同门","object_name":"张小凡","weight":88}`))
+		if upSum != "维护关系「沈砚 → 同门 → 张小凡」" {
+			t.Fatalf("unexpected upsert_relation summary: %q", upSum)
+		}
+		batchSum, _ := buildToolArgsPreview("novel_worldview", json.RawMessage(`{"action":"batch_upsert_relations","relations":[{"subject_name":"沈砚","predicate":"隶属","object_name":"大竹峰"},{"subject_name":"田不易","predicate":"掌管","object_name":"大竹峰"}]}`))
+		if batchSum != "批量维护 2 条关系链路" {
+			t.Fatalf("unexpected batch_upsert_relations summary: %q", batchSum)
+		}
+		delSum, _ := buildToolArgsPreview("novel_worldview", json.RawMessage(`{"action":"delete_relation","subject_name":"A","predicate":"旧仇","object_name":"B"}`))
+		if delSum != "删除关系「A → 旧仇 → B」" {
+			t.Fatalf("unexpected delete_relation summary: %q", delSum)
+		}
+	})
 }
 
 func TestBuildToolResultPreview(t *testing.T) {
@@ -98,6 +113,39 @@ func TestBuildToolResultPreview(t *testing.T) {
 		b, _ := json.Marshal(prev)
 		if len(b) > maxResultPreviewBytes {
 			t.Fatalf("expected result preview <= %d bytes, got %d", maxResultPreviewBytes, len(b))
+		}
+	})
+
+	t.Run("preserves compact relation triples within size budget", func(t *testing.T) {
+		longDesc := strings.Repeat("非常长的关系背景描述用于验证不会被整体丢弃", 12)
+		payload, _ := json.Marshal(map[string]any{
+			"ok":          true,
+			"action":      "batch_upsert_relations",
+			"saved_count": 2,
+			"relations": []map[string]any{
+				{"id": "r1", "subject_name": "沈砚", "predicate": "重构解析", "object_name": "太极玄清道", "weight": 94, "description": longDesc, "operation": "created"},
+				{"id": "r2", "subject_name": "张小凡", "predicate": "隶属", "object_name": "青云门大竹峰", "weight": 88, "description": longDesc, "operation": "updated"},
+			},
+		})
+		sum, prev := buildToolResultPreview("novel_worldview", string(payload), true, "", "")
+		if sum != "已批量保存 2 条关系链路" {
+			t.Fatalf("unexpected batch relation summary: %q", sum)
+		}
+		rels, ok := prev["relations"].([]any)
+		if !ok || len(rels) != 2 {
+			t.Fatalf("expected 2 compacted relations preserved in preview, got %#v", prev)
+		}
+		first, _ := rels[0].(map[string]any)
+		if first["subject_name"] != "沈砚" || first["predicate"] != "重构解析" || first["object_name"] != "太极玄清道" {
+			t.Fatalf("unexpected compacted relation item: %#v", first)
+		}
+		if _, hasLong := first["description"]; hasLong {
+			t.Fatalf("expected verbose description stripped from compact relation item: %#v", first)
+		}
+
+		delSum, _ := buildToolResultPreview("novel_worldview", `{"ok":true,"action":"delete_relation","deleted":true,"relation":{"id":"r1","subject_name":"甲","predicate":"宿敌","object_name":"乙"}}`, true, "", "")
+		if delSum != "已删除关系「甲 → 宿敌 → 乙」" {
+			t.Fatalf("unexpected delete_relation summary: %q", delSum)
 		}
 	})
 }

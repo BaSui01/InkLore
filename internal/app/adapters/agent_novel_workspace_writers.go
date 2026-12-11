@@ -448,34 +448,48 @@ func (w AgentNovelWorkspace) outlineUpsertClue(ctx context.Context, sc agentdoma
 	}, nil
 }
 
-type novelWorldviewArgs struct {
-	Action                string                     `json:"action"`
-	Keyword               string                     `json:"keyword"`
-	Limit                 int                        `json:"limit"`
-	EntityID              string                     `json:"entity_id"`
-	Name                  string                     `json:"name"`
-	Title                 string                     `json:"title"`
-	Description           *string                    `json:"description"`
-	Aliases               *[]string                  `json:"aliases"`
-	RoleType              string                     `json:"role_type"`
-	Category              string                     `json:"category"`
-	Status                string                     `json:"status"`
-	PortraitFileID        *string                    `json:"portrait_file_id"`
-	Profile               map[string]any             `json:"profile"`
-	RelationID            string                     `json:"relation_id"`
-	SubjectID             string                     `json:"subject_id"`
-	SubjectName           string                     `json:"subject_name"`
-	ObjectID              string                     `json:"object_id"`
-	ObjectName            string                     `json:"object_name"`
-	Predicate             string                     `json:"predicate"`
-	RelationType          string                     `json:"relation_type"`
-	Weight                *int64                     `json:"weight"`
-	ExpectedWorldRevision int64                      `json:"expected_world_revision"`
-	FactProposals         []worlddomain.FactProposal `json:"fact_proposals"`
-	FactStatements        []string                   `json:"fact_statements"`
+type novelWorldviewRelationArg struct {
+	RelationID   string  `json:"relation_id"`
+	SubjectID    string  `json:"subject_id"`
+	SubjectName  string  `json:"subject_name"`
+	ObjectID     string  `json:"object_id"`
+	ObjectName   string  `json:"object_name"`
+	Predicate    string  `json:"predicate"`
+	RelationType string  `json:"relation_type"`
+	Description  *string `json:"description"`
+	Weight       *int64  `json:"weight"`
+	Status       string  `json:"status"`
 }
 
-// NovelWorldview queries entities/relations/facts and upserts characters, lore, relations, and fact checks.
+type novelWorldviewArgs struct {
+	Action                string                      `json:"action"`
+	Keyword               string                      `json:"keyword"`
+	Limit                 int                         `json:"limit"`
+	EntityID              string                      `json:"entity_id"`
+	Name                  string                      `json:"name"`
+	Title                 string                      `json:"title"`
+	Description           *string                     `json:"description"`
+	Aliases               *[]string                   `json:"aliases"`
+	RoleType              string                      `json:"role_type"`
+	Category              string                      `json:"category"`
+	Status                string                      `json:"status"`
+	PortraitFileID        *string                     `json:"portrait_file_id"`
+	Profile               map[string]any              `json:"profile"`
+	RelationID            string                      `json:"relation_id"`
+	SubjectID             string                      `json:"subject_id"`
+	SubjectName           string                      `json:"subject_name"`
+	ObjectID              string                      `json:"object_id"`
+	ObjectName            string                      `json:"object_name"`
+	Predicate             string                      `json:"predicate"`
+	RelationType          string                      `json:"relation_type"`
+	Weight                *int64                      `json:"weight"`
+	Relations             []novelWorldviewRelationArg `json:"relations"`
+	ExpectedWorldRevision int64                       `json:"expected_world_revision"`
+	FactProposals         []worlddomain.FactProposal  `json:"fact_proposals"`
+	FactStatements        []string                    `json:"fact_statements"`
+}
+
+// NovelWorldview queries entities/relations/facts and upserts/deletes characters, lore, relations, and fact checks.
 func (w AgentNovelWorkspace) NovelWorldview(ctx context.Context, sc agentdomain.NovelToolScope, rawArgs json.RawMessage) (map[string]any, error) {
 	if w.Worldview == nil {
 		return nil, errors.New("worldview service unavailable")
@@ -495,6 +509,10 @@ func (w AgentNovelWorkspace) NovelWorldview(ctx context.Context, sc agentdomain.
 		return w.worldviewUpsertLore(ctx, sc, args)
 	case "upsert_relation":
 		return w.worldviewUpsertRelation(ctx, sc, args)
+	case "batch_upsert_relations":
+		return w.worldviewBatchUpsertRelations(ctx, sc, args)
+	case "delete_relation":
+		return w.worldviewDeleteRelation(ctx, sc, args)
 	case "check_facts":
 		return w.worldviewCheckFacts(ctx, sc, args)
 	default:
@@ -508,7 +526,11 @@ func (w AgentNovelWorkspace) worldviewQuery(ctx context.Context, sc agentdomain.
 		return nil, err
 	}
 	if !scope.ValidID(sc.NovelID) {
-		return unboundNovelResult("query", map[string]any{"entities": []map[string]any{}, "relations": []map[string]any{}}), nil
+		return unboundNovelResult("query", map[string]any{
+			"entities":          []map[string]any{},
+			"relations":         []map[string]any{},
+			"unlinked_entities": []map[string]any{},
+		}), nil
 	}
 	limit := clampLimitAdapter(args.Limit, 20, 50)
 	res, err := w.Worldview.ReadContext(ctx, sp, sc.NovelID, worldapp.ContextRequest{
@@ -519,13 +541,36 @@ func (w AgentNovelWorkspace) worldviewQuery(ctx context.Context, sc agentdomain.
 		return nil, err
 	}
 	entityNames := make(map[string]string, len(res.Entities))
+	connectedIDs := make(map[string]bool, len(res.Entities))
 	for _, e := range res.Entities {
 		entityNames[e.ID] = e.Name
 	}
+	for _, rel := range res.Relations {
+		if rel.DeletedAt == nil && rel.Status == "active" {
+			connectedIDs[rel.SubjectID] = true
+			connectedIDs[rel.ObjectID] = true
+		}
+	}
 	kw := strings.ToLower(strings.TrimSpace(args.Keyword))
 	entities := make([]map[string]any, 0)
+	unlinked := make([]map[string]any, 0)
 	includedIDs := make(map[string]bool)
 	for _, e := range res.Entities {
+		if e.DeletedAt == nil && !connectedIDs[e.ID] && len(unlinked) < limit {
+			if kw == "" || entityMatchesKeyword(e, kw) {
+				unlinkedItem := map[string]any{
+					"id":   e.ID,
+					"name": e.Name,
+					"kind": e.Kind,
+				}
+				if e.Kind == "character" {
+					unlinkedItem["role_type"] = e.RoleType
+				} else {
+					unlinkedItem["category"] = e.Category
+				}
+				unlinked = append(unlinked, unlinkedItem)
+			}
+		}
 		if kw != "" && !entityMatchesKeyword(e, kw) {
 			continue
 		}
@@ -580,13 +625,14 @@ func (w AgentNovelWorkspace) worldviewQuery(ctx context.Context, sc agentdomain.
 		}
 	}
 	return map[string]any{
-		"ok":             true,
-		"novel_id":       sc.NovelID,
-		"action":         "query",
-		"world_revision": res.WorldRevision,
-		"entities":       entities,
-		"relations":      relations,
-		"facts":          facts,
+		"ok":                true,
+		"novel_id":          sc.NovelID,
+		"action":            "query",
+		"world_revision":    res.WorldRevision,
+		"entities":          entities,
+		"relations":         relations,
+		"unlinked_entities": unlinked,
+		"facts":             facts,
 	}, nil
 }
 
@@ -729,6 +775,109 @@ func (w AgentNovelWorkspace) worldviewUpsertLore(ctx context.Context, sc agentdo
 	}, nil
 }
 
+func (w AgentNovelWorkspace) upsertSingleRelation(
+	ctx context.Context,
+	sp scope.Principal,
+	novelID string,
+	entities []worlddomain.Entity,
+	relations *[]worlddomain.Relation,
+	item novelWorldviewRelationArg,
+) (map[string]any, string, error) {
+	subject, ok := findEntityByNameOrID(entities, item.SubjectID, item.SubjectName, "")
+	if !ok {
+		return nil, "", fmt.Errorf("subject entity %q not found in worldview; create the character or lore entry first", firstNonEmpty(item.SubjectName, item.SubjectID))
+	}
+	object, ok := findEntityByNameOrID(entities, item.ObjectID, item.ObjectName, "")
+	if !ok {
+		return nil, "", fmt.Errorf("object entity %q not found in worldview; create the character or lore entry first", firstNonEmpty(item.ObjectName, item.ObjectID))
+	}
+	if subject.ID == object.ID {
+		return nil, "", errors.New("subject and object entities cannot be the same")
+	}
+	predicate := firstNonEmpty(item.Predicate, item.RelationType)
+	if predicate == "" {
+		return nil, "", errors.New("predicate or relation_type is required for upsert_relation")
+	}
+	var existing *worlddomain.Relation
+	var existingIdx = -1
+	relID := strings.TrimSpace(item.RelationID)
+	for i := range *relations {
+		r := &(*relations)[i]
+		if relID != "" && r.ID == relID {
+			existing = r
+			existingIdx = i
+			break
+		}
+		if r.DeletedAt == nil && r.Status == "active" && r.SubjectID == subject.ID && r.ObjectID == object.ID && strings.EqualFold(r.Predicate, predicate) {
+			existing = r
+			existingIdx = i
+			break
+		}
+	}
+	if existing != nil {
+		weight := existing.Weight
+		if item.Weight != nil {
+			weight = *item.Weight
+		}
+		updated, err := w.Worldview.UpdateRelation(ctx, sp, existing.ID, worlddomain.UpdateRelation{
+			ExpectedRevision: existing.Revision,
+			SubjectID:        subject.ID,
+			Predicate:        predicate,
+			ObjectID:         object.ID,
+			Description:      derefOptionalString(item.Description, existing.Description),
+			Weight:           weight,
+			Status:           firstNonEmpty(item.Status, existing.Status),
+		})
+		if err != nil {
+			return nil, "", err
+		}
+		if existingIdx >= 0 {
+			(*relations)[existingIdx] = updated
+		}
+		return map[string]any{
+			"id":           updated.ID,
+			"subject_id":   updated.SubjectID,
+			"subject_name": subject.Name,
+			"predicate":    updated.Predicate,
+			"object_id":    updated.ObjectID,
+			"object_name":  object.Name,
+			"description":  updated.Description,
+			"weight":       updated.Weight,
+			"status":       updated.Status,
+			"revision":     updated.Revision,
+			"operation":    "updated",
+		}, "updated", nil
+	}
+	var weight int64 = 60
+	if item.Weight != nil {
+		weight = *item.Weight
+	}
+	created, err := w.Worldview.CreateRelation(ctx, sp, novelID, worlddomain.CreateRelation{
+		SubjectID:   subject.ID,
+		Predicate:   predicate,
+		ObjectID:    object.ID,
+		Description: derefOptionalString(item.Description, ""),
+		Weight:      weight,
+	})
+	if err != nil {
+		return nil, "", err
+	}
+	*relations = append(*relations, created)
+	return map[string]any{
+		"id":           created.ID,
+		"subject_id":   created.SubjectID,
+		"subject_name": subject.Name,
+		"predicate":    created.Predicate,
+		"object_id":    created.ObjectID,
+		"object_name":  object.Name,
+		"description":  created.Description,
+		"weight":       created.Weight,
+		"status":       created.Status,
+		"revision":     created.Revision,
+		"operation":    "created",
+	}, "created", nil
+}
+
 func (w AgentNovelWorkspace) worldviewUpsertRelation(ctx context.Context, sc agentdomain.NovelToolScope, args novelWorldviewArgs) (map[string]any, error) {
 	_, sp, err := validateNovelToolScope(sc)
 	if err != nil {
@@ -741,95 +890,131 @@ func (w AgentNovelWorkspace) worldviewUpsertRelation(ctx context.Context, sc age
 	if err != nil {
 		return nil, err
 	}
-	subject, ok := findEntityByNameOrID(res.Entities, args.SubjectID, args.SubjectName, "")
-	if !ok {
-		return nil, fmt.Errorf("subject entity %q not found in worldview; create the character or lore entry first", firstNonEmpty(args.SubjectName, args.SubjectID))
+	rels := append([]worlddomain.Relation(nil), res.Relations...)
+	relMap, op, err := w.upsertSingleRelation(ctx, sp, sc.NovelID, res.Entities, &rels, novelWorldviewRelationArg{
+		RelationID:   args.RelationID,
+		SubjectID:    args.SubjectID,
+		SubjectName:  args.SubjectName,
+		ObjectID:     args.ObjectID,
+		ObjectName:   args.ObjectName,
+		Predicate:    args.Predicate,
+		RelationType: args.RelationType,
+		Description:  args.Description,
+		Weight:       args.Weight,
+		Status:       args.Status,
+	})
+	if err != nil {
+		return nil, err
 	}
-	object, ok := findEntityByNameOrID(res.Entities, args.ObjectID, args.ObjectName, "")
-	if !ok {
-		return nil, fmt.Errorf("object entity %q not found in worldview; create the character or lore entry first", firstNonEmpty(args.ObjectName, args.ObjectID))
+	return map[string]any{
+		"ok":        true,
+		"novel_id":  sc.NovelID,
+		"action":    "upsert_relation",
+		"operation": op,
+		"relation":  relMap,
+	}, nil
+}
+
+func (w AgentNovelWorkspace) worldviewBatchUpsertRelations(ctx context.Context, sc agentdomain.NovelToolScope, args novelWorldviewArgs) (map[string]any, error) {
+	_, sp, err := validateNovelToolScope(sc)
+	if err != nil {
+		return nil, err
 	}
-	predicate := firstNonEmpty(args.Predicate, args.RelationType)
-	if predicate == "" {
-		return nil, errors.New("predicate or relation_type is required for upsert_relation")
+	if len(args.Relations) == 0 {
+		return nil, errors.New("relations array is required and cannot be empty for batch_upsert_relations")
 	}
-	var existing *worlddomain.Relation
-	relID := strings.TrimSpace(args.RelationID)
-	for i := range res.Relations {
-		r := &res.Relations[i]
-		if relID != "" && r.ID == relID {
-			existing = r
-			break
-		}
-		if r.DeletedAt == nil && r.Status == "active" && r.SubjectID == subject.ID && r.ObjectID == object.ID && strings.EqualFold(r.Predicate, predicate) {
-			existing = r
-			break
-		}
+	if len(args.Relations) > 25 {
+		return nil, errors.New("batch_upsert_relations supports at most 25 relations per call")
 	}
-	if existing != nil {
-		weight := existing.Weight
-		if args.Weight != nil {
-			weight = *args.Weight
-		}
-		updated, err := w.Worldview.UpdateRelation(ctx, sp, existing.ID, worlddomain.UpdateRelation{
-			ExpectedRevision: existing.Revision,
-			SubjectID:        subject.ID,
-			Predicate:        predicate,
-			ObjectID:         object.ID,
-			Description:      derefOptionalString(args.Description, existing.Description),
-			Weight:           weight,
-			Status:           firstNonEmpty(args.Status, existing.Status),
-		})
+	res, err := w.Worldview.ReadContext(ctx, sp, sc.NovelID, worldapp.ContextRequest{
+		RecordBudget: 250,
+		TokenBudget:  50000,
+	})
+	if err != nil {
+		return nil, err
+	}
+	rels := append([]worlddomain.Relation(nil), res.Relations...)
+	savedItems := make([]map[string]any, 0, len(args.Relations))
+	for _, item := range args.Relations {
+		relMap, _, err := w.upsertSingleRelation(ctx, sp, sc.NovelID, res.Entities, &rels, item)
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{
-			"ok":       true,
-			"novel_id": sc.NovelID,
-			"action":   "upsert_relation",
-			"relation": map[string]any{
-				"id":           updated.ID,
-				"subject_id":   updated.SubjectID,
-				"subject_name": subject.Name,
-				"predicate":    updated.Predicate,
-				"object_id":    updated.ObjectID,
-				"object_name":  object.Name,
-				"description":  updated.Description,
-				"weight":       updated.Weight,
-				"status":       updated.Status,
-				"revision":     updated.Revision,
-			},
-		}, nil
+		savedItems = append(savedItems, relMap)
 	}
-	var weight int64 = 50
-	if args.Weight != nil {
-		weight = *args.Weight
+	return map[string]any{
+		"ok":          true,
+		"novel_id":    sc.NovelID,
+		"action":      "batch_upsert_relations",
+		"saved_count": len(savedItems),
+		"relations":   savedItems,
+	}, nil
+}
+
+func (w AgentNovelWorkspace) worldviewDeleteRelation(ctx context.Context, sc agentdomain.NovelToolScope, args novelWorldviewArgs) (map[string]any, error) {
+	_, sp, err := validateNovelToolScope(sc)
+	if err != nil {
+		return nil, err
 	}
-	created, err := w.Worldview.CreateRelation(ctx, sp, sc.NovelID, worlddomain.CreateRelation{
-		SubjectID:   subject.ID,
-		Predicate:   predicate,
-		ObjectID:    object.ID,
-		Description: derefOptionalString(args.Description, ""),
-		Weight:      weight,
+	res, err := w.Worldview.ReadContext(ctx, sp, sc.NovelID, worldapp.ContextRequest{
+		RecordBudget: 250,
+		TokenBudget:  50000,
 	})
+	if err != nil {
+		return nil, err
+	}
+	entityNames := make(map[string]string, len(res.Entities))
+	for _, e := range res.Entities {
+		entityNames[e.ID] = e.Name
+	}
+
+	var target *worlddomain.Relation
+	relID := strings.TrimSpace(args.RelationID)
+	if relID != "" {
+		for i := range res.Relations {
+			r := &res.Relations[i]
+			if r.ID == relID && r.DeletedAt == nil {
+				target = r
+				break
+			}
+		}
+	} else {
+		subject, okSub := findEntityByNameOrID(res.Entities, args.SubjectID, args.SubjectName, "")
+		object, okObj := findEntityByNameOrID(res.Entities, args.ObjectID, args.ObjectName, "")
+		predicate := firstNonEmpty(args.Predicate, args.RelationType)
+		if okSub && okObj {
+			for i := range res.Relations {
+				r := &res.Relations[i]
+				if r.DeletedAt != nil {
+					continue
+				}
+				if r.SubjectID == subject.ID && r.ObjectID == object.ID && (predicate == "" || strings.EqualFold(r.Predicate, predicate)) {
+					target = r
+					break
+				}
+			}
+		}
+	}
+	if target == nil {
+		return nil, errors.New("relation not found in current novel")
+	}
+	deletedRel, err := w.Worldview.DeleteRelation(ctx, sp, target.ID, target.Revision)
 	if err != nil {
 		return nil, err
 	}
 	return map[string]any{
 		"ok":       true,
 		"novel_id": sc.NovelID,
-		"action":   "upsert_relation",
+		"action":   "delete_relation",
+		"deleted":  true,
 		"relation": map[string]any{
-			"id":           created.ID,
-			"subject_id":   created.SubjectID,
-			"subject_name": subject.Name,
-			"predicate":    created.Predicate,
-			"object_id":    created.ObjectID,
-			"object_name":  object.Name,
-			"description":  created.Description,
-			"weight":       created.Weight,
-			"status":       created.Status,
-			"revision":     created.Revision,
+			"id":           deletedRel.ID,
+			"subject_id":   deletedRel.SubjectID,
+			"subject_name": entityNames[deletedRel.SubjectID],
+			"predicate":    deletedRel.Predicate,
+			"object_id":    deletedRel.ObjectID,
+			"object_name":  entityNames[deletedRel.ObjectID],
+			"revision":     deletedRel.Revision,
 		},
 	}, nil
 }

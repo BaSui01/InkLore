@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 	"unicode/utf8"
 
@@ -198,14 +199,41 @@ func (c *AgentContextCompiler) CompileRunContext(ctx context.Context, input agen
 		appendLayer("outline_and_clues", "outline_and_clues", osb.String(), items)
 	}
 
-	// 4. Worldview characters, lore & active fact heads
+	// 4. Worldview characters, lore, active relation graph & active fact heads
 	if c.world != nil {
-		if recs, err := c.world.Page(ctx, sp, input.NovelID, worldviewdomain.Query{Limit: 30}); err == nil {
+		var entities []worldviewdomain.Entity
+		var heads []worldviewdomain.FactHead
+		var relations []worldviewdomain.Relation
+		if ctxRecs, err := c.world.ReadContext(ctx, sp, input.NovelID, worldviewapp.ContextRequest{
+			RecordBudget: 120,
+			TokenBudget:  24000,
+		}); err == nil {
+			entities = ctxRecs.Entities
+			heads = ctxRecs.Heads
+			relations = ctxRecs.Relations
+		} else if recs, pErr := c.world.Page(ctx, sp, input.NovelID, worldviewdomain.Query{Limit: 30}); pErr == nil {
+			entities = recs.Entities
+			heads = recs.Heads
+		}
+
+		if len(entities) > 0 || len(relations) > 0 || len(heads) > 0 {
 			var wsb strings.Builder
 			items := 0
-			entityNames := make(map[string]string, len(recs.Entities))
-			for _, e := range recs.Entities {
+			entityNames := make(map[string]string, len(entities))
+			connectedIDs := make(map[string]bool, len(entities))
+			for _, e := range entities {
 				entityNames[e.ID] = e.Name
+			}
+			for _, r := range relations {
+				if r.DeletedAt == nil && r.Status == "active" {
+					connectedIDs[r.SubjectID] = true
+					connectedIDs[r.ObjectID] = true
+				}
+			}
+			for i, e := range entities {
+				if i >= 30 {
+					break
+				}
 				if e.Kind == "character" {
 					wsb.WriteString(fmt.Sprintf("- [character:%s/%s] %s: %s\n", e.RoleType, e.LifeStatus, e.Name, truncateRunes(e.Description, 140)))
 				} else {
@@ -213,7 +241,46 @@ func (c *AgentContextCompiler) CompileRunContext(ctx context.Context, input agen
 				}
 				items++
 			}
-			for _, h := range recs.Heads {
+			if len(relations) > 0 {
+				activeRels := make([]worldviewdomain.Relation, 0, len(relations))
+				for _, r := range relations {
+					if r.DeletedAt == nil && r.Status == "active" {
+						activeRels = append(activeRels, r)
+					}
+				}
+				sort.SliceStable(activeRels, func(i, j int) bool {
+					return activeRels[i].Weight > activeRels[j].Weight
+				})
+				for i, r := range activeRels {
+					if i >= 32 {
+						break
+					}
+					subName := entityNames[r.SubjectID]
+					if subName == "" {
+						subName = r.SubjectID
+					}
+					objName := entityNames[r.ObjectID]
+					if objName == "" {
+						objName = r.ObjectID
+					}
+					wsb.WriteString(fmt.Sprintf("- [relation] %s —[%s, 强度%d]→ %s: %s\n", subName, r.Predicate, r.Weight, objName, truncateRunes(r.Description, 120)))
+					items++
+				}
+			}
+			unlinkedNames := make([]string, 0, 10)
+			for _, e := range entities {
+				if e.DeletedAt == nil && !connectedIDs[e.ID] {
+					unlinkedNames = append(unlinkedNames, e.Name)
+					if len(unlinkedNames) >= 10 {
+						break
+					}
+				}
+			}
+			if len(unlinkedNames) > 0 {
+				wsb.WriteString(fmt.Sprintf("- [unlinked_entities] 暂无关系连线: %s\n", strings.Join(unlinkedNames, "、")))
+				items++
+			}
+			for _, h := range heads {
 				if h.Status != "active" {
 					continue
 				}
