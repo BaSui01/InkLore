@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"InkLore/internal/agent/application"
@@ -22,16 +24,24 @@ import (
 // 装配原则（见 AGENTS.md 第 1 节）：跨域调用只在此处通过 Port + adapters 连接，
 // 任何业务域都不得自行导入其它域的实现。
 type App struct {
-	platform             *Platform
-	domains              *DomainRuntime
-	config               *config.Config
-	db                   *gorm.DB
-	router               *gin.Engine
-	agentScheduler       *application.Scheduler
-	workerCancel         context.CancelFunc
-	workerDone           <-chan struct{}
-	activateAgentTools   func()
-	deactivateAgentTools func()
+	platform                *Platform
+	domains                 *DomainRuntime
+	config                  *config.Config
+	db                      *gorm.DB
+	router                  *gin.Engine
+	agentScheduler          *application.Scheduler
+	workerCancel            context.CancelFunc
+	workerDone              <-chan struct{}
+	activateAgentTools      func()
+	deactivateAgentTools    func()
+	mcpSettingsMu           sync.Mutex
+	mcpSettingsRev          int
+	mcpEnabled              atomic.Bool
+	mcpReadOnly             atomic.Bool
+	mcpEnabledInitialized   atomic.Bool
+	mcpTransportOriginCheck func(origin, host string) bool
+	logSettingsMu           sync.Mutex
+	logSettingsRev          int
 }
 
 // ServerTimeouts 汇总 HTTP 服务器超时设置。

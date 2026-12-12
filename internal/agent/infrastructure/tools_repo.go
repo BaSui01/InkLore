@@ -15,6 +15,7 @@ type toolRow struct {
 	DeletedAt        *time.Time `gorm:"column:deleted_at"`
 	MCPServerID      *string    `gorm:"column:mcp_server_id"`
 	RemoteToolName   *string    `gorm:"column:remote_tool_name"`
+	Description      string     `gorm:"column:description"`
 	ID               string     `gorm:"column:id"`
 	TenantID         string     `gorm:"column:tenant_id"`
 	ToolKey          string     `gorm:"column:tool_key"`
@@ -38,7 +39,7 @@ func (r *Repository) GetTool(ctx context.Context, tenantID, id string) (*d.Agent
 	var row toolRow
 	query := `
 		SELECT t.id, t.tenant_id, t.created_at, t.updated_at, t.revision, t.tool_key, t.title, t.enabled, t.current_version_id, t.deleted_at,
-		       v.version, v.input_schema, v.output_schema, v.side_effect, v.approval_required, v.timeout_seconds, v.mcp_server_id, v.remote_tool_name
+		       v.version, v.input_schema, v.output_schema, v.side_effect, v.approval_required, v.timeout_seconds, v.mcp_server_id, v.remote_tool_name, v.description
 		FROM agent_tools t
 		JOIN agent_tool_versions v ON v.tenant_id = t.tenant_id AND v.id = t.current_version_id
 		WHERE t.tenant_id = ? AND t.id = ? AND t.deleted_at IS NULL
@@ -78,6 +79,7 @@ func (r *Repository) GetTool(ctx context.Context, tenantID, id string) (*d.Agent
 		TimeoutSeconds:   row.TimeoutSeconds,
 		MCPServerID:      row.MCPServerID,
 		RemoteToolName:   row.RemoteToolName,
+		Description:      row.Description,
 	}
 
 	return tool, ver, nil
@@ -95,6 +97,7 @@ func (r *Repository) GetToolVersion(ctx context.Context, tenantID, versionID str
 		CurrentVersionID *string    `gorm:"column:current_version_id"`
 		MCPServerID      *string    `gorm:"column:mcp_server_id"`
 		RemoteToolName   *string    `gorm:"column:remote_tool_name"`
+		Description      string     `gorm:"column:description"`
 		InputSchema      JSONB      `gorm:"column:input_schema"`
 		OutputSchema     JSONB      `gorm:"column:output_schema"`
 		SideEffect       string     `gorm:"column:side_effect"`
@@ -106,7 +109,7 @@ func (r *Repository) GetToolVersion(ctx context.Context, tenantID, versionID str
 	}
 	if err := db.Raw(`SELECT v.tool_id, t.tool_key, t.title, t.current_version_id, t.enabled, t.deleted_at,
 		v.version, v.input_schema, v.output_schema, v.side_effect, v.approval_required,
-		v.timeout_seconds, v.mcp_server_id, v.remote_tool_name
+		v.timeout_seconds, v.mcp_server_id, v.remote_tool_name, v.description
 		FROM agent_tool_versions v JOIN agent_tools t ON t.id = v.tool_id AND t.tenant_id = v.tenant_id
 		WHERE v.tenant_id = ? AND v.id = ?`, tenantID, versionID).Take(&row).Error; err != nil {
 		return nil, nil, handleNotFound(err)
@@ -116,7 +119,7 @@ func (r *Repository) GetToolVersion(ctx context.Context, tenantID, versionID str
 		&d.ToolVersion{ID: versionID, TenantID: tenantID, ToolID: row.ToolID, Version: row.Version,
 			InputSchema: json.RawMessage(row.InputSchema), OutputSchema: json.RawMessage(row.OutputSchema),
 			SideEffect: row.SideEffect, ApprovalRequired: row.ApprovalRequired,
-			TimeoutSeconds: row.TimeoutSeconds, MCPServerID: row.MCPServerID, RemoteToolName: row.RemoteToolName}, nil
+			TimeoutSeconds: row.TimeoutSeconds, MCPServerID: row.MCPServerID, RemoteToolName: row.RemoteToolName, Description: row.Description}, nil
 }
 
 func (r *Repository) GetToolByKey(ctx context.Context, tenantID, key string) (*d.AgentTool, *d.ToolVersion, error) {
@@ -128,7 +131,7 @@ func (r *Repository) GetToolByKey(ctx context.Context, tenantID, key string) (*d
 	var row toolRow
 	query := `
 		SELECT t.id, t.tenant_id, t.created_at, t.updated_at, t.revision, t.tool_key, t.title, t.enabled, t.current_version_id, t.deleted_at,
-		       v.version, v.input_schema, v.output_schema, v.side_effect, v.approval_required, v.timeout_seconds, v.mcp_server_id, v.remote_tool_name
+		       v.version, v.input_schema, v.output_schema, v.side_effect, v.approval_required, v.timeout_seconds, v.mcp_server_id, v.remote_tool_name, v.description
 		FROM agent_tools t
 		JOIN agent_tool_versions v ON v.tenant_id = t.tenant_id AND v.id = t.current_version_id
 		WHERE t.tenant_id = ? AND t.tool_key = ? AND t.deleted_at IS NULL
@@ -168,6 +171,7 @@ func (r *Repository) GetToolByKey(ctx context.Context, tenantID, key string) (*d
 		TimeoutSeconds:   row.TimeoutSeconds,
 		MCPServerID:      row.MCPServerID,
 		RemoteToolName:   row.RemoteToolName,
+		Description:      row.Description,
 	}
 
 	return tool, ver, nil
@@ -186,7 +190,7 @@ func (r *Repository) ListTools(ctx context.Context, tenantID string, query d.Lis
 
 	sql := `
 		SELECT t.id, t.tenant_id, t.created_at, t.updated_at, t.revision, t.tool_key, t.title, t.enabled, t.current_version_id, t.deleted_at,
-		       v.version, v.input_schema, v.output_schema, v.side_effect, v.approval_required, v.timeout_seconds, v.mcp_server_id, v.remote_tool_name
+		       v.version, v.input_schema, v.output_schema, v.side_effect, v.approval_required, v.timeout_seconds, v.mcp_server_id, v.remote_tool_name, v.description
 		FROM agent_tools t
 		JOIN agent_tool_versions v ON v.tenant_id = t.tenant_id AND v.id = t.current_version_id
 		WHERE t.tenant_id = ? AND t.deleted_at IS NULL
@@ -234,6 +238,7 @@ func (r *Repository) ListTools(ctx context.Context, tenantID string, query d.Lis
 			TimeoutSeconds:   r.TimeoutSeconds,
 			MCPServerID:      r.MCPServerID,
 			RemoteToolName:   r.RemoteToolName,
+			Description:      r.Description,
 			CurrentVersionID: curVerID,
 			Version:          r.Version,
 		}
@@ -264,10 +269,10 @@ func (r *Repository) CreateTool(ctx context.Context, tenantID string, tool *d.Ag
 	}
 
 	insertVerSQL := `
-		INSERT INTO agent_tool_versions (id, tenant_id, created_at, updated_at, tool_id, version, input_schema, output_schema, side_effect, approval_required, timeout_seconds, mcp_server_id, remote_tool_name)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO agent_tool_versions (id, tenant_id, created_at, updated_at, tool_id, version, input_schema, output_schema, side_effect, approval_required, timeout_seconds, mcp_server_id, remote_tool_name, description)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`
-	return db.Exec(insertVerSQL, ver.ID, tenantID, ver.CreatedAt, ver.UpdatedAt, tool.ID, ver.Version, JSONB(ver.InputSchema), JSONB(ver.OutputSchema), ver.SideEffect, ver.ApprovalRequired, ver.TimeoutSeconds, ver.MCPServerID, ver.RemoteToolName).Error
+	return db.Exec(insertVerSQL, ver.ID, tenantID, ver.CreatedAt, ver.UpdatedAt, tool.ID, ver.Version, JSONB(ver.InputSchema), JSONB(ver.OutputSchema), ver.SideEffect, ver.ApprovalRequired, ver.TimeoutSeconds, ver.MCPServerID, ver.RemoteToolName, ver.Description).Error
 }
 
 func (r *Repository) UpdateTool(ctx context.Context, tenantID string, tool *d.AgentTool, ver *d.ToolVersion, expectedRev int64) error {
@@ -277,10 +282,10 @@ func (r *Repository) UpdateTool(ctx context.Context, tenantID string, tool *d.Ag
 	}
 
 	insertVerSQL := `
-		INSERT INTO agent_tool_versions (id, tenant_id, created_at, updated_at, tool_id, version, input_schema, output_schema, side_effect, approval_required, timeout_seconds, mcp_server_id, remote_tool_name)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO agent_tool_versions (id, tenant_id, created_at, updated_at, tool_id, version, input_schema, output_schema, side_effect, approval_required, timeout_seconds, mcp_server_id, remote_tool_name, description)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`
-	if err := db.Exec(insertVerSQL, ver.ID, tenantID, ver.CreatedAt, ver.UpdatedAt, tool.ID, ver.Version, JSONB(ver.InputSchema), JSONB(ver.OutputSchema), ver.SideEffect, ver.ApprovalRequired, ver.TimeoutSeconds, ver.MCPServerID, ver.RemoteToolName).Error; err != nil {
+	if err := db.Exec(insertVerSQL, ver.ID, tenantID, ver.CreatedAt, ver.UpdatedAt, tool.ID, ver.Version, JSONB(ver.InputSchema), JSONB(ver.OutputSchema), ver.SideEffect, ver.ApprovalRequired, ver.TimeoutSeconds, ver.MCPServerID, ver.RemoteToolName, ver.Description).Error; err != nil {
 		return err
 	}
 
@@ -342,7 +347,10 @@ func (r *Repository) IsToolInUse(ctx context.Context, tenantID, id string) (bool
 		      WHERE tv.tenant_id = dv.tenant_id AND tv.tool_id = ? AND tv.id = ANY(dv.tool_version_ids)
 		  )
 	`
-	if err := db.Raw(defQuery, tenantID, id).Scan(&defCount).Error; err == nil && defCount > 0 {
+	if err := db.Raw(defQuery, tenantID, id).Scan(&defCount).Error; err != nil {
+		return false, err
+	}
+	if defCount > 0 {
 		return true, nil
 	}
 
@@ -355,7 +363,10 @@ func (r *Repository) IsToolInUse(ctx context.Context, tenantID, id string) (bool
 		WHERE rn.tenant_id = ?
 		  AND rn.tool_version_id IN (SELECT id FROM agent_tool_versions WHERE tenant_id = ? AND tool_id = ?)
 	`
-	if err := db.Raw(nodeQuery, tenantID, tenantID, id).Scan(&nodeCount).Error; err == nil && nodeCount > 0 {
+	if err := db.Raw(nodeQuery, tenantID, tenantID, id).Scan(&nodeCount).Error; err != nil {
+		return false, err
+	}
+	if nodeCount > 0 {
 		return true, nil
 	}
 

@@ -20,6 +20,11 @@ func (s *Catalog) ResolveEnabledModel(ctx context.Context, tenantID, model strin
 	return s.opts.Repository.ResolveEnabledModel(ctx, tenantID, model)
 }
 
+// ResolveFirstEnabledModelByType returns an enabled model of the requested type within the tenant.
+func (s *Catalog) ResolveFirstEnabledModelByType(ctx context.Context, tenantID, modelType string) (d.EnabledModel, error) {
+	return s.opts.Repository.ResolveFirstEnabledModelByType(ctx, tenantID, modelType)
+}
+
 func (s *Catalog) CurrentPolicySnapshot(ctx context.Context, tenantID, taskKey string) (d.FrozenPolicy, error) {
 	return s.opts.Repository.CurrentPolicySnapshot(ctx, tenantID, taskKey)
 }

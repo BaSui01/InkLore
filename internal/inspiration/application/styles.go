@@ -220,9 +220,10 @@ func (s *Service) ListStyles(ctx context.Context, p scope.Principal, limit int, 
 		last := items[len(items)-1]
 		binding := cursor.Binding{TenantID: p.TenantID, ActorID: p.ActorID, Operation: "inspiration_list_styles"}
 		token, err := s.o.Cursor.Encode(binding, timeCursor{At: last.UpdatedAt, ID: last.ID})
-		if err == nil {
-			nextCursor = &token
+		if err != nil {
+			return d.PageResult[d.Style]{}, err
 		}
+		nextCursor = &token
 	}
 	return d.PageResult[d.Style]{Items: items, NextCursor: nextCursor, HasMore: hasMore}, nil
 }
@@ -261,9 +262,10 @@ func (s *Service) ListStyleVersions(ctx context.Context, p scope.Principal, styl
 		last := items[len(items)-1]
 		binding := cursor.Binding{TenantID: p.TenantID, ActorID: p.ActorID, Operation: "inspiration_list_style_versions", Filters: json.RawMessage(`{"style_id":"` + styleID + `"}`)}
 		token, err := s.o.Cursor.Encode(binding, timeCursor{At: last.CreatedAt, ID: last.ID})
-		if err == nil {
-			nextCursor = &token
+		if err != nil {
+			return d.PageResult[d.StyleVersion]{}, err
 		}
+		nextCursor = &token
 	}
 	return d.PageResult[d.StyleVersion]{Items: items, NextCursor: nextCursor, HasMore: hasMore}, nil
 }

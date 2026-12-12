@@ -118,11 +118,23 @@ func (s *Service) SessionCSRF(ctx context.Context, refresh, audience string) (CS
 // Refresh must own the root transaction: a public replay error is returned only
 // after revocation commits. Wrapping this method in another UoW is rejected.
 func (s *Service) Refresh(ctx context.Context, refresh, audience, csrf string) (Session, error) {
+	return s.refresh(ctx, refresh, audience, csrf, true)
+}
+
+// RefreshTrustedOrigin rotates a refresh token when the transport has already
+// verified a strict same-origin request and SameSite=Strict HttpOnly cookie.
+func (s *Service) RefreshTrustedOrigin(ctx context.Context, refresh, audience string) (Session, error) {
+	return s.refresh(ctx, refresh, audience, "", false)
+}
+
+func (s *Service) refresh(ctx context.Context, refresh, audience, csrf string, requireCSRF bool) (Session, error) {
 	if uow.InTransaction(ctx) {
 		return Session{}, errors.New("identity: refresh requires a root transaction")
 	}
 	var out Session
 	var publicErr error
+	var sessionID string
+	var reusedSessionID string
 	err := s.manager.Within(ctx, func(txctx context.Context) error {
 		row, found, err := s.lookupRefresh(txctx, refresh, audience)
 		if err != nil {
@@ -135,8 +147,10 @@ func (s *Service) Refresh(ctx context.Context, refresh, audience, csrf string) (
 		if err != nil {
 			return err
 		}
-		if err = s.checkCSRF(row, csrf); err != nil {
-			return err
+		if requireCSRF {
+			if err = s.checkCSRF(row, csrf); err != nil {
+				return err
+			}
 		}
 		db, err := s.manager.Require(txctx)
 		if err != nil {
@@ -157,6 +171,7 @@ func (s *Service) Refresh(ctx context.Context, refresh, audience, csrf string) (
 			if err = s.event(txctx, principalOf(row), "auth.refresh_reused", "denied"); err != nil {
 				return err
 			}
+			reusedSessionID = row.ID
 			publicErr = apperrors.Contract(401, "auth.refresh_reused", nil)
 			return nil
 		}
@@ -186,14 +201,21 @@ func (s *Service) Refresh(ctx context.Context, refresh, audience, csrf string) (
 		if err != nil {
 			return err
 		}
-		out = Session{AccessToken: access, ExpiresIn: 900, CSRFToken: s.csrf(row.ID, row.Audience, row.CreatedAt), Principal: p, RefreshToken: next, RefreshExpiresAt: row.ExpiresAt}
+		sessionID = row.ID
+		out = Session{AccessToken: access, ExpiresIn: int(AccessLifetime.Seconds()), CSRFToken: s.csrf(row.ID, row.Audience, row.CreatedAt), Principal: p, RefreshToken: next, RefreshExpiresAt: row.ExpiresAt}
 		return s.event(txctx, p, "auth.refresh", "succeeded")
 	})
 	if err != nil {
 		return Session{}, err
 	}
+	if reusedSessionID != "" {
+		s.invalidateSession(ctx, reusedSessionID)
+	}
 	if publicErr != nil {
 		return Session{}, publicErr
+	}
+	if sessionID != "" {
+		s.evictSession(ctx, sessionID)
 	}
 	return out, nil
 }
@@ -209,6 +231,7 @@ func (s *Service) revoke(ctx context.Context, sessionID string) error {
 }
 func (s *Service) Logout(ctx context.Context, refresh, audience, csrf string) (LogoutResult, error) {
 	var out LogoutResult
+	var revokedSessionID string
 	err := s.manager.Within(ctx, func(txctx context.Context) error {
 		row, found, err := s.lookupRefresh(txctx, refresh, audience)
 		if err != nil {
@@ -233,11 +256,15 @@ func (s *Service) Logout(ctx context.Context, refresh, audience, csrf string) (L
 				return err
 			}
 		}
+		revokedSessionID = row.ID
 		out.Revoked = true
 		return nil
 	})
 	if err != nil {
 		return LogoutResult{}, err
+	}
+	if revokedSessionID != "" {
+		s.invalidateSession(ctx, revokedSessionID)
 	}
 	return out, nil
 }

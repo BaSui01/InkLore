@@ -18,6 +18,13 @@ type Novel struct {
 	TargetWords          int64      `json:"target_words"`
 	TargetCompletionDate *string    `json:"target_completion_date"`
 	WordCount            int64      `json:"word_count"`
+	Logline              string     `json:"logline"`
+	Tags                 []string   `json:"tags" gorm:"-"`
+	Tone                 string     `json:"tone"`
+	NarrativePOV         string     `json:"narrative_pov"`
+	TargetAudience       string     `json:"target_audience"`
+	CoverFileID          *string    `json:"cover_file_id"`
+	CoverPrompt          string     `json:"cover_prompt"`
 	DeletedAt            *time.Time `json:"deleted_at"`
 }
 
@@ -49,6 +56,9 @@ type Chapter struct {
 	ConfirmedVersionID *string    `json:"confirmed_version_id"`
 	ContentHash        string     `json:"content_hash"`
 	WordCount          int64      `json:"word_count"`
+	OutlineSummary     string     `json:"outline_summary"`
+	ChapterSummary     string     `json:"chapter_summary"`
+	StoryTime          string     `json:"story_time"`
 	DeletedAt          *time.Time `json:"deleted_at"`
 }
 
@@ -120,20 +130,34 @@ type Placement struct {
 }
 
 type CreateNovel struct {
-	Title                string  `json:"title"`
-	Summary              string  `json:"summary"`
-	Category             string  `json:"category"`
-	TargetWords          int64   `json:"target_words"`
-	TargetCompletionDate *string `json:"target_completion_date"`
+	Title                string   `json:"title"`
+	Summary              string   `json:"summary"`
+	Category             string   `json:"category"`
+	TargetWords          int64    `json:"target_words"`
+	TargetCompletionDate *string  `json:"target_completion_date"`
+	Logline              string   `json:"logline,omitempty"`
+	Tags                 []string `json:"tags,omitempty"`
+	Tone                 string   `json:"tone,omitempty"`
+	NarrativePOV         string   `json:"narrative_pov,omitempty"`
+	TargetAudience       string   `json:"target_audience,omitempty"`
+	CoverFileID          *string  `json:"cover_file_id,omitempty"`
+	CoverPrompt          string   `json:"cover_prompt,omitempty"`
 }
 
 type UpdateNovel struct {
-	ExpectedRevision     int64   `json:"expected_revision"`
-	Title                string  `json:"title"`
-	Summary              string  `json:"summary"`
-	Category             string  `json:"category"`
-	TargetWords          int64   `json:"target_words"`
-	TargetCompletionDate *string `json:"target_completion_date"`
+	ExpectedRevision     int64     `json:"expected_revision"`
+	Title                string    `json:"title"`
+	Summary              string    `json:"summary"`
+	Category             string    `json:"category"`
+	TargetWords          int64     `json:"target_words"`
+	TargetCompletionDate *string   `json:"target_completion_date"`
+	Logline              *string   `json:"logline,omitempty"`
+	Tags                 *[]string `json:"tags,omitempty"`
+	Tone                 *string   `json:"tone,omitempty"`
+	NarrativePOV         *string   `json:"narrative_pov,omitempty"`
+	TargetAudience       *string   `json:"target_audience,omitempty"`
+	CoverFileID          *string   `json:"cover_file_id,omitempty"`
+	CoverPrompt          *string   `json:"cover_prompt,omitempty"`
 }
 
 type RevisionCommand struct {
@@ -152,13 +176,19 @@ type UpdateVolume struct {
 }
 
 type CreateChapter struct {
-	VolumeID string `json:"volume_id"`
-	Title    string `json:"title"`
+	VolumeID       string `json:"volume_id"`
+	Title          string `json:"title"`
+	OutlineSummary string `json:"outline_summary,omitempty"`
+	ChapterSummary string `json:"chapter_summary,omitempty"`
+	StoryTime      string `json:"story_time,omitempty"`
 }
 
 type UpdateChapter struct {
-	ExpectedRevision int64  `json:"expected_revision"`
-	Title            string `json:"title"`
+	ExpectedRevision int64   `json:"expected_revision"`
+	Title            string  `json:"title"`
+	OutlineSummary   *string `json:"outline_summary,omitempty"`
+	ChapterSummary   *string `json:"chapter_summary,omitempty"`
+	StoryTime        *string `json:"story_time,omitempty"`
 }
 
 type SaveBody struct {

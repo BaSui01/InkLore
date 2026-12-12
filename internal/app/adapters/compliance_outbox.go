@@ -18,7 +18,8 @@ func (a ComplianceOutboxAdapter) Publish(ctx context.Context, tenantID, producer
 		AggregateID:       aggregateID,
 		AggregateRevision: revision,
 		Payload: outbox.Payload{
-			Topic: "compliance.event",
+			Topic:        "resource.changed",
+			ResourceKind: "compliance_rule_set",
 		},
 	})
 	return err

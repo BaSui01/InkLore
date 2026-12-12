@@ -8,8 +8,21 @@ import (
 
 var _ = scope.ValidID
 
+func validatePortraitAndProfile(portraitFileID *string, profile map[string]any) error {
+	if portraitFileID != nil && *portraitFileID != "" && !scope.ValidID(*portraitFileID) {
+		return Invalid()
+	}
+	if profile != nil {
+		raw, err := json.Marshal(profile)
+		if err != nil || len(raw) > 16384 {
+			return Invalid()
+		}
+	}
+	return nil
+}
+
 func (v *CreateCharacter) UnmarshalJSON(raw []byte) error {
-	if err := requiredObject(raw, []string{"name", "description", "aliases", "role_type"}, []string{}); err != nil {
+	if err := requiredObject(raw, []string{"name", "description", "aliases", "role_type"}, []string{"portrait_file_id", "profile"}); err != nil {
 		return err
 	}
 	type plain CreateCharacter
@@ -33,10 +46,10 @@ func (v CreateCharacter) Validate() error {
 	if !One(v.RoleType, "protagonist", "supporting", "antagonist", "other") {
 		return Invalid()
 	}
-	return nil
+	return validatePortraitAndProfile(v.PortraitFileID, v.Profile)
 }
 func (v *UpdateCharacter) UnmarshalJSON(raw []byte) error {
-	if err := requiredObject(raw, []string{"expected_revision", "name", "description", "aliases", "role_type", "status"}, []string{}); err != nil {
+	if err := requiredObject(raw, []string{"expected_revision", "name", "description", "aliases", "role_type", "status"}, []string{"portrait_file_id", "profile"}); err != nil {
 		return err
 	}
 	type plain UpdateCharacter
@@ -66,10 +79,10 @@ func (v UpdateCharacter) Validate() error {
 	if !One(v.Status, "active", "archived") {
 		return Invalid()
 	}
-	return nil
+	return validatePortraitAndProfile(v.PortraitFileID, v.Profile)
 }
 func (v *CreateLore) UnmarshalJSON(raw []byte) error {
-	if err := requiredObject(raw, []string{"title", "description", "category"}, []string{}); err != nil {
+	if err := requiredObject(raw, []string{"title", "description", "category"}, []string{"portrait_file_id", "profile"}); err != nil {
 		return err
 	}
 	type plain CreateLore
@@ -85,10 +98,10 @@ func (v CreateLore) Validate() error {
 	if !One(v.Category, "faction", "place", "system", "item", "history", "other") {
 		return Invalid()
 	}
-	return nil
+	return validatePortraitAndProfile(v.PortraitFileID, v.Profile)
 }
 func (v *UpdateLore) UnmarshalJSON(raw []byte) error {
-	if err := requiredObject(raw, []string{"expected_revision", "title", "description", "category", "status"}, []string{}); err != nil {
+	if err := requiredObject(raw, []string{"expected_revision", "title", "description", "category", "status"}, []string{"portrait_file_id", "profile"}); err != nil {
 		return err
 	}
 	type plain UpdateLore
@@ -110,7 +123,7 @@ func (v UpdateLore) Validate() error {
 	if !One(v.Status, "active", "archived") {
 		return Invalid()
 	}
-	return nil
+	return validatePortraitAndProfile(v.PortraitFileID, v.Profile)
 }
 func (v *CreateRelation) UnmarshalJSON(raw []byte) error {
 	if err := requiredObject(raw, []string{"subject_id", "predicate", "object_id", "description", "weight"}, []string{}); err != nil {

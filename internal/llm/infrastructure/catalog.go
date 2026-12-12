@@ -2,6 +2,7 @@
 package infrastructure
 
 import (
+	"InkLore/internal/llm/billingexpr"
 	d "InkLore/internal/llm/domain"
 	"InkLore/internal/platform/scope"
 	"InkLore/internal/platform/uow"
@@ -56,10 +57,12 @@ func table(kind d.Kind) string {
 }
 func projection(kind d.Kind) string {
 	switch kind {
+	case d.Models:
+		return "(to_jsonb(t)-'tenant_id'-'deleted_at') || jsonb_build_object('channel_count', (SELECT count(*) FROM llm_channel_models cm JOIN llm_channels c ON c.tenant_id=cm.tenant_id AND c.id=cm.channel_id WHERE cm.tenant_id=t.tenant_id AND cm.model_id=t.id AND cm.deleted_at IS NULL AND c.deleted_at IS NULL), 'latest_pricing', (SELECT (to_jsonb(pr)-'tenant_id') FROM llm_pricing_revisions pr WHERE pr.tenant_id=t.tenant_id AND pr.model_id=t.id ORDER BY (pr.channel_id IS NULL) DESC, (pr.protocol IS NULL) DESC, pr.version DESC LIMIT 1))"
 	case d.Channels:
-		return "(to_jsonb(t)-'tenant_id'-'deleted_at') || jsonb_build_object('model_ids', coalesce((SELECT jsonb_agg(m.model_id) FROM llm_channel_models m WHERE m.tenant_id=t.tenant_id AND m.channel_id=t.id AND m.deleted_at IS NULL), '[]'::jsonb), 'models', coalesce((SELECT jsonb_agg(jsonb_build_object('id', m.id, 'channel_id', m.channel_id, 'model_id', m.model_id, 'upstream_model', m.upstream_model, 'priority', m.priority, 'weight', m.weight, 'enabled', m.enabled)) FROM llm_channel_models m WHERE m.tenant_id=t.tenant_id AND m.channel_id=t.id AND m.deleted_at IS NULL), '[]'::jsonb))"
+		return "(to_jsonb(t)-'tenant_id'-'deleted_at') || jsonb_build_object('model_ids', coalesce((SELECT jsonb_agg(DISTINCT m.model_id) FROM llm_channel_models m WHERE m.tenant_id=t.tenant_id AND m.channel_id=t.id AND m.deleted_at IS NULL), '[]'::jsonb), 'models', coalesce((SELECT jsonb_agg(jsonb_build_object('id', m.id, 'channel_id', m.channel_id, 'model_id', m.model_id, 'protocol', COALESCE(NULLIF(m.protocol, ''), t.protocol), 'upstream_model', m.upstream_model, 'priority', m.priority, 'weight', m.weight, 'enabled', m.enabled)) FROM llm_channel_models m WHERE m.tenant_id=t.tenant_id AND m.channel_id=t.id AND m.deleted_at IS NULL), '[]'::jsonb))"
 	case d.Keys:
-		return "(to_jsonb(t)-'tenant_id'-'deleted_at'-'secret_kind'-'secret_locator'-'secret_version') || jsonb_build_object('secret_ref',jsonb_build_object('kind',t.secret_kind,'locator',CASE WHEN t.secret_kind='env' AND t.secret_locator ~ '^[A-Z_][A-Z0-9_]*$' THEN t.secret_locator ELSE '****' END,'version',t.secret_version))"
+		return "(to_jsonb(t)-'tenant_id'-'deleted_at'-'secret_kind'-'secret_locator'-'secret_version'-'encrypted_secret') || jsonb_build_object('protocols', coalesce((SELECT jsonb_agg(kp.protocol ORDER BY kp.created_at ASC, kp.protocol ASC) FROM llm_key_protocols kp WHERE kp.tenant_id=t.tenant_id AND kp.key_id=t.id), '[]'::jsonb), 'model_ids', coalesce((SELECT jsonb_agg(km.model_id ORDER BY km.created_at ASC, km.model_id ASC) FROM llm_key_models km WHERE km.tenant_id=t.tenant_id AND km.key_id=t.id), '[]'::jsonb), 'secret_ref', jsonb_build_object('kind',t.secret_kind,'locator',CASE WHEN t.secret_kind='env' AND t.secret_locator ~ '^[A-Z_][A-Z0-9_]*$' THEN t.secret_locator ELSE '****' END,'version',t.secret_version))"
 	case d.Policies:
 		return "(to_jsonb(t)-'tenant_id'-'deleted_at') || (to_jsonb(v)-'id'-'tenant_id'-'policy_id'-'created_at'-'updated_at')"
 	case d.Usages:
@@ -146,6 +149,10 @@ func (s *Store) List(ctx context.Context, tenant string, kind d.Kind, q d.ListQu
 		query += " AND t.model_id=?"
 		args = append(args, q.ParentID)
 	}
+	if kind == d.Prices && q.ChannelID != "" {
+		query += " AND t.channel_id=?"
+		args = append(args, q.ChannelID)
+	}
 	if kind == d.Usages {
 		if q.ChannelID != "" {
 			query += " AND t.channel_id=?"
@@ -190,11 +197,11 @@ func columns(kind d.Kind) []string {
 	case d.Providers:
 		return strings.Fields("code title protocol enabled")
 	case d.Models:
-		return strings.Fields("provider_id upstream_name title capabilities context_window max_output_tokens embedding_dimensions enabled")
+		return strings.Fields("provider_id vendor upstream_name title description tags metadata model_type capabilities supported_thinking_efforts supported_service_tiers default_thinking_effort default_service_tier context_window max_output_tokens embedding_dimensions enabled")
 	case d.Channels:
-		return strings.Fields("provider_id model_id title base_url upstream_model priority weight rpm concurrency enabled")
+		return strings.Fields("provider_id protocol model_id title base_url upstream_model priority weight rpm concurrency enabled")
 	case d.Keys:
-		return strings.Fields("channel_id title secret_kind secret_locator secret_version fingerprint weight rpm concurrency enabled health")
+		return strings.Fields("channel_id title secret_kind secret_locator secret_version encrypted_secret fingerprint weight rpm concurrency enabled health")
 	}
 	return nil
 }
@@ -207,6 +214,59 @@ func (s *Store) Put(ctx context.Context, tenant string, kind d.Kind, id string, 
 	if err != nil {
 		return nil, err
 	}
+	if kind == d.Models {
+		obj := map[string]any{}
+		if json.Unmarshal(raw, &obj) != nil {
+			return nil, d.ErrInvalid
+		}
+		if v, _ := obj["vendor"].(string); strings.TrimSpace(v) == "" {
+			return nil, d.ErrInvalid
+		}
+		if v, _ := obj["model_type"].(string); !d.IsValidModelType(v) {
+			return nil, d.ErrCapability
+		}
+		if efforts, ok := obj["supported_thinking_efforts"].([]any); !ok || len(efforts) == 0 {
+			return nil, d.ErrCapability
+		}
+		if v, _ := obj["default_thinking_effort"].(string); !d.IsValidThinkingEffort(v) {
+			return nil, d.ErrCapability
+		}
+		if tiers, ok := obj["supported_service_tiers"].([]any); !ok || len(tiers) == 0 {
+			return nil, d.ErrCapability
+		}
+		if v, _ := obj["default_service_tier"].(string); !d.IsValidServiceTier(v) {
+			return nil, d.ErrCapability
+		}
+		if obj["description"] == nil {
+			obj["description"] = ""
+		}
+		if obj["tags"] == nil {
+			obj["tags"] = []string{}
+		}
+		if obj["metadata"] == nil {
+			obj["metadata"] = map[string]any{}
+		}
+		delete(obj, "max_input_tokens")
+		raw, _ = json.Marshal(obj)
+	}
+	if kind == d.Channels {
+		obj := map[string]any{}
+		if json.Unmarshal(raw, &obj) != nil {
+			return nil, d.ErrInvalid
+		}
+		proto, _ := obj["protocol"].(string)
+		if !d.IsValidChannelProtocol(proto) {
+			return nil, d.ErrInvalid
+		}
+		obj["protocol"] = strings.ToLower(strings.TrimSpace(proto))
+		raw, _ = json.Marshal(obj)
+	}
+	var (
+		hasKeyModelIDs  bool
+		keyModelIDs     []string
+		hasKeyProtocols bool
+		keyProtocols    []string
+	)
 	if kind == d.Keys {
 		obj := map[string]any{}
 		if json.Unmarshal(raw, &obj) != nil {
@@ -216,16 +276,71 @@ func (s *Store) Put(ctx context.Context, tenant string, kind d.Kind, id string, 
 		if !ok {
 			return nil, d.ErrInvalid
 		}
-		kind, _ := ref["kind"].(string)
+		secretKind, _ := ref["kind"].(string)
 		loc, _ := ref["locator"].(string)
 		version, _ := ref["version"].(string)
-		if err := d.ValidateSecretRef(d.SecretRef{Kind: kind, Locator: loc, Version: version}); err != nil {
+		if err := d.ValidateSecretRef(d.SecretRef{Kind: secretKind, Locator: loc, Version: version}); err != nil {
 			return nil, err
 		}
-		obj["secret_kind"] = kind
+		obj["secret_kind"] = secretKind
 		obj["secret_locator"] = loc
 		obj["secret_version"] = version
+		rawProtos, exists := obj["protocols"]
+		if !exists || rawProtos == nil {
+			return nil, d.ErrInvalid
+		}
+		arr, ok := rawProtos.([]any)
+		if !ok || len(arr) == 0 {
+			return nil, d.ErrInvalid
+		}
+		seenProto := make(map[string]bool, len(arr))
+		for _, item := range arr {
+			ps, ok := item.(string)
+			if !ok {
+				return nil, d.ErrInvalid
+			}
+			normProto := strings.ToLower(strings.TrimSpace(ps))
+			if !d.IsValidChannelProtocol(normProto) {
+				return nil, d.ErrInvalid
+			}
+			if !seenProto[normProto] {
+				seenProto[normProto] = true
+				keyProtocols = append(keyProtocols, normProto)
+			}
+		}
+		if len(keyProtocols) == 0 {
+			return nil, d.ErrInvalid
+		}
+		hasKeyProtocols = true
+		if rawMids, exists := obj["model_ids"]; exists {
+			hasKeyModelIDs = true
+			if rawMids != nil {
+				arr, ok := rawMids.([]any)
+				if !ok {
+					return nil, d.ErrInvalid
+				}
+				seenMid := make(map[string]bool, len(arr))
+				for _, item := range arr {
+					mid, ok := item.(string)
+					if !ok || strings.TrimSpace(mid) == "" {
+						return nil, d.ErrInvalid
+					}
+					trimmed := strings.TrimSpace(mid)
+					if !seenMid[trimmed] {
+						seenMid[trimmed] = true
+						keyModelIDs = append(keyModelIDs, trimmed)
+					}
+				}
+			}
+		}
+		delete(obj, "protocol")
+		delete(obj, "protocols")
+		delete(obj, "model_ids")
 		delete(obj, "secret_ref")
+		delete(obj, "api_key")
+		if _, hasEnc := obj["encrypted_secret"]; !hasEnc {
+			obj["encrypted_secret"] = ""
+		}
 		raw, _ = json.Marshal(obj)
 	}
 	tbl := table(kind)
@@ -238,6 +353,10 @@ func (s *Store) Put(ctx context.Context, tenant string, kind d.Kind, id string, 
 	} else {
 		setters := []string{}
 		for _, col := range cols {
+			if kind == d.Keys && col == "encrypted_secret" {
+				setters = append(setters, "encrypted_secret=CASE WHEN coalesce(v.encrypted_secret,'')='' THEN t.encrypted_secret ELSE v.encrypted_secret END")
+				continue
+			}
 			setters = append(setters, col+"=v."+col)
 		}
 		result := db.Exec("UPDATE "+tbl+" t SET "+strings.Join(setters, ",")+",revision=t.revision+1,updated_at=clock_timestamp() FROM jsonb_populate_record(NULL::"+tbl+",?::jsonb) v WHERE t.tenant_id=? AND t.id=? AND t.revision=? AND t.deleted_at IS NULL", string(raw), tenant, id, expected)
@@ -249,13 +368,58 @@ func (s *Store) Put(ctx context.Context, tenant string, kind d.Kind, id string, 
 		}
 	}
 	if kind == d.Channels {
-		syncChannelModels(db, tenant, id, raw)
+		if err := syncChannelModels(db, tenant, id, raw); err != nil {
+			return nil, dbError(err)
+		}
+	}
+	if kind == d.Keys && hasKeyModelIDs {
+		if err := syncKeyModels(db, tenant, id, keyModelIDs); err != nil {
+			return nil, dbError(err)
+		}
+	}
+	if kind == d.Keys && hasKeyProtocols {
+		if err := syncKeyProtocols(db, tenant, id, keyProtocols); err != nil {
+			return nil, dbError(err)
+		}
 	}
 	return s.Get(ctx, tenant, kind, id)
 }
 
-func syncChannelModels(db *gorm.DB, tenant, channelID string, raw json.RawMessage) {
+func syncKeyProtocols(db *gorm.DB, tenant, keyID string, protocols []string) error {
+	if err := db.Exec("DELETE FROM llm_key_protocols WHERE tenant_id = ? AND key_id = ?", tenant, keyID).Error; err != nil {
+		return err
+	}
+	baseTime := time.Now().UTC()
+	for i, proto := range protocols {
+		createdAt := baseTime.Add(time.Duration(i) * time.Microsecond)
+		if err := db.Exec(
+			"INSERT INTO llm_key_protocols (tenant_id, key_id, protocol, created_at) VALUES (?::uuid, ?::uuid, ?, ?) ON CONFLICT DO NOTHING",
+			tenant, keyID, proto, createdAt,
+		).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func syncKeyModels(db *gorm.DB, tenant, keyID string, modelIDs []string) error {
+	if err := db.Exec("DELETE FROM llm_key_models WHERE tenant_id = ? AND key_id = ?", tenant, keyID).Error; err != nil {
+		return err
+	}
+	for _, mid := range modelIDs {
+		if err := db.Exec(
+			"INSERT INTO llm_key_models (tenant_id, key_id, model_id) VALUES (?::uuid, ?::uuid, ?::uuid) ON CONFLICT DO NOTHING",
+			tenant, keyID, mid,
+		).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func syncChannelModels(db *gorm.DB, tenant, channelID string, raw json.RawMessage) error {
 	var input struct {
+		Protocol      string                       `json:"protocol"`
 		ModelID       string                       `json:"model_id"`
 		ModelIDs      []string                     `json:"model_ids"`
 		Models        []d.ChannelModelBindingInput `json:"models"`
@@ -264,12 +428,14 @@ func syncChannelModels(db *gorm.DB, tenant, channelID string, raw json.RawMessag
 		Weight        int64                        `json:"weight"`
 		Enabled       bool                         `json:"enabled"`
 	}
-	if json.Unmarshal(raw, &input) != nil {
-		return
+	if err := json.Unmarshal(raw, &input); err != nil {
+		return err
 	}
+	defaultProto := strings.ToLower(strings.TrimSpace(input.Protocol))
 
 	type modelItem struct {
 		modelID       string
+		protocol      string
 		upstreamModel string
 		priority      int64
 		weight        int64
@@ -278,10 +444,17 @@ func syncChannelModels(db *gorm.DB, tenant, channelID string, raw json.RawMessag
 
 	targetModels := make([]modelItem, 0)
 	seen := make(map[string]bool)
+	seenModelID := make(map[string]bool)
 
 	for _, m := range input.Models {
-		if m.ModelID != "" && !seen[m.ModelID] {
-			seen[m.ModelID] = true
+		bindProto := strings.ToLower(strings.TrimSpace(m.Protocol))
+		if bindProto == "" {
+			bindProto = defaultProto
+		}
+		dedupKey := m.ModelID + "|" + bindProto
+		if m.ModelID != "" && !seen[dedupKey] {
+			seen[dedupKey] = true
+			seenModelID[m.ModelID] = true
 			upModel := m.UpstreamModel
 			if upModel == "" {
 				upModel = input.UpstreamModel
@@ -300,6 +473,7 @@ func syncChannelModels(db *gorm.DB, tenant, channelID string, raw json.RawMessag
 			}
 			targetModels = append(targetModels, modelItem{
 				modelID:       m.ModelID,
+				protocol:      bindProto,
 				upstreamModel: upModel,
 				priority:      p,
 				weight:        w,
@@ -309,10 +483,13 @@ func syncChannelModels(db *gorm.DB, tenant, channelID string, raw json.RawMessag
 	}
 
 	for _, mid := range input.ModelIDs {
-		if mid != "" && !seen[mid] {
-			seen[mid] = true
+		dedupKey := mid + "|" + defaultProto
+		if mid != "" && !seenModelID[mid] && !seen[dedupKey] {
+			seen[dedupKey] = true
+			seenModelID[mid] = true
 			targetModels = append(targetModels, modelItem{
 				modelID:       mid,
+				protocol:      defaultProto,
 				upstreamModel: input.UpstreamModel,
 				priority:      input.Priority,
 				weight:        input.Weight,
@@ -321,44 +498,63 @@ func syncChannelModels(db *gorm.DB, tenant, channelID string, raw json.RawMessag
 		}
 	}
 
-	if input.ModelID != "" && !seen[input.ModelID] {
-		seen[input.ModelID] = true
-		targetModels = append(targetModels, modelItem{
-			modelID:       input.ModelID,
-			upstreamModel: input.UpstreamModel,
-			priority:      input.Priority,
-			weight:        input.Weight,
-			enabled:       input.Enabled,
-		})
+	if input.ModelID != "" {
+		dedupKey := input.ModelID + "|" + defaultProto
+		if !seenModelID[input.ModelID] && !seen[dedupKey] {
+			seen[dedupKey] = true
+			seenModelID[input.ModelID] = true
+			targetModels = append(targetModels, modelItem{
+				modelID:       input.ModelID,
+				protocol:      defaultProto,
+				upstreamModel: input.UpstreamModel,
+				priority:      input.Priority,
+				weight:        input.Weight,
+				enabled:       input.Enabled,
+			})
+		}
 	}
 
 	if len(targetModels) == 0 {
-		return
+		if input.Models != nil || input.ModelIDs != nil {
+			if err := db.Exec("DELETE FROM llm_channel_models WHERE tenant_id = ? AND channel_id = ?", tenant, channelID).Error; err != nil {
+				return err
+			}
+		}
+		return nil
 	}
 
-	mids := make([]string, 0, len(targetModels))
+	keepKeys := make([]string, 0, len(targetModels))
 	for _, tm := range targetModels {
-		mids = append(mids, tm.modelID)
+		keepKeys = append(keepKeys, tm.modelID+"|"+tm.protocol)
 	}
-	_ = db.Exec("DELETE FROM llm_channel_models WHERE tenant_id = ? AND channel_id = ? AND model_id NOT IN (?)", tenant, channelID, mids)
+	if err := db.Exec("DELETE FROM llm_channel_models WHERE tenant_id = ? AND channel_id = ? AND (model_id::text || '|' || COALESCE(protocol, '')) NOT IN (?)", tenant, channelID, keepKeys).Error; err != nil {
+		return err
+	}
 
 	for _, tm := range targetModels {
 		w := tm.weight
 		if w < 1 {
 			w = 100
 		}
-		_ = db.Exec(`
-			INSERT INTO llm_channel_models (tenant_id, channel_id, model_id, upstream_model, priority, weight, enabled, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, clock_timestamp())
-			ON CONFLICT (tenant_id, channel_id, model_id)
+		var protoArg any
+		if tm.protocol != "" {
+			protoArg = tm.protocol
+		}
+		if err := db.Exec(`
+			INSERT INTO llm_channel_models (tenant_id, channel_id, model_id, protocol, upstream_model, priority, weight, enabled, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, clock_timestamp())
+			ON CONFLICT (tenant_id, channel_id, model_id, COALESCE(protocol, ''))
 			DO UPDATE SET upstream_model = EXCLUDED.upstream_model,
 			              priority = EXCLUDED.priority,
 			              weight = EXCLUDED.weight,
 			              enabled = EXCLUDED.enabled,
 			              deleted_at = NULL,
 			              updated_at = clock_timestamp()
-		`, tenant, channelID, tm.modelID, tm.upstreamModel, tm.priority, w, tm.enabled)
+		`, tenant, channelID, tm.modelID, protoArg, tm.upstreamModel, tm.priority, w, tm.enabled).Error; err != nil {
+			return err
+		}
 	}
+	return nil
 }
 
 func (s *Store) Delete(ctx context.Context, tenant string, kind d.Kind, id string, expected int64) error {
@@ -380,29 +576,72 @@ func (s *Store) Delete(ctx context.Context, tenant string, kind d.Kind, id strin
 			return d.ErrInUse
 		}
 	}
+	execChecked := func(sql string, args ...any) error {
+		res := db.Exec(sql, args...)
+		if res.Error != nil {
+			return dbError(res.Error)
+		}
+		return nil
+	}
 	if kind == d.Models {
-		_ = db.Exec("DELETE FROM llm_channel_models WHERE tenant_id=? AND model_id=?", tenant, id)
-		_ = db.Exec("DELETE FROM llm_pricing_revisions WHERE tenant_id=? AND model_id=?", tenant, id)
-		_ = db.Exec("DELETE FROM llm_keys WHERE tenant_id=? AND channel_id IN (SELECT id FROM llm_channels WHERE tenant_id=? AND model_id=?)", tenant, tenant, id)
-		_ = db.Exec("DELETE FROM llm_channels WHERE tenant_id=? AND model_id=?", tenant, id)
-		_ = db.Exec("UPDATE llm_task_policies SET current_version_id=NULL WHERE tenant_id=? AND current_version_id IN (SELECT id FROM llm_task_policy_versions WHERE tenant_id=? AND primary_model_id=?)", tenant, tenant, id)
-		_ = db.Exec("DELETE FROM llm_task_policy_versions WHERE tenant_id=? AND primary_model_id=?", tenant, id)
-		_ = db.Exec("DELETE FROM llm_task_policies WHERE tenant_id=? AND current_version_id IS NULL AND id NOT IN (SELECT policy_id FROM llm_task_policy_versions WHERE tenant_id=?)", tenant, tenant)
+		for _, stmt := range []struct {
+			sql  string
+			args []any
+		}{
+			{"DELETE FROM llm_channel_models WHERE tenant_id=? AND model_id=?", []any{tenant, id}},
+			{"DELETE FROM llm_pricing_revisions WHERE tenant_id=? AND model_id=?", []any{tenant, id}},
+			{"DELETE FROM llm_keys WHERE tenant_id=? AND channel_id IN (SELECT id FROM llm_channels WHERE tenant_id=? AND model_id=?)", []any{tenant, tenant, id}},
+			{"DELETE FROM llm_channels WHERE tenant_id=? AND model_id=?", []any{tenant, id}},
+			{"UPDATE llm_task_policies SET current_version_id=NULL WHERE tenant_id=? AND current_version_id IN (SELECT id FROM llm_task_policy_versions WHERE tenant_id=? AND primary_model_id=?)", []any{tenant, tenant, id}},
+			{"DELETE FROM llm_task_policy_versions WHERE tenant_id=? AND primary_model_id=?", []any{tenant, id}},
+			{"DELETE FROM llm_task_policies WHERE tenant_id=? AND current_version_id IS NULL AND id NOT IN (SELECT policy_id FROM llm_task_policy_versions WHERE tenant_id=?)", []any{tenant, tenant}},
+		} {
+			if err := execChecked(stmt.sql, stmt.args...); err != nil {
+				return err
+			}
+		}
 	} else if kind == d.Channels {
-		_ = db.Exec("DELETE FROM llm_channel_models WHERE tenant_id=? AND channel_id=?", tenant, id)
-		_ = db.Exec("DELETE FROM llm_keys WHERE tenant_id=? AND channel_id=?", tenant, id)
+		for _, stmt := range []struct {
+			sql  string
+			args []any
+		}{
+			{"DELETE FROM llm_channel_models WHERE tenant_id=? AND channel_id=?", []any{tenant, id}},
+			{"DELETE FROM llm_keys WHERE tenant_id=? AND channel_id=?", []any{tenant, id}},
+		} {
+			if err := execChecked(stmt.sql, stmt.args...); err != nil {
+				return err
+			}
+		}
 	} else if kind == d.Providers {
-		_ = db.Exec("DELETE FROM llm_channel_models WHERE tenant_id=? AND channel_id IN (SELECT id FROM llm_channels WHERE tenant_id=? AND provider_id=?)", tenant, tenant, id)
-		_ = db.Exec("DELETE FROM llm_keys WHERE tenant_id=? AND channel_id IN (SELECT id FROM llm_channels WHERE tenant_id=? AND provider_id=?)", tenant, tenant, id)
-		_ = db.Exec("DELETE FROM llm_channels WHERE tenant_id=? AND provider_id=?", tenant, id)
-		_ = db.Exec("DELETE FROM llm_pricing_revisions WHERE tenant_id=? AND model_id IN (SELECT id FROM llm_models WHERE tenant_id=? AND provider_id=?)", tenant, tenant, id)
-		_ = db.Exec("UPDATE llm_task_policies SET current_version_id=NULL WHERE tenant_id=? AND current_version_id IN (SELECT v.id FROM llm_task_policy_versions v JOIN llm_models m ON m.tenant_id=v.tenant_id AND m.id=v.primary_model_id WHERE m.tenant_id=? AND m.provider_id=?)", tenant, tenant, id)
-		_ = db.Exec("DELETE FROM llm_task_policy_versions WHERE tenant_id=? AND primary_model_id IN (SELECT id FROM llm_models WHERE tenant_id=? AND provider_id=?)", tenant, id)
-		_ = db.Exec("DELETE FROM llm_task_policies WHERE tenant_id=? AND current_version_id IS NULL AND id NOT IN (SELECT policy_id FROM llm_task_policy_versions WHERE tenant_id=?)", tenant, tenant)
-		_ = db.Exec("DELETE FROM llm_models WHERE tenant_id=? AND provider_id=?", tenant, id)
+		for _, stmt := range []struct {
+			sql  string
+			args []any
+		}{
+			{"DELETE FROM llm_channel_models WHERE tenant_id=? AND channel_id IN (SELECT id FROM llm_channels WHERE tenant_id=? AND provider_id=?)", []any{tenant, tenant, id}},
+			{"DELETE FROM llm_keys WHERE tenant_id=? AND channel_id IN (SELECT id FROM llm_channels WHERE tenant_id=? AND provider_id=?)", []any{tenant, tenant, id}},
+			{"DELETE FROM llm_channels WHERE tenant_id=? AND provider_id=?", []any{tenant, id}},
+			{"DELETE FROM llm_pricing_revisions WHERE tenant_id=? AND model_id IN (SELECT id FROM llm_models WHERE tenant_id=? AND provider_id=?)", []any{tenant, tenant, id}},
+			{"UPDATE llm_task_policies SET current_version_id=NULL WHERE tenant_id=? AND current_version_id IN (SELECT v.id FROM llm_task_policy_versions v JOIN llm_models m ON m.tenant_id=v.tenant_id AND m.id=v.primary_model_id WHERE m.tenant_id=? AND m.provider_id=?)", []any{tenant, tenant, id}},
+			{"DELETE FROM llm_task_policy_versions WHERE tenant_id=? AND primary_model_id IN (SELECT id FROM llm_models WHERE tenant_id=? AND provider_id=?)", []any{tenant, tenant, id}},
+			{"DELETE FROM llm_task_policies WHERE tenant_id=? AND current_version_id IS NULL AND id NOT IN (SELECT policy_id FROM llm_task_policy_versions WHERE tenant_id=?)", []any{tenant, tenant}},
+			{"DELETE FROM llm_models WHERE tenant_id=? AND provider_id=?", []any{tenant, id}},
+		} {
+			if err := execChecked(stmt.sql, stmt.args...); err != nil {
+				return err
+			}
+		}
 	} else if kind == d.Policies {
-		_ = db.Exec("UPDATE llm_task_policies SET current_version_id=NULL WHERE tenant_id=? AND id=?", tenant, id)
-		_ = db.Exec("DELETE FROM llm_task_policy_versions WHERE tenant_id=? AND policy_id=?", tenant, id)
+		for _, stmt := range []struct {
+			sql  string
+			args []any
+		}{
+			{"UPDATE llm_task_policies SET current_version_id=NULL WHERE tenant_id=? AND id=?", []any{tenant, id}},
+			{"DELETE FROM llm_task_policy_versions WHERE tenant_id=? AND policy_id=?", []any{tenant, id}},
+		} {
+			if err := execChecked(stmt.sql, stmt.args...); err != nil {
+				return err
+			}
+		}
 	}
 	result := db.Exec("DELETE FROM "+table(kind)+" WHERE tenant_id=? AND id=? AND revision=?", tenant, id, expected)
 	if result.Error != nil {
@@ -543,20 +782,53 @@ func (s *Store) Publish(ctx context.Context, tenant, id string, expected int64, 
 }
 func (s *Store) Price(ctx context.Context, tenant string, input d.PricingInput) (d.Pricing, error) {
 	var out d.Pricing
+	currency := strings.ToUpper(strings.TrimSpace(input.Currency))
+	if currency != "USD" && currency != "CNY" {
+		return out, d.ErrInvalid
+	}
+	compiled, err := billingexpr.Compile(input.ExprSource)
+	if err != nil {
+		return out, d.ErrInvalid
+	}
+	if input.InputMicrosPerMillion < 0 || input.InputMicrosPerMillion > d.MaxPrice ||
+		input.OutputMicrosPerMillion < 0 || input.OutputMicrosPerMillion > d.MaxPrice ||
+		input.CacheMicrosPerMillion < 0 || input.CacheMicrosPerMillion > d.MaxPrice {
+		return out, d.ErrInvalid
+	}
 	db, err := s.manager.Require(ctx)
 	if err != nil {
 		return out, err
+	}
+	var channelParam any
+	if input.ChannelID != nil {
+		if trimmed := strings.TrimSpace(*input.ChannelID); trimmed != "" {
+			channelParam = trimmed
+		}
+	}
+	var protocolParam any
+	if input.Protocol != nil {
+		if trimmed := strings.ToLower(strings.TrimSpace(*input.Protocol)); trimmed != "" {
+			if !d.IsValidChannelProtocol(trimmed) {
+				return out, d.ErrInvalid
+			}
+			protocolParam = trimmed
+		}
 	}
 	var current time.Time
 	if err = db.Raw("SELECT clock_timestamp()").Row().Scan(&current); err != nil {
 		return out, dbError(err)
 	}
 	effective, err := time.Parse(time.RFC3339Nano, input.EffectiveAt)
-	if err != nil || effective.Before(current) {
+	if err != nil || effective.Before(current.Add(-60*time.Second)) {
 		return out, d.ErrPricingConflict
 	}
 	var version int64
-	err = db.Raw("SELECT coalesce(max(version),0)+1 FROM llm_pricing_revisions WHERE tenant_id=? AND model_id=?", tenant, input.ModelID).Row().Scan(&version)
+	err = db.Raw(`SELECT coalesce(max(version),0)+1
+		FROM llm_pricing_revisions
+		WHERE tenant_id=? AND model_id=?
+		  AND channel_id IS NOT DISTINCT FROM ?::uuid
+		  AND protocol IS NOT DISTINCT FROM ?::text`,
+		tenant, input.ModelID, channelParam, protocolParam).Row().Scan(&version)
 	if err != nil {
 		return out, dbError(err)
 	}
@@ -564,8 +836,18 @@ func (s *Store) Price(ctx context.Context, tenant string, input d.PricingInput) 
 		return out, d.ErrInvalid
 	}
 	id := uuid.NewString()
-	raw, _ := json.Marshal(input)
-	err = db.Exec("INSERT INTO llm_pricing_revisions(id,tenant_id,model_id,version,currency,input_micros_per_million,output_micros_per_million,cache_micros_per_million,effective_at) SELECT ?::uuid,?::uuid,model_id,?,currency,input_micros_per_million,output_micros_per_million,cache_micros_per_million,effective_at FROM jsonb_populate_record(NULL::llm_pricing_revisions,?::jsonb)", id, tenant, version, string(raw)).Error
+	err = db.Exec(
+		`INSERT INTO llm_pricing_revisions(
+			id, tenant_id, model_id, channel_id, protocol, version, currency,
+			expr_source, compiled_ast_hash,
+			input_micros_per_million, output_micros_per_million, cache_micros_per_million,
+			effective_at
+		) VALUES (?::uuid, ?::uuid, ?::uuid, ?::uuid, ?::text, ?, ?, ?, ?, ?, ?, ?, ?::timestamptz)`,
+		id, tenant, input.ModelID, channelParam, protocolParam, version, currency,
+		compiled.Source(), compiled.Hash(),
+		input.InputMicrosPerMillion, input.OutputMicrosPerMillion, input.CacheMicrosPerMillion,
+		effective.UTC().Format(time.RFC3339Nano),
+	).Error
 	if err != nil {
 		return out, dbError(err)
 	}
@@ -649,7 +931,7 @@ func (s *Secrets) ValidateEndpoint(protocol, endpoint string) error {
 	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 		return d.ErrInvalid
 	}
-	if u.Scheme == "https" || (u.Scheme == "http" && (protocol == "ollama" || isLocalOrPrivateHost(u.Host))) {
+	if u.Scheme == "https" || (u.Scheme == "http" && isLocalOrPrivateHost(u.Host)) {
 		return nil
 	}
 	return d.ErrInvalid
@@ -672,6 +954,14 @@ func (s *Secrets) Fingerprint(ctx context.Context, provider string, ref d.Secret
 	mac.Write([]byte{0})
 	mac.Write(secret)
 	return hex.EncodeToString(mac.Sum(nil)), nil
+}
+
+// SealSecret encrypts a raw API key for database secret_store persistence.
+func (s *Secrets) SealSecret(_ context.Context, provider string, plaintext string) (string, string, error) {
+	if s == nil {
+		return "", "", d.ErrSecret
+	}
+	return EncryptKeySecret(provider, plaintext)
 }
 
 // WithSecret restricts plaintext to a synchronous driver callback. Drivers must

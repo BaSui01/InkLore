@@ -666,6 +666,9 @@
       "minLength": 1,
       "maxLength": 64
      },
+     "parent_node_id": {
+      "$ref": "./common.json#/components/schemas/UUID"
+     },
      "role": {
       "type": "string",
       "enum": [
@@ -895,6 +898,13 @@
       "items": {
        "$ref": "./agent-question-schemas.json#/components/schemas/Question"
       }
+     },
+     "answered_questions": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+       "$ref": "./agent-question-schemas.json#/components/schemas/AnsweredQuestion"
+      }
      }
     },
     "required": [
@@ -1096,6 +1106,24 @@
      "tool_version_id": {
       "$ref": "./common.json#/components/schemas/UUID"
      },
+     "tool_key": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+     },
+     "tool_title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+     },
+     "side_effect": {
+      "type": "string",
+      "enum": [
+       "read_only",
+       "transactional",
+       "external"
+      ]
+     },
      "arguments_hash": {
       "type": "string",
       "pattern": "^[0-9a-f]{64}$"
@@ -1154,6 +1182,9 @@
      "node_id",
      "owner_user_id",
      "tool_version_id",
+     "tool_key",
+     "tool_title",
+     "side_effect",
      "arguments_hash",
      "arguments_json",
      "source_revision",

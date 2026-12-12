@@ -1,23 +1,30 @@
 /**
  * @inklore/ui - 服务条款与隐私政策弹窗 (LegalModal)
- * 纯净排版与零 Emoji 铁律，全面国际化
- * 遵循设计系统语义 Token，自适应亮暗主题
- * 包含出版级长篇小说 AI 协同创作与模型治理平台的完整法律条款
+ * 纯净排版与零 Emoji 铁律，全面国际化（支持中英文正文切换）
+ * 支持滚动阅读进度追踪与双文档完整阅读校验（requireReadComplete）
  */
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef, useCallback } from "react";
 import { Modal } from "./Modal";
 import { Button } from "./Button";
 import { useTranslation } from "@inklore/i18n";
-import { Shield, FileText, Lock, CheckCircle2 } from "lucide-react";
+import { Shield, FileText, Lock, CheckCircle2, Check, ArrowRight, BookOpen } from "lucide-react";
 
 export type LegalTab = "terms" | "privacy";
+
+export interface LegalReadState {
+  terms: boolean;
+  privacy: boolean;
+}
 
 export interface LegalModalProps {
   open: boolean;
   onClose: () => void;
   defaultTab?: LegalTab;
   onAgree?: () => void;
+  requireReadComplete?: boolean;
+  readState?: LegalReadState;
+  onReadStateChange?: (state: LegalReadState) => void;
 }
 
 export function LegalModal({
@@ -25,9 +32,50 @@ export function LegalModal({
   onClose,
   defaultTab = "terms",
   onAgree,
+  requireReadComplete = false,
+  readState: controlledReadState,
+  onReadStateChange,
 }: LegalModalProps) {
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
+  const isZh = locale.startsWith("zh");
   const [activeTab, setActiveTab] = useState<LegalTab>(defaultTab);
+  const [internalReadState, setInternalReadState] = useState<LegalReadState>({
+    terms: false,
+    privacy: false,
+  });
+  const [scrollProgress, setScrollProgress] = useState(0);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+
+  const effectiveReadState = controlledReadState ?? internalReadState;
+  const effectiveReadStateRef = useRef(effectiveReadState);
+  effectiveReadStateRef.current = effectiveReadState;
+
+  const markTabRead = useCallback(
+    (tab: LegalTab) => {
+      const current = effectiveReadStateRef.current;
+      if (current[tab]) return;
+      const next = { ...current, [tab]: true };
+      setInternalReadState(next);
+      onReadStateChange?.(next);
+    },
+    [onReadStateChange]
+  );
+
+  const measureScroll = useCallback(() => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const maxScroll = el.scrollHeight - el.clientHeight;
+    if (maxScroll <= 12) {
+      setScrollProgress(100);
+      markTabRead(activeTab);
+      return;
+    }
+    const pct = Math.min(100, Math.max(0, Math.round((el.scrollTop / maxScroll) * 100)));
+    setScrollProgress(pct);
+    if (el.scrollTop + el.clientHeight >= el.scrollHeight - 24) {
+      markTabRead(activeTab);
+    }
+  }, [activeTab, markTabRead]);
 
   useEffect(() => {
     if (open) {
@@ -35,15 +83,39 @@ export function LegalModal({
     }
   }, [open, defaultTab]);
 
-  const handleAgree = () => {
+  useEffect(() => {
+    if (!open) return;
+    const el = scrollContainerRef.current;
+    if (el) {
+      el.scrollTop = 0;
+    }
+    setScrollProgress(effectiveReadStateRef.current[activeTab] ? 100 : 0);
+    const raf = window.requestAnimationFrame(() => {
+      measureScroll();
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [open, activeTab, measureScroll]);
+
+  const currentTabRead = effectiveReadState[activeTab];
+  const otherTab: LegalTab = activeTab === "terms" ? "privacy" : "terms";
+  const allRead = effectiveReadState.terms && effectiveReadState.privacy;
+
+  const handlePrimaryAction = () => {
+    if (requireReadComplete) {
+      if (!currentTabRead) return;
+      if (!effectiveReadState[otherTab]) {
+        setActiveTab(otherTab);
+        return;
+      }
+    }
     onAgree?.();
     onClose();
   };
 
-  const termsContent = (
-    <div className="space-y-6 text-xs sm:text-sm text-[var(--text-secondary)] leading-relaxed">
-      <div className="p-4 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-decorative)] text-[var(--text-secondary)] text-xs">
-        <div className="font-semibold flex items-center gap-2 mb-1 text-[var(--text-primary)]">
+  const termsContent = isZh ? (
+    <div className="space-y-5 text-xs sm:text-[13.5px] text-[var(--text-secondary)] leading-relaxed">
+      <div className="p-4 rounded-[15px] bg-[var(--action-primary)]/8 border border-[var(--action-primary)]/25 text-[var(--text-secondary)] text-xs backdrop-blur-md">
+        <div className="font-semibold flex items-center gap-2 mb-1.5 text-[var(--text-primary)]">
           <Shield className="w-4 h-4 text-[var(--action-primary)] shrink-0" />
           <span>核心知识产权声明：作者享有 100% 创作资产所有权</span>
         </div>
@@ -129,12 +201,62 @@ export function LegalModal({
         </p>
       </section>
     </div>
+  ) : (
+    <div className="space-y-5 text-xs sm:text-[13.5px] text-[var(--text-secondary)] leading-relaxed">
+      <div className="p-4 rounded-[15px] bg-[var(--action-primary)]/8 border border-[var(--action-primary)]/25 text-[var(--text-secondary)] text-xs backdrop-blur-md">
+        <div className="font-semibold flex items-center gap-2 mb-1.5 text-[var(--text-primary)]">
+          <Shield className="w-4 h-4 text-[var(--action-primary)] shrink-0" />
+          <span>Intellectual Property Guarantee: 100% Author Ownership</span>
+        </div>
+        <p className="leading-relaxed">
+          InkLore follows a Creator-First principle. All outlines, character dossiers, worldview lore, chapters, and literary works co-authored on the platform remain 100% your intellectual property. We never train public foundation models on your private manuscripts.
+        </p>
+      </div>
+
+      <section className="space-y-2">
+        <h4 className="text-sm sm:text-base font-bold text-[var(--text-primary)] flex items-center gap-2">
+          <span className="w-6 h-6 rounded-lg bg-[var(--bg-subtle)] border border-[var(--border-decorative)] flex items-center justify-center text-xs font-mono text-[var(--action-primary)] shrink-0">01</span>
+          1. Scope & Account Standards
+        </h4>
+        <p>1.1 These Terms govern your use of InkLore's AI-assisted long-form fiction studio, worldview knowledge graph, outline planner, and model governance services.</p>
+        <p>1.2 You agree to register with an accurate email address and pen name without impersonating others, and to safeguard your login credentials.</p>
+        <p>1.3 Creator Studio and System Console are strictly isolated. Attempting unauthorized cross-boundary or cross-tenant access is prohibited.</p>
+      </section>
+
+      <section className="space-y-2">
+        <h4 className="text-sm sm:text-base font-bold text-[var(--text-primary)] flex items-center gap-2">
+          <span className="w-6 h-6 rounded-lg bg-[var(--bg-subtle)] border border-[var(--border-decorative)] flex items-center justify-center text-xs font-mono text-[var(--action-primary)] shrink-0">02</span>
+          2. AI Co-Creation & Copyright Ownership
+        </h4>
+        <p>2.1 <strong>Full Ownership:</strong> You retain full copyright over all novels, volumes, chapters, outlines, and worldview entities created on InkLore.</p>
+        <p>2.2 <strong>AI Outputs:</strong> Drafts, rewrites, and inspiration cards adopted by you into your manuscript belong entirely to you.</p>
+        <p>2.3 <strong>Training Isolation:</strong> Private manuscripts and lore are processed strictly for real-time inference and are never used to train public models.</p>
+      </section>
+
+      <section className="space-y-2">
+        <h4 className="text-sm sm:text-base font-bold text-[var(--text-primary)] flex items-center gap-2">
+          <span className="w-6 h-6 rounded-lg bg-[var(--bg-subtle)] border border-[var(--border-decorative)] flex items-center justify-center text-xs font-mono text-[var(--action-primary)] shrink-0">03</span>
+          3. Content Compliance & Platform Safety
+        </h4>
+        <p>3.1 You agree to comply with applicable laws and refrain from storing or distributing unlawful, infringing, or abusive content.</p>
+        <p>3.2 Built-in compliance checks provide advisory warnings only; all manuscript edits and final publishing decisions remain under author control.</p>
+      </section>
+
+      <section className="space-y-2">
+        <h4 className="text-sm sm:text-base font-bold text-[var(--text-primary)] flex items-center gap-2">
+          <span className="w-6 h-6 rounded-lg bg-[var(--bg-subtle)] border border-[var(--border-decorative)] flex items-center justify-center text-xs font-mono text-[var(--action-primary)] shrink-0">04</span>
+          4. Data Portability & Service Continuity
+        </h4>
+        <p>4.1 Automatic incremental snapshots and fact-ledger checks help protect against accidental data loss.</p>
+        <p>4.2 You may export your manuscripts, outlines, and worldview graphs in standard formats at any time without artificial lock-in.</p>
+      </section>
+    </div>
   );
 
-  const privacyContent = (
-    <div className="space-y-6 text-xs sm:text-sm text-[var(--text-secondary)] leading-relaxed">
-      <div className="p-4 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-decorative)] text-[var(--text-secondary)] text-xs">
-        <div className="font-semibold flex items-center gap-2 mb-1 text-[var(--text-primary)]">
+  const privacyContent = isZh ? (
+    <div className="space-y-5 text-xs sm:text-[13.5px] text-[var(--text-secondary)] leading-relaxed">
+      <div className="p-4 rounded-[15px] bg-[var(--action-primary)]/8 border border-[var(--action-primary)]/25 text-[var(--text-secondary)] text-xs backdrop-blur-md">
+        <div className="font-semibold flex items-center gap-2 mb-1.5 text-[var(--text-primary)]">
           <Lock className="w-4 h-4 text-[var(--action-primary)] shrink-0" />
           <span>隐私安全承诺：全链路加密传输与零本地明文存储</span>
         </div>
@@ -171,7 +293,7 @@ export function LegalModal({
           2.2 <strong>提示词动态裁剪与脱敏：</strong>当通过 Agent 调度大模型时，后端组装器仅提取与当前章节关联的大纲与事实图谱上下文，动态脱敏用户信息后发送至模型网关，绝不附加任何用户个人身份数据。
         </p>
         <p>
-          2.3 <strong>模型供应商交互规范：</strong>平台接入的所有主流大模型供应商（OpenAI、DeepSeek、Anthropic 等）均签署企业级数据隐私协议，确保您的推理数据不会被留存用于模型微调或公共分发。
+          2.3 <strong>模型供应商交互规范：</strong>平台接入的所有主流大模型供应商均受企业级数据隐私规范约束，确保您的推理数据不会被留存用于模型微调或公共分发。
         </p>
       </section>
 
@@ -201,7 +323,59 @@ export function LegalModal({
         </p>
       </section>
     </div>
+  ) : (
+    <div className="space-y-5 text-xs sm:text-[13.5px] text-[var(--text-secondary)] leading-relaxed">
+      <div className="p-4 rounded-[15px] bg-[var(--action-primary)]/8 border border-[var(--action-primary)]/25 text-[var(--text-secondary)] text-xs backdrop-blur-md">
+        <div className="font-semibold flex items-center gap-2 mb-1.5 text-[var(--text-primary)]">
+          <Lock className="w-4 h-4 text-[var(--action-primary)] shrink-0" />
+          <span>Privacy Commitment: Encrypted Transport & Zero Plaintext Secrets</span>
+        </div>
+        <p className="leading-relaxed">
+          InkLore protects data in transit and at rest with modern encryption. Passwords use salted hashing, sessions use HttpOnly SameSite=Strict cookies, and sensitive keys are never exposed in plaintext.
+        </p>
+      </div>
+
+      <section className="space-y-2">
+        <h4 className="text-sm sm:text-base font-bold text-[var(--text-primary)] flex items-center gap-2">
+          <span className="w-6 h-6 rounded-lg bg-[var(--bg-subtle)] border border-[var(--border-decorative)] flex items-center justify-center text-xs font-mono text-[var(--action-primary)] shrink-0">01</span>
+          1. Information We Collect
+        </h4>
+        <p>1.1 <strong>Account Credentials:</strong> Email address, pen name, and salted password hash used strictly for authentication and account security.</p>
+        <p>1.2 <strong>Creative Assets:</strong> Novel metadata, chapter revisions, outline beats, and worldview triples stored within your isolated scope.</p>
+        <p>1.3 <strong>Audit Logs:</strong> Sanitized security logs and timestamps retained to prevent abuse and protect account integrity.</p>
+      </section>
+
+      <section className="space-y-2">
+        <h4 className="text-sm sm:text-base font-bold text-[var(--text-primary)] flex items-center gap-2">
+          <span className="w-6 h-6 rounded-lg bg-[var(--bg-subtle)] border border-[var(--border-decorative)] flex items-center justify-center text-xs font-mono text-[var(--action-primary)] shrink-0">02</span>
+          2. AI Prompt Isolation & Data Security
+        </h4>
+        <p>2.1 Strict tenant and owner scoping ensures no unauthorized user can read your manuscripts.</p>
+        <p>2.2 Agent prompts only assemble relevant story context and strip personal identifiers before dispatching to configured LLM providers.</p>
+      </section>
+
+      <section className="space-y-2">
+        <h4 className="text-sm sm:text-base font-bold text-[var(--text-primary)] flex items-center gap-2">
+          <span className="w-6 h-6 rounded-lg bg-[var(--bg-subtle)] border border-[var(--border-decorative)] flex items-center justify-center text-xs font-mono text-[var(--action-primary)] shrink-0">03</span>
+          3. Cookies & Your Rights
+        </h4>
+        <p>3.1 We use strictly necessary HttpOnly session cookies and zero third-party ad-tracking cookies.</p>
+        <p>3.2 You can export all creative data or request full account deletion at any time.</p>
+      </section>
+    </div>
   );
+
+  const footerPrimaryLabel = requireReadComplete
+    ? !currentTabRead
+      ? t("auth.legal_scroll_hint")
+      : !effectiveReadState[otherTab]
+      ? otherTab === "privacy"
+        ? t("auth.legal_next_privacy")
+        : t("auth.legal_next_terms")
+      : t("auth.legal_agree_btn")
+    : t("auth.legal_agree_btn");
+
+  const canClickPrimary = !requireReadComplete || currentTabRead;
 
   return (
     <Modal
@@ -210,7 +384,7 @@ export function LegalModal({
       maxWidth="2xl"
       title={
         <div className="flex items-center gap-3">
-          <div className="w-8 h-8 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-decorative)] flex items-center justify-center text-[var(--action-primary)]">
+          <div className="w-9 h-9 rounded-xl bg-[var(--action-primary)]/12 border border-[var(--action-primary)]/25 flex items-center justify-center text-[var(--action-primary)]">
             {activeTab === "terms" ? (
               <FileText className="w-4 h-4" />
             ) : (
@@ -230,58 +404,139 @@ export function LegalModal({
       footer={
         <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-between w-full gap-2.5 sm:gap-4">
           <span className="text-[11px] sm:text-xs text-[var(--text-muted)] text-center sm:text-left">
-            {activeTab === "terms" ? t("auth.terms_subtitle") : t("auth.privacy_subtitle")}
+            {requireReadComplete && !allRead
+              ? t("auth.legal_read_required")
+              : activeTab === "terms"
+              ? t("auth.terms_subtitle")
+              : t("auth.privacy_subtitle")}
           </span>
           <div className="flex items-center justify-end gap-2 w-full sm:w-auto">
-            <Button variant="outline" size="sm" onClick={onClose} className="flex-1 sm:flex-initial cursor-pointer">
+            <Button variant="outline" size="sm" onClick={onClose} className="flex-1 sm:flex-initial rounded-xl cursor-pointer">
               {t("auth.legal_close_btn")}
             </Button>
             {onAgree && (
               <Button
                 variant="primary"
                 size="sm"
-                onClick={handleAgree}
-                className="flex-1 sm:flex-initial cursor-pointer"
+                onClick={handlePrimaryAction}
+                disabled={!canClickPrimary}
+                className="flex-1 sm:flex-initial rounded-xl cursor-pointer"
               >
-                <CheckCircle2 className="w-4 h-4 mr-1.5" />
-                {t("auth.legal_agree_btn")}
+                {requireReadComplete && currentTabRead && !effectiveReadState[otherTab] ? (
+                  <>
+                    <span>{footerPrimaryLabel}</span>
+                    <ArrowRight className="w-4 h-4 ml-1" />
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 className="w-4 h-4 mr-1.5" />
+                    <span>{footerPrimaryLabel}</span>
+                  </>
+                )}
               </Button>
             )}
           </div>
         </div>
       }
     >
-      {/* 顶部选项卡切换 */}
-      <div className="p-1 rounded-xl bg-[var(--bg-subtle)] flex items-center gap-1 mb-4 sticky top-0 z-10 backdrop-blur-md bg-[var(--bg-surface)]/90 border border-[var(--border-decorative)]">
-        <button
-          type="button"
-          onClick={() => setActiveTab("terms")}
-          className={`flex-1 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
-            activeTab === "terms"
-              ? "bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs font-bold"
-              : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-          }`}
-        >
-          <FileText className="w-3.5 h-3.5" />
-          <span>{t("auth.legal_tab_terms")}</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveTab("privacy")}
-          className={`flex-1 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
-            activeTab === "privacy"
-              ? "bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs font-bold"
-              : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-          }`}
-        >
-          <Lock className="w-3.5 h-3.5" />
-          <span>{t("auth.legal_tab_privacy")}</span>
-        </button>
+      {/* 顶部选项卡与阅读进度指示 */}
+      <div className="space-y-2.5 mb-4">
+        <div className="p-1 rounded-2xl bg-[var(--bg-subtle)]/80 flex items-center gap-1 backdrop-blur-xl border border-[var(--border-decorative)] shadow-xs">
+          <button
+            type="button"
+            onClick={() => setActiveTab("terms")}
+            className={`flex-1 py-2 px-3 rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+              activeTab === "terms"
+                ? "bg-[var(--bg-surface)] text-[var(--action-primary)] shadow-xs font-bold border border-[var(--border-subtle)]"
+                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            }`}
+          >
+            <FileText className="w-3.5 h-3.5 shrink-0" />
+            <span>{t("auth.legal_tab_terms")}</span>
+            {requireReadComplete && (
+              <span
+                className={`ml-1 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-medium ${
+                  effectiveReadState.terms
+                    ? "bg-[var(--status-success)]/15 text-[var(--status-success)]"
+                    : "bg-[var(--bg-subtle)] text-[var(--text-muted)]"
+                }`}
+              >
+                {effectiveReadState.terms ? (
+                  <>
+                    <Check className="w-2.5 h-2.5 stroke-[3]" />
+                    <span>{t("auth.legal_read_completed")}</span>
+                  </>
+                ) : (
+                  <span>{t("auth.legal_read_pending")}</span>
+                )}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab("privacy")}
+            className={`flex-1 py-2 px-3 rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+              activeTab === "privacy"
+                ? "bg-[var(--bg-surface)] text-[var(--action-primary)] shadow-xs font-bold border border-[var(--border-subtle)]"
+                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            }`}
+          >
+            <Lock className="w-3.5 h-3.5 shrink-0" />
+            <span>{t("auth.legal_tab_privacy")}</span>
+            {requireReadComplete && (
+              <span
+                className={`ml-1 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-medium ${
+                  effectiveReadState.privacy
+                    ? "bg-[var(--status-success)]/15 text-[var(--status-success)]"
+                    : "bg-[var(--bg-subtle)] text-[var(--text-muted)]"
+                }`}
+              >
+                {effectiveReadState.privacy ? (
+                  <>
+                    <Check className="w-2.5 h-2.5 stroke-[3]" />
+                    <span>{t("auth.legal_read_completed")}</span>
+                  </>
+                ) : (
+                  <span>{t("auth.legal_read_pending")}</span>
+                )}
+              </span>
+            )}
+          </button>
+        </div>
+
+        {requireReadComplete && (
+          <div className="space-y-1.5 px-0.5">
+            <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)]">
+              <span className="inline-flex items-center gap-1.5">
+                <BookOpen className="w-3.5 h-3.5 text-[var(--action-primary)]" />
+                <span>
+                  {currentTabRead ? t("auth.legal_read_completed") : t("auth.legal_scroll_hint")}
+                </span>
+              </span>
+              <span className="font-mono tabular-nums">
+                {t("auth.legal_progress").replace("{0}", String(scrollProgress))}
+              </span>
+            </div>
+            <div className="h-1 w-full rounded-full bg-[var(--bg-subtle)] overflow-hidden">
+              <div
+                className="h-full w-full rounded-full bg-[var(--action-primary)] origin-left transition-transform duration-150 ease-out"
+                style={{ transform: `scaleX(${Math.max(0.03, scrollProgress / 100)})` }}
+              />
+            </div>
+          </div>
+        )}
       </div>
 
-      {/* 文档内容展示 */}
-      <div className="pr-1">{activeTab === "terms" ? termsContent : privacyContent}</div>
+      {/* 可滚动正文阅读容器 */}
+      <div
+        key={activeTab}
+        ref={scrollContainerRef}
+        onScroll={measureScroll}
+        className="max-h-[48vh] overflow-y-auto pr-2"
+      >
+        {activeTab === "terms" ? termsContent : privacyContent}
+      </div>
     </Modal>
   );
 }
-

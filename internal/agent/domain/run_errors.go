@@ -1,8 +1,13 @@
 package domain
 
 import (
+	"errors"
+
 	pe "InkLore/internal/platform/errors"
 )
+
+// ErrToolArgumentsInvalid marks pre-dispatch argument schema validation failure (no side effect executed).
+var ErrToolArgumentsInvalid = errors.New("agent tool arguments invalid")
 
 func ErrRunCapacityExceeded(details map[string]any) error {
 	return pe.Contract(429, "agent.run_capacity_exceeded", details)
@@ -46,4 +51,8 @@ func ErrExecutionOutcomeUnknown(details map[string]any) error {
 
 func ErrLoopDetected(details map[string]any) error {
 	return pe.Contract(422, "agent.loop_detected", details)
+}
+
+func ErrMaxIterationsExceeded(details map[string]any) error {
+	return pe.Contract(422, "agent.max_iterations_exceeded", details)
 }

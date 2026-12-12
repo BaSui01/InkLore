@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
-	"net/url"
 	"os"
 	"strings"
 
@@ -28,7 +27,6 @@ func (a LLMAuthorizer) Authorize(ctx context.Context, p identity.Principal, audi
 // allowlists are supplied by deployment; absent mappings reject key/channel writes.
 func NewLLMSecrets() (*llmi.Secrets, error) {
 	endpoints := map[string][]string{
-		"deepseek":  {"https://api.deepseek.com", "https://api.deepseek.com/v1"},
 		"openai":    {"https://api.openai.com", "https://api.openai.com/v1"},
 		"anthropic": {"https://api.anthropic.com", "https://api.anthropic.com/v1"},
 		"gemini": {
@@ -36,20 +34,7 @@ func NewLLMSecrets() (*llmi.Secrets, error) {
 			"https://generativelanguage.googleapis.com/v1beta",
 			"https://generativelanguage.googleapis.com/v1",
 		},
-		"ollama": {"http://localhost:11434", "http://127.0.0.1:11434"},
-	}
-
-	if envExtra := strings.TrimSpace(os.Getenv("LLM_ALLOWED_ENDPOINTS")); envExtra != "" {
-		for _, raw := range strings.Split(envExtra, ",") {
-			ep := strings.TrimRight(strings.TrimSpace(raw), "/")
-			if ep != "" {
-				if u, err := url.Parse(ep); err == nil && u.Host != "" && (u.Scheme == "https" || u.Scheme == "http") {
-					for p := range endpoints {
-						endpoints[p] = append(endpoints[p], ep)
-					}
-				}
-			}
-		}
+		"typesafe": {},
 	}
 
 	pepperBytes := []byte(os.Getenv("LLM_SECRET_PEPPER"))

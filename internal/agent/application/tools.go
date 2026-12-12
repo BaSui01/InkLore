@@ -3,12 +3,16 @@ package application
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
+	"time"
 
 	d "InkLore/internal/agent/domain"
 	pe "InkLore/internal/platform/errors"
 	"InkLore/internal/platform/identity"
 	"InkLore/internal/platform/scope"
+
+	"github.com/google/uuid"
 )
 
 var toolExecutionStatusBindings sync.Map // *GovernanceService -> func(context.Context, string, d.ToolView) string
@@ -135,4 +139,156 @@ func (s *GovernanceService) ListTools(ctx context.Context, p identity.Principal,
 		NextCursor: nextCursor,
 		HasMore:    hasMore,
 	}, nil
+}
+
+// CreateTool validates schemas and creates a versioned tenant tool (builtin binding or MCP binding).
+func (s *GovernanceService) CreateTool(ctx context.Context, p identity.Principal, input ToolInput) (*d.ToolView, error) {
+	if err := s.AuthorizeAdmin(p, true); err != nil {
+		return nil, err
+	}
+	if err := d.ValidateTool(input.ToolKey, input.Title, input.InputSchema, input.OutputSchema, input.SideEffect, input.ApprovalRequired, input.TimeoutSeconds, input.MCPServerID, input.RemoteToolName); err != nil {
+		return nil, err
+	}
+	if input.MCPServerID != nil {
+		if _, err := s.repo.GetMCPServer(ctx, p.TenantID, strings.TrimSpace(*input.MCPServerID)); err != nil {
+			return nil, err
+		}
+	}
+
+	now := time.Now().UTC()
+	toolID := uuid.NewString()
+	verID := uuid.NewString()
+	tool := &d.AgentTool{
+		ID:               toolID,
+		TenantID:         p.TenantID,
+		CreatedAt:        now,
+		UpdatedAt:        now,
+		Revision:         1,
+		ToolKey:          input.ToolKey,
+		Title:            input.Title,
+		Enabled:          input.Enabled,
+		CurrentVersionID: &verID,
+	}
+	ver := &d.ToolVersion{
+		ID:               verID,
+		TenantID:         p.TenantID,
+		CreatedAt:        now,
+		UpdatedAt:        now,
+		ToolID:           toolID,
+		Version:          1,
+		InputSchema:      input.InputSchema,
+		OutputSchema:     input.OutputSchema,
+		SideEffect:       input.SideEffect,
+		ApprovalRequired: input.ApprovalRequired,
+		TimeoutSeconds:   input.TimeoutSeconds,
+		MCPServerID:      input.MCPServerID,
+		RemoteToolName:   input.RemoteToolName,
+	}
+	if err := s.manager.Within(ctx, func(txctx context.Context) error {
+		return s.repo.CreateTool(txctx, p.TenantID, tool, ver)
+	}); err != nil {
+		return nil, err
+	}
+
+	view := d.ToolView{
+		ID:               tool.ID,
+		Revision:         tool.Revision,
+		CreatedAt:        tool.CreatedAt,
+		UpdatedAt:        tool.UpdatedAt,
+		ToolKey:          tool.ToolKey,
+		Title:            tool.Title,
+		Enabled:          tool.Enabled,
+		InputSchema:      ver.InputSchema,
+		OutputSchema:     ver.OutputSchema,
+		SideEffect:       ver.SideEffect,
+		ApprovalRequired: ver.ApprovalRequired,
+		TimeoutSeconds:   ver.TimeoutSeconds,
+		MCPServerID:      ver.MCPServerID,
+		RemoteToolName:   ver.RemoteToolName,
+		CurrentVersionID: ver.ID,
+		Version:          ver.Version,
+	}
+	view.ExecutionStatus = s.executionStatus(ctx, p.TenantID, view)
+	return &view, nil
+}
+
+// UpdateTool creates a new immutable ToolVersion and advances current_version_id with CAS.
+func (s *GovernanceService) UpdateTool(ctx context.Context, p identity.Principal, id string, input ToolUpdate) (*d.ToolView, error) {
+	if err := s.AuthorizeAdmin(p, true); err != nil {
+		return nil, err
+	}
+	if !scope.ValidID(id) {
+		return nil, d.ErrValidationFailed(map[string]any{"reason": "invalid tool_id"})
+	}
+	if input.ExpectedRevision < 1 {
+		return nil, d.ErrValidationFailed(map[string]any{"reason": "expected_revision must be >= 1"})
+	}
+	if err := d.ValidateTool(input.ToolKey, input.Title, input.InputSchema, input.OutputSchema, input.SideEffect, input.ApprovalRequired, input.TimeoutSeconds, input.MCPServerID, input.RemoteToolName); err != nil {
+		return nil, err
+	}
+	if input.MCPServerID != nil {
+		if _, err := s.repo.GetMCPServer(ctx, p.TenantID, strings.TrimSpace(*input.MCPServerID)); err != nil {
+			return nil, err
+		}
+	}
+
+	var out *d.ToolView
+	err := s.manager.Within(ctx, func(txctx context.Context) error {
+		curTool, curVer, err := s.repo.GetTool(txctx, p.TenantID, id)
+		if err != nil {
+			return err
+		}
+		if curTool.Revision != input.ExpectedRevision {
+			return d.ErrVersionConflict(map[string]any{"expected": input.ExpectedRevision, "actual": curTool.Revision})
+		}
+		now := time.Now().UTC()
+		verID := uuid.NewString()
+		ver := &d.ToolVersion{
+			ID:               verID,
+			TenantID:         p.TenantID,
+			CreatedAt:        now,
+			UpdatedAt:        now,
+			ToolID:           curTool.ID,
+			Version:          curVer.Version + 1,
+			InputSchema:      input.InputSchema,
+			OutputSchema:     input.OutputSchema,
+			SideEffect:       input.SideEffect,
+			ApprovalRequired: input.ApprovalRequired,
+			TimeoutSeconds:   input.TimeoutSeconds,
+			MCPServerID:      input.MCPServerID,
+			RemoteToolName:   input.RemoteToolName,
+		}
+		curTool.Title = input.Title
+		curTool.Enabled = input.Enabled
+		curTool.CurrentVersionID = &verID
+		curTool.UpdatedAt = now
+		if err := s.repo.UpdateTool(txctx, p.TenantID, curTool, ver, input.ExpectedRevision); err != nil {
+			return err
+		}
+		view := d.ToolView{
+			ID:               curTool.ID,
+			Revision:         curTool.Revision + 1,
+			CreatedAt:        curTool.CreatedAt,
+			UpdatedAt:        now,
+			ToolKey:          curTool.ToolKey,
+			Title:            curTool.Title,
+			Enabled:          curTool.Enabled,
+			InputSchema:      ver.InputSchema,
+			OutputSchema:     ver.OutputSchema,
+			SideEffect:       ver.SideEffect,
+			ApprovalRequired: ver.ApprovalRequired,
+			TimeoutSeconds:   ver.TimeoutSeconds,
+			MCPServerID:      ver.MCPServerID,
+			RemoteToolName:   ver.RemoteToolName,
+			CurrentVersionID: ver.ID,
+			Version:          ver.Version,
+		}
+		view.ExecutionStatus = s.executionStatus(txctx, p.TenantID, view)
+		out = &view
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }

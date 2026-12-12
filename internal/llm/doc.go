@@ -8,7 +8,7 @@
 //     JSON schema validation, and gateway dispatch to underlying provider routers.
 //   - infrastructure: Implements PostgreSQL catalog and budget repositories (with advisory locking
 //     and tenant isolation), Redis-backed atomic admission leases (via Lua scripts), and protocol
-//     adapters for upstream providers (OpenAI, DeepSeek, Anthropic, Gemini, Ollama).
+//     adapters for upstream providers (OpenAI, Responses, Anthropic, Gemini, Interactions, TypeSafe).
 //   - transport/http: Exposes 32 admin REST endpoints under /v1/llm with httpguard strict validation.
 //
 // LLM has zero business-domain dependencies (current dependency direction).

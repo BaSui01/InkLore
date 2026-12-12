@@ -26,7 +26,16 @@ func (h *Handler) RegisterRoutes(r gin.IRoutes) {
 	// Tools: the built-in catalog is distinct from tenant-scoped frozen versions.
 	r.GET("/v1/agents/builtin-tools", h.listBuiltinTools)
 	r.GET("/v1/agents/tools", h.listTools)
+	r.POST("/v1/agents/tools", h.createTool)
 	r.GET("/v1/agents/tools/:tool_id", h.getTool)
+	r.PUT("/v1/agents/tools/:tool_id", h.updateTool)
+
+	// Web Search Providers (encrypted multi-engine & multi-key management)
+	r.GET("/v1/agents/search-providers", h.listSearchProviders)
+	r.POST("/v1/agents/search-providers", h.createSearchProvider)
+	r.PUT("/v1/agents/search-providers/:provider_id", h.updateSearchProvider)
+	r.DELETE("/v1/agents/search-providers/:provider_id", h.deleteSearchProvider)
+	r.POST("/v1/agents/search-providers/test", h.testSearchProvider)
 
 	// MCP Servers
 	r.GET("/v1/agents/mcp-servers", h.listMCPServers)
@@ -34,13 +43,20 @@ func (h *Handler) RegisterRoutes(r gin.IRoutes) {
 	r.GET("/v1/agents/mcp-servers/:mcp_server_id", h.getMCPServer)
 	r.PUT("/v1/agents/mcp-servers/:mcp_server_id", h.updateMCPServer)
 	r.DELETE("/v1/agents/mcp-servers/:mcp_server_id", h.deleteMCPServer)
+	r.POST("/v1/agents/mcp-servers/:mcp_server_id/discover", h.discoverMCPServer)
+	r.POST("/v1/agents/mcp-servers/:mcp_server_id/sync-tools", h.syncMCPServerTools)
 
-	// Creator Catalog
+	// Creator Catalog & Preferences
 	r.GET("/v1/agents/catalog/definitions", h.catalogDefinitions)
 	r.GET("/v1/agents/catalog/workflows", h.catalogWorkflows)
 	r.GET("/v1/agents/catalog/task-policies", h.catalogTaskPolicies)
+	r.GET("/v1/agents/preferences", h.listCreatorPreferences)
+	r.PUT("/v1/agents/preferences", h.saveCreatorPreferences)
+	r.POST("/v1/agents/preferences/learn", h.learnCreatorPreferences)
 	r.GET("/v1/agents/audit/runs", h.listAuditRuns)
 	r.GET("/v1/agents/audit/runs/:run_id", h.getAuditRun)
+	r.GET("/v1/agents/audit/runs/:run_id/detail", h.getAuditRunDetail)
+	r.POST("/v1/agents/audit/runs/:run_id/force-cancel", h.forceCancelAuditRun)
 
 	// Runs
 	r.POST("/v1/agents/runs", h.createRun)

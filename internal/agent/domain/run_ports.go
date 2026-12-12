@@ -31,23 +31,47 @@ type JobsPort interface {
 	CancelRunJobCommand(ctx context.Context, tenantID, jobID string, code string) error
 }
 
+// ModelToolCall represents a tool call recorded inside a multi-turn assistant message.
+type ModelToolCall struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Arguments string `json:"arguments"`
+}
+
+// ModelMessage represents a structured multi-turn conversation message (assistant/tool/user).
+type ModelMessage struct {
+	Role       string          `json:"role"`
+	Content    string          `json:"content,omitempty"`
+	ToolCallID string          `json:"tool_call_id,omitempty"`
+	ToolName   string          `json:"tool_name,omitempty"`
+	ToolCalls  []ModelToolCall `json:"tool_calls,omitempty"`
+}
+
 // ModelGenerateInput is the input for Think phase model generation.
 type ModelGenerateInput struct {
-	ExecutionKey      string
-	TenantID          string
-	RunID             string
-	NodeKey           string
-	TaskKey           string
-	PolicyVersionID   string
-	Model             string
-	SystemInstruction string
-	UserInstruction   string
-	ContextText       string
-	Tools             []ToolView
-	ToolChoice        any
-	ParallelToolCalls *bool
-	MaxOutputTokens   int
-	Temperature       float64
+	ExecutionKey        string
+	TenantID            string
+	OwnerUserID         string
+	RunID               string
+	NodeKey             string
+	TaskKey             string
+	PolicyVersionID     string
+	Model               string
+	SystemInstruction   string
+	UserInstruction     string
+	ContextText         string
+	Messages            []ModelMessage
+	StepMessages        []ModelMessage
+	Tools               []ToolView
+	ToolChoice          any
+	ParallelToolCalls   *bool
+	ThinkingEnabled     *bool
+	ReasoningEffort     string
+	ServiceTier         string
+	FastMode            bool
+	MaxOutputTokens     int
+	Temperature         float64
+	ExplicitTemperature *float64
 }
 
 // ToolCall represents a requested tool call from the model.
@@ -65,8 +89,11 @@ type ModelGenerateOutput struct {
 	ToolCalls        []ToolCall
 	InputTokens      int64
 	OutputTokens     int64
+	CachedTokens     int64
+	ContextWindow    int64
 	CostMicros       int64
 	Estimated        bool
+	ModelUsed        string
 	UsageReceiptID   *string
 }
 
@@ -102,14 +129,17 @@ type ModelUsageSweepPort interface {
 
 // ToolCallInput is the input for Act phase tool execution.
 type ToolCallInput struct {
-	TenantID      string
-	RunID         string
-	NodeID        string
-	ExecutionKey  string
-	ToolKey       string
-	ToolVersionID string
-	Arguments     json.RawMessage
-	SideEffect    string
+	TenantID       string
+	OwnerUserID    string
+	OwnerSessionID string
+	NovelID        string
+	RunID          string
+	NodeID         string
+	ExecutionKey   string
+	ToolKey        string
+	ToolVersionID  string
+	Arguments      json.RawMessage
+	SideEffect     string
 }
 
 // ToolCallOutput is the result from a tool execution.
@@ -127,6 +157,34 @@ type ToolExecutionPort interface {
 	ExecuteTool(ctx context.Context, input ToolCallInput) (*ToolCallOutput, error)
 }
 
+// ToolGuardInput carries context for AI decision-model approval screening.
+type ToolGuardInput struct {
+	TenantID        string
+	OwnerUserID     string
+	RunID           string
+	NodeID          string
+	DecisionModelID *string
+	ToolKey         string
+	SideEffect      string
+	HighRisk        bool
+	Arguments       json.RawMessage
+	Instruction     string
+}
+
+// ToolGuardDecision is returned by a decision-model tool guard.
+// A nil decision signals that no decision model is configured so callers should degrade cleanly.
+type ToolGuardDecision struct {
+	Verdict    string  `json:"verdict"` // approve | require_human | reject
+	Confidence float64 `json:"confidence"`
+	Reason     string  `json:"reason,omitempty"`
+	Source     string  `json:"source"` // decision_model | fallback
+}
+
+// ToolGuardPort evaluates non-read-only tool invocations under decision_auto mode.
+type ToolGuardPort interface {
+	EvaluateToolCall(ctx context.Context, input ToolGuardInput) (*ToolGuardDecision, error)
+}
+
 // TaskResourcePort validates and prepares resource snapshots from content/outline/worldview/etc.
 type TaskResourcePort interface {
 	AuthorizeResource(context.Context, identity.Principal, *ResourceRef) error
@@ -141,6 +199,7 @@ type RunRepository interface {
 	CreateQuestion(context.Context, *Question) error
 	GetQuestion(context.Context, string, string, string) (*Question, error)
 	ListOpenQuestions(context.Context, string, string) ([]Question, error)
+	ListAnsweredQuestions(context.Context, string, string) ([]AnsweredQuestionView, error)
 	CountQuestions(context.Context, string, string) (int, error)
 	AnswerQuestion(context.Context, *Question, int64, json.RawMessage, string, string) error
 	CloseQuestions(context.Context, string, string, string) error
@@ -157,6 +216,7 @@ type RunRepository interface {
 	GetAuditRun(ctx context.Context, tenantID, runID string) (*AuditRunRecord, error)
 	CountActiveRunsByOwner(ctx context.Context, tenantID, ownerID string) (int, error)
 	UpdateRunStatus(ctx context.Context, tenantID, runID string, expectedRev int64, newStatus RunStatus) (*AgentRun, error)
+	BindRunNovel(ctx context.Context, tenantID, runID, novelID string) error
 	AppendUsageReceipt(ctx context.Context, tenantID, runID string, expectedRev int64, receiptID string) error
 	TerminateRun(ctx context.Context, tenantID, runID string, expectedRev int64, targetStatus RunStatus, reason, errorCode string, retryable bool, receiptIDs []string) (*AgentRun, error)
 	AllocateNextSeq(ctx context.Context, tenantID, runID string) (int64, error)
@@ -199,4 +259,41 @@ type RunRepository interface {
 	AppendEvents(ctx context.Context, tenantID string, events []*AgentRunEvent) error
 	GetEventsAfter(ctx context.Context, tenantID, runID string, afterSeq int64, limit int) ([]AgentRunEvent, error)
 	CheckEventCursorExpired(ctx context.Context, tenantID, runID string, cursorSeq int64) (bool, error)
+}
+
+// SubagentNodeRepository optionally inserts dynamic subagent child nodes during run execution.
+type SubagentNodeRepository interface {
+	InsertRunNode(ctx context.Context, tenantID string, node *AgentRunNode) error
+}
+
+// RunTelemetryRepository persists per-node token/cost attribution, context breakdown, and RSI metrics.
+type RunTelemetryRepository interface {
+	AddNodeUsage(ctx context.Context, tenantID, nodeID string, inputTokens, outputTokens, costMicros int64, modelUsed string) error
+	UpdateRunContextAssembly(ctx context.Context, tenantID, runID string, assembly json.RawMessage) error
+	UpdateNodeRSI(ctx context.Context, tenantID, nodeID string, rounds int, scores json.RawMessage) error
+}
+
+// ContextCompileInput carries scope and token budget for layered workspace context assembly.
+type ContextCompileInput struct {
+	TenantID       string
+	OwnerUserID    string
+	OwnerSessionID string
+	RunID          string
+	NovelID        string
+	ChapterID      string
+	Selection      *Selection
+	TaskKind       string
+	Instruction    string
+	MaxChars       int
+}
+
+// ContextCompileResult contains the compiled multi-layer prompt context and redacted metadata breakdown.
+type ContextCompileResult struct {
+	ContextText string          `json:"context_text"`
+	Assembly    json.RawMessage `json:"assembly"`
+}
+
+// ContextCompilerPort gathers multi-domain novel state into a budgeted dynamic prompt context.
+type ContextCompilerPort interface {
+	CompileRunContext(ctx context.Context, input ContextCompileInput) (*ContextCompileResult, error)
 }

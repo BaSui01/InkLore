@@ -1,10 +1,12 @@
 package app
 
 import (
+	api "InkLore/docs/system-design/api"
 	"InkLore/internal/app/adapters"
 	"context"
 	"errors"
 	"strconv"
+	"strings"
 
 	agentapp "InkLore/internal/agent/application"
 	agentinfra "InkLore/internal/agent/infrastructure"
@@ -26,8 +28,12 @@ import (
 	outlineinfra "InkLore/internal/outline/infrastructure"
 	outlinehttp "InkLore/internal/outline/transport/http"
 	"InkLore/internal/platform/audit"
+	"InkLore/internal/platform/database"
+	"InkLore/internal/platform/identity"
+	"InkLore/internal/platform/metrics"
 	"InkLore/internal/platform/outbox"
 	"InkLore/internal/platform/scope"
+	"InkLore/internal/platform/version"
 	worldviewapp "InkLore/internal/worldview/application"
 	worldviewdomain "InkLore/internal/worldview/domain"
 	worldviewinfra "InkLore/internal/worldview/infrastructure"
@@ -37,16 +43,17 @@ import (
 )
 
 type DomainRuntime struct {
-	Content     *contentapp.Service
-	Outline     *outlineapp.Service
-	Worldview   *worldviewapp.Service
-	LLM         *llmapp.Catalog
-	Gateway     *llmapp.GatewayService
-	Budget      *llmapp.Budget
-	Outbox      *outbox.Service
-	Inspiration *inspapp.Service
-	Compliance  *compapp.Service
-	Agent       *agentapp.GovernanceService
+	Content        *contentapp.Service
+	KnowledgeMedia *contentapp.KnowledgeMediaService
+	Outline        *outlineapp.Service
+	Worldview      *worldviewapp.Service
+	LLM            *llmapp.Catalog
+	Gateway        *llmapp.GatewayService
+	Budget         *llmapp.Budget
+	Outbox         *outbox.Service
+	Inspiration    *inspapp.Service
+	Compliance     *compapp.Service
+	Agent          *agentapp.GovernanceService
 }
 
 type contentEventAdapter struct{ app *App }
@@ -89,7 +96,11 @@ func (a *App) registerDomainRoutes(engine *gin.Engine) error {
 	}
 	a.domains.Outline = outline
 	a.domains.Worldview = world
-	validateLLM := func(llmdomain.Kind, []byte) error { return nil }
+	content.SetCopyPort(adapters.ContentCopyAdapter{Outline: outline, World: world})
+	validateLLM, err := llmapp.NewInputValidator(api.CommonJSON, api.LLMSchemasJSON)
+	if err != nil {
+		return err
+	}
 	secrets, err := adapters.NewLLMSecrets()
 	if err != nil {
 		return err
@@ -98,13 +109,47 @@ func (a *App) registerDomainRoutes(engine *gin.Engine) error {
 	if err != nil {
 		return err
 	}
+	providerRouter := llminfra.NewProviderRouter()
+	runtimeRepo, err := llminfra.NewGatewayRuntimeRepository(p.UoW)
+	if err != nil {
+		return err
+	}
+	providerRouter.SetTenantDispatchResolver(runtimeRepo.ResolveDispatch)
+	var redisAdmission *llminfra.RedisAdmission
+	breakerSource := providerRouter.BreakerSnapshot
+	if p.Redis != nil {
+		redisAdmission, err = llminfra.NewRedisAdmission(llminfra.GatewayRedisOptions{Client: p.Redis, Recovery: runtimeRepo, KeyHealth: runtimeRepo})
+		if err != nil {
+			return err
+		}
+		breakerSource = func() []llmdomain.ChannelBreakerSnapshot {
+			return redisAdmission.SnapshotBreakers(context.Background())
+		}
+	}
+	metricsRegistry := metrics.NewRegistry()
+	adapters.RegisterRuntimeGauges(metricsRegistry, version.Version, "", true, p.Redis != nil)
+	database.BindMetrics(metricsRegistry, a.db)
+	llmMetrics := adapters.NewLLMMetrics(metricsRegistry)
+	llmMetrics.SetBreakerSource(breakerSource)
+	providerRouter.SetMetricsRecorder(llmMetrics)
+	p.Metrics = metricsRegistry
+	routeSimulator := llminfra.NewRouteSimulator(p.UoW, breakerSource)
+	if redisAdmission != nil {
+		routeSimulator.SetTenantScopedBreakerChecker(redisAdmission.IsCandidateBreakerOpenForTenant)
+	} else {
+		routeSimulator.SetScopedBreakerChecker(providerRouter.IsCandidateBreakerOpen)
+		routeSimulator.SetTenantScopedBreakerChecker(providerRouter.IsCandidateBreakerOpenForTenant)
+	}
 	llmCatalog, err := llmapp.NewCatalog(llmapp.CatalogOptions{
-		Repository:    llmStore,
-		UoW:           p.UoW,
-		Identity:      adapters.LLMAuthorizer{Service: p.Identity},
-		Secrets:       secrets,
-		ValidateInput: validateLLM,
-		Upstream:      &llminfra.UpstreamModelService{},
+		Repository:     llmStore,
+		UoW:            p.UoW,
+		Identity:       adapters.LLMAuthorizer{Service: p.Identity},
+		Secrets:        secrets,
+		ValidateInput:  validateLLM,
+		Upstream:       &llminfra.UpstreamModelService{},
+		ChannelTester:  llminfra.NewChannelProbeService(p.UoW),
+		RouteSimulator: routeSimulator,
+		BreakerSource:  breakerSource,
 		OnMutation: func(ctx context.Context, m llmapp.Mutation) error {
 			kind := string(m.Kind)
 			if m.Kind == llmdomain.Policies {
@@ -128,35 +173,38 @@ func (a *App) registerDomainRoutes(engine *gin.Engine) error {
 	if err != nil {
 		return err
 	}
-	llmHandler, err := llmhttp.NewHandler(llmhttp.HTTPOptions{Catalog: llmCatalog, Budget: llmBudget, Identity: p.Identity, Idempotency: p.Idempotency, Cursor: p.Cursor})
-	if err != nil {
-		return err
-	}
 	a.domains.LLM = llmCatalog
 	a.domains.Budget = llmBudget
-	llmHandler.Register(engine)
-	providerRouter := llminfra.NewProviderRouter()
-	runtimeRepo, err := llminfra.NewGatewayRuntimeRepository(p.UoW)
-	if err != nil {
-		return err
-	}
-	providerRouter.SetTenantDispatchResolver(runtimeRepo.ResolveDispatch)
 	llmGateway := llmapp.NewGatewayService(providerRouter)
 	// Without Redis, tenant generation remains unavailable rather than bypassing
 	// the durable capacity and budget admission boundary.
-	if p.Redis != nil {
-		admission, err := llminfra.NewRedisAdmission(llminfra.GatewayRedisOptions{Client: p.Redis, Recovery: runtimeRepo, KeyHealth: runtimeRepo})
-		if err != nil {
-			return err
-		}
-		runtime, err := llmapp.NewGatewayRuntime(llmapp.GatewayRuntimeOptions{Budget: llmBudget, Admission: admission, Repository: runtimeRepo, UoW: p.UoW})
+	if redisAdmission != nil {
+		runtime, err := llmapp.NewGatewayRuntime(llmapp.GatewayRuntimeOptions{Budget: llmBudget, Admission: redisAdmission, Repository: runtimeRepo, UoW: p.UoW})
 		if err != nil {
 			return err
 		}
 		llmGateway.SetRuntime(runtime)
 	}
 	a.domains.Gateway = llmGateway
+	llmHandler, err := llmhttp.NewHandler(llmhttp.HTTPOptions{Catalog: llmCatalog, Budget: llmBudget, Gateway: llmGateway, Files: p.Files, Identity: p.Identity, Idempotency: p.Idempotency, Cursor: p.Cursor})
+	if err != nil {
+		return err
+	}
+	llmHandler.Register(engine)
 	contenthttp.New(content).RegisterRoutes(engine)
+	knowledgeLLM := adapters.NewKnowledgeLLM(llmGateway, llmCatalog)
+	knowledgeMedia, err := contentapp.NewKnowledgeMediaService(contentapp.KnowledgeMediaOptions{
+		Repo:      contentinfra.NewKnowledgeMediaRepository(p.UoW),
+		UoW:       p.UoW,
+		Identity:  p.Identity,
+		Embedding: knowledgeLLM,
+		Rerank:    knowledgeLLM,
+	})
+	if err != nil {
+		return err
+	}
+	a.domains.KnowledgeMedia = knowledgeMedia
+	contenthttp.RegisterKnowledgeMediaRoutes(engine, knowledgeMedia)
 	handler, err := outlinehttp.NewHandler(outlinehttp.Options{Service: outline, Identity: p.Identity, Idempotency: p.Idempotency, Cursor: p.Cursor})
 	if err != nil {
 		return err
@@ -173,6 +221,9 @@ func (a *App) registerDomainRoutes(engine *gin.Engine) error {
 		Cursor:      p.Cursor,
 		Files:       adapters.InspirationFiles{Service: p.Files, Content: content},
 		Generation:  adapters.NewInspirationGeneration(llmGateway, llmCatalog),
+		OnMutation: func(ctx context.Context, m inspapp.Mutation) error {
+			return a.recordDomainMutation(ctx, "inspiration", m.Action, m.Principal, m.ResourceKind, m.ResourceID, "", m.Revision)
+		},
 	})
 	if err != nil {
 		return err
@@ -226,6 +277,59 @@ func (a *App) registerDomainRoutes(engine *gin.Engine) error {
 	if err != nil {
 		return err
 	}
+	agentGovService.SetMCPSecretSealer(agentinfra.MCPSecretSealer{})
+	agentGovService.SetMCPInspector(agentinfra.NewMCPServerInspector(agentAllowlist))
+	if p.Audit != nil {
+		auditStore := p.Audit
+		agentGovService.SetMCPAuditHook(func(ctx context.Context, principal identity.Principal, ev agentapp.MCPAuditEvent) error {
+			if !scope.ValidID(principal.TenantID) || !scope.ValidID(principal.UserID) {
+				return nil
+			}
+			requestID, traceID := correlation(ctx)
+			var resourceID *string
+			if scope.ValidID(ev.ServerID) {
+				sid := ev.ServerID
+				resourceID = &sid
+			}
+			var changes []audit.SafeChange
+			if strings.TrimSpace(ev.ServerTitle) != "" {
+				title := strings.TrimSpace(ev.ServerTitle)
+				changes = appendSafeMCPChange(changes, "mcp_server", title)
+			}
+			if ev.Enabled != nil {
+				val := strconv.FormatBool(*ev.Enabled)
+				changes = append(changes, audit.SafeChange{Field: "enabled", After: &val})
+			}
+			if ev.SyncedCount != nil {
+				val := strconv.Itoa(*ev.SyncedCount)
+				changes = append(changes, audit.SafeChange{Field: "synced_count", After: &val})
+			}
+			if ev.Revision > 0 {
+				rev := strconv.FormatInt(ev.Revision, 10)
+				changes = append(changes, audit.SafeChange{Field: "revision", After: &rev})
+			}
+			audience := principal.Audience
+			if audience != "admin" && audience != "creator" && audience != "system" {
+				audience = "admin"
+			}
+			outcome := ev.Outcome
+			if outcome != "succeeded" && outcome != "denied" && outcome != "failed" {
+				outcome = "succeeded"
+			}
+			_, err := auditStore.Append(ctx, audit.Record{
+				TenantID:    principal.TenantID,
+				ActorID:     &principal.UserID,
+				Audience:    audience,
+				Action:      ev.Action,
+				Outcome:     outcome,
+				ResourceID:  resourceID,
+				RequestID:   requestID,
+				TraceID:     traceID,
+				SafeChanges: changes,
+			})
+			return err
+		})
+	}
 	a.domains.Agent = agentGovService
 
 	agentRunRepo, err := agentinfra.NewRunRepository(p.UoW)
@@ -253,12 +357,49 @@ func (a *App) registerDomainRoutes(engine *gin.Engine) error {
 	if err != nil {
 		return err
 	}
-	agentToolExecutor := agentinfra.NewToolExecutor(agentRepo)
+	agentRunService.SetModelPreferenceValidator(agentModelGateway)
+	searchProviderRepo := agentinfra.NewSearchProviderRepository(p.UoW)
+	agentGovService.SetSearchProviderRepository(searchProviderRepo)
+	agentGovService.SetSearchKeySealer(agentinfra.WebSearchKeySealer{})
+	var webSearchCfg agentinfra.WebSearchConfig
+	if a.config != nil {
+		webSearchCfg = agentinfra.WebSearchConfig{
+			BochaAPIKeys:     a.config.WebSearch.BochaAPIKeys,
+			SearxngURLs:      a.config.WebSearch.SearxngURLs,
+			TavilyAPIKeys:    a.config.WebSearch.TavilyAPIKeys,
+			ExaAPIKeys:       a.config.WebSearch.ExaAPIKeys,
+			AnySearchAPIKeys: a.config.WebSearch.AnySearchAPIKeys,
+			JinaAPIKeys:      a.config.WebSearch.JinaAPIKeys,
+			SerperAPIKeys:    a.config.WebSearch.SerperAPIKeys,
+			BraveAPIKeys:     a.config.WebSearch.BraveAPIKeys,
+			FirecrawlAPIKeys: a.config.WebSearch.FirecrawlAPIKeys,
+			FirecrawlBaseURL: a.config.WebSearch.FirecrawlBaseURL,
+		}
+	}
+	agentToolExecutor := agentinfra.NewToolExecutorWithWebSearch(agentRepo, webSearchCfg)
+	agentToolExecutor.SetMCPAllowlist(agentAllowlist)
+	agentToolExecutor.SetSearchProviderRepo(searchProviderRepo)
+	agentToolExecutor.SetNovelWorkspace(adapters.AgentNovelWorkspace{
+		Content:        content,
+		KnowledgeMedia: knowledgeMedia,
+		Outline:        outline,
+		Worldview:      world,
+		LLM:            llmGateway,
+		Catalog:        llmCatalog,
+		Files:          p.Files,
+		RunRepo:        agentRunRepo,
+		WorkspacePrefs: agentRepo,
+	})
 	agentGovService.SetBuiltinToolCatalog(agentToolExecutor)
+	agentGovService.SetWebSearchTester(agentToolExecutor.WebSearchTester())
 	agentScheduler, err := agentapp.NewScheduler(agentRunRepo, agentRepo, agentJobs, agentModelGateway, agentToolExecutor, agentRunService, p.UoW)
 	if err != nil {
 		return err
 	}
+	agentScheduler.SetToolGuard(adapters.NewAgentToolGuard(llmGateway, llmCatalog))
+	contextCompiler := adapters.NewAgentContextCompiler(content, knowledgeMedia, outline, world, inspService)
+	contextCompiler.SetWorkspacePrefsRepo(agentRepo)
+	agentScheduler.SetContextCompiler(contextCompiler)
 	a.agentScheduler = agentScheduler
 	a.activateAgentTools = func() { agentGovService.SetToolExecutionStatus(agentToolExecutor.ToolExecutionStatus) }
 	a.deactivateAgentTools = func() { agentGovService.SetToolExecutionStatus(nil) }
@@ -321,5 +462,5 @@ var outlineActions = map[string]string{
 	"createBeat": "outline.beat_created", "updateBeat": "outline.beat_updated", "deleteBeat": "outline.beat_deleted", "restoreBeat": "outline.beat_restored",
 	"createScene": "outline.scene_created", "updateScene": "outline.scene_updated", "deleteScene": "outline.scene_deleted", "restoreScene": "outline.scene_restored",
 	"createClue": "outline.clue_created", "updateClue": "outline.clue_updated", "deleteClue": "outline.clue_deleted", "restoreClue": "outline.clue_restored", "transitionClue": "outline.clue_transitioned",
-	"reorder": "outline.reordered", "cloneSnapshot": "outline.snapshot_cloned",
+	"reorder": "outline.reordered", "cloneSnapshot": "outline.snapshot_cloned", "purgeNovel": "outline.novel_purged",
 }

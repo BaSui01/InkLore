@@ -5,6 +5,7 @@ import (
 	"InkLore/internal/platform/identity"
 	"InkLore/internal/platform/scope"
 	"context"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -17,6 +18,30 @@ func (s *GovernanceService) CreateDefinition(ctx context.Context, p identity.Pri
 	}
 	if err := d.ValidateDefinition(input.DefinitionKey, input.Title, input.SystemInstruction, input.TaskKinds, input.ToolVersionIDs); err != nil {
 		return nil, err
+	}
+
+	isOrchestrator := input.IsOrchestrator || input.IsDefaultOrchestrator
+	roleInput := input.NodeRole
+	if input.IsDefaultOrchestrator && strings.TrimSpace(roleInput) == "" {
+		roleInput = string(d.RoleSupervisor)
+	}
+	nodeRole, err := d.NormalizeNodeRole(roleInput, isOrchestrator, input.TaskKinds)
+	if err != nil {
+		return nil, err
+	}
+
+	var defaultWorkflowID *string
+	if input.DefaultWorkflowID != nil {
+		wfID := strings.TrimSpace(*input.DefaultWorkflowID)
+		if wfID != "" {
+			if !scope.ValidID(wfID) {
+				return nil, d.ErrValidationFailed(map[string]any{"reason": "invalid default_workflow_id"})
+			}
+			if _, _, wfErr := s.repo.GetWorkflow(ctx, p.TenantID, wfID); wfErr != nil {
+				return nil, d.ErrInvalidConfiguration(map[string]any{"reason": "default_workflow_id not found in tenant"})
+			}
+			defaultWorkflowID = &wfID
+		}
 	}
 
 	if len(input.ToolVersionIDs) > 0 {
@@ -34,15 +59,19 @@ func (s *GovernanceService) CreateDefinition(ctx context.Context, p identity.Pri
 	now := time.Now().UTC()
 
 	def := &d.AgentDefinition{
-		ID:               defID,
-		TenantID:         p.TenantID,
-		CreatedAt:        now,
-		UpdatedAt:        now,
-		Revision:         1,
-		DefinitionKey:    input.DefinitionKey,
-		Title:            input.Title,
-		Enabled:          input.Enabled,
-		CurrentVersionID: &verID,
+		ID:                    defID,
+		TenantID:              p.TenantID,
+		CreatedAt:             now,
+		UpdatedAt:             now,
+		Revision:              1,
+		DefinitionKey:         input.DefinitionKey,
+		Title:                 input.Title,
+		Enabled:               input.Enabled,
+		NodeRole:              nodeRole,
+		IsOrchestrator:        isOrchestrator,
+		IsDefaultOrchestrator: input.IsDefaultOrchestrator,
+		DefaultWorkflowID:     defaultWorkflowID,
+		CurrentVersionID:      &verID,
 	}
 
 	ver := &d.DefinitionVersion{
@@ -57,7 +86,7 @@ func (s *GovernanceService) CreateDefinition(ctx context.Context, p identity.Pri
 		TaskKinds:         input.TaskKinds,
 	}
 
-	err := s.manager.Within(ctx, func(txctx context.Context) error {
+	err = s.manager.Within(ctx, func(txctx context.Context) error {
 		return s.repo.CreateDefinition(txctx, p.TenantID, def, ver)
 	})
 	if err != nil {
@@ -68,22 +97,38 @@ func (s *GovernanceService) CreateDefinition(ctx context.Context, p identity.Pri
 	if def.Enabled {
 		pubStatus = d.PublicationStatusPublished
 	}
+	canDelegate := s.hasDelegationTool(ctx, p.TenantID, ver.ToolVersionIDs)
 
 	return &d.DefinitionView{
-		ID:                def.ID,
-		Revision:          def.Revision,
-		CreatedAt:         def.CreatedAt,
-		UpdatedAt:         def.UpdatedAt,
-		DefinitionKey:     def.DefinitionKey,
-		Title:             def.Title,
-		Enabled:           def.Enabled,
-		SystemInstruction: ver.SystemInstruction,
-		ToolVersionIDs:    ver.ToolVersionIDs,
-		TaskKinds:         ver.TaskKinds,
-		CurrentVersionID:  ver.ID,
-		Version:           ver.Version,
-		PublicationStatus: pubStatus,
+		ID:                    def.ID,
+		Revision:              def.Revision,
+		CreatedAt:             def.CreatedAt,
+		UpdatedAt:             def.UpdatedAt,
+		DefinitionKey:         def.DefinitionKey,
+		Title:                 def.Title,
+		Enabled:               def.Enabled,
+		NodeRole:              def.NodeRole,
+		IsOrchestrator:        def.IsOrchestrator,
+		IsDefaultOrchestrator: def.IsDefaultOrchestrator,
+		DefaultWorkflowID:     def.DefaultWorkflowID,
+		CanDelegate:           canDelegate,
+		SystemInstruction:     ver.SystemInstruction,
+		ToolVersionIDs:        ver.ToolVersionIDs,
+		TaskKinds:             ver.TaskKinds,
+		CurrentVersionID:      ver.ID,
+		Version:               ver.Version,
+		PublicationStatus:     pubStatus,
 	}, nil
+}
+
+func (s *GovernanceService) hasDelegationTool(ctx context.Context, tenantID string, toolVersionIDs []string) bool {
+	for _, vid := range toolVersionIDs {
+		tool, _, err := s.repo.GetToolVersion(ctx, tenantID, vid)
+		if err == nil && tool != nil && tool.Enabled && tool.DeletedAt == nil && tool.ToolKey == d.SubagentDelegationToolKey {
+			return true
+		}
+	}
+	return false
 }
 
 // GetDefinition returns the definition and its current version.
@@ -104,21 +149,27 @@ func (s *GovernanceService) GetDefinition(ctx context.Context, p identity.Princi
 	if def.Enabled {
 		pubStatus = d.PublicationStatusPublished
 	}
+	canDelegate := s.hasDelegationTool(ctx, p.TenantID, ver.ToolVersionIDs)
 
 	return &d.DefinitionView{
-		ID:                def.ID,
-		Revision:          def.Revision,
-		CreatedAt:         def.CreatedAt,
-		UpdatedAt:         def.UpdatedAt,
-		DefinitionKey:     def.DefinitionKey,
-		Title:             def.Title,
-		Enabled:           def.Enabled,
-		SystemInstruction: ver.SystemInstruction,
-		ToolVersionIDs:    ver.ToolVersionIDs,
-		TaskKinds:         ver.TaskKinds,
-		CurrentVersionID:  ver.ID,
-		Version:           ver.Version,
-		PublicationStatus: pubStatus,
+		ID:                    def.ID,
+		Revision:              def.Revision,
+		CreatedAt:             def.CreatedAt,
+		UpdatedAt:             def.UpdatedAt,
+		DefinitionKey:         def.DefinitionKey,
+		Title:                 def.Title,
+		Enabled:               def.Enabled,
+		NodeRole:              def.NodeRole,
+		IsOrchestrator:        def.IsOrchestrator,
+		IsDefaultOrchestrator: def.IsDefaultOrchestrator,
+		DefaultWorkflowID:     def.DefaultWorkflowID,
+		CanDelegate:           canDelegate,
+		SystemInstruction:     ver.SystemInstruction,
+		ToolVersionIDs:        ver.ToolVersionIDs,
+		TaskKinds:             ver.TaskKinds,
+		CurrentVersionID:      ver.ID,
+		Version:               ver.Version,
+		PublicationStatus:     pubStatus,
 	}, nil
 }
 
@@ -153,6 +204,30 @@ func (s *GovernanceService) UpdateDefinition(ctx context.Context, p identity.Pri
 		return nil, err
 	}
 
+	isOrchestrator := input.IsOrchestrator || input.IsDefaultOrchestrator
+	roleInput := input.NodeRole
+	if input.IsDefaultOrchestrator && strings.TrimSpace(roleInput) == "" {
+		roleInput = string(d.RoleSupervisor)
+	}
+	nodeRole, err := d.NormalizeNodeRole(roleInput, isOrchestrator, input.TaskKinds)
+	if err != nil {
+		return nil, err
+	}
+
+	var defaultWorkflowID *string
+	if input.DefaultWorkflowID != nil {
+		wfID := strings.TrimSpace(*input.DefaultWorkflowID)
+		if wfID != "" {
+			if !scope.ValidID(wfID) {
+				return nil, d.ErrValidationFailed(map[string]any{"reason": "invalid default_workflow_id"})
+			}
+			if _, _, wfErr := s.repo.GetWorkflow(ctx, p.TenantID, wfID); wfErr != nil {
+				return nil, d.ErrInvalidConfiguration(map[string]any{"reason": "default_workflow_id not found in tenant"})
+			}
+			defaultWorkflowID = &wfID
+		}
+	}
+
 	if len(input.ToolVersionIDs) > 0 {
 		exists, err := s.repo.CheckToolVersionsExist(ctx, p.TenantID, input.ToolVersionIDs)
 		if err != nil {
@@ -165,7 +240,7 @@ func (s *GovernanceService) UpdateDefinition(ctx context.Context, p identity.Pri
 
 	var updatedView *d.DefinitionView
 
-	err := s.manager.Within(ctx, func(txctx context.Context) error {
+	err = s.manager.Within(ctx, func(txctx context.Context) error {
 		currentDef, currentVer, err := s.repo.GetDefinition(txctx, p.TenantID, id)
 		if err != nil {
 			return err
@@ -193,6 +268,10 @@ func (s *GovernanceService) UpdateDefinition(ctx context.Context, p identity.Pri
 
 		currentDef.Title = input.Title
 		currentDef.Enabled = input.Enabled
+		currentDef.NodeRole = nodeRole
+		currentDef.IsOrchestrator = isOrchestrator
+		currentDef.IsDefaultOrchestrator = input.IsDefaultOrchestrator
+		currentDef.DefaultWorkflowID = defaultWorkflowID
 		currentDef.CurrentVersionID = &newVerID
 		currentDef.UpdatedAt = now
 
@@ -204,21 +283,27 @@ func (s *GovernanceService) UpdateDefinition(ctx context.Context, p identity.Pri
 		if currentDef.Enabled {
 			pubStatus = d.PublicationStatusPublished
 		}
+		canDelegate := s.hasDelegationTool(txctx, p.TenantID, newVer.ToolVersionIDs)
 
 		updatedView = &d.DefinitionView{
-			ID:                currentDef.ID,
-			Revision:          currentDef.Revision + 1,
-			CreatedAt:         currentDef.CreatedAt,
-			UpdatedAt:         now,
-			DefinitionKey:     currentDef.DefinitionKey,
-			Title:             currentDef.Title,
-			Enabled:           currentDef.Enabled,
-			SystemInstruction: newVer.SystemInstruction,
-			ToolVersionIDs:    newVer.ToolVersionIDs,
-			TaskKinds:         newVer.TaskKinds,
-			CurrentVersionID:  newVer.ID,
-			Version:           newVer.Version,
-			PublicationStatus: pubStatus,
+			ID:                    currentDef.ID,
+			Revision:              currentDef.Revision + 1,
+			CreatedAt:             currentDef.CreatedAt,
+			UpdatedAt:             now,
+			DefinitionKey:         currentDef.DefinitionKey,
+			Title:                 currentDef.Title,
+			Enabled:               currentDef.Enabled,
+			NodeRole:              currentDef.NodeRole,
+			IsOrchestrator:        currentDef.IsOrchestrator,
+			IsDefaultOrchestrator: currentDef.IsDefaultOrchestrator,
+			DefaultWorkflowID:     currentDef.DefaultWorkflowID,
+			CanDelegate:           canDelegate,
+			SystemInstruction:     newVer.SystemInstruction,
+			ToolVersionIDs:        newVer.ToolVersionIDs,
+			TaskKinds:             newVer.TaskKinds,
+			CurrentVersionID:      newVer.ID,
+			Version:               newVer.Version,
+			PublicationStatus:     pubStatus,
 		}
 		return nil
 	})

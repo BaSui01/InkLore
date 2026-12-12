@@ -7,5 +7,10 @@
   "types": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@inklore/contracts": "workspace:*",
+    "@inklore/i18n": "workspace:*",
+    "@lobehub/icons-static-svg": "^1.107.0"
   }
 }

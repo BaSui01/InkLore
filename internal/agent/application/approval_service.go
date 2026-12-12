@@ -118,6 +118,9 @@ func (s *ApprovalService) GetApproval(ctx context.Context, p identity.Principal,
 		NodeID:         app.NodeID,
 		OwnerUserID:    app.OwnerUserID,
 		ToolVersionID:  app.ToolVersionID,
+		ToolKey:        app.ToolKey,
+		ToolTitle:      app.ToolTitle,
+		SideEffect:     app.SideEffect,
 		ArgumentsHash:  app.ArgumentsHash,
 		ArgumentsJSON:  argsJSON,
 		SourceRevision: app.SourceRevision,
@@ -165,7 +168,9 @@ func (s *ApprovalService) Approve(
 	// Expiry check (PG now() / server time)
 	now := time.Now().UTC()
 	if now.After(app.ExpiresAt) {
-		_ = s.repo.CancelApproval(ctx, p.TenantID, approvalID, app.Revision, "expired")
+		_ = s.manager.Within(ctx, func(tx context.Context) error {
+			return s.repo.CancelApproval(tx, p.TenantID, approvalID, app.Revision, "expired")
+		})
 		return nil, d.ErrApprovalExpired(map[string]any{"expires_at": app.ExpiresAt})
 	}
 
@@ -205,7 +210,10 @@ func (s *ApprovalService) Approve(
 			expectedHash = *run.SourceHash
 		}
 		unchanged, err := s.resources.VerifySourceUnchanged(ctx, p, run.TaskKind, resRef, app.SourceRevision, expectedHash)
-		if err != nil || !unchanged {
+		if err != nil {
+			return nil, err
+		}
+		if !unchanged {
 			sourceUnchanged = false
 		}
 	} else if in.SourceRevision > 0 && in.SourceRevision != app.SourceRevision {
@@ -214,15 +222,22 @@ func (s *ApprovalService) Approve(
 
 	// If source changed, execute committed error: cancel ticket, fail node and run, return 409
 	if !sourceUnchanged {
-		_ = s.manager.Within(ctx, func(tx context.Context) error {
-			_ = s.repo.CancelApproval(tx, p.TenantID, approvalID, app.Revision, "source_changed")
-			node, err := s.repo.GetNodeByID(tx, p.TenantID, app.RunID, app.NodeID)
-			if err == nil {
-				_ = s.repo.UpdateNodeStatus(tx, p.TenantID, node.ID, node.Revision, d.NodeStatusFailed)
+		if cleanupErr := s.manager.Within(ctx, func(tx context.Context) error {
+			if err := s.repo.CancelApproval(tx, p.TenantID, approvalID, app.Revision, "source_changed"); err != nil {
+				return err
 			}
-			_, _ = s.runs.Terminate(tx, p.TenantID, app.RunID, run.Revision, d.RunStatusFailed, "", "agent.approval_source_changed", false, nil)
-			return nil
-		})
+			node, err := s.repo.GetNodeByID(tx, p.TenantID, app.RunID, app.NodeID)
+			if err != nil {
+				return err
+			}
+			if err := s.repo.UpdateNodeStatus(tx, p.TenantID, node.ID, node.Revision, d.NodeStatusFailed); err != nil {
+				return err
+			}
+			_, err = s.runs.Terminate(tx, p.TenantID, app.RunID, run.Revision, d.RunStatusFailed, "", "agent.approval_source_changed", false, nil)
+			return err
+		}); cleanupErr != nil {
+			return nil, cleanupErr
+		}
 		return nil, d.ErrApprovalSourceChanged(map[string]any{
 			"approval_id":     approvalID,
 			"source_revision": app.SourceRevision,
@@ -253,11 +268,14 @@ func (s *ApprovalService) Approve(
 		if err != nil {
 			return err
 		}
-		nodePayload, _ := json.Marshal(d.NodeUpdatedPayload{
+		nodePayload, err := json.Marshal(d.NodeUpdatedPayload{
 			NodeID: node.ID,
 			Status: d.NodeStatusReady,
 		})
-		_ = s.repo.AppendEvent(tx, p.TenantID, &d.AgentRunEvent{
+		if err != nil {
+			return err
+		}
+		if err := s.repo.AppendEvent(tx, p.TenantID, &d.AgentRunEvent{
 			ID:        uuid.NewString(),
 			TenantID:  p.TenantID,
 			CreatedAt: now,
@@ -267,7 +285,9 @@ func (s *ApprovalService) Approve(
 			EventName: "node.updated",
 			Payload:   nodePayload,
 			ExpiresAt: now.Add(7 * 24 * time.Hour),
-		})
+		}); err != nil {
+			return err
+		}
 
 		// Check if run was waiting_approval
 		if run.Status == d.RunStatusWaitingApproval {
@@ -278,7 +298,9 @@ func (s *ApprovalService) Approve(
 
 		// Wake the platform job so a worker can claim it and execute Act phase
 		if s.jobs != nil && run.PlatformJobID != "" {
-			_ = s.jobs.WakeRunJob(tx, p.TenantID, run.PlatformJobID)
+			if err := s.jobs.WakeRunJob(tx, p.TenantID, run.PlatformJobID); err != nil {
+				return err
+			}
 		}
 
 		return nil
@@ -304,6 +326,9 @@ func (s *ApprovalService) Approve(
 		NodeID:         app.NodeID,
 		OwnerUserID:    app.OwnerUserID,
 		ToolVersionID:  app.ToolVersionID,
+		ToolKey:        app.ToolKey,
+		ToolTitle:      app.ToolTitle,
+		SideEffect:     app.SideEffect,
 		ArgumentsHash:  app.ArgumentsHash,
 		ArgumentsJSON:  argsJSON,
 		SourceRevision: app.SourceRevision,
@@ -343,6 +368,9 @@ func (s *ApprovalService) Reject(
 
 	now := time.Now().UTC()
 	if now.After(app.ExpiresAt) {
+		_ = s.manager.Within(ctx, func(tx context.Context) error {
+			return s.repo.CancelApproval(tx, p.TenantID, approvalID, app.Revision, "expired")
+		})
 		return nil, d.ErrApprovalExpired(map[string]any{"expires_at": app.ExpiresAt})
 	}
 
@@ -381,6 +409,9 @@ func (s *ApprovalService) Reject(
 		NodeID:         app.NodeID,
 		OwnerUserID:    app.OwnerUserID,
 		ToolVersionID:  app.ToolVersionID,
+		ToolKey:        app.ToolKey,
+		ToolTitle:      app.ToolTitle,
+		SideEffect:     app.SideEffect,
 		ArgumentsHash:  app.ArgumentsHash,
 		ArgumentsJSON:  argsJSON,
 		SourceRevision: app.SourceRevision,

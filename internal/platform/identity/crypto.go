@@ -21,7 +21,7 @@ import (
 )
 
 const PasswordCost = 12
-const AccessLifetime = 15 * time.Minute
+const AccessLifetime = 2 * time.Hour
 const SessionLifetime = 30 * 24 * time.Hour
 
 func New(manager *uow.Manager, options Options) (*Service, error) {
@@ -39,11 +39,11 @@ func New(manager *uow.Manager, options Options) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Service{manager: manager, jwtKey: bytes.Clone(options.JWTKey), csrfKey: bytes.Clone(options.CSRFKey), limiter: options.Limiter, memory: newMemoryLimiter(), dummyHash: hash, onEvent: options.OnEvent}, nil
+	return &Service{manager: manager, jwtKey: bytes.Clone(options.JWTKey), csrfKey: bytes.Clone(options.CSRFKey), limiter: options.Limiter, memory: newMemoryLimiter(), cache: newAuthCache(options.Cache), dummyHash: hash, onEvent: options.OnEvent}, nil
 }
 func ValidatePassword(password string) error {
 	if !utf8.ValidString(password) || utf8.RuneCountInString(password) < 6 || len(password) > 72 {
-		return invalid()
+		return invalidField("/password", "invalid_length")
 	}
 	return nil
 }
@@ -54,7 +54,12 @@ func HashPassword(password string) (string, error) {
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), PasswordCost)
 	return string(hash), err
 }
-func invalid() error              { return apperrors.Contract(400, "platform.validation_failed", nil) }
+func invalid() error { return apperrors.Contract(400, "platform.validation_failed", nil) }
+func invalidField(field, reason string) error {
+	return apperrors.Contract(400, "platform.validation_failed", map[string]any{
+		"field_errors": []map[string]string{{"field": field, "reason": reason}},
+	})
+}
 func unauthenticated() error      { return apperrors.Contract(401, "auth.unauthenticated", nil) }
 func forbidden() error            { return apperrors.Contract(403, "auth.forbidden", nil) }
 func credentials() error          { return apperrors.Contract(401, "auth.invalid_credentials", nil) }

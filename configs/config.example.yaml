@@ -60,14 +60,3 @@ logging:
   format: text
   output: stdout
 
-# Agent 辅助任务绑定（INK-050）：上下文压缩的辅助模型。
-# 模型只按 model_key 声明，运行时到 Provider 注册表（llm_models/llm_providers）解析；
-# 注册表里没有该模型时会告警并降级为本地确定性交接文档，不影响主流程。
-agent_auxiliary:
-  compression:
-    enabled: false
-    model_key: gpt-4o
-    system_prompt: ""
-    user_prompt: ""
-    max_tokens: 1024
-    temperature: 0.2

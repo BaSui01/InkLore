@@ -172,14 +172,33 @@
       "anyOf": [
        {
         "type": "string",
-        "maxLength": 4000
+        "maxLength": 8000
        },
        {
         "type": "array",
         "maxItems": 20,
         "items": {
          "type": "string",
-         "maxLength": 200
+         "maxLength": 4000
+        }
+       },
+       {
+        "type": "object",
+        "additionalProperties": {
+         "anyOf": [
+          {
+           "type": "string",
+           "maxLength": 8000
+          },
+          {
+           "type": "array",
+           "maxItems": 20,
+           "items": {
+            "type": "string",
+            "maxLength": 4000
+           }
+          }
+         ]
         }
        }
       ]
@@ -328,12 +347,12 @@
        "minLength": {
         "type": "integer",
         "minimum": 0,
-        "maximum": 4000
+        "maximum": 8000
        },
        "maxLength": {
         "type": "integer",
         "minimum": 1,
-        "maximum": 4000
+        "maximum": 8000
        }
       },
       "required": [
@@ -361,6 +380,107 @@
     "required": [
      "value",
      "label_key"
+    ],
+    "additionalProperties": false
+   },
+   "AnsweredQuestion": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "$ref": "./common.json#/components/schemas/UUID"
+     },
+     "run_id": {
+      "$ref": "./common.json#/components/schemas/UUID"
+     },
+     "node_id": {
+      "$ref": "./common.json#/components/schemas/UUID"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "answered"
+      ]
+     },
+     "title_key": {
+      "type": "string",
+      "maxLength": 160
+     },
+     "help_key": {
+      "type": "string",
+      "maxLength": 160
+     },
+     "context_summary": {
+      "type": "string",
+      "maxLength": 2000
+     },
+     "response_schema": {
+      "type": "object"
+     },
+     "options": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+       "$ref": "#/components/schemas/QuestionOption"
+      }
+     },
+     "answered_at": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time"
+     },
+     "answer": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 8000
+       },
+       {
+        "type": "array",
+        "maxItems": 20,
+        "items": {
+         "type": "string",
+         "maxLength": 4000
+        }
+       },
+       {
+        "type": "object",
+        "additionalProperties": {
+         "anyOf": [
+          {
+           "type": "string",
+           "maxLength": 8000
+          },
+          {
+           "type": "array",
+           "maxItems": 20,
+           "items": {
+            "type": "string",
+            "maxLength": 4000
+           }
+          }
+         ]
+        }
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "required": [
+     "id",
+     "run_id",
+     "node_id",
+     "status",
+     "title_key",
+     "help_key",
+     "context_summary",
+     "response_schema",
+     "options",
+     "answered_at",
+     "answer"
     ],
     "additionalProperties": false
    }

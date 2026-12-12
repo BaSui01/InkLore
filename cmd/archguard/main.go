@@ -18,6 +18,7 @@ package main
 import (
 	"flag"
 	"fmt"
+	"go/ast"
 	"go/parser"
 	"go/token"
 	"os"
@@ -71,6 +72,9 @@ var allRules = []ruleMeta{
 	{"G2", "platform 反向依赖业务域"},
 	{"G3", "单文件体积不超过 500KiB"},
 	{"G5", "Go 源文件可解析"},
+	{"G6", "LLM 环境变量禁令"},
+	{"G7", "禁止废弃 LLM 协议字符串回流"},
+	{"G8", "禁止 errors.Is 对比函数调用返回的新错误指针"},
 }
 
 func main() {
@@ -89,9 +93,7 @@ func main() {
 		os.Exit(2)
 	}
 
-	violations := make([]violation, 0)
-	violations = append(violations, checkFileSizes(root, files)...)
-	violations = append(violations, checkImports(root, files)...)
+	violations := runAllChecks(root, files)
 
 	report(violations)
 	if *showReachability {
@@ -100,6 +102,15 @@ func main() {
 	if len(violations) > 0 {
 		os.Exit(1)
 	}
+}
+
+func runAllChecks(root string, files []string) []violation {
+	violations := make([]violation, 0)
+	violations = append(violations, checkFileSizes(root, files)...)
+	violations = append(violations, checkImports(root, files)...)
+	violations = append(violations, checkEnvExampleLLMEnvGuardrail(root, files)...)
+	violations = append(violations, checkASTGuardrails(root, files)...)
+	return violations
 }
 
 func moduleRoot() (string, error) {
@@ -227,6 +238,164 @@ func ownerDomain(relPath string) string {
 		return parts[1]
 	}
 	return ""
+}
+
+var allowedLLMEnvNames = map[string]bool{
+	"LLM_SECRET_BINDINGS":                  true,
+	"LLM_SECRET_PEPPER":                    true,
+	"LLM_SECRET_ENC_KEY":                   true,
+	"IMAGE_UPSTREAM_GLOBAL_RATE_LIMIT_RPM": true,
+	"INKLORE_LLM_STRICT_GATEWAY_ONLY":      true,
+}
+
+var forbiddenLLMEnvPrefixes = []string{
+	"OPENAI_",
+	"ANTHROPIC_",
+	"GEMINI_",
+	"DEEPSEEK_",
+	"OLLAMA_",
+	"EMBEDDING_",
+	"LLM_MODEL",
+	"LLM_PROVIDER",
+	"LLM_CHANNEL",
+	"LLM_ENDPOINT",
+	"LLM_BASE_URL",
+	"LLM_API_KEY",
+	"WRITING_MODEL",
+	"SUMMARY_MODEL",
+	"FALLBACK_MODEL",
+}
+
+func isForbiddenLLMEnvName(key string) bool {
+	upper := strings.ToUpper(strings.TrimSpace(key))
+	if upper == "" || allowedLLMEnvNames[upper] {
+		return false
+	}
+	for _, prefix := range forbiddenLLMEnvPrefixes {
+		if strings.HasPrefix(upper, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func checkEnvExampleLLMEnvGuardrail(root string, files []string) []violation {
+	vs := make([]violation, 0)
+	for _, f := range files {
+		if f != ".env.example" {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(f)))
+		if err != nil {
+			continue
+		}
+		for idx, rawLine := range strings.Split(string(raw), "\n") {
+			line := strings.TrimSpace(rawLine)
+			if line == "" || strings.HasPrefix(line, "#") {
+				continue
+			}
+			eq := strings.IndexByte(line, '=')
+			if eq <= 0 {
+				continue
+			}
+			key := strings.TrimSpace(line[:eq])
+			if isForbiddenLLMEnvName(key) {
+				vs = append(vs, violation{
+					Rule:   "G6",
+					File:   fmt.Sprintf("%s:%d", f, idx+1),
+					Detail: fmt.Sprintf("禁止在 .env.example 中声明 LLM 模型/供应商/渠道环境变量 %q", key),
+				})
+			}
+		}
+	}
+	return vs
+}
+
+var forbiddenLLMProtocols = map[string]bool{
+	"ollama":              true,
+	"gemini_openai":       true,
+	"openai_decisions":    true,
+	"openai_image":        true,
+	"gemini_decisions":    true,
+	"openai_responses":    true,
+	"gemini_interactions": true,
+}
+
+func checkASTGuardrails(root string, files []string) []violation {
+	fset := token.NewFileSet()
+	vs := make([]violation, 0)
+	for _, f := range files {
+		if !strings.HasSuffix(f, ".go") || strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		if !strings.HasPrefix(f, "internal/") && !strings.HasPrefix(f, "cmd/") {
+			continue
+		}
+		if strings.HasPrefix(f, "cmd/archguard/") {
+			continue
+		}
+		abs := filepath.Join(root, filepath.FromSlash(f))
+		astFile, err := parser.ParseFile(fset, abs, nil, 0)
+		if err != nil {
+			continue // G5 handles parse errors
+		}
+		ast.Inspect(astFile, func(n ast.Node) bool {
+			switch node := n.(type) {
+			case *ast.CallExpr:
+				sel, ok := node.Fun.(*ast.SelectorExpr)
+				if !ok {
+					return true
+				}
+				pkgIdent, ok := sel.X.(*ast.Ident)
+				if !ok {
+					return true
+				}
+				// G6: os.Getenv("...") / os.LookupEnv("...") with forbidden LLM env var names
+				if pkgIdent.Name == "os" && (sel.Sel.Name == "Getenv" || sel.Sel.Name == "LookupEnv") && len(node.Args) >= 1 {
+					if lit, ok := node.Args[0].(*ast.BasicLit); ok && lit.Kind == token.STRING {
+						if envKey, unquoteErr := strconv.Unquote(lit.Value); unquoteErr == nil && isForbiddenLLMEnvName(envKey) {
+							pos := fset.Position(node.Pos())
+							vs = append(vs, violation{
+								Rule:   "G6",
+								File:   fmt.Sprintf("%s:%d", f, pos.Line),
+								Detail: fmt.Sprintf("禁止通过 os.%s(%q) 读取 LLM 模型/供应商/渠道环境变量", sel.Sel.Name, envKey),
+							})
+						}
+					}
+				}
+				// G8: errors.Is(err, fnCall()) compares distinct error pointers when fnCall allocates a new *AppError
+				if pkgIdent.Name == "errors" && sel.Sel.Name == "Is" && len(node.Args) == 2 {
+					if _, isCall := node.Args[1].(*ast.CallExpr); isCall {
+						pos := fset.Position(node.Pos())
+						vs = append(vs, violation{
+							Rule:   "G8",
+							File:   fmt.Sprintf("%s:%d", f, pos.Line),
+							Detail: "errors.Is 第二参数不得为函数调用（构造器每次分配新错误指针会导致恒为 false），请改用哨兵错误或 errors.As / 错误码判断",
+						})
+					}
+				}
+			case *ast.BasicLit:
+				// G7: forbidden legacy LLM protocol literals in non-test code
+				if node.Kind != token.STRING {
+					return true
+				}
+				val, unquoteErr := strconv.Unquote(node.Value)
+				if unquoteErr != nil {
+					return true
+				}
+				if forbiddenLLMProtocols[val] || (val == "deepseek" && f != "internal/llm/infrastructure/upstream_models.go") {
+					pos := fset.Position(node.Pos())
+					vs = append(vs, violation{
+						Rule:   "G7",
+						File:   fmt.Sprintf("%s:%d", f, pos.Line),
+						Detail: fmt.Sprintf("禁止在生产代码中出现已废弃/禁用的 LLM 协议或别名 %q", val),
+					})
+				}
+			}
+			return true
+		})
+	}
+	return vs
 }
 
 func report(vs []violation) {

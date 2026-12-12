@@ -22,13 +22,12 @@
 
 | 能力 | 源码判断 | 边界 |
 | --- | --- | --- |
-| 作品、章节、大纲、角色与设定 | 存在真实路由、服务和存储 | Creator 部分字段、翻页和作品交接不完整 |
-| Run、作业租约和 SSE | 存在持久实现 | 模型上下文和前端恢复仍有接线缺口 |
-| Provider 与租户渠道选择 | 存在真实实现 | 预算、限流、费用组件未完整接入 GenerateChat |
-| 版本、CAS 与章节确认 | 存在领域实现 | 世界观修订查询路径、revision 和事实提案有断点 |
-| 导入导出 | 存在任务和服务 | Content 未装配 Files/Reviews，可出现无文件产物的成功状态 |
-| 通用澄清 | 存在迁移和生成契约 | 当前 Run 应用、路由和问答 UI 不完整 |
-| 请求 Schema | 存在注册表接口 | Initialize / Validate / CheckRoutes 当前为空实现 |
+| 作品、章节、大纲、角色与设定 | 存在真实路由、服务和存储 | 均已通过真实领域用例与 CAS 修订控制装配 |
+| Run、作业租约与 Outbox | 存在持久调度、审批与事件循环 | `Outbox.Run` 与灵感拆书后台 Worker 已装配运行 |
+| Provider、租户渠道与计费 | `GatewayRuntime` 已统一主干 | 全模态调用已接入模型策略、预算/钱包预扣与结算账本 |
+| 版本、CAS 与章节确认 | 存在领域实现 | 章节确认、审批消费与世界观事实变更严格受来源修订与摘要校验 |
+| 导入导出与平台文件 | Content 已装配 Files 与 Reviews | 支持分片断点续传、审核门禁与失败状态显式持久化 |
+| 请求 Schema | 保留强类型 DTO 与启动路由检查 | 运行时由各域强类型 DTO 与 `httpguard` 严格校验，禁用隐式回退 |
 
 重点证据：[组合根](../internal/app/domains.go)、[调度器](../internal/agent/application/scheduler.go)、[上下文适配](../internal/app/adapters/domain_services.go)、[Schema 注册表](../internal/platform/requestschema/registry.go)、[Content 任务](../internal/content/application/jobs.go)、[前端 SDK](../frontend/packages/transport/src/api/sdk.ts)。
 

@@ -4,6 +4,7 @@
  */
 
 import React from "react";
+import { X } from "lucide-react";
 import {
   StatusSuccessIcon,
   StatusWarningIcon,
@@ -28,86 +29,56 @@ export function StatusBanner({
   action,
   onClose,
 }: StatusBannerProps) {
-  const getToneStyles = () => {
-    switch (tone) {
-      case "success":
-        return {
-          border: "1px solid var(--status-success)",
-          bg: "var(--bg-surface)",
-          color: "var(--status-success)",
-          icon: <StatusSuccessIcon size={18} />,
-        };
-      case "warning":
-        return {
-          border: "1px solid var(--status-warning)",
-          bg: "var(--bg-surface)",
-          color: "var(--status-warning)",
-          icon: <StatusWarningIcon size={18} />,
-        };
-      case "danger":
-        return {
-          border: "1px solid var(--status-danger)",
-          bg: "var(--bg-surface)",
-          color: "var(--status-danger)",
-          icon: <StatusDangerIcon size={18} />,
-        };
-      case "info":
-      default:
-        return {
-          border: "1px solid var(--status-info)",
-          bg: "var(--bg-surface)",
-          color: "var(--status-info)",
-          icon: <StatusInfoIcon size={18} />,
-        };
-    }
-  };
-
-  const currentTone = getToneStyles();
+  const toneConfig = {
+    success: {
+      border: "border-[var(--status-success)]/35",
+      bg: "bg-[var(--status-success)]/8",
+      text: "text-[var(--status-success)]",
+      icon: <StatusSuccessIcon size={17} />,
+    },
+    warning: {
+      border: "border-[var(--status-warning)]/35",
+      bg: "bg-[var(--status-warning)]/8",
+      text: "text-[var(--status-warning)]",
+      icon: <StatusWarningIcon size={17} />,
+    },
+    danger: {
+      border: "border-[var(--status-danger)]/35",
+      bg: "bg-[var(--status-danger)]/8",
+      text: "text-[var(--status-danger)]",
+      icon: <StatusDangerIcon size={17} />,
+    },
+    info: {
+      border: "border-[var(--status-info)]/35",
+      bg: "bg-[var(--status-info)]/8",
+      text: "text-[var(--status-info)]",
+      icon: <StatusInfoIcon size={17} />,
+    },
+  }[tone];
 
   return (
     <div
       role="status"
-      className={`status-banner status-banner-${tone}`}
-      style={{
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "space-between",
-        border: currentTone.border,
-        backgroundColor: currentTone.bg,
-        borderRadius: "6px",
-        padding: "10px 16px",
-        margin: "8px 0",
-        fontSize: "14px",
-        color: "var(--text-primary)",
-      }}
+      className={`status-banner status-banner-${tone} my-2 flex items-center justify-between gap-3 rounded-xl border ${toneConfig.border} ${toneConfig.bg} px-4 py-2.5 text-sm text-[var(--text-primary)]`}
     >
-      <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-        <div style={{ color: currentTone.color, display: "flex" }}>
-          {currentTone.icon}
-        </div>
-        <div>
-          {title && <span style={{ fontWeight: 600, marginRight: "8px" }}>{title}</span>}
+      <div className="flex items-center gap-2.5 min-w-0">
+        <span className={`${toneConfig.text} flex shrink-0`}>{toneConfig.icon}</span>
+        <div className="min-w-0">
+          {title && <span className="font-semibold mr-2">{title}</span>}
           <span>{children}</span>
         </div>
       </div>
 
-      <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+      <div className="flex items-center gap-2 shrink-0">
         {action}
         {onClose && (
           <button
             type="button"
             onClick={onClose}
             aria-label="Close banner"
-            style={{
-              background: "none",
-              border: "none",
-              cursor: "pointer",
-              color: "var(--text-muted)",
-              fontSize: "16px",
-              lineHeight: 1,
-            }}
+            className="rounded-lg p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] transition-colors cursor-pointer"
           >
-            x
+            <X className="w-4 h-4" />
           </button>
         )}
       </div>

@@ -1,6 +1,7 @@
 package infrastructure
 
 import (
+	"InkLore/internal/platform/httpguard"
 	"errors"
 	"net"
 	"net/url"
@@ -12,22 +13,31 @@ var (
 	envPattern = regexp.MustCompile("^[A-Z][A-Z0-9_]{0,127}$")
 
 	forbiddenVars = map[string]bool{
-		"PATH":              true,
-		"PWD":               true,
-		"HOME":              true,
-		"SHELL":             true,
-		"USER":              true,
-		"LOGNAME":           true,
-		"DATABASE_URL":      true,
-		"POSTGRES_PASSWORD": true,
-		"REDIS_URL":         true,
-		"JWT_SECRET":        true,
-		"LLM_SECRET_PEPPER": true,
-		"OPENAI_API_KEY":    true,
-		"DEEPSEEK_API_KEY":  true,
-		"ANTHROPIC_API_KEY": true,
-		"GEMINI_API_KEY":    true,
-		"OLLAMA_HOST":       true,
+		"PATH":                      true,
+		"PWD":                       true,
+		"HOME":                      true,
+		"SHELL":                     true,
+		"USER":                      true,
+		"LOGNAME":                   true,
+		"DATABASE_URL":              true,
+		"POSTGRES_PASSWORD":         true,
+		"REDIS_URL":                 true,
+		"JWT_SECRET":                true,
+		"JWT_KEY":                   true,
+		"JWT_SIGNING_KEY":           true,
+		"CSRF_KEY":                  true,
+		"LLM_SECRET_PEPPER":         true,
+		"INKLORE_MCP_SECRET_PEPPER": true,
+		"MCP_SECRET_PEPPER":         true,
+		"SECRET_STORE_KEY":          true,
+		"INKLORE_SECRET_STORE_KEY":  true,
+		"INKLORE_ADMIN_TOKEN":       true,
+		"INKLORE_ADMIN_COOKIE":      true,
+		"OPENAI_API_KEY":            true,
+		"DEEPSEEK_API_KEY":          true,
+		"ANTHROPIC_API_KEY":         true,
+		"GEMINI_API_KEY":            true,
+		"OLLAMA_HOST":               true,
 	}
 )
 
@@ -109,6 +119,12 @@ func (a *DeploymentAllowlist) ValidateEnvRef(envRef string) error {
 	if forbiddenVars[envRef] {
 		return errors.New("env_ref references forbidden system environment variable")
 	}
+	upper := strings.ToUpper(envRef)
+	for _, marker := range []string{"PEPPER", "MASTER_KEY", "SIGNING_KEY", "SECRET_STORE"} {
+		if strings.Contains(upper, marker) {
+			return errors.New("env_ref references forbidden secret management variable")
+		}
+	}
 	if len(a.allowedEnvRefs) > 0 && a.allowedEnvRefs[envRef] {
 		return nil
 	}
@@ -125,15 +141,5 @@ func (a *DeploymentAllowlist) ValidateEnvRef(envRef string) error {
 }
 
 func isPrivateOrReservedIP(ip net.IP) bool {
-	if ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified() {
-		return true
-	}
-	if ip.IsPrivate() {
-		return true
-	}
-	// AWS / GCP / Azure metadata service: 169.254.169.254
-	if ip.Equal(net.ParseIP("169.254.169.254")) {
-		return true
-	}
-	return false
+	return httpguard.IsBlockedIP(ip)
 }

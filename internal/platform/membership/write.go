@@ -229,6 +229,9 @@ func (s *Service) Delete(ctx context.Context, p identity.Principal, id string) e
 			}
 			return err
 		}
+		if err = db.Exec("UPDATE platform_mcp_api_keys SET revoked_at=clock_timestamp(),revoked_by=? WHERE tenant_id=? AND user_id=? AND revoked_at IS NULL", p.UserID, p.TenantID, current.UserID).Error; err != nil {
+			return err
+		}
 		// 4. 删除租户成员关系
 		r := db.Exec("DELETE FROM platform_memberships WHERE tenant_id=? AND id=?", p.TenantID, id)
 		if r.Error != nil {

@@ -1,141 +1,325 @@
-import React, { useState, useEffect, useCallback } from "react";
-import { ThemeProvider } from "@inklore/ui";
-import { I18nProvider } from "@inklore/i18n";
-import { NavigationRail, NavView } from "./components/NavigationRail";
-import { TopNavbar } from "./components/TopNavbar";
-import { HomeRoute } from "./routes/HomeRoute";
-import { EditorRoute } from "./routes/EditorRoute";
-import { OutlineRoute } from "./routes/OutlineRoute";
-import { WorldviewRoute } from "./routes/WorldviewRoute";
-import { AnalysisRoute } from "./routes/AnalysisRoute";
-import { AgentNovelGuideRoute } from "./routes/AgentNovelGuideRoute";
-import { CreatorLoginRoute } from "./routes/CreatorLoginRoute";
+import { Suspense, lazy, useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { AuthenticatedAssetProvider, ErrorBoundary, ThemeProvider, cn } from "@inklore/ui";
+import { I18nProvider, useI18n } from "@inklore/i18n";
+import { creatorZhCN } from "@inklore/i18n/locales/creator-zh-CN";
+import { type AgentApprovalMode } from "@inklore/contracts";
+import { getApiSDK } from "@inklore/transport";
 import { CreatorSessionProvider, useCreatorSession } from "./context/CreatorSessionContext";
+import { WorkspaceSyncProvider } from "./context/WorkspaceSyncContext";
+import type { CreateNovelAgentRole } from "./components/home/CreateNovelDialog";
+import type { WorkbenchSettingsTab } from "./features/agent-workbench";
 
-import { AUTH_VIEWS, type CreatorView, authPath, creatorPath, navigateCreator, normalizeCreatorLocation, readCreatorLocation, subscribeCreatorLocation } from "./navigation";
-export type { CreatorView } from "./navigation";
+const HomeRoute = lazy(() => import("./routes/HomeRoute").then((m) => ({ default: m.HomeRoute })));
+const EditorRoute = lazy(() => import("./routes/EditorRoute").then((m) => ({ default: m.EditorRoute })));
+const CreatorLoginRoute = lazy(() => import("./routes/CreatorLoginRoute").then((m) => ({ default: m.CreatorLoginRoute })));
+const CreatorAgentSettingsModal = lazy(() => import("./components/CreatorAgentSettingsModal").then((m) => ({ default: m.CreatorAgentSettingsModal })));
+
+import {
+  AUTH_VIEWS,
+  type CreatorView,
+  type EditorPanelTarget,
+  authPath,
+  creatorPath,
+  editorPath,
+  isHomeShellView,
+  isPublicHomeView,
+  navigateCreator,
+  normalizeCreatorLocation,
+  readCreatorLocation,
+  subscribeCreatorLocation,
+} from "./navigation";
+export type { CreatorView, EditorPanelTarget, NavView } from "./navigation";
+
+function RouteLoadingFallback({ fullScreen = false, label }: { fullScreen?: boolean; label: string }) {
+  return (
+    <div
+      className={cn(
+        "flex flex-col items-center justify-center bg-[var(--bg-canvas)] text-[var(--text-secondary)]",
+        fullScreen ? "min-h-dvh w-full" : "flex-1 min-h-[280px] w-full"
+      )}
+    >
+      <div className="w-7 h-7 border-2 border-[var(--action-primary)] border-t-transparent rounded-full animate-spin" />
+      <p className="mt-3 text-xs font-mono tracking-wider">{label}</p>
+    </div>
+  );
+}
 
 function CreatorContent() {
   const { isAuthenticated, snapshot } = useCreatorSession();
-  const [route, setRoute] = useState(() => { normalizeCreatorLocation(); return readCreatorLocation(); });
-  const { view: currentView, returnTo, novelId: activeNovelId } = route;
+  const { t } = useI18n();
+  const api = useMemo(() => getApiSDK(), []);
+  const [route, setRoute] = useState(() => {
+    normalizeCreatorLocation();
+    return readCreatorLocation();
+  });
+  const { view: currentView, returnTo, novelId: activeNovelId, panel: activePanel } = route;
   const [homeIdea, setHomeIdea] = useState("");
-  const [navCollapsed, setNavCollapsed] = useState(false);
-  const [activeMode, setActiveMode] = useState<"outline" | "writing" | "zen">("writing");
+  const [pendingAgentLaunch, setPendingAgentLaunch] = useState<{
+    novelId: string;
+    role: CreateNovelAgentRole;
+    instruction?: string;
+    definitionId?: string;
+    workflowId?: string;
+    approvalMode?: AgentApprovalMode;
+    autoStart?: boolean;
+  } | null>(null);
+  const [settingsModalTab, setSettingsModalTab] = useState<WorkbenchSettingsTab | null>(null);
+  const openSettings = useCallback((tab: WorkbenchSettingsTab = "agent") => {
+    setSettingsModalTab(tab);
+  }, []);
+
+  const editorSessionKeyRef = useRef(0);
+  const prevEditorNovelIdRef = useRef(activeNovelId);
+  const justBoundNovelRef = useRef(false);
+  if (prevEditorNovelIdRef.current !== activeNovelId) {
+    if (!justBoundNovelRef.current) {
+      editorSessionKeyRef.current += 1;
+    }
+    justBoundNovelRef.current = false;
+    prevEditorNovelIdRef.current = activeNovelId;
+  }
 
   useEffect(() => subscribeCreatorLocation(() => setRoute(readCreatorLocation())), []);
 
-  const navigateTo = useCallback((view: CreatorView, target?: string, replace = false) => {
-    navigateCreator(AUTH_VIEWS.includes(view) ? authPath(view, target) : creatorPath(view), replace);
-  }, []);
+  const hasWorkspaceEditorParam = useMemo(() => {
+    const query = new URLSearchParams(window.location.search);
+    return query.get("agentWorkspace") === "1" || query.has("agentRun");
+  }, [route]);
 
-  // 核心鉴权守卫：当未登录且尝试访问受保护页面时，强重定向至登录页并保留 returnTo 目标
+  const needsNovelResolveForPanel =
+    isAuthenticated &&
+    snapshot.status !== "bootstrapping" &&
+    currentView === "editor" &&
+    !activeNovelId &&
+    !pendingAgentLaunch &&
+    !hasWorkspaceEditorParam &&
+    Boolean(activePanel) &&
+    activePanel !== "knowledge";
+
+  const canRenderEditor =
+    currentView === "editor" &&
+    (Boolean(activeNovelId) ||
+      Boolean(pendingAgentLaunch) ||
+      hasWorkspaceEditorParam ||
+      activePanel === "knowledge");
+
+  const navigateTo = useCallback(
+    (view: CreatorView, target?: string, replace = false) => {
+      if (AUTH_VIEWS.includes(view)) {
+        navigateCreator(authPath(view, target), replace);
+        return;
+      }
+      const nextNovelId = target !== undefined ? target : activeNovelId;
+      navigateCreator(creatorPath(view, nextNovelId || undefined), replace);
+    },
+    [activeNovelId]
+  );
+
+  // 核心鉴权与路由收口守卫
   useEffect(() => {
     if (snapshot.status === "bootstrapping") return;
 
     if (!isAuthenticated) {
-      if (currentView !== "home" && !AUTH_VIEWS.includes(currentView)) {
+      if (!isPublicHomeView(currentView) && !AUTH_VIEWS.includes(currentView)) {
         navigateTo("login", window.location.pathname + window.location.search, true);
       }
-    } else {
-      if (currentView === "editor" && !activeNovelId) navigateCreator("/", true);
-      // 认证完成后替换登录历史项，返回经过白名单检查的来源路径。
-      if (AUTH_VIEWS.includes(currentView)) {
-        navigateCreator(returnTo || "/", true);
-      }
+      return;
     }
-  }, [isAuthenticated, snapshot.status, currentView, returnTo, activeNovelId, navigateTo]);
 
-  const handleOpenNovel = (novelId: string) => {
-    navigateCreator(`/editor?${new URLSearchParams({ novelId })}`);
-  };
+    if (AUTH_VIEWS.includes(currentView)) {
+      navigateCreator(returnTo || "/", true);
+      return;
+    }
 
-  // 首页公开可见；个人数据由首页内部按当前会话加载。
-  if (currentView === "home") {
-    return <HomeRoute onOpenNovel={handleOpenNovel} onNavigate={navigateTo} idea={homeIdea} onIdeaChange={setHomeIdea} />;
+    if (
+      currentView === "editor" &&
+      !activeNovelId &&
+      !pendingAgentLaunch &&
+      !hasWorkspaceEditorParam &&
+      !activePanel
+    ) {
+      navigateCreator("/", true);
+    }
+  }, [
+    isAuthenticated,
+    snapshot.status,
+    currentView,
+    returnTo,
+    activeNovelId,
+    pendingAgentLaunch,
+    hasWorkspaceEditorParam,
+    activePanel,
+    navigateTo,
+  ]);
+
+  // 兼容不带 novelId 访问 /outline、/worldview、/analysis 时自动解析最近作品
+  useEffect(() => {
+    if (!needsNovelResolveForPanel || !activePanel) return;
+    let active = true;
+    api.content
+      .listNovels({ limit: 1 })
+      .then((items) => {
+        if (!active) return;
+        if (items && items.length > 0) {
+          navigateCreator(editorPath(items[0].id, activePanel), true);
+        } else {
+          navigateCreator("/", true);
+        }
+      })
+      .catch(() => {
+        if (active) navigateCreator("/", true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [api, needsNovelResolveForPanel, activePanel]);
+
+  const handleOpenNovel = useCallback(
+    (
+      novelId: string,
+      agentLaunch?: {
+        role: CreateNovelAgentRole;
+        instruction?: string;
+        definitionId?: string;
+        workflowId?: string;
+        approvalMode?: AgentApprovalMode;
+        autoStart?: boolean;
+      }
+    ) => {
+      if (agentLaunch) {
+        setPendingAgentLaunch({ novelId, ...agentLaunch });
+        const query = new URLSearchParams({
+          agentOpen: "1",
+          agentRole: agentLaunch.role,
+        });
+        if (novelId) {
+          query.set("novelId", novelId);
+        } else {
+          query.set("agentWorkspace", "1");
+        }
+        if (agentLaunch.approvalMode) {
+          query.set("approvalMode", agentLaunch.approvalMode);
+        }
+        navigateCreator(`/editor?${query.toString()}`);
+        return;
+      }
+      setPendingAgentLaunch(null);
+      navigateCreator(creatorPath("editor", novelId));
+    },
+    []
+  );
+
+  // 首页与公开导览页无需阻塞会话校验；个人数据由内部按会话加载。
+  if (isHomeShellView(currentView)) {
+    return (
+      <>
+        <ErrorBoundary resetKey={currentView} fullScreen>
+          <Suspense fallback={<RouteLoadingFallback fullScreen label={t("common.loading")} />}>
+            <HomeRoute
+              activePage={currentView}
+              onSelectPage={(page) => navigateTo(page)}
+              onOpenNovel={handleOpenNovel}
+              onNavigate={(panel, targetNovelId) =>
+                navigateCreator(editorPath(targetNovelId, panel))
+              }
+              idea={homeIdea}
+              onIdeaChange={setHomeIdea}
+              onOpenSettings={isAuthenticated ? openSettings : undefined}
+            />
+          </Suspense>
+        </ErrorBoundary>
+        {isAuthenticated && settingsModalTab !== null ? (
+          <Suspense fallback={null}>
+            <CreatorAgentSettingsModal
+              open={settingsModalTab !== null}
+              initialTab={settingsModalTab}
+              onClose={() => setSettingsModalTab(null)}
+            />
+          </Suspense>
+        ) : null}
+      </>
+    );
   }
 
-  // 会话初始化引导中：展示居中优雅加载指示器，避免未鉴权闪烁
-  if (snapshot.status === "bootstrapping") {
+  // 会话初始化引导中或正在解析快捷面板目标作品：展示居中优雅加载指示器
+  if (snapshot.status === "bootstrapping" || needsNovelResolveForPanel) {
     return (
-      <div className="h-screen w-screen flex flex-col items-center justify-center bg-neutral-50 dark:bg-neutral-950 text-neutral-600 dark:text-neutral-400">
-        <div className="w-8 h-8 border-2 border-amber-500 border-t-transparent rounded-full animate-spin" />
-        <p className="mt-4 text-xs font-mono tracking-wider">Loading...</p>
+      <div className="h-dvh w-full flex flex-col items-center justify-center bg-[var(--bg-canvas)] text-[var(--text-secondary)]">
+        <div className="w-8 h-8 border-2 border-[var(--action-primary)] border-t-transparent rounded-full animate-spin" />
+        <p className="mt-4 text-xs font-mono tracking-wider">{t("common.loading")}</p>
       </div>
     );
   }
 
   // 未登录或处于鉴权路由：直接渲染全屏鉴权页面 (login / register / forgot-password)
   if (!isAuthenticated || AUTH_VIEWS.includes(currentView)) {
-    const authMode = (AUTH_VIEWS.includes(currentView) ? currentView : "login") as "login" | "register" | "forgot-password";
+    const authMode = (AUTH_VIEWS.includes(currentView) ? currentView : "login") as
+      | "login"
+      | "register"
+      | "forgot-password";
     return (
-      <CreatorLoginRoute
-        mode={authMode}
-        onNavigateMode={(m) => navigateTo(m, returnTo)}
-      />
+      <ErrorBoundary resetKey={authMode} fullScreen>
+        <Suspense fallback={<RouteLoadingFallback fullScreen label={t("common.loading")} />}>
+          <CreatorLoginRoute
+            mode={authMode}
+            onNavigateMode={(m) => navigateTo(m, returnTo)}
+          />
+        </Suspense>
+      </ErrorBoundary>
     );
   }
 
-  if (currentView === "agent-guide") {
-    return <AgentNovelGuideRoute initialIdea={homeIdea} onBack={() => navigateTo("home")} onCreated={novel => handleOpenNovel(novel.id)} />;
-  }
-
-  // 当处于编辑器视图时，彻底独立全屏，绝不渲染外层导航侧栏与外层顶栏！
-  if (currentView === "editor" && activeNovelId) {
+  // 全屏创作室
+  if (canRenderEditor) {
     return (
-      <EditorRoute
-        key={`${snapshot.sessionEpoch}:${activeNovelId}`}
-        novelId={activeNovelId}
-        onBack={() => navigateTo("home")}
-      />
+      <ErrorBoundary resetKey={`editor:${activeNovelId}:${snapshot.sessionEpoch}`} fullScreen>
+        <Suspense fallback={<RouteLoadingFallback fullScreen label={t("common.loading")} />}>
+          <EditorRoute
+            key={`${snapshot.sessionEpoch}:${editorSessionKeyRef.current}`}
+            novelId={activeNovelId}
+            initialPanel={activePanel ?? null}
+            initialAgentLaunch={
+              pendingAgentLaunch?.novelId === activeNovelId ? pendingAgentLaunch : null
+            }
+            onConsumeAgentLaunch={() => setPendingAgentLaunch(null)}
+            onNovelBound={(newId) => {
+              justBoundNovelRef.current = true;
+              setPendingAgentLaunch(null);
+              const nextParams = new URLSearchParams(window.location.search);
+              nextParams.set("novelId", newId);
+              nextParams.set("agentOpen", "1");
+              navigateCreator(`/editor?${nextParams.toString()}`, true);
+            }}
+            onBack={() => navigateTo("home")}
+          />
+        </Suspense>
+      </ErrorBoundary>
     );
   }
 
-
-  return (
-    <div className="flex h-screen w-screen overflow-hidden bg-neutral-50 dark:bg-neutral-950 select-none">
-      {/* Left Navigation Rail */}
-      <NavigationRail
-        currentView={currentView as NavView}
-        onSelectView={(v) => {
-          navigateTo(v);
-          if (v === "outline") setActiveMode("outline");
-        }}
-        collapsed={navCollapsed}
-        onToggleCollapse={() => setNavCollapsed(!navCollapsed)}
-      />
-
-      {/* Main Content Pane */}
-      <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden">
-        <TopNavbar
-          novelTitle="墨境创作者工作台"
-          chapterTitle="书架总览"
-          wordCount={0}
-          isSaved={true}
-          activeMode={activeMode}
-          onChangeMode={(m) => {
-            setActiveMode(m);
-            if (m === "outline") navigateTo("outline");
-          }}
-        />
-
-        <div className="flex-1 flex overflow-hidden">
-          {currentView === "outline" && <OutlineRoute novelId={activeNovelId} onOpenChapter={(chapterId) => navigateCreator(`/editor?${new URLSearchParams({ novelId: activeNovelId || "", chapterId })}`)} />}
-          {currentView === "worldview" && <WorldviewRoute novelId={activeNovelId} />}
-          {currentView === "analysis" && <AnalysisRoute novelId={activeNovelId} />}
-        </div>
-      </div>
-    </div>
-  );
+  return <RouteLoadingFallback fullScreen label={t("common.loading")} />;
 }
+
+const loadCreatorEnDict = () =>
+  import("@inklore/i18n/locales/creator-en-US").then((m) => m.creatorEnUS);
+
+const loadCreatorFileBlob = (fileId: string, signal?: AbortSignal) =>
+  getApiSDK().files.downloadBlob(fileId, signal).then((result) => result.blob);
+
 export function CreatorApp() {
   return (
-    <I18nProvider>
-    <ThemeProvider audience="creator" defaultMode="light">
-      <CreatorSessionProvider>
-        <CreatorContent />
-      </CreatorSessionProvider>
-    </ThemeProvider>
+    <I18nProvider zhDict={creatorZhCN} loadEnDict={loadCreatorEnDict}>
+      <ThemeProvider audience="creator" defaultMode="light">
+        <ErrorBoundary fullScreen>
+          <CreatorSessionProvider>
+            <AuthenticatedAssetProvider loadFileBlob={loadCreatorFileBlob}>
+              <WorkspaceSyncProvider>
+                <CreatorContent />
+              </WorkspaceSyncProvider>
+            </AuthenticatedAssetProvider>
+          </CreatorSessionProvider>
+        </ErrorBoundary>
+      </ThemeProvider>
     </I18nProvider>
   );
 }

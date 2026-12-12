@@ -688,6 +688,12 @@
       "delivery": "stream_or_preflight"
      },
      {
+      "code": "agent.max_iterations_exceeded",
+      "http_status": 422,
+      "recovery": "fix_input",
+      "delivery": "stream_or_preflight"
+     },
+     {
       "code": "agent.execution_outcome_unknown",
       "http_status": 409,
       "recovery": "contact_operator",

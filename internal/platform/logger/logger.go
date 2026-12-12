@@ -14,7 +14,47 @@ var (
 	defaultLogger *slog.Logger
 	logFile       *os.File
 	once          sync.Once
+	logLevelVar   slog.LevelVar
 )
+
+func parseSlogLevel(raw string) (slog.Level, bool) {
+	switch strings.ToUpper(strings.TrimSpace(raw)) {
+	case "DEBUG":
+		return slog.LevelDebug, true
+	case "INFO":
+		return slog.LevelInfo, true
+	case "WARN", "WARNING":
+		return slog.LevelWarn, true
+	case "ERROR":
+		return slog.LevelError, true
+	default:
+		return slog.LevelInfo, false
+	}
+}
+
+// SetLevel updates the active runtime log level immediately without restart.
+func SetLevel(raw string) bool {
+	level, ok := parseSlogLevel(raw)
+	if !ok {
+		return false
+	}
+	logLevelVar.Set(level)
+	return true
+}
+
+// GetLevel returns the active runtime log level name.
+func GetLevel() string {
+	switch {
+	case logLevelVar.Level() <= slog.LevelDebug:
+		return "DEBUG"
+	case logLevelVar.Level() < slog.LevelWarn:
+		return "INFO"
+	case logLevelVar.Level() < slog.LevelError:
+		return "WARN"
+	default:
+		return "ERROR"
+	}
+}
 
 type Config struct {
 	Level     string // "debug", "info", "warn", "error"
@@ -40,20 +80,11 @@ func Init(cfg Config) {
 		_ = logFile.Close()
 		logFile = nil
 	}
-	var level slog.Level
-	switch strings.ToLower(strings.TrimSpace(cfg.Level)) {
-	case "debug":
-		level = slog.LevelDebug
-	case "warn", "warning":
-		level = slog.LevelWarn
-	case "error":
-		level = slog.LevelError
-	default:
-		level = slog.LevelInfo
-	}
+	level, _ := parseSlogLevel(cfg.Level)
+	logLevelVar.Set(level)
 
 	opts := &slog.HandlerOptions{
-		Level:     level,
+		Level:     &logLevelVar,
 		AddSource: cfg.AddSource,
 	}
 

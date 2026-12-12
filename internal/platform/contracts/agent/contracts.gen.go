@@ -14,6 +14,27 @@ import (
 	openapi_types "github.com/oapi-codegen/runtime/types"
 )
 
+// Defines values for ApprovalSideEffect.
+const (
+	ApprovalSideEffectExternal      ApprovalSideEffect = "external"
+	ApprovalSideEffectReadOnly      ApprovalSideEffect = "read_only"
+	ApprovalSideEffectTransactional ApprovalSideEffect = "transactional"
+)
+
+// Valid indicates whether the value is a known member of the ApprovalSideEffect enum.
+func (e ApprovalSideEffect) Valid() bool {
+	switch e {
+	case ApprovalSideEffectExternal:
+		return true
+	case ApprovalSideEffectReadOnly:
+		return true
+	case ApprovalSideEffectTransactional:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ApprovalStatus.
 const (
 	ApprovalStatusCancelled ApprovalStatus = "cancelled"
@@ -1303,21 +1324,27 @@ type Approval struct {
 	ArgumentsHash string `json:"arguments_hash"`
 
 	// ArgumentsJson 冻结工具参数的规范JSON文本，仅本人可读，依据注册Schema解释。
-	ArgumentsJson  string         `json:"arguments_json"`
-	CreatedAt      Timestamp      `json:"created_at"`
-	DecidedAt      Timestamp      `json:"decided_at"`
-	DecisionReason string         `json:"decision_reason"`
-	ExpiresAt      Timestamp      `json:"expires_at"`
-	Id             UUID           `json:"id"`
-	NodeId         UUID           `json:"node_id"`
-	OwnerUserId    UUID           `json:"owner_user_id"`
-	Revision       Revision       `json:"revision"`
-	RunId          UUID           `json:"run_id"`
-	SourceRevision Revision       `json:"source_revision"`
-	Status         ApprovalStatus `json:"status"`
-	ToolVersionId  UUID           `json:"tool_version_id"`
-	UpdatedAt      Timestamp      `json:"updated_at"`
+	ArgumentsJson  string             `json:"arguments_json"`
+	CreatedAt      Timestamp          `json:"created_at"`
+	DecidedAt      Timestamp          `json:"decided_at"`
+	DecisionReason string             `json:"decision_reason"`
+	ExpiresAt      Timestamp          `json:"expires_at"`
+	Id             UUID               `json:"id"`
+	NodeId         UUID               `json:"node_id"`
+	OwnerUserId    UUID               `json:"owner_user_id"`
+	Revision       Revision           `json:"revision"`
+	RunId          UUID               `json:"run_id"`
+	SideEffect     ApprovalSideEffect `json:"side_effect"`
+	SourceRevision Revision           `json:"source_revision"`
+	Status         ApprovalStatus     `json:"status"`
+	ToolKey        string             `json:"tool_key"`
+	ToolTitle      string             `json:"tool_title"`
+	ToolVersionId  UUID               `json:"tool_version_id"`
+	UpdatedAt      Timestamp          `json:"updated_at"`
 }
+
+// ApprovalSideEffect defines model for Approval.SideEffect.
+type ApprovalSideEffect string
 
 // ApprovalStatus defines model for Approval.Status.
 type ApprovalStatus string
@@ -1820,8 +1847,10 @@ type Resource struct {
 		SourceHash  string `json:"source_hash"`
 		StartOffset int    `json:"start_offset"`
 	} `json:"selection,omitempty"`
-	SourceHash             *string  `json:"source_hash,omitempty"`
+
+	// SelectionScopeVerified True only when original Run scope was persisted, including explicit whole-chapter scope.
 	SelectionScopeVerified *bool    `json:"selection_scope_verified,omitempty"`
+	SourceHash             *string  `json:"source_hash,omitempty"`
 	SourceRevision         Revision `json:"source_revision"`
 }
 

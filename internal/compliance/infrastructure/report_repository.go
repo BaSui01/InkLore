@@ -581,17 +581,39 @@ func (row rewriteRow) toDomain() (d.Rewrite, error) {
 	}, nil
 }
 
+func marshalStringSlice(items []string) (string, error) {
+	if items == nil {
+		items = []string{}
+	}
+	raw, err := json.Marshal(items)
+	if err != nil {
+		return "", err
+	}
+	return string(raw), nil
+}
+
+func marshalRewritePatches(patches []d.Patch) (string, error) {
+	if patches == nil {
+		patches = []d.Patch{}
+	}
+	raw, err := json.Marshal(patches)
+	if err != nil {
+		return "", err
+	}
+	return string(raw), nil
+}
+
 func (r *Repository) CreateRewrite(ctx context.Context, rewrite d.Rewrite) error {
 	db, err := r.db(ctx, true)
 	if err != nil {
 		return err
 	}
 
-	selectedJSON, err := json.Marshal(rewrite.SelectedIssueIDs)
+	selectedJSON, err := marshalStringSlice(rewrite.SelectedIssueIDs)
 	if err != nil {
 		return err
 	}
-	patchesJSON, err := json.Marshal(rewrite.Patches)
+	patchesJSON, err := marshalRewritePatches(rewrite.Patches)
 	if err != nil {
 		return err
 	}
@@ -600,11 +622,11 @@ func (r *Repository) CreateRewrite(ctx context.Context, rewrite d.Rewrite) error
 		"VALUES(?, ?, ?, ?, ?, ?, ?, ?, ARRAY(SELECT jsonb_array_elements_text(?::jsonb)::uuid), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?)"
 	return db.Exec(query,
 		rewrite.ID, rewrite.TenantID, rewrite.CreatedAt, rewrite.UpdatedAt, rewrite.Revision,
-		rewrite.OwnerUserID, rewrite.ReportID, rewrite.ReportRevision, string(selectedJSON),
+		rewrite.OwnerUserID, rewrite.ReportID, rewrite.ReportRevision, selectedJSON,
 		rewrite.State, rewrite.MaxRounds, rewrite.RoundsUsed,
 		rewrite.Budget.TotalTokens, rewrite.Budget.MaxOutputTokens, rewrite.Budget.MaxCalls,
 		rewrite.Usage.UsedTokens, rewrite.Usage.ReservedTokens, rewrite.Usage.CallsUsed,
-		rewrite.RunID, rewrite.ExecutionKey, rewrite.ExecutionFence, string(patchesJSON),
+		rewrite.RunID, rewrite.ExecutionKey, rewrite.ExecutionFence, patchesJSON,
 		rewrite.CandidateText, rewrite.CandidateHash, rewrite.RemainingRiskCount,
 		rewrite.StopReason, rewrite.FailureCode, rewrite.RedactedAt,
 	).Error
@@ -649,7 +671,7 @@ func (r *Repository) UpdateRewrite(ctx context.Context, rewrite d.Rewrite) error
 	if err != nil {
 		return err
 	}
-	patchesJSON, err := json.Marshal(rewrite.Patches)
+	patchesJSON, err := marshalRewritePatches(rewrite.Patches)
 	if err != nil {
 		return err
 	}
@@ -658,7 +680,7 @@ func (r *Repository) UpdateRewrite(ctx context.Context, rewrite d.Rewrite) error
 	res := db.Exec(query,
 		rewrite.UpdatedAt, rewrite.Revision, rewrite.State, rewrite.RoundsUsed,
 		rewrite.Usage.UsedTokens, rewrite.Usage.ReservedTokens, rewrite.Usage.CallsUsed,
-		string(patchesJSON), rewrite.CandidateText, rewrite.CandidateHash,
+		patchesJSON, rewrite.CandidateText, rewrite.CandidateHash,
 		rewrite.RemainingRiskCount, rewrite.StopReason, rewrite.FailureCode,
 		rewrite.RedactedAt, rewrite.TenantID, rewrite.ID,
 	)

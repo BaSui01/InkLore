@@ -20,6 +20,7 @@ var replacementRules = []struct {
 	{regexp.MustCompile(`sk-[a-zA-Z0-9_-]{4,}`), "sk-[REDACTED]"},
 	{regexp.MustCompile(`AIza[a-zA-Z0-9_-]{35}`), "AIza[REDACTED]"},
 	{regexp.MustCompile(`sk-ant-[a-zA-Z0-9_-]{95}`), "sk-ant-[REDACTED]"},
+	{regexp.MustCompile(`ink_mcp_[a-zA-Z0-9_-]{8,}`), "ink_mcp_[REDACTED]"},
 	{regexp.MustCompile(`(?i)SQLSTATE\s+[0-9A-Z]{5}`), "[REDACTED]"},
 }
 

@@ -1,17 +1,40 @@
 /**
- * @inklore/admin-console - 模型类型与能力领域映射规约
- * 架构分层：
- * 1. 模型主类型 (Primary Type): 文本模型 (LLM)、图片模型、嵌入模型、重排模型、视频模型、语音模型
- * 2. 核心分水岭能力 (Core Capability): 图片识别 (Vision) —— 区分纯文本大模型与视觉多模态大模型的唯一关键特性
+ * @inklore/admin-console - Deterministic model capability & specification helpers.
+ * Strictly reads explicit model_type, capabilities, and metadata with zero name-substring heuristics.
  */
 
-export type ModelType =
-  | "text"
-  | "image"
-  | "embedding"
-  | "rerank"
-  | "video"
-  | "audio";
+import type {
+  ChannelProtocol,
+  LlmModel,
+  LlmModelType,
+  LlmPricing,
+  ProviderProtocol,
+  UpdateModelPayload,
+} from "../api/adminApi";
+
+export type ModelType = LlmModelType;
+export type ThinkingEffort = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+export type ServiceTier = "standard" | "fast" | "ultrafast";
+export type ImageApiMode = "openai_images" | "responses_tool" | "gemini_content" | "gemini_predict";
+export type RerankWireFormat = "cohere_v2" | "openai_v1" | "voyage_v1";
+export type GeminiThinkingMode = "level" | "budget";
+
+export const MODEL_TYPES: readonly ModelType[] = ["llm", "image", "decision", "embedding", "rerank"];
+
+export const IMAGE_API_MODES: readonly ImageApiMode[] = [
+  "openai_images",
+  "responses_tool",
+  "gemini_content",
+  "gemini_predict",
+];
+
+export const RERANK_WIRE_FORMATS: readonly RerankWireFormat[] = [
+  "cohere_v2",
+  "openai_v1",
+  "voyage_v1",
+];
+
+export const EMBEDDING_DIMENSION_PRESETS = [256, 512, 1024, 1536, 3072] as const;
 
 export interface ModelTypeOption {
   id: ModelType;
@@ -20,147 +43,247 @@ export interface ModelTypeOption {
 }
 
 export const MODEL_TYPE_OPTIONS: ModelTypeOption[] = [
+  { id: "llm", labelKey: "admin.models.type_text", descKey: "admin.models.type_text_desc" },
+  { id: "image", labelKey: "admin.models.type_image", descKey: "admin.models.type_image_desc" },
+  { id: "decision", labelKey: "admin.models.type_decision", descKey: "admin.models.type_decision_desc" },
+  { id: "embedding", labelKey: "admin.models.type_embedding", descKey: "admin.models.type_embedding_desc" },
+  { id: "rerank", labelKey: "admin.models.type_rerank", descKey: "admin.models.type_rerank_desc" },
+];
+
+export const THINKING_EFFORT_OPTIONS: Array<{ id: ThinkingEffort; labelKey: string }> = [
+  { id: "off", labelKey: "admin.models.thinking_off" },
+  { id: "minimal", labelKey: "admin.models.thinking_minimal" },
+  { id: "low", labelKey: "admin.models.thinking_low" },
+  { id: "medium", labelKey: "admin.models.thinking_medium" },
+  { id: "high", labelKey: "admin.models.thinking_high" },
+  { id: "xhigh", labelKey: "admin.models.thinking_xhigh" },
+  { id: "max", labelKey: "admin.models.thinking_max" },
+];
+
+export const SERVICE_TIER_OPTIONS: Array<{ id: ServiceTier; labelKey: string }> = [
+  { id: "standard", labelKey: "admin.models.tier_standard" },
+  { id: "fast", labelKey: "admin.models.tier_fast" },
+  { id: "ultrafast", labelKey: "admin.models.tier_ultrafast" },
+];
+
+export function parseExplicitModelType(modelType?: string | null): ModelType | null {
+  if (!modelType) return null;
+  const trimmed = modelType.trim();
+  if ((MODEL_TYPES as readonly string[]).includes(trimmed)) {
+    return trimmed as ModelType;
+  }
+  return null;
+}
+
+export function hasCapability(capabilities: readonly string[] | undefined, target: string): boolean {
+  return Array.isArray(capabilities) && capabilities.includes(target);
+}
+
+export function hasVisionCapability(capabilities: readonly string[] | undefined): boolean {
+  return hasCapability(capabilities, "vision");
+}
+
+export function supportsVisionForModelType(modelType: ModelType | null): boolean {
+  return modelType !== null && modelType !== "rerank";
+}
+
+export function requiresZeroOutputTokens(modelType: ModelType | null): boolean {
+  return modelType === "decision" || modelType === "embedding" || modelType === "rerank";
+}
+
+export function computeMaxInputTokens(contextWindow: number, maxOutputTokens: number): number | null {
+  if (!Number.isInteger(contextWindow) || !Number.isInteger(maxOutputTokens)) {
+    return null;
+  }
+  return contextWindow - maxOutputTokens;
+}
+
+export function readMetadataString(
+  metadata: Record<string, unknown> | undefined | null,
+  key: string
+): string {
+  if (!metadata || typeof metadata !== "object") return "";
+  const val = metadata[key];
+  return typeof val === "string" ? val.trim() : "";
+}
+
+export function readMetadataBoolean(
+  metadata: Record<string, unknown> | undefined | null,
+  key: string
+): boolean {
+  if (!metadata || typeof metadata !== "object") return false;
+  return metadata[key] === true;
+}
+
+export function isProviderCompatibleWithModelType(
+  providerProtocol: ProviderProtocol | string | undefined,
+  modelType: ModelType
+): boolean {
+  switch ((providerProtocol || "").trim().toLowerCase()) {
+    case "openai":
+      return true;
+    case "anthropic":
+      return modelType === "llm";
+    case "gemini":
+      return (
+        modelType === "llm" ||
+        modelType === "image" ||
+        modelType === "decision" ||
+        modelType === "embedding"
+      );
+    case "typesafe":
+      return modelType === "decision";
+    default:
+      return false;
+  }
+}
+
+export function compatibleChannelProtocolsForModelType(modelType: ModelType): ChannelProtocol[] {
+  switch (modelType) {
+    case "llm":
+      return ["openai", "responses", "anthropic", "gemini", "interactions"];
+    case "image":
+      return ["openai", "responses", "gemini", "interactions"];
+    case "decision":
+      return ["openai", "gemini", "typesafe"];
+    case "embedding":
+      return ["openai", "gemini"];
+    case "rerank":
+      return ["openai"];
+  }
+}
+
+export interface ComposeCapabilitiesOptions {
+  modelType: ModelType;
+  vision?: boolean;
+  tools?: boolean;
+  structured?: boolean;
+  reasoning?: boolean;
+}
+
+export function composeModelCapabilities(options: ComposeCapabilitiesOptions): string[] {
+  switch (options.modelType) {
+    case "llm": {
+      const caps = ["text"];
+      if (options.vision) caps.push("vision");
+      if (options.tools) caps.push("tools");
+      if (options.structured) caps.push("structured");
+      if (options.reasoning) caps.push("reasoning");
+      return caps;
+    }
+    case "image":
+      return options.vision ? ["image", "vision"] : ["image"];
+    case "decision":
+      return options.vision ? ["decision", "vision"] : ["decision"];
+    case "embedding":
+      return options.vision ? ["embedding", "vision"] : ["embedding"];
+    case "rerank":
+      return ["rerank"];
+  }
+}
+
+export const EXPR_TEMPLATE_OPTIONS = [
   {
-    id: "text",
-    labelKey: "admin.models.type_text",
-    descKey: "admin.models.type_text_desc",
+    id: "",
+    label: "--",
+    expr: "",
   },
   {
-    id: "image",
-    labelKey: "admin.models.type_image",
-    descKey: "admin.models.type_image_desc",
+    id: "llm_openai",
+    label: "LLM (OpenAI)",
+    expr: 'v1:tier("default", p*2.5 + cr*0.25 + c*10)',
+  },
+  {
+    id: "llm_claude",
+    label: "LLM (Claude Tiered)",
+    expr: 'v1:(len > 200000 ? tier("gt_200k", p*6 + cr*0.6 + cc*7.5 + cc1h*12 + c*22.5) : tier("base", p*3 + cr*0.3 + cc*3.75 + cc1h*6 + c*15))',
+  },
+  {
+    id: "image_per_image",
+    label: "Image (Per Image)",
+    expr: 'v1:tier("per_image", fixed(0.04) * image_count)',
+  },
+  {
+    id: "decision",
+    label: "Decision (Zero Output)",
+    expr: 'v1:tier("system_one", p*0.10 + img*0.10)',
   },
   {
     id: "embedding",
-    labelKey: "admin.models.type_embedding",
-    descKey: "admin.models.type_embedding_desc",
+    label: "Embedding",
+    expr: 'v1:tier("embedding", p*0.13)',
   },
   {
     id: "rerank",
-    labelKey: "admin.models.type_rerank",
-    descKey: "admin.models.type_rerank_desc",
+    label: "Rerank",
+    expr: 'v1:tier("rerank", p*0.05)',
   },
-  {
-    id: "video",
-    labelKey: "admin.models.type_video",
-    descKey: "admin.models.type_video_desc",
-  },
-  {
-    id: "audio",
-    labelKey: "admin.models.type_audio",
-    descKey: "admin.models.type_audio_desc",
-  },
-];
+] as const;
 
-export interface CapabilityMeta {
-  id: string;
-  labelKey: string;
-  descKey?: string;
-  isCore?: boolean;
-}
-
-export const STANDARD_FEATURE_CAPABILITIES: CapabilityMeta[] = [
-  { id: "tools", labelKey: "admin.models.cap_tools" },
-  { id: "structured", labelKey: "admin.models.cap_structured" },
-  { id: "reasoning", labelKey: "admin.models.cap_reasoning" },
-];
-
-// 兼容别名：防止前端缓存或遗留引用因 export 缺失导致 Vite 模块加载失败
-export const FEATURE_CAPABILITY_OPTIONS = STANDARD_FEATURE_CAPABILITIES;
-
-export interface ResolvedModelClassification {
-  primaryType: ModelType;
-  supportsVision: boolean;
-}
-
-/**
- * 从底层 capabilities 数组与模型名解析出主分类与图片识别能力 (Vision)
- */
-export function resolveModelClassification(
-  caps: string[] = [],
-  modelName: string = ""
-): ResolvedModelClassification {
-  const set = new Set(caps);
-  const lowerName = modelName.toLowerCase();
-
-  let primaryType: ModelType = "text";
-  if (set.has("embedding") || lowerName.includes("embedding")) {
-    primaryType = "embedding";
-  } else if (set.has("rerank") || lowerName.includes("rerank")) {
-    primaryType = "rerank";
-  } else if (
-    set.has("image") ||
-    lowerName.includes("dall-e") ||
-    lowerName.includes("imagen") ||
-    lowerName.includes("image") ||
-    lowerName.includes("flux") ||
-    lowerName.includes("midjourney")
-  ) {
-    primaryType = "image";
-  } else if (
-    set.has("video") ||
-    lowerName.includes("sora") ||
-    lowerName.includes("video") ||
-    lowerName.includes("kling") ||
-    lowerName.includes("runway")
-  ) {
-    primaryType = "video";
-  } else if (
-    set.has("audio") ||
-    lowerName.includes("whisper") ||
-    lowerName.includes("tts") ||
-    lowerName.includes("audio") ||
-    lowerName.includes("voice") ||
-    lowerName.includes("speech")
-  ) {
-    primaryType = "audio";
-  } else {
-    primaryType = "text";
+export function formatTokenShort(tokens: number): string {
+  if (!Number.isFinite(tokens)) return "-";
+  if (tokens === 0) return "0";
+  if (tokens >= 1_000_000) {
+    return `${(tokens / 1_000_000).toFixed(tokens % 1_000_000 === 0 ? 0 : 1)}M`;
   }
+  if (tokens >= 1024) {
+    return `${Math.round(tokens / 1024)}K`;
+  }
+  return String(tokens);
+}
 
-  const supportsVision =
-    set.has("vision") ||
-    lowerName.includes("vision") ||
-    lowerName.includes("vl") ||
-    lowerName.includes("gemini") ||
-    lowerName.includes("gpt-4o") ||
-    lowerName.includes("claude-3");
+export function resolveChannelRoutePricing(
+  pricings: readonly LlmPricing[],
+  modelId: string,
+  channelId: string,
+  routeProtocol: ChannelProtocol
+): LlmPricing | null {
+  const candidates = pricings.filter(
+    (p) => p.model_id === modelId && p.channel_id === channelId
+  );
+  if (candidates.length === 0) return null;
 
+  const normRouteProto = routeProtocol.trim().toLowerCase();
+  const exactProto = candidates
+    .filter((p) => (p.protocol || "").trim().toLowerCase() === normRouteProto)
+    .sort((a, b) => b.version - a.version);
+  if (exactProto.length > 0) return exactProto[0];
+
+  const channelWide = candidates
+    .filter((p) => !p.protocol)
+    .sort((a, b) => b.version - a.version);
+  return channelWide[0] || null;
+}
+
+export function buildModelUpdatePayload(
+  model: LlmModel,
+  overrides: Partial<UpdateModelPayload> & { fallbackVendor?: string }
+): UpdateModelPayload {
+  const { fallbackVendor, ...rest } = overrides;
+  const vendor = (rest.vendor ?? model.vendor ?? fallbackVendor ?? "").trim();
   return {
-    primaryType,
-    supportsVision,
+    expected_revision: model.revision,
+    provider_id: model.provider_id,
+    vendor,
+    upstream_name: model.upstream_name,
+    title: model.title,
+    description: model.description ?? "",
+    tags: model.tags ?? [],
+    metadata: model.metadata ?? {},
+    model_type: model.model_type,
+    capabilities: model.capabilities,
+    supported_thinking_efforts: model.supported_thinking_efforts?.length
+      ? model.supported_thinking_efforts
+      : ["off"],
+    default_thinking_effort: model.default_thinking_effort || "off",
+    supported_service_tiers: model.supported_service_tiers?.length
+      ? model.supported_service_tiers
+      : ["standard"],
+    default_service_tier: model.default_service_tier || "standard",
+    context_window: model.context_window,
+    max_output_tokens: model.max_output_tokens,
+    embedding_dimensions: model.embedding_dimensions ?? null,
+    enabled: model.enabled,
+    ...rest,
   };
 }
-
-/**
- * 组装为持久化的 capabilities 字符串数组
- * 严格遵循服务端 DDL 与 JSON Schema 白名单约束：
- * ['text', 'vision', 'image', 'embedding', 'rerank', 'video', 'audio', 'tools', 'structured', 'reasoning']
- */
-export function composeModelCapabilities(
-  primaryType: ModelType,
-  supportsVision: boolean = false
-): string[] {
-  if (primaryType === "embedding") {
-    return ["embedding"];
-  }
-  if (primaryType === "rerank") {
-    return ["rerank"];
-  }
-  if (primaryType === "image") {
-    return ["image"];
-  }
-  if (primaryType === "video") {
-    return ["video"];
-  }
-  if (primaryType === "audio") {
-    return ["audio"];
-  }
-  const caps = ["text"];
-  if (supportsVision) {
-    caps.push("vision");
-  }
-  caps.push("tools", "structured");
-  return caps;
-}
-

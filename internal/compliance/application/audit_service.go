@@ -343,13 +343,17 @@ func (s *Service) ExecuteAudit(ctx context.Context, in ExecutionInput) (d.Report
 	callsUsed := 0
 
 	if s.opts.Generation != nil {
-		llmRes, err := s.opts.Generation.GenerateAudit(ctx, in.TenantID, report.ID, report.NovelID, report.ChapterID, report.SourceText, report.Budget)
-		if err == nil {
-			summary = llmRes.Summary
-			usedTokens = llmRes.UsedTokens
-			callsUsed = llmRes.CallsUsed
-			issues = append(issues, llmRes.Issues...)
+		llmRes, err := s.opts.Generation.GenerateAudit(ctx, in.TenantID, report.OwnerUserID, report.ID, report.NovelID, report.ChapterID, report.SourceText, report.Budget)
+		if err != nil {
+			// Model, budget, and unknown-dispatch failures must not become a
+			// successful deterministic audit report.
+			_ = s.FailExecution(context.WithoutCancel(ctx), in.TenantID, in.ResourceID, in.ExecutionKey, in.Fence, "compliance.analysis_failed")
+			return d.Report{}, err
 		}
+		summary = llmRes.Summary
+		usedTokens = llmRes.UsedTokens
+		callsUsed = llmRes.CallsUsed
+		issues = append(issues, llmRes.Issues...)
 	}
 
 	if len(issues) > d.MaxIssues {

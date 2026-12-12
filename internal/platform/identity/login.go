@@ -21,9 +21,6 @@ func (s *Service) Login(ctx context.Context, input LoginInput) (Session, error) 
 	if input.Username != "" {
 		identifier = input.Username
 	}
-	if !s.allowLogin(ctx, tokenHash(input.ClientIP+"\x00"+strings.ToLower(identifier))) {
-		return out, apperrors.Contract(429, "auth.rate_limited", map[string]any{"retry_after_seconds": int64(60)})
-	}
 	validIdentifier := false
 	if input.Username != "" {
 		validIdentifier = input.Email == "" && input.Username == "root"
@@ -31,8 +28,24 @@ func (s *Service) Login(ctx context.Context, input LoginInput) (Session, error) 
 		address, err := mail.ParseAddress(input.Email)
 		validIdentifier = err == nil && address.Address == input.Email && len(input.Email) <= 254
 	}
-	if !validIdentifier || (input.TenantID != "" && !scope.ValidID(input.TenantID)) || !validAudience(input.Audience) || ValidatePassword(input.Password) != nil {
-		return out, invalid()
+	if !validIdentifier {
+		if input.Username != "" {
+			return out, invalidField("/username", "invalid_format")
+		}
+		return out, invalidField("/email", "invalid_format")
+	}
+	if input.TenantID != "" && !scope.ValidID(input.TenantID) {
+		return out, invalidField("/tenant_id", "invalid_format")
+	}
+	if !validAudience(input.Audience) {
+		return out, invalidField("/audience", "invalid_value")
+	}
+	if err := ValidatePassword(input.Password); err != nil {
+		return out, err
+	}
+	if !s.allowLogin(ctx, tokenHash(input.ClientIP+"\x00"+strings.ToLower(identifier))) ||
+		!s.allowAccount(ctx, tokenHash("acct\x00"+strings.ToLower(identifier))) {
+		return out, apperrors.Contract(429, "auth.rate_limited", map[string]any{"retry_after_seconds": int64(60)})
 	}
 	db, err := s.manager.DB(ctx)
 	if err != nil {
@@ -60,7 +73,7 @@ func (s *Service) Login(ctx context.Context, input LoginInput) (Session, error) 
 	}
 	if input.TenantID == "" {
 		var tid string
-		err = db.Raw("SELECT tenant_id FROM platform_memberships WHERE user_id=? AND status='active' AND CASE WHEN ?='creator' THEN 'creator'=ANY(roles) ELSE roles && ARRAY['operator','auditor']::text[] END ORDER BY created_at ASC,id ASC LIMIT 1", candidate.ID, input.Audience).Scan(&tid).Error
+		err = db.Raw("SELECT m.tenant_id FROM platform_memberships m JOIN platform_tenants t ON t.id=m.tenant_id WHERE m.user_id=? AND m.status='active' AND t.status='active' AND CASE WHEN ?='creator' THEN 'creator'=ANY(m.roles) ELSE m.roles && ARRAY['operator','auditor']::text[] END ORDER BY t.created_at ASC, m.created_at ASC, m.id ASC LIMIT 1", candidate.ID, input.Audience).Scan(&tid).Error
 		if err != nil || tid == "" {
 			return out, credentials()
 		}

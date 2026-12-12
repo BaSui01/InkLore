@@ -12,7 +12,7 @@ import (
 
 // recordModelUsage makes receipt deduplication and the SSE event one atomic
 // Run mutation. A settled charge must survive user cancellation or lease loss.
-func (s *Scheduler) recordModelUsage(ctx context.Context, tenantID, runID string, output *d.ModelGenerateOutput) error {
+func (s *Scheduler) recordModelUsage(ctx context.Context, tenantID, runID, nodeID, nodeKey string, output *d.ModelGenerateOutput) error {
 	if output == nil {
 		return nil
 	}
@@ -40,9 +40,27 @@ func (s *Scheduler) recordModelUsage(ctx context.Context, tenantID, runID string
 		if err := s.repo.AppendUsageReceipt(tx, tenantID, runID, run.Revision, *output.UsageReceiptID); err != nil {
 			return err
 		}
+		if nodeID != "" {
+			if tel, ok := s.repo.(d.RunTelemetryRepository); ok {
+				if err := tel.AddNodeUsage(tx, tenantID, nodeID, output.InputTokens, output.OutputTokens, output.CostMicros, output.ModelUsed); err != nil {
+					return err
+				}
+			}
+		}
+		// Skip noisy 0-token/0-cost empty usage events from interrupted stubs.
+		if output.InputTokens == 0 && output.OutputTokens == 0 && output.CostMicros == 0 {
+			return nil
+		}
 		payload, err := json.Marshal(d.UsageUpdatedPayload{
-			InputTokens: output.InputTokens, OutputTokens: output.OutputTokens,
-			CostMicros: output.CostMicros, Currency: "CNY", Estimated: output.Estimated,
+			NodeID:       nodeID,
+			NodeKey:      nodeKey,
+			ModelUsed:    output.ModelUsed,
+			InputTokens:  output.InputTokens,
+			OutputTokens: output.OutputTokens,
+			CachedTokens: output.CachedTokens,
+			CostMicros:   output.CostMicros,
+			Currency:     "CNY",
+			Estimated:    output.Estimated,
 		})
 		if err != nil {
 			return err
@@ -68,15 +86,21 @@ func (s *Scheduler) ReconcileSettledUsage(ctx context.Context, after string, lim
 	}
 	next := after
 	for _, item := range rows {
+		if item.NodeID == "" || item.Output == nil {
+			// Receipts whose operation key does not map to an Agent node are
+			// skipped so one unexpected row never blocks later backfills.
+			next = item.Cursor
+			continue
+		}
 		runID, err := s.repo.FindRunIDByNode(ctx, item.TenantID, item.NodeID)
-		if errors.Is(err, d.ErrNotFound()) {
+		if hiddenResource(err) {
 			next = item.Cursor
 			continue
 		}
 		if err != nil {
 			return next, false, err
 		}
-		if err := s.recordModelUsage(ctx, item.TenantID, runID, item.Output); err != nil {
+		if err := s.recordModelUsage(ctx, item.TenantID, runID, item.NodeID, "", item.Output); err != nil {
 			return next, false, err
 		}
 		next = item.Cursor

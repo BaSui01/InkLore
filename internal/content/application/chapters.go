@@ -5,6 +5,7 @@ import (
 	"InkLore/internal/platform/idempotency"
 	"InkLore/internal/platform/scope"
 	"context"
+	"strings"
 
 	"github.com/google/uuid"
 )
@@ -16,6 +17,12 @@ func (s *Service) CreateChapter(ctx context.Context, c Command, novel string, r 
 			return nil, invalid()
 		}
 		if e := d.Metadata(r.Title, "", "", 0); e != nil {
+			return nil, e
+		}
+		outlineSummary := strings.TrimSpace(r.OutlineSummary)
+		chapterSummary := strings.TrimSpace(r.ChapterSummary)
+		storyTime := strings.TrimSpace(r.StoryTime)
+		if e := d.ValidateChapterExtras(outlineSummary, chapterSummary, storyTime); e != nil {
 			return nil, e
 		}
 		n, e := s.active(tx, o)
@@ -47,7 +54,13 @@ func (s *Service) CreateChapter(ctx context.Context, c Command, novel string, r 
 		}
 		now := s.now()
 		_, hash, _, _ := d.Normalize("")
-		ch := d.ChapterRecord{Chapter: d.Chapter{ID: uuid.NewString(), TenantID: o.TenantID, NovelID: novel, VolumeID: v.ID, Title: r.Title, Position: pos, Status: "draft", ContentHash: hash, CurrentVersionID: uuid.NewString(), Revision: 1, CreatedAt: now, UpdatedAt: now}}
+		ch := d.ChapterRecord{Chapter: d.Chapter{
+			ID: uuid.NewString(), TenantID: o.TenantID, NovelID: novel, VolumeID: v.ID,
+			Title: r.Title, Position: pos, Status: "draft", ContentHash: hash,
+			CurrentVersionID: uuid.NewString(), Revision: 1,
+			OutlineSummary: outlineSummary, ChapterSummary: chapterSummary, StoryTime: storyTime,
+			CreatedAt: now, UpdatedAt: now,
+		}}
 		if e = s.o.Repo.InsertChapter(tx, o, ch); e != nil {
 			return nil, e
 		}
@@ -84,22 +97,47 @@ func (s *Service) saveChapter(ctx context.Context, o Owner, ch *d.ChapterRecord)
 	}
 	return s.projectChapter(ctx, o, *ch, old)
 }
+
+type chapterExtrasPatch struct {
+	OutlineSummary *string
+	ChapterSummary *string
+	StoryTime      *string
+}
+
 func (s *Service) UpdateChapter(ctx context.Context, c Command, id string, r d.UpdateChapter) (idempotency.Result, error) {
 	bind(&c, "PUT", "/v1/content/chapters/"+id, r)
-	return s.writeBody(ctx, c, id, r.ExpectedRevision, "metadata", r.Title, nil)
+	return s.writeBody(ctx, c, id, r.ExpectedRevision, "metadata", r.Title, nil, &chapterExtrasPatch{
+		OutlineSummary: r.OutlineSummary,
+		ChapterSummary: r.ChapterSummary,
+		StoryTime:      r.StoryTime,
+	})
 }
 func (s *Service) SaveBody(ctx context.Context, c Command, id string, r d.SaveBody) (idempotency.Result, error) {
 	bind(&c, "PUT", "/v1/content/chapters/"+id+"/body", r)
-	return s.writeBody(ctx, c, id, r.ExpectedRevision, "save", r.Body, nil)
+	return s.writeBody(ctx, c, id, r.ExpectedRevision, "save", r.Body, nil, nil)
+}
+func (s *Service) SaveAgentDraft(ctx context.Context, c Command, id string, expectedRev int64, body string, chapterSummary, outlineSummary, storyTime *string) (idempotency.Result, error) {
+	bind(&c, "PUT", "/v1/content/chapters/"+id+"/agent-draft", map[string]any{
+		"expected_revision": expectedRev,
+		"body":              body,
+		"chapter_summary":   chapterSummary,
+		"outline_summary":   outlineSummary,
+		"story_time":        storyTime,
+	})
+	return s.writeBody(ctx, c, id, expectedRev, "agent", body, nil, &chapterExtrasPatch{
+		OutlineSummary: outlineSummary,
+		ChapterSummary: chapterSummary,
+		StoryTime:      storyTime,
+	})
 }
 func (s *Service) RollbackChapter(ctx context.Context, c Command, id string, r d.Rollback) (idempotency.Result, error) {
 	bind(&c, "POST", "/v1/content/chapters/"+id+"/rollback", r)
 	if !scope.ValidID(r.VersionID) {
 		return idempotency.Result{}, invalid()
 	}
-	return s.writeBody(ctx, c, id, r.ExpectedRevision, "rollback", "", &r.VersionID)
+	return s.writeBody(ctx, c, id, r.ExpectedRevision, "rollback", "", &r.VersionID, nil)
 }
-func (s *Service) writeBody(ctx context.Context, c Command, id string, revision int64, mode, value string, restored *string) (idempotency.Result, error) {
+func (s *Service) writeBody(ctx context.Context, c Command, id string, revision int64, mode, value string, restored *string, extras *chapterExtrasPatch) (idempotency.Result, error) {
 	return s.execute(ctx, c, "chapter", id, false, false, 200, func(tx context.Context, o Owner) (any, error) {
 		n, e := s.active(tx, o)
 		if e != nil {
@@ -114,6 +152,20 @@ func (s *Service) writeBody(ctx context.Context, c Command, id string, revision 
 		}
 		if e = d.CAS(ch.Revision, revision); e != nil {
 			return nil, e
+		}
+		if extras != nil {
+			if extras.OutlineSummary != nil {
+				ch.OutlineSummary = strings.TrimSpace(*extras.OutlineSummary)
+			}
+			if extras.ChapterSummary != nil {
+				ch.ChapterSummary = strings.TrimSpace(*extras.ChapterSummary)
+			}
+			if extras.StoryTime != nil {
+				ch.StoryTime = strings.TrimSpace(*extras.StoryTime)
+			}
+			if e = d.ValidateChapterExtras(ch.OutlineSummary, ch.ChapterSummary, ch.StoryTime); e != nil {
+				return nil, e
+			}
 		}
 		source := mode
 		switch mode {

@@ -41,6 +41,7 @@ export const authZhCN: Record<string, string> = {
   "auth.password": "密码",
   "auth.password_ph": "请输入密码（至少 6 位）",
   "auth.password_required": "密码长度不能少于 6 位",
+  "auth.password_too_long": "密码长度不能超过 72 字节",
   "auth.password_confirm": "确认密码",
   "auth.password_confirm_ph": "请再次输入密码",
   "auth.password_mismatch": "两次输入的密码不一致",
@@ -89,6 +90,14 @@ export const authZhCN: Record<string, string> = {
   "auth.legal_agree_btn": "我已阅读并同意",
   "auth.legal_close_btn": "关闭",
   "auth.legal_effective_date": "生效日期：2026年9月20日",
+  "auth.legal_read_required": "注册前请先完整阅读《服务条款》与《隐私政策》",
+  "auth.legal_read_completed": "已阅读",
+  "auth.legal_read_pending": "待阅读",
+  "auth.legal_scroll_hint": "请向下滚动阅读至本页底部以确认知悉",
+  "auth.legal_next_privacy": "继续阅读《隐私政策》",
+  "auth.legal_next_terms": "继续阅读《服务条款》",
+  "auth.legal_progress": "阅读进度 {0}%",
+  "auth.legal_click_to_read": "点击依次阅读《服务条款》与《隐私政策》后勾选",
 
   // 协议与第三方
   "auth.agree_terms": "我已阅读并同意",
@@ -153,6 +162,8 @@ export const authZhCN: Record<string, string> = {
   "errors.auth.validation_failed": "输入项格式不合规（密码需不少于 6 位，邮箱格式需有效）",
   "errors.platform.internal_error": "系统服务发生内部错误，请稍后重试",
   "errors.auth.generic_failed": "认证操作失败，请稍后重试",
+  "errors.auth.session_epoch_mismatch": "登录状态已切换，请刷新后重试",
+  "errors.auth.session_epoch_changed": "会话已切换，原请求已取消",
 };
 
 export const authEnUS: Record<string, string> = {
@@ -192,6 +203,7 @@ export const authEnUS: Record<string, string> = {
   "auth.password": "Password",
   "auth.password_ph": "Enter password (at least 6 characters)",
   "auth.password_required": "Password must be at least 6 characters",
+  "auth.password_too_long": "Password cannot exceed 72 bytes",
   "auth.password_confirm": "Confirm Password",
   "auth.password_confirm_ph": "Enter password again",
   "auth.password_mismatch": "Passwords do not match",
@@ -240,6 +252,14 @@ export const authEnUS: Record<string, string> = {
   "auth.legal_agree_btn": "I Have Read and Agree",
   "auth.legal_close_btn": "Close",
   "auth.legal_effective_date": "Effective Date: September 20, 2026",
+  "auth.legal_read_required": "Please read both the Terms of Service and Privacy Policy completely before registering",
+  "auth.legal_read_completed": "Read",
+  "auth.legal_read_pending": "Unread",
+  "auth.legal_scroll_hint": "Scroll down to the end of this document to continue",
+  "auth.legal_next_privacy": "Continue to Privacy Policy",
+  "auth.legal_next_terms": "Continue to Terms of Service",
+  "auth.legal_progress": "Reading progress {0}%",
+  "auth.legal_click_to_read": "Read both Terms & Privacy Policy before checking",
 
   // Legal & OAuth
   "auth.agree_terms": "I have read and agree to the",
@@ -304,4 +324,6 @@ export const authEnUS: Record<string, string> = {
   "errors.auth.validation_failed": "Validation failed (password must be at least 6 characters, valid email required).",
   "errors.platform.internal_error": "Internal server error occurred. Please try again later.",
   "errors.auth.generic_failed": "Authentication failed. Please try again later.",
+  "errors.auth.session_epoch_mismatch": "Session context changed, please retry",
+  "errors.auth.session_epoch_changed": "Session changed, previous request cancelled",
 };

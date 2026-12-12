@@ -5,49 +5,140 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 )
 
-// StreamableHTTPClient 是一个最小可用的 MCP Streamable HTTP 客户端：
-// - 使用 POST 发送 JSON-RPC 消息
-// - 支持 server 返回 application/json 或 text/event-stream 响应
-// - 自动保存/附带 mcp-session-id
-//
-// 参考：@modelcontextprotocol/sdk 的 StreamableHTTPClientTransport 行为
-// （GET SSE 可选；本实现只对 POST 响应中的 SSE 做解析，满足 tools/call 场景）。
+const (
+	ModernProtocolVersion = "2026-07-28"
+	LegacyProtocolVersion = "2025-11-25"
+
+	base64SentinelPrefix = "=?base64?"
+	base64SentinelSuffix = "?="
+)
+
+var supportedClientVersions = []string{
+	"2026-07-28",
+	"2025-11-25",
+	"2025-06-18",
+	"2025-03-26",
+	"2024-11-05",
+}
+
+// DiscoverInfo holds capability & identity metadata returned by modern server/discover or legacy initialize.
+type DiscoverInfo struct {
+	ProtocolVersion string         `json:"protocol_version"`
+	Era             string         `json:"era"`
+	Capabilities    map[string]any `json:"capabilities,omitempty"`
+	ServerInfo      map[string]any `json:"server_info,omitempty"`
+}
+
+type rpcProtocolError struct {
+	HTTPStatus int
+	Code       int
+	Message    string
+	Data       map[string]any
+}
+
+func (e *rpcProtocolError) Error() string {
+	return fmt.Sprintf("MCP 错误(%d): %s", e.Code, e.Message)
+}
+
+// StreamableHTTPClient 是一个双时代（2026-07-28 无状态 + 旧版 initialize/Mcp-Session-Id 回退）
+// 的 MCP Streamable HTTP 客户端，复用 platform/httpguard 进行 SSRF 与超时保护。
 type StreamableHTTPClient struct {
 	httpClient    *http.Client
 	guardPolicy   httpguard.Policy
 	url           string
 	protocol      string
+	modern        bool
 	authHeader    string
 	sessionID     string
+	capabilities  map[string]any
+	serverInfo    map[string]any
 	nextRequestID int64
 	mu            sync.Mutex
 	initialized   bool
 }
 
 func NewStreamableHTTPClient(url, authHeader string) *StreamableHTTPClient {
-	return newStreamableHTTPClientWithPolicy(url, authHeader, httpguard.Policy{Timeout: 30 * time.Second})
+	return NewStreamableHTTPClientWithPolicy(url, authHeader, httpguard.Policy{Timeout: 30 * time.Second})
 }
 
-func newStreamableHTTPClientWithPolicy(url, authHeader string, policy httpguard.Policy) *StreamableHTTPClient {
+func NewStreamableHTTPClientWithPolicy(url, authHeader string, policy httpguard.Policy) *StreamableHTTPClient {
 	if policy.Timeout <= 0 {
 		policy.Timeout = 30 * time.Second
 	}
 	return &StreamableHTTPClient{
 		url:         strings.TrimSpace(url),
-		protocol:    "2025-11-25",
+		protocol:    ModernProtocolVersion,
+		modern:      true,
 		authHeader:  strings.TrimSpace(authHeader),
 		guardPolicy: policy,
 		httpClient:  httpguard.NewClient(policy),
 	}
+}
+
+func newStreamableHTTPClientWithPolicy(url, authHeader string, policy httpguard.Policy) *StreamableHTTPClient {
+	return NewStreamableHTTPClientWithPolicy(url, authHeader, policy)
+}
+
+// SetTransport overrides the underlying HTTP RoundTripper (primarily for in-memory tests).
+func (c *StreamableHTTPClient) SetTransport(rt http.RoundTripper) {
+	if c != nil && rt != nil && c.httpClient != nil {
+		c.httpClient.Transport = rt
+	}
+}
+
+func (c *StreamableHTTPClient) ProtocolVersion() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.protocol
+}
+
+func (c *StreamableHTTPClient) IsModern() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.modern
+}
+
+func (c *StreamableHTTPClient) Capabilities() map[string]any {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.capabilities
+}
+
+func (c *StreamableHTTPClient) ServerInfo() map[string]any {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.serverInfo
+}
+
+// Discover probes server/discover (2026-07-28) and falls back to legacy initialize when required.
+func (c *StreamableHTTPClient) Discover(ctx context.Context) (*DiscoverInfo, error) {
+	if err := c.Initialize(ctx); err != nil {
+		return nil, err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	era := "legacy"
+	if c.modern {
+		era = "modern"
+	}
+	return &DiscoverInfo{
+		ProtocolVersion: c.protocol,
+		Era:             era,
+		Capabilities:    c.capabilities,
+		ServerInfo:      c.serverInfo,
+	}, nil
 }
 
 func (c *StreamableHTTPClient) Initialize(ctx context.Context) error {
@@ -58,27 +149,144 @@ func (c *StreamableHTTPClient) Initialize(ctx context.Context) error {
 	}
 	c.mu.Unlock()
 
-	// initialize
-	params := map[string]any{
-		"protocolVersion": c.protocol,
-		"capabilities":    map[string]any{},
-		"clientInfo": map[string]any{
-			"name":    "ai-content-platform",
-			"version": "1.0.0",
-		},
+	// 1. Attempt modern 2026-07-28 stateless discovery first.
+	discoverParams := withModernMeta(nil, ModernProtocolVersion)
+	res, err := c.sendRequestExplicit(ctx, "server/discover", "", discoverParams, ModernProtocolVersion, true)
+	if err == nil {
+		if m, ok := res.(map[string]any); ok {
+			chosen := ModernProtocolVersion
+			modern := true
+			if rawVersions, ok := m["supportedVersions"].([]any); ok && len(rawVersions) > 0 {
+				var versions []string
+				for _, rv := range rawVersions {
+					if s, ok := rv.(string); ok {
+						versions = append(versions, strings.TrimSpace(s))
+					}
+				}
+				if !slices.Contains(versions, ModernProtocolVersion) {
+					picked := pickMutuallySupported(versions)
+					if picked == "" {
+						return fmt.Errorf("MCP 服务端不支持兼容的协议版本: %v", versions)
+					}
+					chosen = picked
+					modern = chosen == ModernProtocolVersion
+				}
+			}
+			caps, _ := m["capabilities"].(map[string]any)
+			var info map[string]any
+			if meta, ok := m["_meta"].(map[string]any); ok {
+				info, _ = meta["io.modelcontextprotocol/serverInfo"].(map[string]any)
+			}
+			if modern {
+				c.mu.Lock()
+				c.protocol = chosen
+				c.modern = true
+				c.capabilities = caps
+				c.serverInfo = info
+				c.sessionID = ""
+				c.initialized = true
+				c.mu.Unlock()
+				return nil
+			}
+			return c.initializeLegacy(ctx, chosen)
+		}
 	}
-	if _, err := c.sendRequest(ctx, "initialize", params); err != nil {
+
+	// 2. Inspect modern JSON-RPC protocol errors before falling back.
+	var rpcErr *rpcProtocolError
+	if errors.As(err, &rpcErr) && isRecognizedModernError(rpcErr.Code) {
+		if rpcErr.Code == -32022 && rpcErr.Data != nil {
+			var supported []string
+			for _, key := range []string{"supported", "supportedVersions"} {
+				if rawList, ok := rpcErr.Data[key].([]any); ok {
+					for _, rv := range rawList {
+						if s, ok := rv.(string); ok {
+							supported = append(supported, strings.TrimSpace(s))
+						}
+					}
+				}
+			}
+			if picked := pickMutuallySupported(supported); picked != "" && picked != ModernProtocolVersion {
+				return c.initializeLegacy(ctx, picked)
+			}
+		}
 		return err
 	}
-	// notifications/initialized
+
+	// 3. Legacy server fallback (2025-11-25 initialize handshake).
+	return c.initializeLegacy(ctx, LegacyProtocolVersion)
+}
+
+func (c *StreamableHTTPClient) initializeLegacy(ctx context.Context, version string) error {
+	if version == "" {
+		version = LegacyProtocolVersion
+	}
+	c.mu.Lock()
+	c.protocol = version
+	c.modern = false
+	c.mu.Unlock()
+
+	params := map[string]any{
+		"protocolVersion": version,
+		"capabilities":    map[string]any{},
+		"clientInfo": map[string]any{
+			"name":    "inklore-agent",
+			"version": "2.0.0",
+		},
+	}
+	res, err := c.sendRequestExplicit(ctx, "initialize", "", params, version, false)
+	if err != nil {
+		return err
+	}
 	if err := c.sendNotification(ctx, "notifications/initialized", map[string]any{}); err != nil {
 		return err
 	}
 
 	c.mu.Lock()
+	if m, ok := res.(map[string]any); ok {
+		if pv, ok := m["protocolVersion"].(string); ok && strings.TrimSpace(pv) != "" {
+			c.protocol = strings.TrimSpace(pv)
+		}
+		if caps, ok := m["capabilities"].(map[string]any); ok {
+			c.capabilities = caps
+		}
+		if info, ok := m["serverInfo"].(map[string]any); ok {
+			c.serverInfo = info
+		}
+	}
+	c.modern = false
 	c.initialized = true
 	c.mu.Unlock()
 	return nil
+}
+
+func pickMutuallySupported(serverVersions []string) string {
+	for _, clientVer := range supportedClientVersions {
+		if slices.Contains(serverVersions, clientVer) {
+			return clientVer
+		}
+	}
+	return ""
+}
+
+func isRecognizedModernError(code int) bool {
+	return code == -32020 || code == -32021 || code == -32022
+}
+
+func withModernMeta(params map[string]any, proto string) map[string]any {
+	out := make(map[string]any, len(params)+1)
+	for k, v := range params {
+		out[k] = v
+	}
+	out["_meta"] = map[string]any{
+		"io.modelcontextprotocol/protocolVersion":    proto,
+		"io.modelcontextprotocol/clientCapabilities": map[string]any{},
+		"io.modelcontextprotocol/clientInfo": map[string]any{
+			"name":    "inklore-agent",
+			"version": "2.0.0",
+		},
+	}
+	return out
 }
 
 func (c *StreamableHTTPClient) CallTool(ctx context.Context, name string, args map[string]any) (any, error) {
@@ -89,14 +297,19 @@ func (c *StreamableHTTPClient) CallTool(ctx context.Context, name string, args m
 		"name":      name,
 		"arguments": args,
 	}
-	result, err := c.sendRequest(ctx, "tools/call", params)
+	result, err := c.sendRequestWithTarget(ctx, "tools/call", name, params)
 	if err != nil {
 		return nil, err
 	}
-	// result 应该是 CallToolResult: { content: [...] }
 	decoded, ok := result.(map[string]any)
 	if !ok {
 		return result, nil
+	}
+	if isErr, _ := decoded["isError"].(bool); isErr {
+		return nil, fmt.Errorf("MCP 工具返回错误: %s", extractTextContent(decoded))
+	}
+	if structured, hasStructured := decoded["structuredContent"]; hasStructured && structured != nil {
+		return structured, nil
 	}
 	content, _ := decoded["content"].([]any)
 	if len(content) == 0 {
@@ -121,24 +334,67 @@ func (c *StreamableHTTPClient) CallTool(ctx context.Context, name string, args m
 	return text, nil
 }
 
+func extractTextContent(decoded map[string]any) string {
+	content, _ := decoded["content"].([]any)
+	if len(content) > 0 {
+		if first, ok := content[0].(map[string]any); ok {
+			if txt, ok := first["text"].(string); ok && strings.TrimSpace(txt) != "" {
+				return strings.TrimSpace(txt)
+			}
+		}
+	}
+	b, _ := json.Marshal(decoded)
+	return string(b)
+}
+
 func (c *StreamableHTTPClient) ListTools(ctx context.Context) (any, error) {
 	if err := c.Initialize(ctx); err != nil {
 		return nil, err
 	}
-	return c.sendRequest(ctx, "tools/list", nil)
+	return c.sendRequestWithTarget(ctx, "tools/list", "", nil)
+}
+
+func (c *StreamableHTTPClient) ListResources(ctx context.Context) (any, error) {
+	if err := c.Initialize(ctx); err != nil {
+		return nil, err
+	}
+	return c.sendRequestWithTarget(ctx, "resources/list", "", nil)
+}
+
+func (c *StreamableHTTPClient) ReadResource(ctx context.Context, uri string) (any, error) {
+	if err := c.Initialize(ctx); err != nil {
+		return nil, err
+	}
+	return c.sendRequestWithTarget(ctx, "resources/read", uri, map[string]any{"uri": uri})
 }
 
 func (c *StreamableHTTPClient) sendNotification(ctx context.Context, method string, params any) error {
+	c.mu.Lock()
+	proto := c.protocol
+	modern := c.modern
+	c.mu.Unlock()
 	msg := map[string]any{
 		"jsonrpc": "2.0",
 		"method":  method,
 		"params":  params,
 	}
-	_, err := c.post(ctx, msg, 0)
+	_, err := c.post(ctx, msg, 0, method, "", proto, modern)
 	return err
 }
 
-func (c *StreamableHTTPClient) sendRequest(ctx context.Context, method string, params any) (any, error) {
+func (c *StreamableHTTPClient) sendRequestWithTarget(ctx context.Context, method, targetName string, params map[string]any) (any, error) {
+	c.mu.Lock()
+	proto := c.protocol
+	modern := c.modern
+	c.mu.Unlock()
+	var finalParams any = params
+	if modern {
+		finalParams = withModernMeta(params, proto)
+	}
+	return c.sendRequestExplicit(ctx, method, targetName, finalParams, proto, modern)
+}
+
+func (c *StreamableHTTPClient) sendRequestExplicit(ctx context.Context, method, targetName string, params any, proto string, modern bool) (any, error) {
 	c.mu.Lock()
 	c.nextRequestID++
 	id := c.nextRequestID
@@ -148,12 +404,34 @@ func (c *StreamableHTTPClient) sendRequest(ctx context.Context, method string, p
 		"jsonrpc": "2.0",
 		"id":      id,
 		"method":  method,
-		"params":  params,
 	}
-	return c.post(ctx, msg, id)
+	if params != nil {
+		msg["params"] = params
+	}
+	return c.post(ctx, msg, id, method, targetName, proto, modern)
 }
 
-func (c *StreamableHTTPClient) post(ctx context.Context, msg map[string]any, requestID int64) (any, error) {
+func encodeHeaderValue(val string) string {
+	if val == "" {
+		return ""
+	}
+	needsBase64 := strings.TrimSpace(val) != val || (strings.HasPrefix(val, base64SentinelPrefix) && strings.HasSuffix(val, base64SentinelSuffix))
+	if !needsBase64 {
+		for i := 0; i < len(val); i++ {
+			b := val[i]
+			if b != 0x09 && (b < 0x20 || b > 0x7E) {
+				needsBase64 = true
+				break
+			}
+		}
+	}
+	if needsBase64 {
+		return base64SentinelPrefix + base64.StdEncoding.EncodeToString([]byte(val)) + base64SentinelSuffix
+	}
+	return val
+}
+
+func (c *StreamableHTTPClient) post(ctx context.Context, msg map[string]any, requestID int64, method, targetName, proto string, modern bool) (any, error) {
 	if strings.TrimSpace(c.url) == "" {
 		return nil, fmt.Errorf("MCP URL 未配置")
 	}
@@ -169,11 +447,19 @@ func (c *StreamableHTTPClient) post(ctx context.Context, msg map[string]any, req
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
-	req.Header.Set("mcp-protocol-version", c.protocol)
+	if proto != "" {
+		req.Header.Set("MCP-Protocol-Version", proto)
+	}
+	if modern {
+		req.Header.Set("Mcp-Method", method)
+		if targetName != "" {
+			req.Header.Set("Mcp-Name", encodeHeaderValue(targetName))
+		}
+	}
 
 	c.mu.Lock()
-	if c.sessionID != "" {
-		req.Header.Set("mcp-session-id", c.sessionID)
+	if !modern && c.sessionID != "" {
+		req.Header.Set("Mcp-Session-Id", c.sessionID)
 	}
 	if c.authHeader != "" {
 		req.Header.Set("Authorization", c.authHeader)
@@ -186,21 +472,44 @@ func (c *StreamableHTTPClient) post(ctx context.Context, msg map[string]any, req
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	if sid := strings.TrimSpace(resp.Header.Get("mcp-session-id")); sid != "" {
-		c.mu.Lock()
-		c.sessionID = sid
-		c.mu.Unlock()
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		b, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
-		msg := strings.TrimSpace(string(b))
-		if msg == "" {
-			msg = resp.Status
+	if !modern {
+		if sid := strings.TrimSpace(resp.Header.Get("Mcp-Session-Id")); sid != "" {
+			c.mu.Lock()
+			c.sessionID = sid
+			c.mu.Unlock()
 		}
-		return nil, fmt.Errorf("MCP 请求失败: %s", msg)
 	}
 
 	ct := strings.ToLower(strings.TrimSpace(resp.Header.Get("Content-Type")))
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
+		if strings.Contains(ct, "application/json") {
+			var errEnvelope struct {
+				Error *struct {
+					Code    int            `json:"code"`
+					Message string         `json:"message"`
+					Data    map[string]any `json:"data"`
+				} `json:"error"`
+			}
+			if json.Unmarshal(b, &errEnvelope) == nil && errEnvelope.Error != nil {
+				return nil, &rpcProtocolError{
+					HTTPStatus: resp.StatusCode,
+					Code:       errEnvelope.Error.Code,
+					Message:    errEnvelope.Error.Message,
+					Data:       errEnvelope.Error.Data,
+				}
+			}
+		}
+		errMsg := strings.TrimSpace(string(b))
+		if errMsg == "" {
+			errMsg = resp.Status
+		}
+		return nil, fmt.Errorf("MCP 请求失败(%d): %s", resp.StatusCode, errMsg)
+	}
+
+	if requestID == 0 {
+		return nil, nil
+	}
 	if strings.Contains(ct, "text/event-stream") {
 		return readJSONRPCFromSSE(resp.Body, requestID)
 	}
@@ -212,7 +521,6 @@ func (c *StreamableHTTPClient) post(ctx context.Context, msg map[string]any, req
 		return extractJSONRPCResult(raw, requestID)
 	}
 
-	// 未知 content-type：尝试读 JSON
 	var raw any
 	if err := json.NewDecoder(resp.Body).Decode(&raw); err == nil {
 		return extractJSONRPCResult(raw, requestID)
@@ -230,7 +538,6 @@ func extractJSONRPCResult(raw any, requestID int64) (any, error) {
 		if !ok {
 			continue
 		}
-		// 匹配 id（通知 requestID=0 时直接忽略）
 		if requestID > 0 {
 			switch v := obj["id"].(type) {
 			case float64:
@@ -248,7 +555,17 @@ func extractJSONRPCResult(raw any, requestID int64) (any, error) {
 			}
 		}
 		if errObj, ok := obj["error"].(map[string]any); ok && errObj != nil {
-			return nil, fmt.Errorf("MCP 错误: %v", errObj["message"])
+			code := 0
+			if cFloat, ok := errObj["code"].(float64); ok {
+				code = int(cFloat)
+			}
+			msg, _ := errObj["message"].(string)
+			data, _ := errObj["data"].(map[string]any)
+			return nil, &rpcProtocolError{
+				Code:    code,
+				Message: msg,
+				Data:    data,
+			}
 		}
 		if res, ok := obj["result"]; ok {
 			return res, nil
@@ -262,13 +579,11 @@ func extractJSONRPCResult(raw any, requestID int64) (any, error) {
 
 func readJSONRPCFromSSE(r io.Reader, requestID int64) (any, error) {
 	scanner := bufio.NewScanner(r)
-	// 提升 token 上限，避免较大 tool 结果被截断
 	buf := make([]byte, 0, 64*1024)
 	scanner.Buffer(buf, 2*1024*1024)
 
 	for scanner.Scan() {
-		line := scanner.Text()
-		line = strings.TrimSpace(line)
+		line := strings.TrimSpace(scanner.Text())
 		if line == "" || strings.HasPrefix(line, ":") || strings.HasPrefix(line, "event:") || strings.HasPrefix(line, "id:") || strings.HasPrefix(line, "retry:") {
 			continue
 		}

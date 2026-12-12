@@ -6,6 +6,10 @@ import (
 	"InkLore/internal/platform/scope"
 	"bytes"
 	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -19,7 +23,7 @@ type row struct {
 	Payload  []byte
 }
 
-const columns = "id,revision,created_at,updated_at,filename,media_type,purpose,size_bytes,sha256,expires_at,deleted_at,tenant_id,owner_id,novel_id"
+const columns = "id,revision,created_at,updated_at,filename,media_type,purpose,size_bytes,sha256,storage_provider,object_bucket,object_key,expires_at,deleted_at,tenant_id,owner_id,novel_id"
 
 func (s *Service) authorize(ctx context.Context, p identity.Principal, novel *string, action scope.Action, audit bool) error {
 	roles := []string{"creator"}
@@ -58,11 +62,32 @@ func (s *Service) Put(ctx context.Context, p identity.Principal, in Prepared) (D
 		if err != nil {
 			return err
 		}
-		expiry := time.Now().UTC().Add(24 * time.Hour)
-		if in.output {
-			expiry = time.Now().UTC().Add(7 * 24 * time.Hour)
+		fileID := uuid.NewString()
+		var expires *time.Time
+		if in.descriptor.Purpose != "avatar" {
+			t := time.Now().UTC().Add(24 * time.Hour)
+			if in.output {
+				t = time.Now().UTC().Add(7 * 24 * time.Hour)
+			}
+			expires = &t
 		}
-		q := db.Raw("INSERT INTO platform_files (id,tenant_id,owner_id,novel_id,filename,media_type,purpose,payload,size_bytes,sha256,expires_at) VALUES (?,?,?,?,?,?,?,?,?,?,?) RETURNING "+columns, uuid.NewString(), p.TenantID, p.UserID, in.novelID, in.descriptor.Filename, in.descriptor.MediaType, in.descriptor.Purpose, in.payload, in.descriptor.SizeBytes, in.descriptor.SHA256, expiry).Scan(&out)
+		if s.s3 != nil {
+			objectKey := fmt.Sprintf("%s/%s/%s/%s", p.TenantID, p.UserID, fileID, in.descriptor.Filename)
+			if err := s.s3.EnsureBucket(tx); err != nil {
+				return err
+			}
+			if err := s.s3.PutObject(tx, objectKey, in.descriptor.MediaType, in.payload); err != nil {
+				return err
+			}
+			q := db.Raw("INSERT INTO platform_files (id,tenant_id,owner_id,novel_id,filename,media_type,purpose,payload,size_bytes,sha256,storage_provider,object_bucket,object_key,expires_at) VALUES (?,?,?,?,?,?,?,NULL,?,?,'s3',?,?,?) RETURNING "+columns,
+				fileID, p.TenantID, p.UserID, in.novelID, in.descriptor.Filename, in.descriptor.MediaType, in.descriptor.Purpose, in.descriptor.SizeBytes, in.descriptor.SHA256, s.s3.Bucket(), objectKey, expires).Scan(&out)
+			if q.Error != nil {
+				_ = s.s3.DeleteObject(tx, objectKey)
+				return q.Error
+			}
+			return s.event(tx, p, "platform.file_uploaded", out)
+		}
+		q := db.Raw("INSERT INTO platform_files (id,tenant_id,owner_id,novel_id,filename,media_type,purpose,payload,size_bytes,sha256,expires_at) VALUES (?,?,?,?,?,?,?,?,?,?,?) RETURNING "+columns, fileID, p.TenantID, p.UserID, in.novelID, in.descriptor.Filename, in.descriptor.MediaType, in.descriptor.Purpose, in.payload, in.descriptor.SizeBytes, in.descriptor.SHA256, expires).Scan(&out)
 		if q.Error != nil {
 			return q.Error
 		}
@@ -135,12 +160,59 @@ func (s *Service) Get(ctx context.Context, p identity.Principal, id string) (Des
 	}
 	return r.Descriptor, e
 }
+func (s *Service) openRowBody(ctx context.Context, r row) (Opened, error) {
+	if r.ObjectKey != "" && s.s3 != nil {
+		resp, err := s.s3.GetObject(ctx, r.ObjectKey, "")
+		if err != nil {
+			return Opened{}, err
+		}
+		defer func() { _ = resp.Body.Close() }()
+		if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone {
+			return Opened{}, missing()
+		}
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return Opened{}, pe.Wrap(fmt.Errorf("object store returned status %d", resp.StatusCode), http.StatusBadGateway, "platform.storage_unavailable", "platform.storage_unavailable")
+		}
+		data, err := io.ReadAll(io.LimitReader(resp.Body, OutputLimit+1))
+		if err != nil {
+			return Opened{}, err
+		}
+		return Opened{r.Descriptor, bytes.NewReader(data)}, nil
+	}
+	return Opened{r.Descriptor, bytes.NewReader(r.Payload)}, nil
+}
+
 func (s *Service) Open(ctx context.Context, p identity.Principal, id string) (Opened, error) {
 	r, e := s.load(ctx, p, id, false, true, false)
 	if e != nil {
 		return Opened{}, e
 	}
-	return Opened{r.Descriptor, bytes.NewReader(r.Payload)}, nil
+	return s.openRowBody(ctx, r)
+}
+
+// OpenOwnedPurpose reads an active non-expired file strictly scoped to tenant_id, owner_id and purpose for trusted background workers without an HTTP session.
+func (s *Service) OpenOwnedPurpose(ctx context.Context, tenantID, ownerID, purpose, id string) (Opened, error) {
+	trimmedPurpose := strings.TrimSpace(purpose)
+	if !scope.ValidID(tenantID) || !scope.ValidID(ownerID) || !scope.ValidID(id) || trimmedPurpose == "" {
+		return Opened{}, invalid()
+	}
+	db, err := s.manager.DB(ctx)
+	if err != nil {
+		return Opened{}, err
+	}
+	var out row
+	cols := columns + ",payload"
+	q := db.Raw(
+		"SELECT "+cols+" FROM platform_files WHERE id=? AND tenant_id=? AND owner_id=? AND purpose=? AND deleted_at IS NULL AND (expires_at IS NULL OR expires_at>clock_timestamp())",
+		id, tenantID, ownerID, trimmedPurpose,
+	).Scan(&out)
+	if q.Error != nil {
+		return Opened{}, q.Error
+	}
+	if q.RowsAffected != 1 {
+		return Opened{}, missing()
+	}
+	return s.openRowBody(ctx, out)
 }
 
 // AuthorizeDelete also allows a deleted tombstone for an authorized idempotency replay.

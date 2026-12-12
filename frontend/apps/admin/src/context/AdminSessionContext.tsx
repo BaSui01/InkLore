@@ -26,25 +26,23 @@ export interface AdminSessionContextValue {
 const AdminSessionContext = createContext<AdminSessionContextValue | null>(null);
 
 // Session 仅从既有 HttpOnly Cookie 恢复；失败留在登录页由操作员显式认证。
-let isBootstrapping = false;
-
 export function AdminSessionProvider({ children }: { children: React.ReactNode }) {
   const [snapshot, setSnapshot] = useState<SessionSnapshot>(() => adminSession.getSnapshot());
   const [isLoginModalOpen, setLoginModalOpen] = useState(false);
 
   useEffect(() => {
-    // 订阅 Session 状态变更
+    // 订阅 Session 状态变更，并同步当前快照以兼容 HMR 热更新
     const unsubscribe = adminSession.subscribe((newSnapshot) => {
       setSnapshot(newSnapshot);
     });
+    setSnapshot(adminSession.getSnapshot());
 
-    if (isBootstrapping) return unsubscribe;
-    isBootstrapping = true;
-
-    // 页面初次加载时尝试引导初始化（从 HttpOnly Cookie 恢复会话）
-    adminSession.bootstrap().catch((err) => {
-      reportSafeDiagnostic("admin.bootstrap_failed", err);
-    });
+    // 仅当会话仍处于初始引导态时才从 HttpOnly Cookie 恢复会话
+    if (adminSession.getStatus() === "bootstrapping") {
+      adminSession.bootstrap().catch((err) => {
+        reportSafeDiagnostic("admin.bootstrap_failed", err);
+      });
+    }
 
     return unsubscribe;
   }, []);

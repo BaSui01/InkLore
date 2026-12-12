@@ -1,6 +1,17 @@
 {
  "errors": [
   {
+   "code": "llm.billing_group_invalid",
+   "http_status": 422,
+   "recovery": "fix_input",
+   "message_key": "errors.llm.billing_group_invalid",
+   "operations": [
+    "llm_create_billing_group",
+    "llm_update_billing_group",
+    "llm_adjust_wallet"
+   ]
+  },
+  {
    "code": "llm.budget_below_committed",
    "http_status": 422,
    "recovery": "fix_input",
@@ -39,6 +50,7 @@
     "llm_update_model",
     "llm_update_channel",
     "llm_update_key",
+    "llm_batch_create_models",
     "llm_create_policy",
     "llm_publish_policy"
    ]
@@ -72,7 +84,11 @@
     "llm_create_provider",
     "llm_create_model",
     "llm_create_channel",
-    "llm_create_key"
+    "llm_create_key",
+    "llm_batch_create_models",
+    "llm_preview_pricing",
+    "llm_create_billing_group",
+    "llm_create_pricing"
    ]
   },
   {
@@ -128,7 +144,8 @@
     "llm_create_provider",
     "llm_create_model",
     "llm_create_channel",
-    "llm_create_key"
+    "llm_create_key",
+    "llm_batch_create_models"
    ]
   },
   {
@@ -187,9 +204,20 @@
     "llm_delete_channel",
     "llm_update_key",
     "llm_delete_key",
+    "llm_update_billing_group",
+    "llm_adjust_wallet",
     "llm_publish_policy",
     "llm_delete_policy",
     "llm_configure_budget"
+   ]
+  },
+  {
+   "code": "llm.wallet_insufficient",
+   "http_status": 429,
+   "recovery": "contact_operator",
+   "message_key": "errors.llm.wallet_insufficient",
+   "operations": [
+    "llm_adjust_wallet"
    ]
   }
  ]

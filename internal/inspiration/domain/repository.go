@@ -22,6 +22,7 @@ type Repository interface {
 	GetAnalysis(ctx context.Context, tenantID, id string) (Analysis, error)
 	ListAnalyses(ctx context.Context, tenantID, ownerUserID string, novelID *string, state *string, limit int, cursorTime *time.Time, cursorID string) ([]Analysis, bool, error)
 	CountInFlightAnalyses(ctx context.Context, tenantID, ownerUserID string) (tenantCount int, authorCount int, err error)
+	ListPendingAnalyses(ctx context.Context, limit int) ([]Analysis, error)
 	ClaimAnalysis(ctx context.Context, tenantID, id string, runID, executionKey string, fence int64, expectedRevision int64) (Analysis, error)
 	CancelAnalysis(ctx context.Context, tenantID, id string, expectedRevision int64, reason string) error
 	FailAnalysis(ctx context.Context, tenantID, id string, fence int64, failureCode string, usedTokens, callsUsed int) error

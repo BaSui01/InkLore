@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	platformerr "InkLore/internal/platform/errors"
@@ -15,7 +16,54 @@ import (
 	gormlogger "gorm.io/gorm/logger"
 )
 
-const projectLogRetention = 90 * 24 * time.Hour
+const defaultProjectLogRetentionDays = 90
+
+var (
+	runtimeRetentionDays      atomic.Int64
+	runtimeProjectLogsEnabled atomic.Bool
+)
+
+func init() {
+	runtimeRetentionDays.Store(defaultProjectLogRetentionDays)
+	runtimeProjectLogsEnabled.Store(true)
+}
+
+// GetRetentionDays returns the active hot-configured log retention window in days.
+func GetRetentionDays() int {
+	days := int(runtimeRetentionDays.Load())
+	if days < 1 || days > 365 {
+		return defaultProjectLogRetentionDays
+	}
+	return days
+}
+
+// SetRetentionDays updates the active retention window (1..365 days) without restart.
+func SetRetentionDays(days int) bool {
+	if days < 1 || days > 365 {
+		return false
+	}
+	runtimeRetentionDays.Store(int64(days))
+	return true
+}
+
+// IsProjectLogsEnabled reports whether runtime project log projection is active.
+func IsProjectLogsEnabled() bool {
+	return runtimeProjectLogsEnabled.Load()
+}
+
+// SetProjectLogsEnabled toggles runtime project log projection without restart.
+func SetProjectLogsEnabled(enabled bool) {
+	runtimeProjectLogsEnabled.Store(enabled)
+}
+
+// ApplyRuntimeSettings applies persisted log settings to the live logger runtime.
+func ApplyRuntimeSettings(level string, retentionDays int, projectLogsEnabled bool) {
+	if level != "" {
+		SetLevel(level)
+	}
+	SetRetentionDays(retentionDays)
+	SetProjectLogsEnabled(projectLogsEnabled)
+}
 
 // EnableProjectLogs starts a bounded, best-effort worker. Call only after
 // migrations have been verified, before accepting requests. Disabled on Close.
@@ -31,6 +79,14 @@ func EnableProjectLogs(db *gorm.DB) error {
 	// This session never emits ORM SQL/error logs. The global application
 	// connection retains its normal safe logger; the projection cannot recurse.
 	sinkDB := db.Session(&gorm.Session{NewDB: true, Logger: gormlogger.Discard})
+	var row struct {
+		LogLevel           string `gorm:"column:log_level"`
+		RetentionDays      int    `gorm:"column:retention_days"`
+		ProjectLogsEnabled bool   `gorm:"column:project_logs_enabled"`
+	}
+	if err := sinkDB.Raw("SELECT log_level, retention_days, project_logs_enabled FROM platform_log_settings WHERE id = 1").Scan(&row).Error; err == nil && row.LogLevel != "" {
+		ApplyRuntimeSettings(row.LogLevel, row.RetentionDays, row.ProjectLogsEnabled)
+	}
 	sink := &projectSink{db: sinkDB, queue: make(chan projectLogRow, 1024), stop: make(chan struct{}), done: make(chan struct{})}
 	activeProjectSink = sink
 	// Init is process bootstrap; replacing only the handler keeps stdout/file live.
@@ -45,7 +101,7 @@ var projectMu sync.Mutex
 var activeProjectSink *projectSink
 
 func (s *projectSink) enqueue(row projectLogRow) {
-	if row.TenantID == nil {
+	if row.TenantID == nil || !runtimeProjectLogsEnabled.Load() {
 		return
 	}
 	select {
@@ -101,8 +157,9 @@ func (s *projectSink) cleanup() {
 	defer cancel()
 	// Bounded per pass; 1,000 oldest expired rows each minute. Read-time
 	// retention applies even if this worker or the database is unavailable.
+	retention := time.Duration(GetRetentionDays()) * 24 * time.Hour
 	expired := s.db.Table("platform_project_logs").Select("id").
-		Where("created_at < ?", time.Now().UTC().Add(-projectLogRetention)).
+		Where("created_at < ?", time.Now().UTC().Add(-retention)).
 		Order("created_at").Limit(1000)
 	_ = s.db.WithContext(ctx).Table("platform_project_logs").
 		Where("id IN (?)", expired).Delete(&projectLogRow{}).Error
@@ -178,7 +235,7 @@ func (s *ProjectLogStore) List(ctx context.Context, reader ProjectLogReader, q P
 		(q.From != nil && q.To != nil && q.From.After(*q.To)) {
 		return out, platformerr.Contract(400, "platform.validation_failed", nil)
 	}
-	from := time.Now().UTC().Add(-projectLogRetention)
+	from := time.Now().UTC().Add(-time.Duration(GetRetentionDays()) * 24 * time.Hour)
 	if q.From != nil && q.From.After(from) {
 		from = q.From.UTC()
 	}

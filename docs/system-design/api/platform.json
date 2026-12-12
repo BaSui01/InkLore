@@ -1946,10 +1946,10 @@
     }
    }
   },
-  "/v1/platform/audit-events": {
+  "/v1/platform/logs": {
    "get": {
-    "operationId": "platformListAudit",
-    "summary": "读取脱敏审计",
+    "operationId": "platformListLogs",
+    "summary": "统一按租户查询运行日志与安全审计事件",
     "tags": [
      "platform"
     ],
@@ -1961,7 +1961,7 @@
      ],
      "scope": "tenant"
     },
-    "x-use-case": "FR-24 platform.audit",
+    "x-use-case": "FR-24 platform.logs",
     "x-errors": [],
     "parameters": [
      {
@@ -1969,6 +1969,109 @@
      },
      {
       "$ref": "./common.json#/components/parameters/Cursor"
+     },
+     {
+      "name": "source",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "enum": [
+        "all",
+        "project",
+        "audit"
+       ]
+      }
+     },
+     {
+      "name": "level",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "enum": [
+        "DEBUG",
+        "INFO",
+        "WARN",
+        "ERROR"
+       ]
+      }
+     },
+     {
+      "name": "domain",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "maxLength": 80
+      }
+     },
+     {
+      "name": "operation",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "maxLength": 160
+      }
+     },
+     {
+      "name": "action",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "maxLength": 100
+      }
+     },
+     {
+      "name": "outcome",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "enum": [
+        "succeeded",
+        "denied",
+        "failed"
+       ]
+      }
+     },
+     {
+      "name": "trace_id",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "pattern": "^[0-9a-fA-F]{32}$"
+      }
+     },
+     {
+      "name": "request_id",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "$ref": "./common.json#/components/schemas/UUID"
+      }
+     },
+     {
+      "name": "status_min",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "minimum": 100,
+       "maximum": 599
+      }
+     },
+     {
+      "name": "search",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "maxLength": 200
+      }
      },
      {
       "name": "from",
@@ -1985,20 +2088,11 @@
       "schema": {
        "$ref": "./common.json#/components/schemas/Timestamp"
       }
-     },
-     {
-      "name": "action",
-      "in": "query",
-      "required": false,
-      "schema": {
-       "type": "string",
-       "maxLength": 100
-      }
      }
     ],
     "responses": {
      "200": {
-      "description": "成功",
+      "description": "当前租户的统一日志与审计游标页",
       "content": {
        "application/json": {
         "schema": {
@@ -2027,7 +2121,7 @@
                  "type": "array",
                  "maxItems": 100,
                  "items": {
-                  "$ref": "./platform-schemas.json#/components/schemas/Audit"
+                  "$ref": "./platform-schemas.json#/components/schemas/PlatformLogEntry"
                  }
                 }
                }
@@ -2062,10 +2156,10 @@
     }
    }
   },
-  "/v1/platform/audit-events/export": {
+  "/v1/platform/logs/export": {
    "get": {
-    "operationId": "platformExportAudit",
-    "summary": "导出31天内最多10000条脱敏审计",
+    "operationId": "platformExportLogs",
+    "summary": "导出31天内最多10000条脱敏运行日志或审计事件",
     "tags": [
      "platform"
     ],
@@ -2077,7 +2171,7 @@
      ],
      "scope": "tenant"
     },
-    "x-use-case": "FR-24 platform.audit_export",
+    "x-use-case": "FR-24 platform.logs_export",
     "x-errors": [
      {
       "code": "platform.audit_export_limit_exceeded",
@@ -2086,6 +2180,109 @@
      }
     ],
     "parameters": [
+     {
+      "name": "source",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "enum": [
+        "all",
+        "project",
+        "audit"
+       ]
+      }
+     },
+     {
+      "name": "level",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "enum": [
+        "DEBUG",
+        "INFO",
+        "WARN",
+        "ERROR"
+       ]
+      }
+     },
+     {
+      "name": "domain",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "maxLength": 80
+      }
+     },
+     {
+      "name": "operation",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "maxLength": 160
+      }
+     },
+     {
+      "name": "action",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "maxLength": 100
+      }
+     },
+     {
+      "name": "outcome",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "enum": [
+        "succeeded",
+        "denied",
+        "failed"
+       ]
+      }
+     },
+     {
+      "name": "trace_id",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "pattern": "^[0-9a-fA-F]{32}$"
+      }
+     },
+     {
+      "name": "request_id",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "$ref": "./common.json#/components/schemas/UUID"
+      }
+     },
+     {
+      "name": "status_min",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "minimum": 100,
+       "maximum": 599
+      }
+     },
+     {
+      "name": "search",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "maxLength": 200
+      }
+     },
      {
       "name": "from",
       "in": "query",
@@ -2101,20 +2298,11 @@
       "schema": {
        "$ref": "./common.json#/components/schemas/Timestamp"
       }
-     },
-     {
-      "name": "action",
-      "in": "query",
-      "required": false,
-      "schema": {
-       "type": "string",
-       "maxLength": 100
-      }
      }
     ],
     "responses": {
      "200": {
-      "description": "每行Audit对象，无正文与凭据，超出上限422要求缩小时间窗",
+      "description": "每行统一日志/审计对象，无正文与凭据，超出上限422要求缩小时间窗",
       "content": {
        "application/x-ndjson": {
         "schema": {
@@ -2140,7 +2328,7 @@
       "$ref": "./common.json#/components/responses/Conflict"
      },
      "422": {
-      "description": "审计导出超过31天或10000条上限",
+      "description": "导出超过31天或10000条上限",
       "content": {
        "application/json": {
         "schema": {
@@ -2148,6 +2336,78 @@
         }
        }
       }
+     },
+     "500": {
+      "$ref": "./common.json#/components/responses/InternalError"
+     }
+    }
+   }
+  },
+  "/v1/platform/metrics": {
+   "get": {
+    "operationId": "platformGetMetrics",
+    "summary": "读取运行时进程指标与LLM调用观测摘要",
+    "tags": [
+     "platform"
+    ],
+    "x-permission": {
+     "audience": "admin",
+     "roles": [
+      "operator",
+      "auditor"
+     ],
+     "scope": "tenant"
+    },
+    "x-use-case": "FR-24 platform.metrics",
+    "x-errors": [],
+    "parameters": [
+     {
+      "name": "format",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "enum": [
+        "json",
+        "prometheus"
+       ]
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "运行时指标JSON或Prometheus文本",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "./common.json#/components/schemas/SuccessMeta"
+          },
+          {
+           "type": "object",
+           "required": [
+            "data"
+           ],
+           "properties": {
+            "data": {
+             "$ref": "./platform-schemas.json#/components/schemas/PlatformMetrics"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "./common.json#/components/responses/BadRequest"
+     },
+     "401": {
+      "$ref": "./common.json#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "./common.json#/components/responses/Forbidden"
      },
      "500": {
       "$ref": "./common.json#/components/responses/InternalError"

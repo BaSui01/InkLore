@@ -223,18 +223,6 @@ func (c *Config) setDefaults() {
 		c.Redis.WriteTimeout = 2 * time.Second
 	}
 	c.setModelRuntimeDefaults()
-	if c.AgentAuxiliary.Compression.MaxTokens <= 0 {
-		c.AgentAuxiliary.Compression.MaxTokens = 1024
-	}
-	if c.AgentAuxiliary.Compression.Temperature <= 0 {
-		c.AgentAuxiliary.Compression.Temperature = 0.2
-	}
-	if strings.TrimSpace(c.AgentAuxiliary.Compression.SystemPrompt) == "" {
-		c.AgentAuxiliary.Compression.SystemPrompt = "你是长篇小说创作系统的上下文压缩助手，负责把前序对话压缩成不丢关键事实的交接文档。"
-	}
-	if strings.TrimSpace(c.AgentAuxiliary.Compression.UserPrompt) == "" {
-		c.AgentAuxiliary.Compression.UserPrompt = "以下是需要压缩的前序对话（JSON 数组）：\n{{.Conversation}}\n\n请输出结构化交接文档，必须保留：核心目标、已完成工作、关键约束、未决事项。{{.Instruction}}"
-	}
 	if c.Callback.TimestampTolerance == 0 {
 		c.Callback.TimestampTolerance = 300
 	}
@@ -244,7 +232,6 @@ func (c *Config) setDefaults() {
 	if c.BackgroundTask.StatsAggregationIntervalMinutes <= 0 {
 		c.BackgroundTask.StatsAggregationIntervalMinutes = 15
 	}
-	c.setVideoPollingDefaults()
 	if c.BackgroundTask.StatsAggregationLookbackDays <= 0 {
 		c.BackgroundTask.StatsAggregationLookbackDays = 7
 	}

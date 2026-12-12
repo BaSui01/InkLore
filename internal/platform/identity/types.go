@@ -5,7 +5,11 @@ import (
 	"InkLore/internal/platform/uow"
 	"context"
 	"time"
+
+	"github.com/redis/go-redis/v9"
 )
+
+const MCPKeyPrefix = "ink_mcp_"
 
 type Principal struct {
 	UserID             string   `json:"user_id"`
@@ -17,6 +21,31 @@ type Principal struct {
 	SessionID          string   `json:"session_id"`
 	UserRevision       int64    `json:"user_revision"`
 	MembershipRevision int64    `json:"-"`
+	MCPKeyID           string   `json:"-"`
+}
+
+type MCPAPIKeyView struct {
+	ID            string     `json:"id"`
+	Name          string     `json:"name"`
+	KeyPrefix     string     `json:"key_prefix"`
+	ReadOnly      bool       `json:"read_only"`
+	UserID        string     `json:"user_id"`
+	CreatedByName string     `json:"created_by_name,omitempty"`
+	ExpiresAt     *time.Time `json:"expires_at,omitempty"`
+	LastUsedAt    *time.Time `json:"last_used_at,omitempty"`
+	RevokedAt     *time.Time `json:"revoked_at,omitempty"`
+	CreatedAt     time.Time  `json:"created_at"`
+}
+
+type CreateMCPAPIKeyInput struct {
+	Name          string `json:"name"`
+	ReadOnly      bool   `json:"read_only"`
+	ExpiresInDays int    `json:"expires_in_days"`
+}
+
+type CreatedMCPAPIKey struct {
+	Key    MCPAPIKeyView `json:"key"`
+	APIKey string        `json:"api_key"`
 }
 type LoginInput struct {
 	Email    string `json:"email"`
@@ -74,6 +103,7 @@ type Options struct {
 	JWTKey  []byte
 	CSRFKey []byte
 	Limiter LoginLimiter
+	Cache   redis.UniversalClient
 	OnEvent func(context.Context, Event) error
 }
 type Service struct {
@@ -81,6 +111,7 @@ type Service struct {
 	jwtKey, csrfKey []byte
 	limiter         LoginLimiter
 	memory          *memoryLimiter
+	cache           *authCache
 	dummyHash       []byte
 	onEvent         func(context.Context, Event) error
 	emailDelivery   EmailDelivery

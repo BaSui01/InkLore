@@ -281,7 +281,10 @@ func (s *Service) GetAsset(ctx context.Context, p scope.Principal, id string, in
 	}
 	asset, err := s.o.Repository.GetAsset(ctx, p.TenantID, id, includeDeleted)
 	if err != nil {
-		return d.Asset{}, missing()
+		if isNotFoundErr(err) {
+			return d.Asset{}, missing()
+		}
+		return d.Asset{}, err
 	}
 	if asset.OwnerUserID != p.ActorID {
 		return d.Asset{}, missing()
@@ -318,9 +321,10 @@ func (s *Service) ListAssets(ctx context.Context, p scope.Principal, limit int, 
 		last := items[len(items)-1]
 		binding := cursor.Binding{TenantID: p.TenantID, ActorID: p.ActorID, Operation: "inspiration_list_assets"}
 		token, err := s.o.Cursor.Encode(binding, timeCursor{At: last.UpdatedAt, ID: last.ID})
-		if err == nil {
-			nextCursor = &token
+		if err != nil {
+			return d.PageResult[d.Asset]{}, err
 		}
+		nextCursor = &token
 	}
 	return d.PageResult[d.Asset]{Items: items, NextCursor: nextCursor, HasMore: hasMore}, nil
 }
@@ -330,7 +334,13 @@ func (s *Service) ListSegments(ctx context.Context, p scope.Principal, assetID s
 		return d.PageResult[d.Segment]{}, validationFailed("asset_id")
 	}
 	asset, err := s.o.Repository.GetAsset(ctx, p.TenantID, assetID, false)
-	if err != nil || asset.OwnerUserID != p.ActorID {
+	if err != nil {
+		if isNotFoundErr(err) {
+			return d.PageResult[d.Segment]{}, missing()
+		}
+		return d.PageResult[d.Segment]{}, err
+	}
+	if asset.OwnerUserID != p.ActorID {
 		return d.PageResult[d.Segment]{}, missing()
 	}
 	if limit < 1 || limit > 100 {
@@ -361,12 +371,14 @@ func (s *Service) ListSegments(ctx context.Context, p scope.Principal, assetID s
 			SessionID: p.SessionID,
 			Audience:  p.Audience,
 		}, asset.FileID)
-		if err == nil {
-			normText, nErr := d.NormalizeText(string(bytes))
-			if nErr == nil {
-				rawRunes = []rune(normText)
-			}
+		if err != nil {
+			return d.PageResult[d.Segment]{}, err
 		}
+		normText, nErr := d.NormalizeText(string(bytes))
+		if nErr != nil {
+			return d.PageResult[d.Segment]{}, nErr
+		}
+		rawRunes = []rune(normText)
 	}
 
 	for i := range segments {
@@ -380,9 +392,10 @@ func (s *Service) ListSegments(ctx context.Context, p scope.Principal, assetID s
 		last := segments[len(segments)-1]
 		binding := cursor.Binding{TenantID: p.TenantID, ActorID: p.ActorID, Operation: "inspiration_list_segments", Filters: json.RawMessage(`{"asset_id":"` + assetID + `"}`)}
 		token, err := s.o.Cursor.Encode(binding, seqCursor{Seq: last.Seq})
-		if err == nil {
-			nextCursor = &token
+		if err != nil {
+			return d.PageResult[d.Segment]{}, err
 		}
+		nextCursor = &token
 	}
 	return d.PageResult[d.Segment]{Items: segments, NextCursor: nextCursor, HasMore: hasMore}, nil
 }

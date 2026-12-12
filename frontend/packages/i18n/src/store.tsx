@@ -3,28 +3,32 @@
  * 支持 React19，具备参数插值与安全降级能力
  */
 
-import React, { createContext, useContext, useState, useCallback, useMemo } from "react";
+import React, { createContext, useContext, useState, useCallback, useMemo, useEffect } from "react";
 import { Locale, TranslationFunction, TranslationParamValue, TranslationParamMap, I18nContextValue } from "./types";
-import { zhCN } from "./locales/zh-CN";
-import { enUS } from "./locales/en-US";
+import { foundationZhCN } from "./locales/foundation-zh-CN";
 
-const dictionaries: Record<Locale, Record<string, string>> = {
-  "zh-CN": zhCN,
-  "en-US": enUS,
-};
+const I18N_STORAGE_KEY = "inklore_locale";
+const loadedEnCache = new WeakMap<() => Promise<Record<string, string>>, Record<string, string>>();
 
 const I18nContext = createContext<I18nContextValue | null>(null);
 
 export interface I18nProviderProps {
   children: React.ReactNode;
   defaultLocale?: Locale;
+  zhDict?: Record<string, string>;
+  loadEnDict?: () => Promise<Record<string, string>>;
 }
 
-export function I18nProvider({ children, defaultLocale }: I18nProviderProps) {
+export function I18nProvider({
+  children,
+  defaultLocale,
+  zhDict = foundationZhCN,
+  loadEnDict,
+}: I18nProviderProps) {
   const [locale, setLocaleState] = useState<Locale>(() => {
     if (defaultLocale) return defaultLocale;
     if (typeof localStorage !== "undefined") {
-      const saved = localStorage.getItem("inklore_locale");
+      const saved = localStorage.getItem(I18N_STORAGE_KEY);
       if (saved === "zh-CN" || saved === "en-US") {
         return saved;
       }
@@ -35,19 +39,67 @@ export function I18nProvider({ children, defaultLocale }: I18nProviderProps) {
     return "zh-CN";
   });
 
+  const [enDict, setEnDict] = useState<Record<string, string> | null>(() =>
+    loadEnDict ? loadedEnCache.get(loadEnDict) ?? null : null
+  );
+
+  // 按需懒加载英文词库
+  useEffect(() => {
+    if (locale !== "en-US" || !loadEnDict) return;
+    const cached = loadedEnCache.get(loadEnDict);
+    if (cached) {
+      setEnDict(cached);
+      return;
+    }
+    let alive = true;
+    void loadEnDict()
+      .then((dict) => {
+        loadedEnCache.set(loadEnDict, dict);
+        if (alive) {
+          setEnDict(dict);
+        }
+      })
+      .catch(() => {
+        // 加载失败时回退至默认中文词典，保持界面可用
+      });
+    return () => {
+      alive = false;
+    };
+  }, [locale, loadEnDict]);
+
+  // 同步文档 lang 属性以保证屏幕阅读器朗读与断词规则准确
+  useEffect(() => {
+    if (typeof document !== "undefined") {
+      document.documentElement.lang = locale;
+    }
+  }, [locale]);
+
+  // 跨标签页同步语言设置
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key !== I18N_STORAGE_KEY) return;
+      if (event.newValue === "zh-CN" || event.newValue === "en-US") {
+        setLocaleState(event.newValue);
+      }
+    };
+    window.addEventListener("storage", handleStorage);
+    return () => window.removeEventListener("storage", handleStorage);
+  }, []);
+
   const setLocale = useCallback((newLocale: Locale) => {
     setLocaleState(newLocale);
     if (typeof localStorage !== "undefined") {
       try {
-        localStorage.setItem("inklore_locale", newLocale);
+        localStorage.setItem(I18N_STORAGE_KEY, newLocale);
       } catch {}
     }
   }, []);
 
   const t: TranslationFunction = useCallback(
     (key: string, ...args: (TranslationParamValue | TranslationParamMap)[]): string => {
-      const dict = dictionaries[locale] || dictionaries["zh-CN"];
-      let text = dict[key] || dictionaries["zh-CN"][key] || key;
+      const dict = locale === "en-US" && enDict ? enDict : zhDict;
+      let text = dict[key] || zhDict[key] || key;
 
       if (args.length === 0) return text;
 
@@ -76,7 +128,7 @@ export function I18nProvider({ children, defaultLocale }: I18nProviderProps) {
 
       return text;
     },
-    [locale]
+    [locale, enDict, zhDict]
   );
 
   const value = useMemo<I18nContextValue>(
@@ -91,7 +143,7 @@ export function useI18n(): I18nContextValue {
   const ctx = useContext(I18nContext);
   if (!ctx) {
     const tFallback: TranslationFunction = (k, ...args) => {
-      let text = zhCN[k] || k;
+      let text = foundationZhCN[k] || k;
       args.forEach((val, idx) => {
         text = text.replace(new RegExp(`\\{${idx}\\}`, "g"), String(val));
       });

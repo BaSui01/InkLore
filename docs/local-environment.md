@@ -55,6 +55,16 @@ docker compose -f docker-compose.dev.yml ps
 docker compose -f docker-compose.dev.yml down
 ```
 
+### 重置本地管理员 `root` 测试密码
+
+本地开发若忘记管理端 `root` 口令，可通过环境变量注入方式执行官方重置命令（占位符替换为你自己的本地密码，至少 6 位，执行后及时清理环境变量）：
+
+```powershell
+$env:INKLORE_ROOT_PASSWORD = "<YOUR_LOCAL_DEV_PASSWORD>"
+go run ./cmd/admin set-root -email admin@inklore.local
+Remove-Item Env:\INKLORE_ROOT_PASSWORD
+```
+
 执行真实数据库或缓存连接检查前，先在自己的终端安全注入认证变量。避免通过明文命令行参数传递密钥，以免泄露到 Shell 历史或进程列表。
 
 ## 6. 仓库公开前检查
