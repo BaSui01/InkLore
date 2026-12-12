@@ -87,7 +87,7 @@ func (s *Scheduler) ReconcileSettledUsage(ctx context.Context, after string, lim
 	next := after
 	for _, item := range rows {
 		runID, err := s.repo.FindRunIDByNode(ctx, item.TenantID, item.NodeID)
-		if errors.Is(err, d.ErrNotFound()) {
+		if hiddenResource(err) {
 			next = item.Cursor
 			continue
 		}

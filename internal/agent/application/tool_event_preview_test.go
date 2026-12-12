@@ -148,4 +148,87 @@ func TestBuildToolResultPreview(t *testing.T) {
 			t.Fatalf("unexpected delete_relation summary: %q", delSum)
 		}
 	})
+
+	t.Run("summarizes and preserves web_research search and fetch results", func(t *testing.T) {
+		searchSum, _ := buildToolArgsPreview("web_research", json.RawMessage(`{"action":"search","query":"诛仙 青云门 七脉 太极玄清道"}`))
+		if searchSum != "联网检索「诛仙 青云门 七脉 太极玄清道」" {
+			t.Fatalf("unexpected web_research search args summary: %q", searchSum)
+		}
+		fetchSum, _ := buildToolArgsPreview("web_research", json.RawMessage(`{"action":"fetch","url":"https://baike.baidu.com/item/%E8%AF%9B%E4%BB%99/12345"}`))
+		if !strings.HasPrefix(fetchSum, "抓取网页「baike.baidu.com/") {
+			t.Fatalf("unexpected web_research fetch args summary: %q", fetchSum)
+		}
+
+		longSnippet := strings.Repeat("青云门乃正道三大派之首，分为通天、龙首、朝阳、风回、落霞、大竹、小竹七脉，", 6)
+		searchPayload, _ := json.Marshal(map[string]any{
+			"action":   "search",
+			"provider": "tavily",
+			"query":    "诛仙 原著 青云门 七脉",
+			"results": []map[string]any{
+				{"title": "青云门_百度百科", "url": "https://baike.baidu.com/item/%E9%9D%92%E4%BA%91%E9%97%A8/9037", "snippet": longSnippet},
+				{"title": "诛仙七脉详解", "url": "https://zh.wikipedia.org/wiki/%E8%AA%85%E4%BB%99", "snippet": longSnippet},
+				{"title": "太极玄清道设定考据", "url": "https://example.org/lore/1", "snippet": longSnippet},
+				{"title": "大竹峰与守静堂", "url": "https://example.org/lore/2", "snippet": longSnippet},
+				{"title": "小竹峰望月台", "url": "https://example.org/lore/3", "snippet": longSnippet},
+				{"title": "第六条额外结果", "url": "https://example.org/lore/4", "snippet": longSnippet},
+			},
+		})
+		sum, prev := buildToolResultPreview("web_research", string(searchPayload), true, "", "")
+		if sum != "Tavily · 命中 6 条网页" {
+			t.Fatalf("unexpected web_research search result summary: %q", sum)
+		}
+		if prev["results_count"] != 6 {
+			t.Fatalf("expected results_count=6 in preview, got %#v", prev["results_count"])
+		}
+		items, ok := prev["results"].([]any)
+		if !ok || len(items) != 5 {
+			t.Fatalf("expected 5 compacted search items preserved in preview, got %#v", prev["results"])
+		}
+		first, _ := items[0].(map[string]any)
+		if firstURL, _ := first["url"].(string); !strings.HasPrefix(firstURL, "https://baike.baidu.com/") || strings.Contains(firstURL, "共 ") {
+			t.Fatalf("expected clean preserved URL, got %q", firstURL)
+		}
+		b, _ := json.Marshal(prev)
+		if len(b) > maxResultPreviewBytes {
+			t.Fatalf("expected web_research search preview <= %d bytes, got %d", maxResultPreviewBytes, len(b))
+		}
+
+		fetchPayload, _ := json.Marshal(map[string]any{
+			"action":    "fetch",
+			"url":       "https://zh.wikipedia.org/wiki/Zhuxian",
+			"title":     "诛仙（萧鼎玄幻小说）",
+			"content":   strings.Repeat("天地不仁，以万物为刍狗。青云山七峰并峙，以通天峰为尊。", 30),
+			"truncated": true,
+		})
+		fSum, fPrev := buildToolResultPreview("web_research", string(fetchPayload), true, "", "")
+		if !strings.HasPrefix(fSum, "已抓取《诛仙（萧鼎玄幻小说）》· ") {
+			t.Fatalf("unexpected web_research fetch summary: %q", fSum)
+		}
+		if excerpt, _ := fPrev["excerpt"].(string); excerpt == "" {
+			t.Fatalf("expected excerpt preserved in fetch preview: %#v", fPrev)
+		}
+		if _, hasRaw := fPrev["content"]; hasRaw {
+			t.Fatalf("expected raw verbose content omitted when excerpt is provided: %#v", fPrev)
+		}
+	})
+
+	t.Run("compacts novel_knowledge docs list cleanly within budget", func(t *testing.T) {
+		docBody := strings.Repeat("核心文风与叙事纪律规定不得引入现代网络流行语。", 20)
+		knowPayload, _ := json.Marshal(map[string]any{
+			"ok":     true,
+			"action": "list",
+			"docs": []map[string]any{
+				{"id": "d1", "title": "《青云格物录》全书文风圣经", "category": "style_bible", "scope": "novel", "pinned": true, "content": docBody},
+				{"id": "d2", "title": "太极玄清道设定考据", "category": "research", "scope": "novel", "pinned": false, "content": docBody},
+			},
+		})
+		kSum, kPrev := buildToolResultPreview("novel_knowledge", string(knowPayload), true, "", "")
+		if kSum != "返回 2 篇资料文档" {
+			t.Fatalf("unexpected novel_knowledge summary: %q", kSum)
+		}
+		docs, ok := kPrev["docs"].([]any)
+		if !ok || len(docs) != 2 {
+			t.Fatalf("expected 2 compacted docs preserved, got %#v", kPrev["docs"])
+		}
+	})
 }

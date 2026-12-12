@@ -14,6 +14,7 @@ import (
 	"time"
 
 	d "InkLore/internal/agent/domain"
+	pe "InkLore/internal/platform/errors"
 	"InkLore/internal/platform/identity"
 	"InkLore/internal/platform/uow"
 
@@ -540,6 +541,18 @@ func TestScheduler_ApprovalModes_And_DecisionGuard(t *testing.T) {
 		if len(repo.approvals) != 1 || repo.node.Status != d.NodeStatusWaitingApproval {
 			t.Fatalf("expected fail-closed waiting_approval, approvals=%d status=%s", len(repo.approvals), repo.node.Status)
 		}
+		var fallbackGuard *d.ToolGuardDecidedPayload
+		for _, ev := range repo.events {
+			if ev.EventName == "tool.guard_decided" {
+				var p d.ToolGuardDecidedPayload
+				if json.Unmarshal(ev.Payload, &p) == nil && p.Source == "guard_fallback" {
+					fallbackGuard = &p
+				}
+			}
+		}
+		if fallbackGuard == nil || strings.TrimSpace(fallbackGuard.Reason) == "" {
+			t.Fatalf("expected tool.guard_decided fallback event with reason, events=%d", len(repo.events))
+		}
 	})
 
 	t.Run("invalid approval_mode fails closed with invalid_configuration", func(t *testing.T) {
@@ -919,6 +932,16 @@ func (r *approvalTestRepo) CreateApproval(ctx context.Context, tenantID string, 
 	return r.memRunRepo.CreateApproval(ctx, tenantID, app)
 }
 
+func (r *approvalTestRepo) UpdateExecution(_ context.Context, _, execID string, status d.ExecutionStatus, _ *string, _ *string, _ *string, errCode *string) error {
+	for _, e := range r.executions {
+		if e.ID == execID {
+			e.Status = status
+			e.ErrorCode = errCode
+		}
+	}
+	return nil
+}
+
 type flakyVerifyResources struct {
 	stubResources
 	verifyErr error
@@ -978,6 +1001,9 @@ func TestApprovalService_And_PersistPendingApproval_NoSilentSwallow(t *testing.T
 				RunID:          runID,
 				NodeID:         nodeID,
 				ExecutionID:    execID,
+				ToolKey:        "novel_chapters",
+				ToolTitle:      "章节读写管理",
+				SideEffect:     string(d.SideEffectTransactional),
 				SourceRevision: 1,
 				Status:         d.ApprovalStatusPending,
 				Revision:       1,
@@ -1046,4 +1072,262 @@ func TestApprovalService_And_PersistPendingApproval_NoSilentSwallow(t *testing.T
 			t.Fatalf("expected CreateApproval error propagated, got %v", err)
 		}
 	})
+
+	t.Run("approved tool recoverable validation error feeds observation back instead of failing node", func(t *testing.T) {
+		var chapVer string
+		model := &stubModelGateway{
+			reply: func(_ int, _ d.ModelGenerateInput) (*d.ModelGenerateOutput, error) {
+				return &d.ModelGenerateOutput{
+					ToolCalls: []d.ToolCall{
+						{ToolKey: "novel_chapters", ToolVersion: chapVer, Arguments: json.RawMessage(`{"action":"create","category":"style"}`)},
+					},
+				}, nil
+			},
+		}
+		sched, repo, exec, lease, cVer, _ := setupApprovalTestScheduler(t, d.ApprovalModeReviewAll, model, nil)
+		chapVer = cVer
+		exec.fn = func(context.Context, d.ToolCallInput) (*d.ToolCallOutput, error) {
+			return nil, pe.New(422, "content.validation_failed", "errors.content.validation_failed")
+		}
+		if err := sched.executeNodeTAO(context.Background(), lease, repo.run, repo.node); err != nil {
+			t.Fatalf("initial executeNodeTAO failed: %v", err)
+		}
+		if len(repo.approvals) != 1 || repo.node.Status != d.NodeStatusWaitingApproval {
+			t.Fatalf("expected waiting_approval, approvals=%d status=%s", len(repo.approvals), repo.node.Status)
+		}
+		repo.approvals[0].Status = d.ApprovalStatusConsumed
+		sched.repo = &schedulerRunRepository{RunRepository: &approvalTestRepo{memRunRepo: repo}, manager: sched.manager}
+		var cp nodeCheckpoint
+		if err := json.Unmarshal(repo.node.Checkpoint, &cp); err != nil {
+			t.Fatalf("unmarshal checkpoint: %v", err)
+		}
+		var obs string
+		var stepMsgs []d.ModelMessage
+		if err := sched.executeApprovedTool(context.Background(), lease, &repo.node, &cp, &obs, &stepMsgs); err != nil {
+			t.Fatalf("executeApprovedTool failed: %v", err)
+		}
+		if repo.node.Status == d.NodeStatusFailed {
+			t.Fatalf("expected node not failed on recoverable error, got status=%s code=%v", repo.node.Status, repo.node.ErrorCode)
+		}
+		if cp.PendingApprovalID != "" || cp.RecoverableRetryCount != 1 {
+			t.Fatalf("expected PendingApprovalID cleared and RecoverableRetryCount=1, got %+v", cp)
+		}
+		if len(stepMsgs) == 0 || !strings.Contains(stepMsgs[len(stepMsgs)-1].Content, "content.validation_failed") {
+			t.Fatalf("expected error observation in stepMessages, got %+v", stepMsgs)
+		}
+	})
+}
+
+func TestScheduler_DecisionAuto_ReadOnlyWorkspaceFastPath(t *testing.T) {
+	tenantID := uuid.NewString()
+	runID := uuid.NewString()
+	nodeID := uuid.NewString()
+	defVerID := uuid.NewString()
+
+	projToolID, projVerID := uuid.NewString(), uuid.NewString()
+	chapToolID, chapVerID := uuid.NewString(), uuid.NewString()
+	outToolID, outVerID := uuid.NewString(), uuid.NewString()
+	worldToolID, worldVerID := uuid.NewString(), uuid.NewString()
+	knowToolID, knowVerID := uuid.NewString(), uuid.NewString()
+
+	gov := &memGovRepo{
+		defVer: &d.DefinitionVersion{
+			ID:                defVerID,
+			SystemInstruction: "You are a novel agent.",
+			ToolVersionIDs:    []string{projVerID, chapVerID, outVerID, worldVerID, knowVerID},
+		},
+		tools: map[string]d.AgentTool{
+			projToolID:  {ID: projToolID, ToolKey: "novel_project", Title: "Project", Enabled: true},
+			chapToolID:  {ID: chapToolID, ToolKey: "novel_chapters", Title: "Chapters", Enabled: true},
+			outToolID:   {ID: outToolID, ToolKey: "novel_outline", Title: "Outline", Enabled: true},
+			worldToolID: {ID: worldToolID, ToolKey: "novel_worldview", Title: "Worldview", Enabled: true},
+			knowToolID:  {ID: knowToolID, ToolKey: "novel_knowledge", Title: "Knowledge", Enabled: true},
+		},
+		versions: map[string]d.ToolVersion{
+			projVerID:  {ID: projVerID, ToolID: projToolID, SideEffect: string(d.SideEffectTransactional), ApprovalRequired: false, TimeoutSeconds: 30},
+			chapVerID:  {ID: chapVerID, ToolID: chapToolID, SideEffect: string(d.SideEffectTransactional), ApprovalRequired: false, TimeoutSeconds: 30},
+			outVerID:   {ID: outVerID, ToolID: outToolID, SideEffect: string(d.SideEffectTransactional), ApprovalRequired: false, TimeoutSeconds: 30},
+			worldVerID: {ID: worldVerID, ToolID: worldToolID, SideEffect: string(d.SideEffectTransactional), ApprovalRequired: false, TimeoutSeconds: 30},
+			knowVerID:  {ID: knowVerID, ToolID: knowToolID, SideEffect: string(d.SideEffectTransactional), ApprovalRequired: false, TimeoutSeconds: 30},
+		},
+	}
+	run := &d.AgentRun{
+		ID:           runID,
+		TenantID:     tenantID,
+		OwnerUserID:  uuid.NewString(),
+		Instruction:  "Read workspace state then create items",
+		TaskKind:     string(d.TaskKindChapterDraft),
+		TaskKey:      "chapter_draft",
+		ApprovalMode: d.ApprovalModeDecisionAuto,
+		Status:       d.RunStatusRunning,
+		DeadlineAt:   time.Now().UTC().Add(10 * time.Minute),
+	}
+	node := d.AgentRunNode{
+		ID:                  nodeID,
+		TenantID:            tenantID,
+		RunID:               runID,
+		NodeKey:             "root",
+		Role:                d.RoleWriter,
+		Required:            true,
+		DefinitionVersionID: &defVerID,
+		Status:              d.NodeStatusReady,
+		Phase:               d.NodePhaseThink,
+		Checkpoint:          json.RawMessage(`{}`),
+	}
+	var guardedActions []string
+	guard := &stubToolGuard{fn: func(in d.ToolGuardInput) (*d.ToolGuardDecision, error) {
+		guardedActions = append(guardedActions, in.ToolKey+":"+string(in.Arguments))
+		return &d.ToolGuardDecision{Verdict: "approve", Confidence: 0.95, Reason: "ok", Source: "decision_model"}, nil
+	}}
+	model := &stubModelGateway{
+		reply: func(call int, _ d.ModelGenerateInput) (*d.ModelGenerateOutput, error) {
+			if call == 1 {
+				return &d.ModelGenerateOutput{
+					ToolCalls: []d.ToolCall{
+						{ToolKey: "novel_project", ToolVersion: projVerID, Arguments: json.RawMessage(`{"action":"get"}`)},
+						{ToolKey: "novel_worldview", ToolVersion: worldVerID, Arguments: json.RawMessage(`{"action":"query"}`)},
+						{ToolKey: "novel_knowledge", ToolVersion: knowVerID, Arguments: json.RawMessage(`{"action":"search","query":"诛仙"}`)},
+						{ToolKey: "novel_outline", ToolVersion: outVerID, Arguments: json.RawMessage(`{"action":"read"}`)},
+						{ToolKey: "novel_chapters", ToolVersion: chapVerID, Arguments: json.RawMessage(`{"action":"list"}`)},
+					},
+				}, nil
+			}
+			if call == 2 {
+				return &d.ModelGenerateOutput{
+					ToolCalls: []d.ToolCall{
+						{ToolKey: "novel_chapters", ToolVersion: chapVerID, Arguments: json.RawMessage(`{"action":"create","title":"第一章"}`)},
+						{ToolKey: "novel_worldview", ToolVersion: worldVerID, Arguments: json.RawMessage(`{"action":"upsert_lore","title":"玉清境"}`)},
+						{ToolKey: "novel_knowledge", ToolVersion: knowVerID, Arguments: json.RawMessage(`{"action":"save_note","title":"考据","category":"research","content":"test"}`)},
+					},
+				}, nil
+			}
+			done := "done"
+			return &d.ModelGenerateOutput{FinalText: &done}, nil
+		},
+	}
+
+	repo := newMemRunRepo(run, node)
+	mgr := newTestUoWManager(t)
+	runs, err := NewRunService(repo, gov, stubJobs{}, model, &stubResources{}, mgr)
+	if err != nil {
+		t.Fatalf("NewRunService: %v", err)
+	}
+	exec := &stubToolExecutor{repo: repo}
+	sched, err := NewScheduler(repo, gov, stubJobs{}, model, exec, runs, mgr)
+	if err != nil {
+		t.Fatalf("NewScheduler: %v", err)
+	}
+	sched.SetToolGuard(guard)
+	lease := &d.RunJobLease{TenantID: tenantID, RunID: runID, WorkerID: "w1", LeaseEpoch: 1}
+
+	if err := sched.executeNodeTAO(context.Background(), lease, repo.run, repo.node); err != nil {
+		t.Fatalf("executeNodeTAO failed: %v", err)
+	}
+	if len(repo.approvals) != 0 || repo.node.Status != d.NodeStatusSucceeded {
+		t.Fatalf("expected 0 human approvals and succeeded node, got approvals=%d status=%s", len(repo.approvals), repo.node.Status)
+	}
+	if len(exec.executed) != 8 {
+		t.Fatalf("expected all 8 workspace calls executed (5 read-only + 3 mutating), got %d", len(exec.executed))
+	}
+	if len(guardedActions) != 3 {
+		t.Fatalf("expected only 3 mutating actions evaluated by toolGuard (read-only fast-path bypassed guard), got %d: %v", len(guardedActions), guardedActions)
+	}
+}
+
+func TestScheduler_ReadOnlyToolErrorFeedsObservationInsteadOfFailingRun(t *testing.T) {
+	tenantID := uuid.NewString()
+	runID := uuid.NewString()
+	nodeID := uuid.NewString()
+	defVerID := uuid.NewString()
+	webToolID, webVerID := uuid.NewString(), uuid.NewString()
+
+	gov := &memGovRepo{
+		defVer: &d.DefinitionVersion{
+			ID:                defVerID,
+			SystemInstruction: "Lead agent",
+			ToolVersionIDs:    []string{webVerID},
+		},
+		tools: map[string]d.AgentTool{
+			webToolID: {ID: webToolID, ToolKey: "web_research", Title: "全网考据与抓取", Enabled: true},
+		},
+		versions: map[string]d.ToolVersion{
+			webVerID: {ID: webVerID, ToolID: webToolID, SideEffect: string(d.SideEffectReadOnly), ApprovalRequired: false, TimeoutSeconds: 30},
+		},
+	}
+	run := &d.AgentRun{
+		ID:               runID,
+		TenantID:         tenantID,
+		OwnerUserID:      uuid.NewString(),
+		Instruction:      "Search web for details",
+		TaskKind:         "outline_suggest",
+		TaskKey:          "outline_suggest",
+		ApprovalMode:     d.ApprovalModeDecisionAuto,
+		WebSearchEnabled: true,
+		Status:           d.RunStatusRunning,
+		DeadlineAt:       time.Now().UTC().Add(10 * time.Minute),
+	}
+	node := d.AgentRunNode{
+		ID:                  nodeID,
+		TenantID:            tenantID,
+		RunID:               runID,
+		NodeKey:             "lead",
+		Role:                d.RoleSupervisor,
+		Required:            true,
+		DefinitionVersionID: &defVerID,
+		Status:              d.NodeStatusReady,
+		Phase:               d.NodePhaseThink,
+		Checkpoint:          json.RawMessage(`{}`),
+	}
+
+	model := &stubModelGateway{
+		reply: func(call int, _ d.ModelGenerateInput) (*d.ModelGenerateOutput, error) {
+			if call == 1 {
+				return &d.ModelGenerateOutput{
+					ToolCalls: []d.ToolCall{
+						{ToolKey: "web_research", ToolVersion: webVerID, Arguments: json.RawMessage(`{"action":"search","query":"诛仙 青云门"}`)},
+					},
+				}, nil
+			}
+			done := "搜索暂时不可用，已基于既有资料继续整理。"
+			return &d.ModelGenerateOutput{FinalText: &done}, nil
+		},
+	}
+	repo := newMemRunRepo(run, node)
+	mgr := newTestUoWManager(t)
+	runs, err := NewRunService(repo, gov, stubJobs{}, model, &stubResources{}, mgr)
+	if err != nil {
+		t.Fatalf("NewRunService: %v", err)
+	}
+	exec := &stubToolExecutor{
+		repo: repo,
+		fn: func(_ context.Context, _ d.ToolCallInput) (*d.ToolCallOutput, error) {
+			return nil, errors.New("web_search: all providers failed (tavily: connection refused)")
+		},
+	}
+	sched, err := NewScheduler(repo, gov, stubJobs{}, model, exec, runs, mgr)
+	if err != nil {
+		t.Fatalf("NewScheduler: %v", err)
+	}
+	lease := &d.RunJobLease{TenantID: tenantID, RunID: runID, WorkerID: "w1", LeaseEpoch: 1}
+	if err := sched.executeNodeTAO(context.Background(), lease, repo.run, repo.node); err != nil {
+		t.Fatalf("executeNodeTAO failed: %v", err)
+	}
+	if model.calls != 2 || repo.node.Status != d.NodeStatusSucceeded {
+		t.Fatalf("expected 2 model calls and succeeded node despite read-only tool failure, got calls=%d status=%s", model.calls, repo.node.Status)
+	}
+	if len(model.inputs[1].StepMessages) != 2 || !strings.Contains(model.inputs[1].StepMessages[1].Content, "agent.tool_failed") {
+		t.Fatalf("expected agent.tool_failed observation fed back in StepMessages, got %+v", model.inputs[1].StepMessages)
+	}
+	var sawToolFailedEvent bool
+	for _, ev := range repo.events {
+		if ev.EventName == "tool.completed" {
+			var p d.ToolCompletedPayload
+			if json.Unmarshal(ev.Payload, &p) == nil && !p.Success && p.ErrorCode != nil && *p.ErrorCode == "agent.tool_failed" {
+				sawToolFailedEvent = true
+			}
+		}
+	}
+	if !sawToolFailedEvent {
+		t.Fatal("expected tool.completed(success=false, error_code=agent.tool_failed)")
+	}
 }

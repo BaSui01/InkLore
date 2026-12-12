@@ -422,3 +422,102 @@ func TestWebSearchRunner_TenantDoesNotFallbackToEnvOrFreeScrapers(t *testing.T) 
 		t.Fatalf("expected tenant with no DB providers to fail without falling back to env/wikipedia/duckduckgo, got provider=%q items=%d errs=%v", provider, len(items), errs)
 	}
 }
+
+func TestWebSearchRunner_SSRFGuard(t *testing.T) {
+	t.Parallel()
+
+	runner := newWebSearchRunner(WebSearchConfig{})
+	for _, blocked := range []string{
+		"http://127.0.0.1:8080",
+		"http://169.254.169.254/latest/meta-data/",
+	} {
+		if _, err := runner.searchSearXNG(context.Background(), blocked, "test", 2); err == nil {
+			t.Fatalf("expected default webSearchRunner to block SSRF target %s", blocked)
+		}
+	}
+}
+
+func TestValidateWebSearchProvider_SSRF(t *testing.T) {
+	t.Parallel()
+
+	blockedURLs := []string{
+		"http://127.0.0.1:8080",
+		"http://localhost:8080",
+		"http://sub.localhost/search",
+		"http://169.254.169.254/latest",
+		"http://10.0.0.1:8080",
+		"http://[::1]:8080",
+	}
+	for _, rawURL := range blockedURLs {
+		if err := d.ValidateWebSearchProvider(d.SearchProviderSearXNG, "SearXNG", rawURL, 1, false); err == nil {
+			t.Fatalf("expected ValidateWebSearchProvider to reject SSRF URL %q", rawURL)
+		}
+	}
+	if err := d.ValidateWebSearchProvider(d.SearchProviderSearXNG, "SearXNG", "https://searx.example.com", 1, false); err != nil {
+		t.Fatalf("expected public URL to pass validation, got %v", err)
+	}
+}
+
+func TestIsDevFakeIPAllowed(t *testing.T) {
+	t.Setenv("APP_ENV", "development")
+	if !isDevFakeIPAllowed() {
+		t.Fatal("expected isDevFakeIPAllowed() = true when APP_ENV=development")
+	}
+	t.Setenv("APP_ENV", "production")
+	if isDevFakeIPAllowed() {
+		t.Fatal("expected isDevFakeIPAllowed() = false when APP_ENV=production")
+	}
+	t.Setenv("APP_ENV", "")
+	if isDevFakeIPAllowed() {
+		t.Fatal("expected isDevFakeIPAllowed() = false when APP_ENV is empty")
+	}
+}
+
+func TestCompactWebSearchItems_CapsTitleAndSnippetWithoutCorruptingURL(t *testing.T) {
+	longTitle := strings.Repeat("青云门七脉通天峰", 30)
+	longSnippet := strings.Repeat("太极玄清道分玉清上清太清三境，\n\t历代掌门居通天峰玉清殿。", 80)
+	longURL := "https://example.org/very/long/path/" + strings.Repeat("segment/", 20) + "?q=1"
+
+	items := compactWebSearchItems([]webSearchResultItem{
+		{Title: longTitle, Snippet: longSnippet, URL: "  " + longURL + "  "},
+	})
+	if len(items) != 1 {
+		t.Fatalf("expected 1 item, got %d", len(items))
+	}
+	if len([]rune(items[0].Title)) > maxWebSearchTitleRunes {
+		t.Fatalf("expected Title <= %d runes, got %d", maxWebSearchTitleRunes, len([]rune(items[0].Title)))
+	}
+	if len([]rune(items[0].Snippet)) > maxWebSearchSnippetRunes {
+		t.Fatalf("expected Snippet <= %d runes, got %d", maxWebSearchSnippetRunes, len([]rune(items[0].Snippet)))
+	}
+	if strings.Contains(items[0].Snippet, "\n") || strings.Contains(items[0].Snippet, "\t") {
+		t.Fatalf("expected whitespace collapsed in Snippet, got %q", items[0].Snippet)
+	}
+	if items[0].URL != longURL {
+		t.Fatalf("expected URL preserved intact, got %q want %q", items[0].URL, longURL)
+	}
+}
+
+func TestBuildWebSearchOutput_UniformlyTruncatesOversizedSnippets(t *testing.T) {
+	t.Parallel()
+
+	out := buildWebSearchOutput("天音寺 大梵般若", "bocha", []webSearchResultItem{
+		{
+			Title:   strings.Repeat("标", maxWebSearchTitleRunes+40),
+			Snippet: strings.Repeat("段", maxWebSearchSnippetRunes+200),
+			URL:     "https://example.org/item/1",
+		},
+	})
+	rawResults, ok := out["results"].([]map[string]any)
+	if !ok || len(rawResults) != 1 {
+		t.Fatalf("expected 1 formatted search item, got %#v", out["results"])
+	}
+	title, _ := rawResults[0]["title"].(string)
+	snippet, _ := rawResults[0]["snippet"].(string)
+	if len([]rune(title)) > maxWebSearchTitleRunes {
+		t.Fatalf("expected title <= %d runes, got %d", maxWebSearchTitleRunes, len([]rune(title)))
+	}
+	if len([]rune(snippet)) > maxWebSearchSnippetRunes {
+		t.Fatalf("expected snippet <= %d runes, got %d", maxWebSearchSnippetRunes, len([]rune(snippet)))
+	}
+}

@@ -34,6 +34,7 @@ func NewMCPServerInspector(allowlist d.MCPDeploymentAllowlistPort) *MCPServerIns
 		policy: httpguard.Policy{
 			Timeout:      20 * time.Second,
 			DisableProxy: true,
+			AllowFakeIP:  isDevFakeIPAllowed(),
 			RequireHTTPS: true,
 		},
 	}

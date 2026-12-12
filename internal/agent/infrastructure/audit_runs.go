@@ -158,7 +158,7 @@ func (r *RunRepositoryPostgres) GetAuditRunDetail(ctx context.Context, tenantID,
 
 	var nodeRows []auditNodeRow
 	if err := db.Table("agent_run_nodes").
-		Select("id, node_key, role, parent_node_id, status, phase, model_id, COALESCE(model_used, '') AS model_used, input_tokens, output_tokens, cost_micros, rsi_rounds, rsi_scores, iteration, attempt, error_code, started_at, finished_at").
+		Select("id, node_key, role, NULLIF(checkpoint->>'parent_node_id', '') AS parent_node_id, status, phase, NULLIF(COALESCE(checkpoint->>'user_model', model_used, ''), '') AS model_id, COALESCE(model_used, '') AS model_used, input_tokens, output_tokens, cost_micros, rsi_rounds, rsi_scores, iteration, attempt, error_code, started_at, finished_at").
 		Where("tenant_id = ? AND run_id = ?", tenantID, id).
 		Order("created_at ASC, id ASC").
 		Scan(&nodeRows).Error; err != nil {

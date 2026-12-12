@@ -15,6 +15,10 @@ const (
 	ClarificationToolKey           = "ask_user"
 	MaxRunQuestions                = 8
 	QuestionWaitLimit              = 15 * time.Minute
+	MaxQuestionTextAnswerRunes     = 8000
+	MaxQuestionCustomOptionRunes   = 4000
+	MaxQuestionSingleAnswerBytes   = 32768
+	MaxQuestionBatchAnswerBytes    = 65536
 	ClarificationLegacyInputSchema = `{"type":"object","additionalProperties":false,"properties":{"title_key":{"type":"string","maxLength":160},"help_key":{"type":"string","maxLength":160},"context_summary":{"type":"string","maxLength":1000},"response_schema":{"type":"object"},"options":{"type":"array","maxItems":20,"items":{"type":"object","additionalProperties":false,"properties":{"value":{"type":"string","maxLength":200},"label_key":{"type":"string","maxLength":160}},"required":["value","label_key"]}}},"required":["title_key","help_key","context_summary","response_schema","options"]}`
 	// Clarification is a scheduler control capability, registered and frozen like other tools.
 	ClarificationInputSchema  = `{"type":"object","additionalProperties":false,"properties":{"title_key":{"type":"string","maxLength":160},"help_key":{"type":"string","maxLength":160},"context_summary":{"type":"string","maxLength":2000},"response_schema":{"type":"object"},"options":{"type":"array","maxItems":20,"items":{"type":"object","additionalProperties":false,"properties":{"value":{"type":"string","maxLength":200},"label_key":{"type":"string","maxLength":160}},"required":["value","label_key"]}},"allow_custom":{"type":"boolean"},"questions":{"type":"array","minItems":1,"maxItems":6,"items":{"type":"object","additionalProperties":false,"properties":{"id":{"type":"string","maxLength":64},"tab_label":{"type":"string","maxLength":40},"prompt":{"type":"string","maxLength":1000},"response_schema":{"type":"object"},"options":{"type":"array","maxItems":20,"items":{"type":"object","additionalProperties":false,"properties":{"value":{"type":"string","maxLength":200},"label_key":{"type":"string","maxLength":160}},"required":["value","label_key"]}},"allow_custom":{"type":"boolean"}},"required":["prompt","response_schema"]}}}}`
@@ -72,6 +76,17 @@ type Question struct {
 	CreatedAt           time.Time       `json:"-"`
 	Answer              json.RawMessage `json:"-"`
 }
+
+// AnsweredQuestionView projects a resolved clarification question with its author answer for owner-authorized RunView replay.
+type AnsweredQuestionView struct {
+	ID     string `json:"id"`
+	RunID  string `json:"run_id"`
+	NodeID string `json:"node_id"`
+	Status string `json:"status"`
+	AskQuestionInput
+	AnsweredAt *time.Time      `json:"answered_at"`
+	Answer     json.RawMessage `json:"answer"`
+}
 type QuestionAnswerInput struct {
 	ExpectedRevision int64           `json:"expected_revision"`
 	QuestionVersion  int             `json:"question_version"`
@@ -101,7 +116,7 @@ func validateScalarOrArraySchema(s QuestionResponseSchema, options []QuestionOpt
 			if s.AllowCustom != nil {
 				return errors.New("text question cannot set allow_custom")
 			}
-			if s.MaxLength == nil || *s.MaxLength < 1 || *s.MaxLength > 4000 || (s.MinLength != nil && (*s.MinLength < 0 || *s.MinLength > *s.MaxLength)) {
+			if s.MaxLength == nil || *s.MaxLength < 1 || *s.MaxLength > MaxQuestionTextAnswerRunes || (s.MinLength != nil && (*s.MinLength < 0 || *s.MinLength > *s.MaxLength)) {
 				return errors.New("unbounded text schema")
 			}
 		}
@@ -196,14 +211,14 @@ func DecodeQuestion(raw []byte) (AskQuestionInput, error) {
 // ValidateAnswer returns a canonical scalar/array/object; raw values never change any
 // permission or source field. PostgreSQL's byte bound applies as well as rune bounds.
 func (q Question) ValidateAnswer(raw json.RawMessage) (json.RawMessage, error) {
-	if len(raw) == 0 || len(raw) > 8192 || !utf8.Valid(raw) {
+	if len(raw) == 0 || len(raw) > MaxQuestionBatchAnswerBytes || !utf8.Valid(raw) {
 		return nil, ErrValidationFailed(nil)
 	}
 	s := q.ResponseSchema
 	allowCustom := s.AllowCustom != nil && *s.AllowCustom
 	var answer any
 	if s.Type == "string" {
-		if len(raw) > 4096 {
+		if len(raw) > MaxQuestionSingleAnswerBytes {
 			return nil, ErrValidationFailed(nil)
 		}
 		var text string
@@ -216,16 +231,29 @@ func (q Question) ValidateAnswer(raw json.RawMessage) (json.RawMessage, error) {
 				found = found || v == text
 			}
 			if !found {
-				if !allowCustom || strings.TrimSpace(text) == "" || utf8.RuneCountInString(text) > 1500 {
+				if !allowCustom || strings.TrimSpace(text) == "" || utf8.RuneCountInString(text) > MaxQuestionCustomOptionRunes {
 					return nil, ErrValidationFailed(nil)
 				}
 			}
-		} else if s.MaxLength == nil || utf8.RuneCountInString(text) > *s.MaxLength || (s.MinLength != nil && utf8.RuneCountInString(text) < *s.MinLength) {
-			return nil, ErrValidationFailed(nil)
+		} else {
+			if s.MaxLength == nil {
+				return nil, ErrValidationFailed(nil)
+			}
+			effectiveMax := *s.MaxLength
+			if effectiveMax < MaxQuestionTextAnswerRunes {
+				effectiveMax = MaxQuestionTextAnswerRunes
+			}
+			if effectiveMax > MaxQuestionTextAnswerRunes {
+				effectiveMax = MaxQuestionTextAnswerRunes
+			}
+			runeCount := utf8.RuneCountInString(text)
+			if runeCount > effectiveMax || (s.MinLength != nil && runeCount < *s.MinLength) {
+				return nil, ErrValidationFailed(nil)
+			}
 		}
 		answer = text
 	} else if s.Type == "array" && s.Items != nil && s.MaxItems != nil {
-		if len(raw) > 4096 {
+		if len(raw) > MaxQuestionSingleAnswerBytes {
 			return nil, ErrValidationFailed(nil)
 		}
 		var items []string
@@ -243,7 +271,7 @@ func (q Question) ValidateAnswer(raw json.RawMessage) (json.RawMessage, error) {
 				return nil, ErrValidationFailed(nil)
 			}
 			if !enumSet[item] {
-				if !allowCustom || strings.TrimSpace(item) == "" || utf8.RuneCountInString(item) > 1000 {
+				if !allowCustom || strings.TrimSpace(item) == "" || utf8.RuneCountInString(item) > MaxQuestionCustomOptionRunes {
 					return nil, ErrValidationFailed(nil)
 				}
 				customItems = append(customItems, item)
@@ -288,8 +316,8 @@ func (q Question) ValidateAnswer(raw json.RawMessage) (json.RawMessage, error) {
 			outMap[sub.ID] = subValidated
 		}
 		encoded, err := json.Marshal(outMap)
-		// jsonb renders spaces after ':' and ',' in object text; verify conservative margin <= 8192.
-		if err != nil || len(encoded)+len(outMap)*3 > 8192 {
+		// jsonb renders spaces after ':' and ',' in object text; verify conservative margin <= MaxQuestionBatchAnswerBytes.
+		if err != nil || len(encoded)+len(outMap)*3 > MaxQuestionBatchAnswerBytes {
 			return nil, ErrValidationFailed(nil)
 		}
 		return encoded, nil
@@ -302,7 +330,7 @@ func (q Question) ValidateAnswer(raw json.RawMessage) (json.RawMessage, error) {
 	if items, ok := answer.([]string); ok && len(items) > 1 {
 		storageBytes += len(items) - 1
 	}
-	if err != nil || storageBytes > 4096 {
+	if err != nil || storageBytes > MaxQuestionSingleAnswerBytes {
 		return nil, ErrValidationFailed(nil)
 	}
 	return encoded, nil

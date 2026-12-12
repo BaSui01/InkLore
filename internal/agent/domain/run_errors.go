@@ -52,3 +52,7 @@ func ErrExecutionOutcomeUnknown(details map[string]any) error {
 func ErrLoopDetected(details map[string]any) error {
 	return pe.Contract(422, "agent.loop_detected", details)
 }
+
+func ErrMaxIterationsExceeded(details map[string]any) error {
+	return pe.Contract(422, "agent.max_iterations_exceeded", details)
+}

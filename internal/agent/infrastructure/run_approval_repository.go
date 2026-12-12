@@ -22,6 +22,9 @@ type approvalRow struct {
 	NodeID         string         `gorm:"column:node_id"`
 	ExecutionID    string         `gorm:"column:execution_id"`
 	ToolVersionID  string         `gorm:"column:tool_version_id"`
+	ToolKey        string         `gorm:"column:tool_key"`
+	ToolTitle      string         `gorm:"column:tool_title"`
+	SideEffect     string         `gorm:"column:side_effect"`
 	ArgumentsHash  string         `gorm:"column:arguments_hash"`
 	SourceRevision int64          `gorm:"column:source_revision"`
 	Status         string         `gorm:"column:status"`
@@ -51,6 +54,9 @@ func (row *approvalRow) toDomain() *d.AgentApproval {
 		NodeID:         row.NodeID,
 		ExecutionID:    row.ExecutionID,
 		ToolVersionID:  row.ToolVersionID,
+		ToolKey:        row.ToolKey,
+		ToolTitle:      row.ToolTitle,
+		SideEffect:     row.SideEffect,
 		ArgumentsHash:  row.ArgumentsHash,
 		SourceRevision: row.SourceRevision,
 		Status:         d.ApprovalStatus(row.Status),
@@ -90,7 +96,13 @@ func (r *RunRepositoryPostgres) GetApproval(ctx context.Context, tenantID, appro
 	}
 
 	var row approvalRow
-	q := db.Raw(`SELECT * FROM agent_approvals WHERE tenant_id = ? AND id = ?`, tenantID, approvalID).Scan(&row)
+	q := db.Raw(`
+		SELECT a.*, t.tool_key, t.title AS tool_title, tv.side_effect
+		FROM agent_approvals a
+		JOIN agent_tool_versions tv ON tv.tenant_id = a.tenant_id AND tv.id = a.tool_version_id
+		JOIN agent_tools t ON t.tenant_id = tv.tenant_id AND t.id = tv.tool_id
+		WHERE a.tenant_id = ? AND a.id = ?
+	`, tenantID, approvalID).Scan(&row)
 	if q.Error != nil {
 		return nil, nil, q.Error
 	}
@@ -104,6 +116,11 @@ func (r *RunRepositoryPostgres) GetApproval(ctx context.Context, tenantID, appro
 	}
 
 	return row.toDomain(), exec, nil
+}
+
+type approvalJoinedRow struct {
+	Approval        approvalRow `gorm:"embedded"`
+	FrozenArguments string      `gorm:"column:frozen_arguments"`
 }
 
 func (r *RunRepositoryPostgres) ListPendingApprovals(ctx context.Context, tenantID, ownerID string, query d.ListQuery) ([]d.ApprovalView, *string, bool, error) {
@@ -120,21 +137,18 @@ func (r *RunRepositoryPostgres) ListPendingApprovals(ctx context.Context, tenant
 		limit = 100
 	}
 
-	type joinedRow struct {
-		approvalRow
-		FrozenArguments string `gorm:"column:frozen_arguments"`
-	}
-
 	qb := db.Table("agent_approvals a").
-		Select("a.*, e.frozen_arguments").
+		Select("a.*, e.frozen_arguments, t.tool_key, t.title AS tool_title, tv.side_effect").
 		Joins("JOIN agent_executions e ON e.tenant_id = a.tenant_id AND e.id = a.execution_id").
+		Joins("JOIN agent_tool_versions tv ON tv.tenant_id = a.tenant_id AND tv.id = a.tool_version_id").
+		Joins("JOIN agent_tools t ON t.tenant_id = tv.tenant_id AND t.id = tv.tool_id").
 		Where("a.tenant_id = ? AND a.owner_user_id = ? AND a.status = 'pending'", tenantID, ownerID)
 
 	if query.BeforeTime != "" && query.BeforeID != "" {
 		qb = qb.Where("(a.created_at, a.id) < (?, ?)", query.BeforeTime, query.BeforeID)
 	}
 
-	var rows []joinedRow
+	var rows []approvalJoinedRow
 	if err := qb.Order("a.created_at DESC, a.id DESC").Limit(limit + 1).Find(&rows).Error; err != nil {
 		return nil, nil, false, err
 	}
@@ -146,7 +160,7 @@ func (r *RunRepositoryPostgres) ListPendingApprovals(ctx context.Context, tenant
 
 	views := make([]d.ApprovalView, 0, len(rows))
 	for _, r := range rows {
-		dom := r.toDomain()
+		dom := r.Approval.toDomain()
 		views = append(views, d.ApprovalView{
 			ID:             dom.ID,
 			Revision:       dom.Revision,
@@ -156,6 +170,9 @@ func (r *RunRepositoryPostgres) ListPendingApprovals(ctx context.Context, tenant
 			NodeID:         dom.NodeID,
 			OwnerUserID:    dom.OwnerUserID,
 			ToolVersionID:  dom.ToolVersionID,
+			ToolKey:        dom.ToolKey,
+			ToolTitle:      dom.ToolTitle,
+			SideEffect:     dom.SideEffect,
 			ArgumentsHash:  dom.ArgumentsHash,
 			ArgumentsJSON:  r.FrozenArguments,
 			SourceRevision: dom.SourceRevision,
@@ -169,7 +186,7 @@ func (r *RunRepositoryPostgres) ListPendingApprovals(ctx context.Context, tenant
 	var nextCursor *string
 	if hasMore && len(rows) > 0 {
 		last := rows[len(rows)-1]
-		c := fmt.Sprintf("%s_%s", last.CreatedAt.UTC().Format(time.RFC3339Nano), last.ID)
+		c := fmt.Sprintf("%s_%s", last.Approval.CreatedAt.UTC().Format(time.RFC3339Nano), last.Approval.ID)
 		nextCursor = &c
 	}
 

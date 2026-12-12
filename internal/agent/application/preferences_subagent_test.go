@@ -828,3 +828,135 @@ func TestSubagentModelFallsBackToPlatformDefaultWhenParentEmpty(t *testing.T) {
 		t.Fatalf("expected subagent without lead/default model to pass empty model (platform default), got %v out=%+v", observedSubModels, out)
 	}
 }
+
+func TestSubagentAndLeadRuntimeWebResearchPromptCue(t *testing.T) {
+	mgr := newTestUoWManager(t)
+	for _, webEnabled := range []bool{true, false} {
+		name := "web_enabled"
+		if !webEnabled {
+			name = "web_disabled"
+		}
+		t.Run(name, func(t *testing.T) {
+			tenantID := uuid.NewString()
+			userID := uuid.NewString()
+			runID := uuid.NewString()
+			leadDefID := uuid.NewString()
+			leadVerID := uuid.NewString()
+			subDefID := uuid.NewString()
+			subVerID := uuid.NewString()
+			webToolID, webVerID := uuid.NewString(), uuid.NewString()
+			delToolID, delVerID := uuid.NewString(), uuid.NewString()
+
+			gov := &multiDefGovRepo{
+				defsByID: map[string]d.AgentDefinition{
+					leadDefID: {ID: leadDefID, DefinitionKey: "chief_orchestrator", Title: "总控编排官", Enabled: true, CurrentVersionID: &leadVerID},
+					subDefID:  {ID: subDefID, DefinitionKey: "worldview_archivist", Title: "世界观档案员", Enabled: true, CurrentVersionID: &subVerID},
+				},
+				defsByKey: map[string]d.AgentDefinition{
+					"chief_orchestrator":  {ID: leadDefID, DefinitionKey: "chief_orchestrator", Title: "总控编排官", Enabled: true, CurrentVersionID: &leadVerID},
+					"worldview_archivist": {ID: subDefID, DefinitionKey: "worldview_archivist", Title: "世界观档案员", Enabled: true, CurrentVersionID: &subVerID},
+				},
+				defVers: map[string]d.DefinitionVersion{
+					leadVerID: {ID: leadVerID, DefinitionID: leadDefID, SystemInstruction: "Lead base.", ToolVersionIDs: []string{delVerID, webVerID}},
+					subVerID:  {ID: subVerID, DefinitionID: subDefID, SystemInstruction: "Sub base.", ToolVersionIDs: []string{webVerID}},
+				},
+				tools: map[string]d.AgentTool{
+					webToolID: {ID: webToolID, ToolKey: "web_research", Title: "Web Research", Enabled: true},
+					delToolID: {ID: delToolID, ToolKey: d.SubagentDelegationToolKey, Title: "Delegate", Enabled: true},
+				},
+				toolVers: map[string]d.ToolVersion{
+					webVerID: {ID: webVerID, ToolID: webToolID, SideEffect: string(d.SideEffectReadOnly)},
+					delVerID: {ID: delVerID, ToolID: delToolID, SideEffect: string(d.SideEffectReadOnly)},
+				},
+			}
+
+			run := &d.AgentRun{
+				ID:               runID,
+				TenantID:         tenantID,
+				Revision:         1,
+				OwnerUserID:      userID,
+				TaskKind:         "outline_suggest",
+				TaskKey:          "outline_suggest",
+				PolicyVersionID:  uuid.NewString(),
+				ApprovalMode:     d.ApprovalModeYOLO,
+				WebSearchEnabled: webEnabled,
+				Status:           d.RunStatusRunning,
+				DeadlineAt:       time.Now().UTC().Add(5 * time.Minute),
+			}
+			leadNode := d.AgentRunNode{
+				ID:                  uuid.NewString(),
+				TenantID:            tenantID,
+				RunID:               runID,
+				NodeKey:             "lead",
+				Role:                d.RoleSupervisor,
+				DefinitionVersionID: &leadVerID,
+				Status:              d.NodeStatusReady,
+				Phase:               d.NodePhaseThink,
+				Checkpoint:          json.RawMessage(`{"definition_key":"chief_orchestrator"}`),
+			}
+			runRepo := &subagentAwareRunRepo{memRunRepo: newMemRunRepo(run, leadNode)}
+			var subGenInput d.ModelGenerateInput
+			var leadGenInput d.ModelGenerateInput
+			gw := &stubModelGateway{reply: func(call int, in d.ModelGenerateInput) (*d.ModelGenerateOutput, error) {
+				if in.NodeKey == "lead" {
+					leadGenInput = in
+				} else {
+					subGenInput = in
+				}
+				txt := "ok"
+				return &d.ModelGenerateOutput{FinalText: &txt}, nil
+			}}
+			runSvc, err := NewRunService(runRepo, gov, noopJobsPort{}, gw, noopResourcePort{}, mgr)
+			if err != nil {
+				t.Fatalf("NewRunService: %v", err)
+			}
+			sched, err := NewScheduler(runRepo, gov, noopJobsPort{}, gw, &stubToolExecutor{repo: runRepo.memRunRepo}, runSvc, mgr)
+			if err != nil {
+				t.Fatalf("NewScheduler: %v", err)
+			}
+			lease := &d.RunJobLease{TenantID: tenantID, RunID: runID, WorkerID: uuid.NewString(), LeaseEpoch: 1}
+			if err := sched.executeNodeTAO(context.Background(), lease, run, leadNode); err != nil {
+				t.Fatalf("lead executeNodeTAO: %v", err)
+			}
+			out, err := sched.executeSubagentDelegation(context.Background(), lease, run, leadNode, nodeCheckpoint{
+				DefinitionID:  leadDefID,
+				DefinitionKey: "chief_orchestrator",
+			}, d.ToolCall{
+				ToolKey:   d.SubagentDelegationToolKey,
+				Arguments: json.RawMessage(`{"agent_key":"worldview_archivist","task_prompt":"查证原著设定并补充角色"}`),
+			})
+			if err != nil {
+				t.Fatalf("executeSubagentDelegation: %v", err)
+			}
+			if !out.Success {
+				t.Fatalf("expected subagent success, got %+v", out)
+			}
+
+			hasTool := func(tools []d.ToolView, key string) bool {
+				for _, tv := range tools {
+					if tv.ToolKey == key {
+						return true
+					}
+				}
+				return false
+			}
+			for _, label := range []struct {
+				name string
+				in   d.ModelGenerateInput
+			}{
+				{name: "lead", in: leadGenInput},
+				{name: "subagent", in: subGenInput},
+			} {
+				if webEnabled {
+					if !strings.Contains(label.in.SystemInstruction, "<runtime_web_research>") || !hasTool(label.in.Tools, "web_research") {
+						t.Fatalf("%s expected <runtime_web_research> and web_research tool when enabled, got tools=%+v prompt=%q", label.name, label.in.Tools, label.in.SystemInstruction)
+					}
+				} else {
+					if strings.Contains(label.in.SystemInstruction, "<runtime_web_research>") || hasTool(label.in.Tools, "web_research") {
+						t.Fatalf("%s expected no <runtime_web_research> or web_research tool when disabled, got tools=%+v prompt=%q", label.name, label.in.Tools, label.in.SystemInstruction)
+					}
+				}
+			}
+		})
+	}
+}

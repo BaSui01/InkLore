@@ -10,19 +10,23 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"regexp"
 	"strings"
 	"time"
 	"unicode"
 
 	d "InkLore/internal/agent/domain"
+	"InkLore/internal/platform/httpguard"
 	"InkLore/internal/platform/scope"
 )
 
 const (
-	webSearchToolKey      = "web_search"
-	WebSearchInputSchema  = `{"type":"object","additionalProperties":false,"properties":{"query":{"type":"string","minLength":1,"maxLength":500},"max_results":{"type":"integer","minimum":1,"maximum":10}},"required":["query"]}`
-	WebSearchOutputSchema = `{"type":"object","additionalProperties":false,"properties":{"query":{"type":"string"},"provider":{"type":"string"},"results":{"type":"array","items":{"type":"object","additionalProperties":false,"properties":{"title":{"type":"string"},"snippet":{"type":"string"},"url":{"type":"string"}},"required":["title","snippet","url"]}}},"required":["query","provider","results"]}`
+	webSearchToolKey         = "web_search"
+	WebSearchInputSchema     = `{"type":"object","additionalProperties":false,"properties":{"query":{"type":"string","minLength":1,"maxLength":500},"max_results":{"type":"integer","minimum":1,"maximum":10}},"required":["query"]}`
+	WebSearchOutputSchema    = `{"type":"object","additionalProperties":false,"properties":{"query":{"type":"string"},"provider":{"type":"string"},"results":{"type":"array","items":{"type":"object","additionalProperties":false,"properties":{"title":{"type":"string"},"snippet":{"type":"string"},"url":{"type":"string"}},"required":["title","snippet","url"]}}},"required":["query","provider","results"]}`
+	maxWebSearchTitleRunes   = 120
+	maxWebSearchSnippetRunes = 450
 )
 
 var wikiHTMLTagRe = regexp.MustCompile(`<[^>]+>`)
@@ -54,10 +58,20 @@ type webSearchRunner struct {
 	repo   d.SearchProviderRepository
 }
 
+func isDevFakeIPAllowed() bool {
+	return strings.EqualFold(strings.TrimSpace(os.Getenv("APP_ENV")), "development")
+}
+
 func newWebSearchRunner(cfg WebSearchConfig) *webSearchRunner {
 	client := cfg.HTTPClient
 	if client == nil {
-		client = &http.Client{Timeout: 12 * time.Second}
+		client = httpguard.NewClient(httpguard.Policy{
+			Timeout:          12 * time.Second,
+			MaxRedirects:     3,
+			MaxResponseBytes: 2 << 20,
+			DisableProxy:     true,
+			AllowFakeIP:      isDevFakeIPAllowed(),
+		})
 	}
 	return &webSearchRunner{cfg: cfg, client: client}
 }
@@ -94,6 +108,7 @@ func (r *webSearchRunner) ExecuteWithTenant(ctx context.Context, tenantID string
 
 	provider, items, _, errs := r.runChain(ctx, tenantID, "", query, maxResults)
 	if len(items) > 0 {
+		items = compactWebSearchItems(items)
 		return buildWebSearchOutput(query, provider, items), nil
 	}
 	if len(errs) == 0 {
@@ -116,6 +131,7 @@ func (r *webSearchRunner) TestWebSearch(ctx context.Context, tenantID, providerI
 	}
 	start := time.Now()
 	matched, items, attempts, errs := r.runChain(ctx, tenantID, strings.TrimSpace(providerID), q, maxResults)
+	items = compactWebSearchItems(items)
 	latency := time.Since(start).Milliseconds()
 
 	outItems := make([]d.WebSearchResultItem, 0, len(items))
@@ -923,9 +939,40 @@ func containsHan(s string) bool {
 	return false
 }
 
+func compactWebSearchItems(items []webSearchResultItem) []webSearchResultItem {
+	if len(items) == 0 {
+		return items
+	}
+	out := make([]webSearchResultItem, 0, len(items))
+	for _, it := range items {
+		out = append(out, webSearchResultItem{
+			Title:   truncateCollapsedRunes(it.Title, maxWebSearchTitleRunes),
+			Snippet: truncateCollapsedRunes(it.Snippet, maxWebSearchSnippetRunes),
+			URL:     strings.TrimSpace(it.URL),
+		})
+	}
+	return out
+}
+
+func truncateCollapsedRunes(s string, maxRunes int) string {
+	collapsed := strings.Join(strings.Fields(s), " ")
+	if maxRunes <= 0 || collapsed == "" {
+		return collapsed
+	}
+	runes := []rune(collapsed)
+	if len(runes) <= maxRunes {
+		return collapsed
+	}
+	if maxRunes <= 1 {
+		return string(runes[:maxRunes])
+	}
+	return string(runes[:maxRunes-1]) + "…"
+}
+
 func buildWebSearchOutput(query, provider string, items []webSearchResultItem) map[string]any {
-	results := make([]map[string]any, 0, len(items))
-	for _, item := range items {
+	compacted := compactWebSearchItems(items)
+	results := make([]map[string]any, 0, len(compacted))
+	for _, item := range compacted {
 		results = append(results, map[string]any{
 			"title":   item.Title,
 			"snippet": item.Snippet,

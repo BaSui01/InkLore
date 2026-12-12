@@ -272,6 +272,9 @@ type AgentApproval struct {
 	NodeID         string         `json:"node_id"`
 	ExecutionID    string         `json:"execution_id"`
 	ToolVersionID  string         `json:"tool_version_id"`
+	ToolKey        string         `json:"tool_key"`
+	ToolTitle      string         `json:"tool_title"`
+	SideEffect     string         `json:"side_effect"`
 	ArgumentsHash  string         `json:"arguments_hash"`
 	SourceRevision int64          `json:"source_revision"`
 	Status         ApprovalStatus `json:"status"`
@@ -476,30 +479,31 @@ type RunCancelledPayload struct {
 
 // RunView matches the api/agent-core-schemas.json#/components/schemas/Run schema.
 type RunView struct {
-	PendingQuestions    []Question      `json:"pending_questions"`
-	ID                  string          `json:"id"`
-	Revision            int64           `json:"revision"`
-	CreatedAt           time.Time       `json:"created_at"`
-	UpdatedAt           time.Time       `json:"updated_at"`
-	OwnerUserID         string          `json:"owner_user_id"`
-	Kind                string          `json:"kind"`
-	TaskKind            string          `json:"task_kind"`
-	TaskKey             string          `json:"task_key"`
-	Resource            *ResourceRef    `json:"resource"`
-	Instruction         string          `json:"instruction"`
-	Status              RunStatus       `json:"status"`
-	ApprovalMode        ApprovalMode    `json:"approval_mode"`
-	PolicyVersionID     string          `json:"policy_version_id"`
-	DefinitionVersionID *string         `json:"definition_version_id"`
-	WorkflowVersionID   *string         `json:"workflow_version_id"`
-	ContextAssembly     json.RawMessage `json:"context_assembly,omitempty"`
-	Nodes               []NodeView      `json:"nodes"`
-	ErrorCode           *string         `json:"error_code"`
-	DeadlineAt          time.Time       `json:"deadline_at"`
-	StartedAt           *time.Time      `json:"started_at"`
-	FinishedAt          *time.Time      `json:"finished_at"`
-	TerminalReason      *string         `json:"terminal_reason"`
-	Retryable           bool            `json:"retryable"`
+	PendingQuestions    []Question             `json:"pending_questions"`
+	AnsweredQuestions   []AnsweredQuestionView `json:"answered_questions,omitempty"`
+	ID                  string                 `json:"id"`
+	Revision            int64                  `json:"revision"`
+	CreatedAt           time.Time              `json:"created_at"`
+	UpdatedAt           time.Time              `json:"updated_at"`
+	OwnerUserID         string                 `json:"owner_user_id"`
+	Kind                string                 `json:"kind"`
+	TaskKind            string                 `json:"task_kind"`
+	TaskKey             string                 `json:"task_key"`
+	Resource            *ResourceRef           `json:"resource"`
+	Instruction         string                 `json:"instruction"`
+	Status              RunStatus              `json:"status"`
+	ApprovalMode        ApprovalMode           `json:"approval_mode"`
+	PolicyVersionID     string                 `json:"policy_version_id"`
+	DefinitionVersionID *string                `json:"definition_version_id"`
+	WorkflowVersionID   *string                `json:"workflow_version_id"`
+	ContextAssembly     json.RawMessage        `json:"context_assembly,omitempty"`
+	Nodes               []NodeView             `json:"nodes"`
+	ErrorCode           *string                `json:"error_code"`
+	DeadlineAt          time.Time              `json:"deadline_at"`
+	StartedAt           *time.Time             `json:"started_at"`
+	FinishedAt          *time.Time             `json:"finished_at"`
+	TerminalReason      *string                `json:"terminal_reason"`
+	Retryable           bool                   `json:"retryable"`
 }
 
 // NodeView matches the api/agent-core-schemas.json#/components/schemas/Node schema.
@@ -510,6 +514,7 @@ type NodeView struct {
 	UpdatedAt       time.Time       `json:"updated_at"`
 	RunID           string          `json:"run_id"`
 	NodeKey         string          `json:"node_key"`
+	ParentNodeID    string          `json:"parent_node_id,omitempty"`
 	Role            NodeRole        `json:"role"`
 	DefinitionKey   string          `json:"definition_key,omitempty"`
 	ModelID         *string         `json:"model_id,omitempty"`
@@ -555,6 +560,9 @@ type ApprovalView struct {
 	NodeID         string         `json:"node_id"`
 	OwnerUserID    string         `json:"owner_user_id"`
 	ToolVersionID  string         `json:"tool_version_id"`
+	ToolKey        string         `json:"tool_key"`
+	ToolTitle      string         `json:"tool_title"`
+	SideEffect     string         `json:"side_effect"`
 	ArgumentsHash  string         `json:"arguments_hash"`
 	ArgumentsJSON  string         `json:"arguments_json"`
 	SourceRevision int64          `json:"source_revision"`

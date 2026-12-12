@@ -531,6 +531,10 @@ func (s *RunService) GetRun(ctx context.Context, p identity.Principal, runID str
 	if err != nil {
 		return nil, err
 	}
+	view.AnsweredQuestions, err = s.repo.ListAnsweredQuestions(ctx, p.TenantID, runID)
+	if err != nil {
+		return nil, err
+	}
 	if s.resources == nil {
 		return nil, d.ErrNotFound()
 	}
@@ -771,6 +775,7 @@ func (s *RunService) buildRunView(run *d.AgentRun, nodes []d.AgentRunNode) *d.Ru
 		if len(n.Checkpoint) > 0 {
 			var cp nodeCheckpoint
 			if json.Unmarshal(n.Checkpoint, &cp) == nil {
+				nv.ParentNodeID = strings.TrimSpace(cp.ParentNodeID)
 				nv.DefinitionKey = cp.DefinitionKey
 				if nv.ModelUsed != "" && nv.ModelID == nil {
 					m := nv.ModelUsed
@@ -802,6 +807,7 @@ func (s *RunService) buildRunView(run *d.AgentRun, nodes []d.AgentRunNode) *d.Ru
 
 	return &d.RunView{
 		PendingQuestions:    []d.Question{},
+		AnsweredQuestions:   []d.AnsweredQuestionView{},
 		ID:                  run.ID,
 		Revision:            run.Revision,
 		CreatedAt:           run.CreatedAt,

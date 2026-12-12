@@ -274,7 +274,7 @@ func marshalGuideTurns(turns []d.NovelGuideTurn) ([]byte, error) {
 	}
 	return json.Marshal(turns)
 }
-func marshalGuideJSON(value any) (any, error) {
+func marshalGuideJSON[T any](value *T) (any, error) {
 	if value == nil {
 		return nil, nil
 	}

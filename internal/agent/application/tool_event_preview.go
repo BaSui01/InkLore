@@ -3,6 +3,7 @@ package application
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -10,9 +11,10 @@ import (
 
 const (
 	maxArgsPreviewBytes   = 1536
-	maxResultPreviewBytes = 2048
+	maxResultPreviewBytes = 4096
 	maxPreviewStringRunes = 140
 	maxLongBodyRunes      = 100
+	maxURLPreviewRunes    = 260
 	maxPreviewSliceItems  = 6
 	maxPreviewDepth       = 3
 )
@@ -56,6 +58,21 @@ func isSensitivePreviewKey(key string) bool {
 	return false
 }
 
+func truncateInlineEllipsis(s string, maxRunes int) string {
+	s = strings.TrimSpace(s)
+	if maxRunes <= 0 || s == "" {
+		return ""
+	}
+	runes := []rune(s)
+	if len(runes) <= maxRunes {
+		return s
+	}
+	if maxRunes <= 1 {
+		return string(runes[:maxRunes])
+	}
+	return string(runes[:maxRunes-1]) + "…"
+}
+
 func truncatePreviewRunes(s string, maxRunes int) string {
 	s = strings.TrimSpace(s)
 	if maxRunes <= 0 || s == "" {
@@ -88,8 +105,15 @@ func sanitizePreviewValue(key string, val any, depth int) any {
 
 	switch v := val.(type) {
 	case string:
+		lowerKey := strings.ToLower(strings.TrimSpace(key))
+		if lowerKey == "url" || lowerKey == "source_url" {
+			return truncateInlineEllipsis(v, maxURLPreviewRunes)
+		}
+		if lowerKey == "excerpt" {
+			return truncateInlineEllipsis(v, maxURLPreviewRunes)
+		}
 		limit := maxPreviewStringRunes
-		if longBodyPreviewKeys[strings.ToLower(strings.TrimSpace(key))] {
+		if longBodyPreviewKeys[lowerKey] {
 			limit = maxLongBodyRunes
 		}
 		return truncatePreviewRunes(v, limit)
@@ -401,11 +425,25 @@ func buildToolArgsPreview(toolKey string, rawArgs json.RawMessage) (string, map[
 		}
 		return "向作者发起确认提问", preview
 	case "web_research":
-		target := truncatePreviewRunes(previewString(parsed, "query", "url"), 26)
-		if target != "" {
-			return fmt.Sprintf("联网调研「%s」", target), preview
+		if action == "fetch" {
+			rawURL := previewString(parsed, "url")
+			if rawURL != "" {
+				if u, uErr := url.Parse(rawURL); uErr == nil && u.Host != "" {
+					target := u.Host
+					if u.Path != "" && u.Path != "/" {
+						target += u.Path
+					}
+					return fmt.Sprintf("抓取网页「%s」", truncateInlineEllipsis(target, 34)), preview
+				}
+				return fmt.Sprintf("抓取网页「%s」", truncateInlineEllipsis(rawURL, 34)), preview
+			}
+			return "抓取网页内容", preview
 		}
-		return "执行联网调研", preview
+		target := truncateInlineEllipsis(previewString(parsed, "query", "url"), 32)
+		if target != "" {
+			return fmt.Sprintf("联网检索「%s」", target), preview
+		}
+		return "执行联网检索", preview
 	}
 
 	if action != "" {
@@ -494,12 +532,182 @@ func buildToolResultPreview(toolKey string, resultText string, success bool, err
 	}
 
 	previewInput := parsed
-	if toolKey == "novel_worldview" {
+	switch toolKey {
+	case "novel_worldview":
 		previewInput = compactWorldviewResultForPreview(parsed)
+	case "web_research":
+		previewInput = compactWebResearchResultForPreview(parsed)
+	case "novel_knowledge":
+		previewInput = compactKnowledgeResultForPreview(parsed)
 	}
 	preview := sanitizePreviewMap(previewInput, maxResultPreviewBytes)
 	summary := summarizeToolResultJSON(toolKey, parsed)
 	return summary, preview
+}
+
+func formatWebResearchProviderLabel(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "":
+		return ""
+	case "tavily":
+		return "Tavily"
+	case "exa":
+		return "Exa"
+	case "bocha":
+		return "博查"
+	case "serper":
+		return "Serper"
+	case "brave":
+		return "Brave"
+	case "searxng":
+		return "SearXNG"
+	case "wikipedia":
+		return "Wikipedia"
+	case "duckduckgo":
+		return "DuckDuckGo"
+	case "jina":
+		return "Jina"
+	case "firecrawl":
+		return "Firecrawl"
+	case "anysearch":
+		return "AnySearch"
+	default:
+		return strings.TrimSpace(raw)
+	}
+}
+
+func compactWebResearchResultForPreview(parsed map[string]any) map[string]any {
+	out := make(map[string]any, 8)
+	action := strings.ToLower(previewString(parsed, "action"))
+	if action != "" {
+		out["action"] = action
+	}
+	if prov := previewString(parsed, "provider"); prov != "" {
+		out["provider"] = prov
+	}
+	if q := previewString(parsed, "query"); q != "" {
+		out["query"] = truncateInlineEllipsis(q, 140)
+	}
+	if arr, ok := parsed["results"].([]any); ok {
+		out["results_count"] = len(arr)
+		limit := len(arr)
+		if limit > 5 {
+			limit = 5
+		}
+		compact := make([]any, 0, limit)
+		for i := 0; i < limit; i++ {
+			item, isMap := arr[i].(map[string]any)
+			if !isMap {
+				continue
+			}
+			entry := make(map[string]any, 3)
+			if t := previewString(item, "title"); t != "" {
+				entry["title"] = truncateInlineEllipsis(t, 46)
+			}
+			if u := previewString(item, "url"); u != "" {
+				entry["url"] = truncateInlineEllipsis(u, 240)
+			}
+			if s := previewString(item, "snippet"); s != "" {
+				entry["snippet"] = truncateInlineEllipsis(s, 88)
+			}
+			if len(entry) > 0 {
+				compact = append(compact, entry)
+			}
+		}
+		out["results"] = compact
+	}
+	if action == "fetch" {
+		if u := previewString(parsed, "url"); u != "" {
+			out["url"] = truncateInlineEllipsis(u, 240)
+		}
+		if t := previewString(parsed, "title"); t != "" {
+			out["title"] = truncateInlineEllipsis(t, 60)
+		}
+		if trunc, ok := parsed["truncated"].(bool); ok {
+			out["truncated"] = trunc
+		}
+		if body := previewString(parsed, "content"); body != "" {
+			out["content_length"] = utf8.RuneCountInString(body)
+			out["excerpt"] = truncateInlineEllipsis(body, 240)
+		}
+	}
+	return out
+}
+
+func compactKnowledgeResultForPreview(parsed map[string]any) map[string]any {
+	out := make(map[string]any, len(parsed))
+	for k, v := range parsed {
+		if k == "content" || k == "docs" || k == "documents" || k == "hits" || k == "chunks" || k == "doc" {
+			continue
+		}
+		out[k] = v
+	}
+	compactList := func(field string, raw []any) {
+		out[field+"_count"] = len(raw)
+		limit := len(raw)
+		if limit > 5 {
+			limit = 5
+		}
+		compact := make([]any, 0, limit)
+		for i := 0; i < limit; i++ {
+			item, isMap := raw[i].(map[string]any)
+			if !isMap {
+				compact = append(compact, raw[i])
+				continue
+			}
+			entry := make(map[string]any, 5)
+			if t := previewString(item, "title", "doc_title"); t != "" {
+				entry["title"] = truncateInlineEllipsis(t, 46)
+			}
+			if c := previewString(item, "category"); c != "" {
+				entry["category"] = c
+			}
+			if sc := previewString(item, "scope"); sc != "" {
+				entry["scope"] = sc
+			}
+			if pinned, ok := item["pinned"].(bool); ok && pinned {
+				entry["pinned"] = true
+			}
+			if ex := previewString(item, "snippet", "content", "summary", "text"); ex != "" {
+				entry["excerpt"] = truncateInlineEllipsis(ex, 72)
+			}
+			if len(entry) > 0 {
+				compact = append(compact, entry)
+			}
+		}
+		out[field] = compact
+	}
+	for _, field := range []string{"docs", "documents", "hits", "chunks"} {
+		if arr, ok := parsed[field].([]any); ok {
+			compactList(field, arr)
+		}
+	}
+	if doc := previewMap(parsed, "doc"); doc != nil {
+		dOut := make(map[string]any, 7)
+		if t := previewString(doc, "title"); t != "" {
+			dOut["title"] = truncateInlineEllipsis(t, 60)
+		}
+		if c := previewString(doc, "category"); c != "" {
+			dOut["category"] = c
+		}
+		if sc := previewString(doc, "scope"); sc != "" {
+			dOut["scope"] = sc
+		}
+		if pinned, ok := doc["pinned"].(bool); ok {
+			dOut["pinned"] = pinned
+		}
+		if su := previewString(doc, "source_url"); su != "" {
+			dOut["source_url"] = truncateInlineEllipsis(su, 240)
+		}
+		if body := previewString(doc, "content", "summary"); body != "" {
+			dOut["content_length"] = utf8.RuneCountInString(body)
+			dOut["excerpt"] = truncateInlineEllipsis(body, 200)
+		}
+		if len(dOut) > 0 {
+			out["doc"] = dOut
+		}
+	}
+	return out
 }
 
 func compactWorldviewRelationItem(raw map[string]any) map[string]any {
@@ -725,6 +933,34 @@ func summarizeToolResultJSON(toolKey string, parsed map[string]any) string {
 			if t := previewString(doc, "title"); t != "" {
 				return fmt.Sprintf("已处理《%s》", truncatePreviewRunes(t, 22))
 			}
+		}
+	case "web_research":
+		provLabel := formatWebResearchProviderLabel(previewString(parsed, "provider"))
+		if action == "fetch" {
+			contentLen := utf8.RuneCountInString(previewString(parsed, "content"))
+			title := previewString(parsed, "title")
+			if title != "" && contentLen > 0 {
+				return fmt.Sprintf("已抓取《%s》· %d 字", truncateInlineEllipsis(title, 18), contentLen)
+			}
+			if title != "" {
+				return fmt.Sprintf("已抓取《%s》", truncateInlineEllipsis(title, 22))
+			}
+			if contentLen > 0 {
+				return fmt.Sprintf("已抓取网页 · %d 字", contentLen)
+			}
+			return "已完成网页抓取"
+		}
+		if count, ok := previewSliceLen(parsed, "results"); ok {
+			if count == 0 {
+				if provLabel != "" {
+					return fmt.Sprintf("%s · 未命中结果", provLabel)
+				}
+				return "未检索到相关网页"
+			}
+			if provLabel != "" {
+				return fmt.Sprintf("%s · 命中 %d 条网页", provLabel, count)
+			}
+			return fmt.Sprintf("命中 %d 条网页", count)
 		}
 	}
 

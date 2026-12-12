@@ -129,12 +129,19 @@ func (r *SearchProviderRepository) GetSearchProvider(ctx context.Context, tenant
 	return &item, nil
 }
 
+func marshalKeyPreviews(previews []string) ([]byte, error) {
+	if previews == nil {
+		previews = []string{}
+	}
+	return json.Marshal(previews)
+}
+
 func (r *SearchProviderRepository) CreateSearchProvider(ctx context.Context, tenantID string, srv *d.WebSearchProvider) error {
 	db, err := r.manager.Require(ctx)
 	if err != nil {
 		return err
 	}
-	previewsJSON, err := json.Marshal(srv.KeyPreviews)
+	previewsJSON, err := marshalKeyPreviews(srv.KeyPreviews)
 	if err != nil {
 		return err
 	}
@@ -155,7 +162,7 @@ func (r *SearchProviderRepository) UpdateSearchProvider(ctx context.Context, ten
 	if err != nil {
 		return err
 	}
-	previewsJSON, err := json.Marshal(srv.KeyPreviews)
+	previewsJSON, err := marshalKeyPreviews(srv.KeyPreviews)
 	if err != nil {
 		return err
 	}

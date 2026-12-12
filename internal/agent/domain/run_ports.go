@@ -90,6 +90,7 @@ type ModelGenerateOutput struct {
 	InputTokens      int64
 	OutputTokens     int64
 	CachedTokens     int64
+	ContextWindow    int64
 	CostMicros       int64
 	Estimated        bool
 	ModelUsed        string
@@ -198,6 +199,7 @@ type RunRepository interface {
 	CreateQuestion(context.Context, *Question) error
 	GetQuestion(context.Context, string, string, string) (*Question, error)
 	ListOpenQuestions(context.Context, string, string) ([]Question, error)
+	ListAnsweredQuestions(context.Context, string, string) ([]AnsweredQuestionView, error)
 	CountQuestions(context.Context, string, string) (int, error)
 	AnswerQuestion(context.Context, *Question, int64, json.RawMessage, string, string) error
 	CloseQuestions(context.Context, string, string, string) error

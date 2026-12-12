@@ -34,6 +34,13 @@ type nodeCheckpoint struct {
 	Messages                    []d.ModelMessage  `json:"messages,omitempty"`
 	StepMessages                []d.ModelMessage  `json:"step_messages,omitempty"`
 	CallHistory                 []string          `json:"call_history,omitempty"`
+	ConsecutiveToolStreaks      map[string]int    `json:"consecutive_tool_streaks,omitempty"`
+	RecentBatchSignatures       []string          `json:"recent_batch_signatures,omitempty"`
+	LastInputTokens             int64             `json:"last_input_tokens,omitempty"`
+	LastContextWindow           int64             `json:"last_context_window,omitempty"`
+	CompactionCount             int               `json:"compaction_count,omitempty"`
+	LastCompactedIter           int               `json:"last_compacted_iter,omitempty"`
+	FailureMessage              string            `json:"failure_message,omitempty"`
 	QuestionID                  string            `json:"question_id,omitempty"`
 	Clarifications              []json.RawMessage `json:"clarifications,omitempty"`
 	PendingApprovalID           string            `json:"pending_approval_id,omitempty"`

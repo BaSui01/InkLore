@@ -231,33 +231,55 @@ func TestScheduler_FreezesCompiledContextAcrossClarificationResume(t *testing.T)
 	}
 }
 
-func TestAppendStepMessages_HysteresisCompactionPreservesPrefix(t *testing.T) {
-	chunk := strings.Repeat("x", 9000) // ~9K runes per step pair
+func TestAppendStepMessages_PureAppendOnlyAndLocalDigestFallback(t *testing.T) {
+	chunk := strings.Repeat("x", 30000)
 	var msgs []d.ModelMessage
-	for step := 1; step <= 5; step++ {
+	for step := 1; step <= 8; step++ {
+		prev := msgs
 		msgs = appendStepMessages(msgs, step, []string{"novel_outline"}, []string{chunk})
-	}
-	beforeTriggerCount := len(msgs)
-
-	// Step 6 crosses maxStepMessagesRunes (48,000) and triggers one-shot compaction down to <= 28,000 runes.
-	msgs = appendStepMessages(msgs, 6, []string{"novel_outline"}, []string{chunk})
-	afterCompactionRunes := totalModelMessageRunes(msgs)
-	if afterCompactionRunes > stepMessagesCompactTargetRunes {
-		t.Fatalf("expected compacted StepMessages <= %d runes, got %d", stepMessagesCompactTargetRunes, afterCompactionRunes)
-	}
-	if len(msgs) >= beforeTriggerCount+2 {
-		t.Fatalf("expected oldest turns dropped in batch, len=%d", len(msgs))
-	}
-
-	// Next step remains below high-water mark -> head prefix must stay byte-identical for Prompt Cache!
-	nextMsgs := appendStepMessages(msgs, 7, []string{"novel_chapters"}, []string{strings.Repeat("y", 4000)})
-	if len(nextMsgs) != len(msgs)+2 {
-		t.Fatalf("expected hysteresis append without eviction: want %d msgs, got %d", len(msgs)+2, len(nextMsgs))
-	}
-	for i := range msgs {
-		if !reflect.DeepEqual(nextMsgs[i], msgs[i]) {
-			t.Fatalf("expected prefix index %d to stay unchanged between compactions", i)
+		if len(msgs) != step*2 {
+			t.Fatalf("step %d: expected append-only without eviction (len=%d), got %d", step, step*2, len(msgs))
 		}
+		for i := range prev {
+			if !reflect.DeepEqual(msgs[i], prev[i]) {
+				t.Fatalf("expected prefix index %d byte-identical for Prompt Cache", i)
+			}
+		}
+	}
+
+	// Local digest fallback produces compact digest pair without losing history structure.
+	older := msgs[:len(msgs)-autoCompactKeepTailPairs*2]
+	digest := compactStepMessagesLocalDigest(older)
+	if len(digest) != 2 || digest[0].Content != compactedHistoryAssistantTag || !strings.Contains(digest[1].Content, compactedHistorySummaryOpen) {
+		t.Fatalf("unexpected local digest fallback pair: %+v", digest)
+	}
+}
+
+func TestAppendStepMessages_MultiRoundWebSearchStaysAppendOnly(t *testing.T) {
+	var msgs []d.ModelMessage
+	for step := 1; step <= 12; step++ {
+		obs := make([]string, 0, 4)
+		for k := 0; k < 4; k++ {
+			obs = append(obs, strings.Repeat("搜", 2400))
+		}
+		prev := msgs
+		msgs = appendStepMessages(msgs, step, []string{"web_research", "web_research", "web_research", "web_research"}, obs)
+		if len(msgs) != step*2 {
+			t.Fatalf("step %d: expected zero head eviction (len=%d), got len=%d", step, step*2, len(msgs))
+		}
+		for i := range prev {
+			if !reflect.DeepEqual(msgs[i], prev[i]) {
+				t.Fatalf("step %d: expected prefix index %d byte-identical for Prompt Cache", step, i)
+			}
+		}
+	}
+
+	capped := capToolObservationRunes(strings.Repeat("长", 20000), maxSingleToolObservationRunes)
+	if !strings.Contains(capped, "原长 20000 字符") {
+		t.Fatalf("expected capped observation notice, got len=%d", len([]rune(capped)))
+	}
+	if len([]rune(capped)) > maxSingleToolObservationRunes+120 {
+		t.Fatalf("expected capped runes close to %d, got %d", maxSingleToolObservationRunes, len([]rune(capped)))
 	}
 }
 

@@ -213,6 +213,30 @@ func (r *clarificationTestRepo) ListOpenQuestions(context.Context, string, strin
 	return out, nil
 }
 
+func (r *clarificationTestRepo) ListAnsweredQuestions(context.Context, string, string) ([]d.AnsweredQuestionView, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []d.AnsweredQuestionView
+	for _, q := range r.questions {
+		if q.Status == "answered" {
+			ans := q.Answer
+			if len(ans) == 0 {
+				ans = []byte("null")
+			}
+			out = append(out, d.AnsweredQuestionView{
+				ID:               q.ID,
+				RunID:            q.RunID,
+				NodeID:           q.NodeID,
+				Status:           q.Status,
+				AskQuestionInput: q.AskQuestionInput,
+				AnsweredAt:       q.AnsweredAt,
+				Answer:           ans,
+			})
+		}
+	}
+	return out, nil
+}
+
 func (r *clarificationTestRepo) CreateQuestion(_ context.Context, q *d.Question) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()

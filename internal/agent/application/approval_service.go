@@ -118,6 +118,9 @@ func (s *ApprovalService) GetApproval(ctx context.Context, p identity.Principal,
 		NodeID:         app.NodeID,
 		OwnerUserID:    app.OwnerUserID,
 		ToolVersionID:  app.ToolVersionID,
+		ToolKey:        app.ToolKey,
+		ToolTitle:      app.ToolTitle,
+		SideEffect:     app.SideEffect,
 		ArgumentsHash:  app.ArgumentsHash,
 		ArgumentsJSON:  argsJSON,
 		SourceRevision: app.SourceRevision,
@@ -165,7 +168,9 @@ func (s *ApprovalService) Approve(
 	// Expiry check (PG now() / server time)
 	now := time.Now().UTC()
 	if now.After(app.ExpiresAt) {
-		_ = s.repo.CancelApproval(ctx, p.TenantID, approvalID, app.Revision, "expired")
+		_ = s.manager.Within(ctx, func(tx context.Context) error {
+			return s.repo.CancelApproval(tx, p.TenantID, approvalID, app.Revision, "expired")
+		})
 		return nil, d.ErrApprovalExpired(map[string]any{"expires_at": app.ExpiresAt})
 	}
 
@@ -321,6 +326,9 @@ func (s *ApprovalService) Approve(
 		NodeID:         app.NodeID,
 		OwnerUserID:    app.OwnerUserID,
 		ToolVersionID:  app.ToolVersionID,
+		ToolKey:        app.ToolKey,
+		ToolTitle:      app.ToolTitle,
+		SideEffect:     app.SideEffect,
 		ArgumentsHash:  app.ArgumentsHash,
 		ArgumentsJSON:  argsJSON,
 		SourceRevision: app.SourceRevision,
@@ -360,6 +368,9 @@ func (s *ApprovalService) Reject(
 
 	now := time.Now().UTC()
 	if now.After(app.ExpiresAt) {
+		_ = s.manager.Within(ctx, func(tx context.Context) error {
+			return s.repo.CancelApproval(tx, p.TenantID, approvalID, app.Revision, "expired")
+		})
 		return nil, d.ErrApprovalExpired(map[string]any{"expires_at": app.ExpiresAt})
 	}
 
@@ -398,6 +409,9 @@ func (s *ApprovalService) Reject(
 		NodeID:         app.NodeID,
 		OwnerUserID:    app.OwnerUserID,
 		ToolVersionID:  app.ToolVersionID,
+		ToolKey:        app.ToolKey,
+		ToolTitle:      app.ToolTitle,
+		SideEffect:     app.SideEffect,
 		ArgumentsHash:  app.ArgumentsHash,
 		ArgumentsJSON:  argsJSON,
 		SourceRevision: app.SourceRevision,

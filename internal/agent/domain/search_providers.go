@@ -2,10 +2,13 @@ package domain
 
 import (
 	"context"
+	"net"
 	"net/url"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"InkLore/internal/platform/httpguard"
 )
 
 const (
@@ -142,6 +145,13 @@ func ValidateWebSearchProvider(providerType, title, baseURL string, priority int
 		u, err := url.Parse(trimmedURL)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.Fragment != "" {
 			return ErrInvalidConfiguration(map[string]any{"reason": "base_url must be a valid HTTP/HTTPS URL without credentials or fragments"})
+		}
+		host := strings.ToLower(strings.TrimSpace(strings.Trim(u.Hostname(), "[]")))
+		if host == "" || host == "localhost" || strings.HasSuffix(host, ".localhost") {
+			return ErrInvalidConfiguration(map[string]any{"reason": "base_url must not target localhost"})
+		}
+		if ip := net.ParseIP(host); ip != nil && httpguard.IsBlockedIP(ip) {
+			return ErrInvalidConfiguration(map[string]any{"reason": "base_url must not target private, loopback, or reserved IP addresses"})
 		}
 	}
 	if pt != SearchProviderSearXNG && !hasKeys {

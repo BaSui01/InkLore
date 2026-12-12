@@ -46,7 +46,7 @@ func newWebFetchRunner(client *http.Client) *webFetchRunner {
 			MaxRedirects:     5,
 			MaxResponseBytes: 2 << 20,
 			DisableProxy:     true,
-			AllowFakeIP:      false,
+			AllowFakeIP:      isDevFakeIPAllowed(),
 		})
 	}
 	return &webFetchRunner{client: client}
