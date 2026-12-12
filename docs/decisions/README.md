@@ -37,6 +37,7 @@
 | [0033](./0033-postgresql-safe-project-logs.md) | PostgreSQL 安全项目日志只读检索投影 | Proposed | 2026-09-28 |
 | [0034](./0034-agent-tool-execution-status-and-safe-retirement.md) | Agent 工具执行状态显式暴露与历史定义安全退役（工具配置展示部分由 ADR-0035 提议替代） | Proposed | 2026-09-29 |
 | [0035](./0035-agent-builtin-readonly-tool-catalog.md) | Agent 工具只读内置目录，不开放在线配置 | Proposed | 2026-09-29 |
+| [0036](./0036-postgresql-18-and-redis-8-baseline.md) | PostgreSQL 18 与 Redis 8 运行基线（Supersedes ADR-0022） | Accepted | 2026-12-13 |
 
 ## 约定
 

@@ -6,6 +6,11 @@
 
 ## [Unreleased]
 
+### 运行基线升级为 PostgreSQL 18 与 Redis 8（INK-248）
+
+- 依据 ADR-0036 将 `docker-compose.dev.yml`、`docker-compose.prod.yml`、`scripts/dev-stack.ps1` 与基线文档更新为 `pgvector/pgvector:pg18`（挂载 `/var/lib/postgresql`）和 `redis:8-alpine`。
+- 本地重建 PG 18.7 与 Redis 8.12.2 容器并完成 17 条 R1 迁移（80 张表），验证 `/healthz`、`/readyz` 与双端前端可用。
+
 ### 管理端渠道弹窗精简（INK-245）
 
 - 移除接入模型渠道弹窗的供应商选择框；继续根据接口协议自动匹配或注册供应商，编辑已有渠道时保持原绑定。无后端契约或既有数据变更。

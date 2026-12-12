@@ -50,7 +50,7 @@ WS /v1/platform/events仅低频通知{event_id,topic,resource_id,revision,occurr
 
 ## 7. 复用和基础设施
 
-PG17(+pgvector1536维、pg_trgm)唯一业务权威；文件统一platform_files的bytea，20MiB输入/100MiB输出、SHA256、tenant/owner授权，不能用Base64混入JSON。下载走鉴权端点；没有对象存储/外链签名URL第二方案。Redis7仅缓存、跨进程限流/并发租约；Redis不可用时AI admission返回503 llm.capacity_unavailable，非AI CRUD继续；readyz仅检查PG与必要启动配置，状态标degraded。
+PG18(+pgvector1536维、pg_trgm)唯一业务权威；文件统一platform_files的bytea，20MiB输入/100MiB输出、SHA256、tenant/owner授权，不能用Base64混入JSON。下载走鉴权端点；没有对象存储/外链签名URL第二方案。Redis8仅缓存、跨进程限流/并发租约；Redis不可用时AI admission返回503 llm.capacity_unavailable，非AI CRUD继续；readyz仅检查PG与必要启动配置，状态标degraded。
 
 前端两个独立app creator:3000/admin:3001，strictPort；共享UI/HTTP/SSE/i18n/主题/状态组件，禁止导入另一端app。React19/TS5.8/Vite7/antd6/Lucide；ReactRouter7路由、TanStackQuery5服务端缓存、Ajv8+formats3表单schema验证，锁版本入lockfile；后端Go1.25/Gin1.12/GORM1.31/pgx5，JSON Schema使用santhosh-tekuri/jsonschema/v6(Draft2020-12)，其余沿go.mod。正文编辑用原生textarea +领域控制器，不新加富文本库；图用可复用SVG/Canvas+等价表。共享不是通用god-service：见20分册的边界/输入输出/依赖/错误定义。
 

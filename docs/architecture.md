@@ -254,7 +254,11 @@ SSE按完整帧先编码，通过Gin writer记录写状态，再由Unwrap后的R
 
 认证扩展按 ADR-0021 纳入 R1.x：独立creator注册及可选成对验证码保留；注册/重置复用统一密码校验，短期重置令牌以claim防并发，事务成功才消费。没有邮件投递器时非开发环境找回返回503，开发响应sent=false，可回显短期令牌且no-store；进程内挑战和令牌不构成生产多副本找回方案。数据库已按用户要求确认采用系统PostgreSQL17.11，见ADR-0022。
 
-数据库当前运行基线依据ADR-0022改为PostgreSQL17；dbx真实读取本机inklore_r1确认17.11及vector0.8.0/pg_trgm1.6，现有业务库已在17，无需跨主版本迁移。开发/生产Compose新部署镜像使用pg17，旧PG16卷需独立备份迁移后切换。本轮dbx禁止高风险SQL，创建独立验收库被拒绝，尚未执行新的事务验收写入。
+数据库当前运行基线依据ADR-0022改为PostgreSQL17（现已由 [ADR-0036](decisions/0036-postgresql-18-and-redis-8-baseline.md) 替代为 PostgreSQL 18 与 Redis 8）；dbx真实读取本机inklore_r1确认17.11及vector0.8.0/pg_trgm1.6，现有业务库已在17，无需跨主版本迁移。开发/生产Compose新部署镜像使用pg17，旧PG16卷需独立备份迁移后切换。本轮dbx禁止高风险SQL，创建独立验收库被拒绝，尚未执行新的事务验收写入。
+
+## INK-248 · PostgreSQL 18 与 Redis 8 运行基线
+
+依据 [ADR-0036](decisions/0036-postgresql-18-and-redis-8-baseline.md)，开发与生产 Compose 镜像统一切换为 `pgvector/pgvector:pg18`（挂载 `/var/lib/postgresql` 至独立卷 `ai-novel-postgres-18`）与 `redis:8-alpine`（挂载 `/data` 至独立卷 `ai-novel-redis-8`）。本地重建容器后实测 `PostgreSQL 18.7`（`vector 1.0.0`、`pg_trgm 1.6`、`pgcrypto 1.4`）与 `Redis 8.12.2` 均 `healthy`，`go run ./cmd/migrate -cmd up` 执行 17 条 R1 迁移（80 张表），`./bin/server`（`0.0.0.0:29080`）`/healthz` 与 `/readyz` 返回 HTTP 200（`database: ok`, `state: ready`），Creator（`29000`）与 Admin（`29001`）返回 HTTP 200。
 
 ## INK-234 · root 全局管理员与 Creator 双权限
 

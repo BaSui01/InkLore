@@ -5,8 +5,8 @@ R1版本基线，依赖锁定在实施阶段写入go.mod/go.sum与前端lockfile
 | 层 | 固定选择 | 用途与边界 |
 | --- | --- | --- |
 | 后端 | Go1.25+、Gin1.12、GORM1.31、pgx5 | 单体HTTP/Worker；Gin只transport，GORM只infra/platform |
-| 权威存储 | PostgreSQL16、pgvector、pg_trgm | 业务/任务/文件同库；向量1536维；不引Mongo/S3/Redis队列 |
-| 缓存限流 | Redis7、go-redis9 | 配额、并发租约和可失效缓存；不替代权威写 |
+| 权威存储 | PostgreSQL18、pgvector、pg_trgm | 业务/任务/文件同库；向量1536维；不引Mongo/S3/Redis队列 |
+| 缓存限流 | Redis8、go-redis9 | 配额、并发租约和可失效缓存；不替代权威写 |
 | 配置 | yaml.v3、环境变量 | configs/config.yaml+环境覆盖；SecretRef解析来自部署允许表 |
 | 认证 | JWT HS256、bcrypt cost12 | 签名环境注入；会话PG撤销，15分钟access/30天refresh |
 | schema | santhosh-tekuri/jsonschema/v6 | Draft2020-12完整校验；禁止网络$ref |

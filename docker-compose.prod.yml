@@ -1,5 +1,5 @@
-# PG16既有卷须先备份并迁移至新PG17数据目录，禁止原卷直接更换主版本启动。
-# InkLore 生产编排：PostgreSQL 17 (pgvector) + Redis 7 + 应用
+# PG17既有卷须先备份并迁移至新PG18数据目录，禁止原卷直接更换主版本启动。
+# InkLore 生产编排：PostgreSQL 18 (pgvector) + Redis 8 + 应用
 #
 # 使用：
 #   export POSTGRES_PASSWORD='强密码'
@@ -10,14 +10,14 @@
 
 services:
   postgres:
-    image: pgvector/pgvector:pg17
+    image: pgvector/pgvector:pg18
     restart: unless-stopped
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-ai_novel}
       POSTGRES_USER: ${POSTGRES_USER:-ai_novel}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?必须设置 POSTGRES_PASSWORD}
     volumes:
-      - ai-novel-postgres:/var/lib/postgresql/data
+      - ai-novel-postgres-18:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-ai_novel} -d ${POSTGRES_DB:-ai_novel}"]
       interval: 10s
@@ -25,11 +25,11 @@ services:
       retries: 5
 
   redis:
-    image: redis:7-alpine
+    image: redis:8-alpine
     restart: unless-stopped
     command: redis-server --appendonly yes
     volumes:
-      - ai-novel-redis:/data
+      - ai-novel-redis-8:/data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
@@ -89,5 +89,5 @@ services:
       - "${HTTP_PORT:-8080}:8080"
 
 volumes:
-  ai-novel-postgres:
-  ai-novel-redis:
+  ai-novel-postgres-18:
+  ai-novel-redis-8:
