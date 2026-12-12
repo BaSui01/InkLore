@@ -685,7 +685,7 @@ func (a *App) registerMCPRoutes(engine *gin.Engine) error {
 				Method:    http.MethodDelete,
 				Path:      "/v1/platform/mcp-keys/" + keyID,
 				Key:       c.GetHeader("Idempotency-Key"),
-				Body:      []byte(keyID),
+				Body:      json.RawMessage("{}"),
 				RequestID: requestID,
 				TraceID:   traceID,
 			},

@@ -115,3 +115,14 @@ func TestBuildAgentTextGenerationRequest_StaticContextPrefixStableAcrossIteratio
 		}
 	}
 }
+
+func TestResolveEffectiveContextWindow(t *testing.T) {
+	policy := llmdomain.FrozenPolicy{ContextWindow: 1050000, MaxInputTokens: 262144}
+	if got := resolveEffectiveContextWindow(policy, nil); got != 262144 {
+		t.Fatalf("expected min positive bound 262144 from policy, got %d", got)
+	}
+	override := &llmdomain.EnabledModel{ContextWindow: 1000000, MaxInputTokens: 0}
+	if got := resolveEffectiveContextWindow(policy, override); got != 1000000 {
+		t.Fatalf("expected override ContextWindow 1000000, got %d", got)
+	}
+}

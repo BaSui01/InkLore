@@ -2,10 +2,16 @@ package app
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log"
+	"strings"
 	"time"
 
+	pe "InkLore/internal/platform/errors"
+
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // startAgentWorker starts only after routes, dependencies, and runtime validation succeeded.
@@ -60,7 +66,7 @@ func (a *App) startAgentWorker() {
 			wait := time.Second
 			if err != nil {
 				// Do not include raw database/upstream errors (which can carry SQL or secrets).
-				log.Printf("agent worker cycle failed: %T", err)
+				log.Printf("agent worker cycle failed: %s", describeWorkerError(err))
 				wait = backoff
 				if backoff < 30*time.Second {
 					backoff *= 2
@@ -83,6 +89,50 @@ func (a *App) startAgentWorker() {
 	if a.activateAgentTools != nil {
 		a.activateAgentTools()
 	}
+}
+
+// describeWorkerError produces a sanitized summary of worker failures without leaking SQL, tokens, or user content.
+func describeWorkerError(err error) string {
+	if err == nil {
+		return "none"
+	}
+	var parts []string
+	var visit func(error)
+	visit = func(cur error) {
+		if cur == nil {
+			return
+		}
+		if multi, ok := cur.(interface{ Unwrap() []error }); ok {
+			for _, sub := range multi.Unwrap() {
+				visit(sub)
+			}
+			return
+		}
+		var appErr *pe.AppError
+		if errors.As(cur, &appErr) && appErr != nil {
+			parts = append(parts, fmt.Sprintf("code=%s(%d)", appErr.Code, appErr.HTTPStatus))
+			return
+		}
+		var pgErr *pgconn.PgError
+		if errors.As(cur, &pgErr) && pgErr != nil {
+			parts = append(parts, fmt.Sprintf("pg_code=%s table=%s constraint=%s", pgErr.Code, pgErr.TableName, pgErr.ConstraintName))
+			return
+		}
+		if errors.Is(cur, context.DeadlineExceeded) {
+			parts = append(parts, "context.DeadlineExceeded")
+			return
+		}
+		if errors.Is(cur, context.Canceled) {
+			parts = append(parts, "context.Canceled")
+			return
+		}
+		parts = append(parts, fmt.Sprintf("%T", cur))
+	}
+	visit(err)
+	if len(parts) == 0 {
+		return fmt.Sprintf("%T", err)
+	}
+	return strings.Join(parts, "; ")
 }
 
 // Reservation recovery has its own bounded loop so a slow model request

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -40,8 +41,12 @@ func TestAgentTaskResourcesSupportsWorkspaceResource(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PrepareExecution workspace failed: %v", err)
 	}
-	if rev != 1 || hash != "workspace" {
+	if rev != 1 || !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(hash) {
 		t.Fatalf("unexpected workspace snapshot: rev=%d hash=%q", rev, hash)
+	}
+	rev2, hash2, err := resources.PrepareExecution(context.Background(), principal, string(agentdomain.TaskKindChapterDraft), ref)
+	if err != nil || rev2 != rev || hash2 != hash {
+		t.Fatalf("expected deterministic workspace snapshot, got rev=%d hash=%q err=%v", rev2, hash2, err)
 	}
 
 	ok, err := resources.VerifySourceUnchanged(context.Background(), principal, string(agentdomain.TaskKindChapterDraft), ref, rev, hash)
@@ -50,12 +55,16 @@ func TestAgentTaskResourcesSupportsWorkspaceResource(t *testing.T) {
 	}
 
 	novelID := "33333333-3333-4333-8333-333333333333"
-	badRef := &agentdomain.ResourceRef{
+	boundRef := &agentdomain.ResourceRef{
 		ResourceType: "workspace",
 		ResourceID:   principal.UserID,
 		NovelID:      &novelID,
 	}
-	if _, _, err := resources.PrepareExecution(context.Background(), principal, string(agentdomain.TaskKindChapterDraft), badRef); err == nil {
+	okAfterBind, err := resources.VerifySourceUnchanged(context.Background(), principal, string(agentdomain.TaskKindChapterDraft), boundRef, rev, hash)
+	if err != nil || !okAfterBind {
+		t.Fatalf("expected VerifySourceUnchanged to succeed after BindRunNovel, got ok=%v err=%v", okAfterBind, err)
+	}
+	if _, _, err := resources.PrepareExecution(context.Background(), principal, string(agentdomain.TaskKindChapterDraft), boundRef); err == nil {
 		t.Fatal("expected workspace resource with novel_id to be rejected")
 	}
 }
@@ -397,5 +406,116 @@ func TestAgentNovelWorkspace_NovelChaptersReadByTitleAndArgError(t *testing.T) {
 	_, missingErr := ws.NovelChapters(context.Background(), sc, json.RawMessage(`{"action":"read","title":"不存在的章节"}`))
 	if !errors.Is(missingErr, agentdomain.ErrToolArgumentsInvalid) {
 		t.Fatalf("expected unknown chapter title to return ErrToolArgumentsInvalid, got: %v", missingErr)
+	}
+}
+
+type createNovelCaptureRepo struct {
+	boundNovelStubRepo
+	inserted []contentdomain.Novel
+}
+
+func (r *createNovelCaptureRepo) InsertNovel(_ context.Context, _ contentapp.Owner, novel contentdomain.Novel) error {
+	r.inserted = append(r.inserted, novel)
+	return nil
+}
+
+type createNovelExecIdemp struct{}
+
+func (createNovelExecIdemp) Execute(ctx context.Context, _ idempotency.Request, auth idempotency.Authorize, cmd idempotency.Command) (idempotency.Result, error) {
+	if auth != nil {
+		if err := auth(ctx); err != nil {
+			return idempotency.Result{}, err
+		}
+	}
+	outcome, err := cmd(ctx)
+	if err != nil {
+		return idempotency.Result{}, err
+	}
+	if outcome.PublicError != nil {
+		return idempotency.Result{}, outcome.PublicError
+	}
+	return outcome.Result, nil
+}
+
+func TestAgentNovelWorkspace_NovelProjectCreateIgnoresEmptyOptionalStrings(t *testing.T) {
+	tenantID := "11111111-1111-4111-8111-111111111111"
+	userID := "22222222-2222-4222-8222-222222222222"
+	repo := &createNovelCaptureRepo{}
+	svc, err := contentapp.New(contentapp.Options{
+		Repo:        repo,
+		UOW:         boundNovelUOW{},
+		Scope:       boundNovelScope{},
+		Identity:    boundNovelIdentity{},
+		Idempotency: createNovelExecIdemp{},
+		Cursor:      boundNovelCursor{},
+		Events:      boundNovelEvents{},
+		World:       boundNovelWorld{},
+	})
+	if err != nil {
+		t.Fatalf("contentapp.New: %v", err)
+	}
+	ws := adapters.AgentNovelWorkspace{Content: svc}
+	sc := agentdomain.NovelToolScope{
+		TenantID:    tenantID,
+		OwnerUserID: userID,
+	}
+
+	args := json.RawMessage(`{
+		"action": "create",
+		"title": "灵衡纪",
+		"category": "仙侠/科学修仙",
+		"summary": "保留传统仙侠宗门与灵脉氛围。",
+		"logline": "边镇灵潮吞没故乡后，年轻修士以可验证的试验追查灵脉危机。",
+		"tone": "沉稳、悬疑、富有思辨，兼具仙侠冒险感",
+		"narrative_pov": "第三人称限知，主要跟随沈砚秋",
+		"target_audience": "喜爱仙侠与奇幻冒险的成年读者",
+		"tags": ["原创仙侠", "科学修仙"],
+		"target_words": 1000000,
+		"status": "创作中",
+		"cover_file_id": "",
+		"cover_prompt": "",
+		"target_completion_date": ""
+	}`)
+	res, err := ws.NovelProject(context.Background(), sc, args)
+	if err != nil {
+		t.Fatalf("expected novel_project(create) with empty optional strings to succeed, got: %v", err)
+	}
+	if ok, _ := res["ok"].(bool); !ok {
+		t.Fatalf("expected ok=true, got %+v", res)
+	}
+	if len(repo.inserted) != 1 {
+		t.Fatalf("expected 1 inserted novel, got %d", len(repo.inserted))
+	}
+	got := repo.inserted[0]
+	if got.TargetCompletionDate != nil {
+		t.Fatalf("expected TargetCompletionDate to be nil, got %q", *got.TargetCompletionDate)
+	}
+	if got.CoverFileID != nil {
+		t.Fatalf("expected CoverFileID to be nil, got %q", *got.CoverFileID)
+	}
+	if got.Tone != "沉稳、悬疑、富有思辨，兼具仙侠冒险感" || got.NarrativePOV != "第三人称限知，主要跟随沈砚秋" {
+		t.Fatalf("unexpected novel metadata: %+v", got)
+	}
+}
+
+func TestNormalizeKnowledgeCategory(t *testing.T) {
+	cases := []struct {
+		raw      string
+		fallback string
+		want     string
+	}{
+		{"style", contentdomain.KnowledgeCategoryWebNote, contentdomain.KnowledgeCategoryStyleBible},
+		{"Style_Guide", contentdomain.KnowledgeCategoryWebNote, contentdomain.KnowledgeCategoryStyleBible},
+		{"world", contentdomain.KnowledgeCategoryWebNote, contentdomain.KnowledgeCategoryWorldDoc},
+		{"term", contentdomain.KnowledgeCategoryWebNote, contentdomain.KnowledgeCategoryGlossary},
+		{"reference", contentdomain.KnowledgeCategoryWebNote, contentdomain.KnowledgeCategoryResearch},
+		{"note", contentdomain.KnowledgeCategoryStyleBible, contentdomain.KnowledgeCategoryWebNote},
+		{"  ", contentdomain.KnowledgeCategoryWebNote, contentdomain.KnowledgeCategoryWebNote},
+		{"unknown_custom", contentdomain.KnowledgeCategoryWebNote, "unknown_custom"},
+	}
+	for _, tc := range cases {
+		if got := adapters.NormalizeKnowledgeCategory(tc.raw, tc.fallback); got != tc.want {
+			t.Errorf("NormalizeKnowledgeCategory(%q, %q) = %q, want %q", tc.raw, tc.fallback, got, tc.want)
+		}
 	}
 }

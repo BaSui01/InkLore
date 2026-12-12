@@ -53,6 +53,17 @@ func (a InspirationFiles) ReadAuthorized(ctx context.Context, p identity.Princip
 	return io.ReadAll(io.LimitReader(opened.Reader, files.InputLimit+1))
 }
 
+func (a InspirationFiles) ReadOwnedSource(ctx context.Context, tenantID, ownerUserID, fileID string) ([]byte, error) {
+	if a.Service == nil {
+		return nil, agentdomain.ErrInvalidConfiguration(map[string]any{"reason": "platform file service is required"})
+	}
+	opened, err := a.Service.OpenOwnedPurpose(ctx, tenantID, ownerUserID, "inspiration_source", fileID)
+	if err != nil {
+		return nil, err
+	}
+	return io.ReadAll(io.LimitReader(opened.Reader, files.InputLimit+1))
+}
+
 func (a InspirationFiles) StoreText(ctx context.Context, p identity.Principal, filename, text, purpose string) (string, error) {
 	if a.Service == nil {
 		return "", agentdomain.ErrInvalidConfiguration(map[string]any{"reason": "platform file service is required"})
@@ -85,6 +96,9 @@ type AgentTaskResources struct {
 }
 
 func (a AgentTaskResources) PrepareExecution(ctx context.Context, p identity.Principal, taskKind string, res *agentdomain.ResourceRef) (int64, string, error) {
+	if res != nil && res.ResourceType == "workspace" && res.NovelID != nil {
+		return 0, "", agentdomain.ErrNotFound()
+	}
 	value, err := a.loadResource(ctx, p, taskKind, res)
 	if err != nil {
 		return 0, "", err
@@ -122,10 +136,13 @@ func (a AgentTaskResources) loadResource(ctx context.Context, p identity.Princip
 	var payload any
 	switch res.ResourceType {
 	case "workspace":
-		if res.NovelID != nil {
-			return resourceSnapshot{}, agentdomain.ErrNotFound()
-		}
-		return resourceSnapshot{revision: 1, hash: "workspace"}, nil
+		return snapshot(1, struct {
+			ResourceType string `json:"resource_type"`
+			ResourceID   string `json:"resource_id"`
+		}{
+			ResourceType: "workspace",
+			ResourceID:   res.ResourceID,
+		})
 	case "chapter":
 		if a.Content == nil {
 			return resourceSnapshot{}, agentdomain.ErrNotFound()

@@ -239,7 +239,7 @@ func (w AgentNovelWorkspace) novelProjectCreate(ctx context.Context, sc agentdom
 			"message":  "创建小说必须提供 title 参数。",
 		}, nil
 	}
-	summary := derefOptionalString(args.Summary, derefOptionalString(args.Synopsis, ""))
+	summary := firstNonEmpty(derefOptionalString(args.Summary, ""), derefOptionalString(args.Synopsis, ""))
 	category := firstNonEmpty(args.Category, args.Genre)
 	var targetWords int64
 	if args.TargetWords != nil {
@@ -250,12 +250,12 @@ func (w AgentNovelWorkspace) novelProjectCreate(ctx context.Context, sc agentdom
 		Summary:              summary,
 		Category:             category,
 		TargetWords:          targetWords,
-		TargetCompletionDate: args.TargetCompletionDate,
+		TargetCompletionDate: nonEmptyStringPtr(args.TargetCompletionDate),
 		Logline:              derefOptionalString(args.Logline, ""),
 		Tone:                 derefOptionalString(args.Tone, ""),
 		NarrativePOV:         derefOptionalString(args.NarrativePOV, ""),
 		TargetAudience:       derefOptionalString(args.TargetAudience, ""),
-		CoverFileID:          args.CoverFileID,
+		CoverFileID:          nonEmptyStringPtr(args.CoverFileID),
 		CoverPrompt:          derefOptionalString(args.CoverPrompt, ""),
 	}
 	if args.Tags != nil {
@@ -292,18 +292,18 @@ func (w AgentNovelWorkspace) novelProjectUpdateMeta(ctx context.Context, sc agen
 		return nil, err
 	}
 	summary := cur.Summary
-	if args.Summary != nil {
-		summary = *args.Summary
-	} else if args.Synopsis != nil {
-		summary = *args.Synopsis
+	if s := nonEmptyStringPtr(args.Summary); s != nil {
+		summary = *s
+	} else if s := nonEmptyStringPtr(args.Synopsis); s != nil {
+		summary = *s
 	}
 	targetWords := cur.TargetWords
 	if args.TargetWords != nil {
 		targetWords = *args.TargetWords
 	}
 	targetDate := cur.TargetCompletionDate
-	if args.TargetCompletionDate != nil {
-		targetDate = args.TargetCompletionDate
+	if td := nonEmptyStringPtr(args.TargetCompletionDate); td != nil {
+		targetDate = td
 	}
 	req := contentdomain.UpdateNovel{
 		ExpectedRevision:     cur.Revision,
@@ -312,13 +312,13 @@ func (w AgentNovelWorkspace) novelProjectUpdateMeta(ctx context.Context, sc agen
 		Category:             firstNonEmpty(args.Category, args.Genre, cur.Category),
 		TargetWords:          targetWords,
 		TargetCompletionDate: targetDate,
-		Logline:              args.Logline,
+		Logline:              nonEmptyStringPtr(args.Logline),
 		Tags:                 args.Tags,
-		Tone:                 args.Tone,
-		NarrativePOV:         args.NarrativePOV,
-		TargetAudience:       args.TargetAudience,
-		CoverFileID:          args.CoverFileID,
-		CoverPrompt:          args.CoverPrompt,
+		Tone:                 nonEmptyStringPtr(args.Tone),
+		NarrativePOV:         nonEmptyStringPtr(args.NarrativePOV),
+		TargetAudience:       nonEmptyStringPtr(args.TargetAudience),
+		CoverFileID:          nonEmptyStringPtr(args.CoverFileID),
+		CoverPrompt:          nonEmptyStringPtr(args.CoverPrompt),
 	}
 	res, err := w.Content.UpdateNovel(ctx, newContentCommand(ctx, ip), sc.NovelID, req)
 	updated, err := decodeContentResult[contentdomain.Novel](res, err)
@@ -884,6 +884,17 @@ func derefOptionalString(ptr *string, fallback string) string {
 		return fallback
 	}
 	return strings.TrimSpace(*ptr)
+}
+
+func nonEmptyStringPtr(ptr *string) *string {
+	if ptr == nil {
+		return nil
+	}
+	trimmed := strings.TrimSpace(*ptr)
+	if trimmed == "" {
+		return nil
+	}
+	return &trimmed
 }
 
 func resolveEffectiveChapterWordLimits(

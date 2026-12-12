@@ -1375,6 +1375,35 @@ func resolveKnowledgeScopeNovelID(sc agentdomain.NovelToolScope, scopeMode strin
 	}
 }
 
+// NormalizeKnowledgeCategory maps common model-supplied aliases (e.g. "style") onto valid content categories.
+func NormalizeKnowledgeCategory(raw, fallback string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return fallback
+	}
+	lower := strings.ToLower(trimmed)
+	switch lower {
+	case contentdomain.KnowledgeCategoryStyleBible,
+		contentdomain.KnowledgeCategoryResearch,
+		contentdomain.KnowledgeCategoryWorldDoc,
+		contentdomain.KnowledgeCategoryGlossary,
+		contentdomain.KnowledgeCategoryWebNote:
+		return lower
+	case "style", "style_guide", "tone", "anchor", "writing_style", "prose", "文风", "风格", "文风圣经":
+		return contentdomain.KnowledgeCategoryStyleBible
+	case "world", "worldbuilding", "lore", "setting", "settings", "世界观", "设定":
+		return contentdomain.KnowledgeCategoryWorldDoc
+	case "term", "terms", "lexicon", "dictionary", "术语", "词条":
+		return contentdomain.KnowledgeCategoryGlossary
+	case "reference", "material", "study", "考据", "资料":
+		return contentdomain.KnowledgeCategoryResearch
+	case "note", "notes", "web", "memo", "笔记":
+		return contentdomain.KnowledgeCategoryWebNote
+	default:
+		return trimmed
+	}
+}
+
 func (w AgentNovelWorkspace) knowledgeSearch(ctx context.Context, sc agentdomain.NovelToolScope, args novelKnowledgeArgs) (map[string]any, error) {
 	ip, _, err := validateTenantOwnerScope(sc)
 	if err != nil {
@@ -1400,7 +1429,7 @@ func (w AgentNovelWorkspace) knowledgeSearch(ctx context.Context, sc agentdomain
 	res, err := w.KnowledgeMedia.SearchKnowledge(ctx, ip, contentdomain.KnowledgeSearchRequest{
 		NovelID:    novelPtr,
 		Query:      query,
-		Category:   strings.TrimSpace(args.Category),
+		Category:   NormalizeKnowledgeCategory(args.Category, ""),
 		PinnedOnly: pinnedOnly,
 		Limit:      clampLimitAdapter(args.Limit, 8, 30),
 	})
@@ -1457,7 +1486,7 @@ func (w AgentNovelWorkspace) knowledgeList(ctx context.Context, sc agentdomain.N
 		ip,
 		novelPtr,
 		onlyNovel,
-		strings.TrimSpace(args.Category),
+		NormalizeKnowledgeCategory(args.Category, ""),
 		pinned,
 		firstNonEmpty(args.Keyword, args.Query),
 		clampLimitAdapter(args.Limit, 20, 100),
@@ -1556,7 +1585,7 @@ func (w AgentNovelWorkspace) knowledgeSaveNote(ctx context.Context, sc agentdoma
 		}
 		updated, err := w.KnowledgeMedia.UpdateKnowledgeDoc(ctx, ip, docID, contentdomain.UpdateKnowledgeDoc{
 			ExpectedRevision: cur.Revision,
-			Category:         firstNonEmpty(args.Category, cur.Category),
+			Category:         NormalizeKnowledgeCategory(args.Category, cur.Category),
 			Title:            firstNonEmpty(args.Title, cur.Title),
 			Content:          content,
 			SourceURL:        sourceURL,
@@ -1602,7 +1631,7 @@ func (w AgentNovelWorkspace) knowledgeSaveNote(ctx context.Context, sc agentdoma
 	}
 	created, err := w.KnowledgeMedia.CreateKnowledgeDoc(ctx, ip, contentdomain.CreateKnowledgeDoc{
 		NovelID:   novelPtr,
-		Category:  firstNonEmpty(args.Category, contentdomain.KnowledgeCategoryWebNote),
+		Category:  NormalizeKnowledgeCategory(args.Category, contentdomain.KnowledgeCategoryWebNote),
 		Title:     strings.TrimSpace(args.Title),
 		Content:   derefOptionalString(args.Content, ""),
 		SourceURL: derefOptionalString(args.SourceURL, ""),
