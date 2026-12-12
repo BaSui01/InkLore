@@ -130,8 +130,10 @@ const (
 	ChatMessageRoleTool      = "tool"
 )
 
+// EstimateTextTokens uses the same CJK-aware weights as the gateway preflight
+// (EstimateChatInputTokens) so callers budgeting context agree with admission.
 func EstimateTextTokens(text, model string) int {
-	return int(float64(len([]rune(text))) * 0.75)
+	return int(estimateTextTokens(text))
 }
 
 type TextGenerationRequest struct {

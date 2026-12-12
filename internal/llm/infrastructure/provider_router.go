@@ -91,6 +91,7 @@ func NewProviderRouter() *ProviderRouter {
 	return &ProviderRouter{
 		client: &http.Client{
 			Timeout:       0,
+			Transport:     idleTimeoutTransport{timeout: upstreamBodyIdleTimeout},
 			CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse },
 		},
 		apiKey:    apiKey,
