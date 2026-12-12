@@ -280,8 +280,13 @@ func withJSONInstruction(systemPrompt string, schema any) string {
 	if err != nil {
 		encoded = []byte(fmt.Sprintf("%v", schema))
 	}
-	instruction := "你必须只输出一个 JSON 对象，不要包含任何解释文字，也不要使用 Markdown 代码围栏。" +
-		"输出必须符合以下 JSON Schema：\n" + string(encoded)
+	instruction := "<output_contract>\n" +
+		"你必须只输出一个合法 JSON 对象：\n" +
+		"- 首字符必须是 `{`，末字符必须是 `}`；\n" +
+		"- 严禁包含解释文字、前后缀、注释或 Markdown 代码围栏（如 ```json）；\n" +
+		"- 所有键名与数据类型必须严格符合下方 Schema：\n" +
+		"<json_schema>\n" + string(encoded) + "\n</json_schema>\n" +
+		"</output_contract>"
 	if strings.TrimSpace(systemPrompt) == "" {
 		return instruction
 	}
@@ -290,6 +295,6 @@ func withJSONInstruction(systemPrompt string, schema any) string {
 
 // correctiveInstruction 把解析失败的原因转成一句可执行的纠正要求。
 func correctiveInstruction(err error) string {
-	return "上一次输出无法解析为合法 JSON（" + err.Error() + "）。" +
-		"请只输出一个合法的 JSON 对象，不要包含解释文字，也不要使用 Markdown 代码围栏。"
+	return "<correction_required>\n上一次输出无法解析为合法 JSON（" + err.Error() + "）。" +
+		"请修正问题并只输出一个合法的 JSON 对象（首字符为 `{`，末字符为 `}`），严禁包含解释文字或 Markdown 代码围栏。\n</correction_required>"
 }

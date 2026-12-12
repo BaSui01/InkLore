@@ -715,6 +715,8 @@ type FrozenPolicy struct {
 	ModelID         string
 	ModelName       string
 	MaxOutputTokens int
+	ContextWindow   int64
+	MaxInputTokens  int64
 	Temperature     float64
 }
 

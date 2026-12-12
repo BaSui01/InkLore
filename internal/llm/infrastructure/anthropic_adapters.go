@@ -32,19 +32,24 @@ type anthropicThinking struct {
 	BudgetTokens int    `json:"budget_tokens,omitempty"`
 }
 
+type anthropicOutputConfig struct {
+	Effort string `json:"effort,omitempty"`
+}
+
 type anthropicRequest struct {
-	Model         string             `json:"model"`
-	System        any                `json:"system,omitempty"`
-	Messages      []anthropicMessage `json:"messages"`
-	Tools         []anthropicTool    `json:"tools,omitempty"`
-	ToolChoice    any                `json:"tool_choice,omitempty"`
-	Thinking      *anthropicThinking `json:"thinking,omitempty"`
-	CacheControl  any                `json:"cache_control,omitempty"`
-	MaxTokens     int                `json:"max_tokens"`
-	Temperature   *float64           `json:"temperature,omitempty"`
-	TopP          *float64           `json:"top_p,omitempty"`
-	StopSequences []string           `json:"stop_sequences,omitempty"`
-	Stream        bool               `json:"stream,omitempty"`
+	Model         string                 `json:"model"`
+	System        any                    `json:"system,omitempty"`
+	Messages      []anthropicMessage     `json:"messages"`
+	Tools         []anthropicTool        `json:"tools,omitempty"`
+	ToolChoice    any                    `json:"tool_choice,omitempty"`
+	Thinking      *anthropicThinking     `json:"thinking,omitempty"`
+	OutputConfig  *anthropicOutputConfig `json:"output_config,omitempty"`
+	CacheControl  any                    `json:"cache_control,omitempty"`
+	MaxTokens     int                    `json:"max_tokens"`
+	Temperature   *float64               `json:"temperature,omitempty"`
+	TopP          *float64               `json:"top_p,omitempty"`
+	StopSequences []string               `json:"stop_sequences,omitempty"`
+	Stream        bool                   `json:"stream,omitempty"`
 }
 
 type anthropicCacheCreation struct {
@@ -350,15 +355,28 @@ func buildAnthropicRequest(req nativeTextRequest, stream bool) (anthropicRequest
 	}
 
 	var thinking *anthropicThinking
+	var outputConfig *anthropicOutputConfig
 	var tempPtr *float64
 	var topPPtr *float64
 
 	if thinkingEnabled {
-		if req.MaxTokens <= 1024 {
-			return anthropicRequest{}, fmt.Errorf("%w: Anthropic thinking needs max_tokens above 1024", domain.ErrCapability)
+		mode := strings.ToLower(metadataString(req.Metadata, "anthropic_thinking_mode"))
+		switch mode {
+		case "adaptive":
+			// Claude 4.6+/4.7 adaptive thinking: never send budget_tokens; express depth via output_config.effort.
+			thinking = &anthropicThinking{Type: "adaptive"}
+			if mappedEffort := mapAnthropicAdaptiveEffort(effort); mappedEffort != "" {
+				outputConfig = &anthropicOutputConfig{Effort: mappedEffort}
+			}
+		case "", "enabled", "budget":
+			if req.MaxTokens <= 1024 {
+				return anthropicRequest{}, fmt.Errorf("%w: Anthropic thinking needs max_tokens above 1024", domain.ErrCapability)
+			}
+			budget := calculateAnthropicBudget(effort, req.MaxTokens, req.Metadata)
+			thinking = &anthropicThinking{Type: "enabled", BudgetTokens: budget}
+		default:
+			return anthropicRequest{}, fmt.Errorf("%w: unsupported anthropic_thinking_mode %q", domain.ErrInvalid, mode)
 		}
-		budget := calculateAnthropicBudget(effort, req.MaxTokens, req.Metadata)
-		thinking = &anthropicThinking{Type: "enabled", BudgetTokens: budget}
 		tempPtr = nil
 		topPPtr = nil
 	} else {
@@ -406,6 +424,7 @@ func buildAnthropicRequest(req nativeTextRequest, stream bool) (anthropicRequest
 		Tools:         toAnthropicTools(req.Tools, cacheEnabled, cacheControl),
 		ToolChoice:    toAnthropicToolChoice(req.ToolChoice),
 		Thinking:      thinking,
+		OutputConfig:  outputConfig,
 		CacheControl:  topLevelCacheControl,
 		MaxTokens:     req.MaxTokens,
 		Temperature:   tempPtr,
@@ -413,6 +432,25 @@ func buildAnthropicRequest(req nativeTextRequest, stream bool) (anthropicRequest
 		StopSequences: req.Stop,
 		Stream:        stream,
 	}, nil
+}
+
+func mapAnthropicAdaptiveEffort(effort string) string {
+	switch strings.ToLower(strings.TrimSpace(effort)) {
+	case "", "off", "none":
+		return ""
+	case "minimal", "low":
+		return "low"
+	case "medium":
+		return "medium"
+	case "high":
+		return "high"
+	case "xhigh":
+		return "xhigh"
+	case "max", "ultra":
+		return "max"
+	default:
+		return strings.ToLower(strings.TrimSpace(effort))
+	}
 }
 
 func (r *ProviderRouter) anthropicChat(ctx context.Context, target upstreamTarget, req nativeTextRequest) (domain.TextGenerationResponse, error) {

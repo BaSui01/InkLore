@@ -31,7 +31,7 @@ func (s *Store) ReadFrozenPolicy(ctx context.Context, tenantID, versionID string
 	var policy d.FrozenPolicy
 	result := db.Raw(`SELECT v.id::text AS version_id, p.task_key,
 		       m.id::text AS model_id, m.upstream_name AS model_name,
-		       v.max_output_tokens, v.temperature
+		       v.max_output_tokens, m.context_window, m.max_input_tokens, v.temperature
 		FROM llm_task_policy_versions v
 		JOIN llm_task_policies p ON p.tenant_id=v.tenant_id AND p.id=v.policy_id
 		JOIN llm_models m ON m.tenant_id=v.tenant_id AND m.id=v.primary_model_id
@@ -135,7 +135,10 @@ func (s *Store) ResolveFirstEnabledModelByType(ctx context.Context, tenantID, mo
 		WHERE m.tenant_id=? AND m.model_type=?
 		  AND m.enabled=TRUE AND m.deleted_at IS NULL
 		  AND pr.enabled=TRUE AND pr.deleted_at IS NULL
-		ORDER BY m.created_at ASC, m.id ASC LIMIT 1`, tenantID, modelType).Scan(&rows).Error
+		ORDER BY EXISTS (
+			SELECT 1 FROM llm_pricing_revisions r
+			WHERE r.tenant_id = m.tenant_id AND r.model_id = m.id AND r.effective_at <= NOW()
+		) DESC, m.created_at ASC, m.id ASC LIMIT 1`, tenantID, modelType).Scan(&rows).Error
 	if err != nil {
 		return d.EnabledModel{}, err
 	}
@@ -187,7 +190,7 @@ func (s *Store) CurrentPolicySnapshot(ctx context.Context, tenantID, taskKey str
 	var policy d.FrozenPolicy
 	result := db.Raw(`SELECT v.id::text AS version_id, p.task_key,
 		       m.id::text AS model_id, m.upstream_name AS model_name,
-		       v.max_output_tokens, v.temperature
+		       v.max_output_tokens, m.context_window, m.max_input_tokens, v.temperature
 		FROM llm_task_policies p
 		JOIN llm_task_policy_versions v ON v.tenant_id=p.tenant_id AND v.id=p.current_version_id
 		JOIN llm_models m ON m.tenant_id=v.tenant_id AND m.id=v.primary_model_id

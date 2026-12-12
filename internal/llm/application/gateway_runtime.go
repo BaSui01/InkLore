@@ -1122,6 +1122,12 @@ func (s *GatewayRuntime) finishInvocationCore(
 		if outcome.Kind == "" {
 			outcome.Kind = d.OutcomeNeutral
 		}
+		if a.kind == d.InvocationDecision && outcome.Kind == d.OutcomeCredentialInvalid {
+			// Decision endpoints (/v1beta/decisions, /v1/decisions, /v1/systemone) often share a
+			// multi-protocol gateway key with primary chat models. Scope decision auth failures to
+			// (model, channel, key) rather than permanently invalidating the entire shared key.
+			outcome.Kind = d.OutcomeServiceFailure
+		}
 		outcome.RetryAfterSeconds = decision.RetryAfterSeconds
 		switch {
 		case errors.Is(callErr, d.ErrOutcomeUnknown):

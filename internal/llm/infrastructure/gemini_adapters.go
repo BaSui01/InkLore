@@ -296,8 +296,9 @@ func toGeminiRequest(req nativeTextRequest) (geminiRequest, error) {
 	if err != nil {
 		return geminiRequest{}, err
 	}
+	omitSampling := shouldOmitGeminiSamplingParams(req.Metadata, thinkingCfg != nil)
 	result.ToolConfig = toGeminiToolConfig(req.ToolChoice)
-	if thinkingCfg == nil {
+	if !omitSampling {
 		result.GenerationConfig.Temperature = req.Temperature
 		result.GenerationConfig.TopP = req.TopP
 	}
@@ -708,15 +709,17 @@ func buildGeminiInteractionsRequest(req nativeTextRequest, stream bool) (geminiI
 	if err != nil {
 		return geminiInteractionsRequest{}, err
 	}
+	omitSampling := shouldOmitGeminiSamplingParams(req.Metadata, thinkingCfg != nil)
 	var genCfg *geminiInteractionsGenConfig
-	if (thinkingCfg == nil && (req.Temperature > 0 || req.TopP > 0)) || req.MaxTokens > 0 || thinkingCfg != nil {
+	if (!omitSampling && (req.Temperature > 0 || req.TopP > 0)) || req.MaxTokens > 0 || thinkingCfg != nil {
 		genCfg = &geminiInteractionsGenConfig{
 			MaxOutputTokens: req.MaxTokens,
 		}
 		if thinkingCfg != nil {
 			genCfg.ThinkingLevel = strings.ToLower(thinkingCfg.ThinkingLevel)
 			genCfg.ThinkingBudget = thinkingCfg.ThinkingBudget
-		} else {
+		}
+		if !omitSampling {
 			genCfg.Temperature = req.Temperature
 			genCfg.TopP = req.TopP
 		}
@@ -741,6 +744,19 @@ func buildGeminiInteractionsRequest(req nativeTextRequest, stream bool) (geminiI
 		GenerationConfig:      genCfg,
 		Stream:                stream,
 	}, nil
+}
+
+func shouldOmitGeminiSamplingParams(meta map[string]any, thinkingEnabled bool) bool {
+	if thinkingEnabled {
+		return true
+	}
+	if omit, ok := metadataBool(meta, "omit_sampling_params"); ok {
+		return omit
+	}
+	if omit, ok := metadataBool(meta, "gemini_omit_sampling_params"); ok {
+		return omit
+	}
+	return false
 }
 
 func geminiInteractionsPath(baseURL string, metadata map[string]any, stream bool) string {

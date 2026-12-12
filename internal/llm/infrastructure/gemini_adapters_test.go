@@ -268,3 +268,33 @@ func TestGeminiAdapters_OmitSamplingParamsWhenThinkingEnabled(t *testing.T) {
 		}
 	})
 }
+
+func TestGeminiAdapters_OmitSamplingParamsViaMetadata(t *testing.T) {
+	thinkingOff := false
+	req := nativeTextRequest{
+		Model:           "gemini-4-hydrogen",
+		Messages:        []domain.ChatMessage{{Role: domain.ChatMessageRoleUser, Content: "hello"}},
+		Temperature:     0.7,
+		TopP:            0.9,
+		ThinkingEnabled: &thinkingOff,
+		Metadata:        map[string]any{"omit_sampling_params": true},
+	}
+
+	payload, err := toGeminiRequest(req)
+	if err != nil {
+		t.Fatalf("toGeminiRequest failed: %v", err)
+	}
+	if payload.GenerationConfig.Temperature != 0 || payload.GenerationConfig.TopP != 0 {
+		t.Fatalf("expected temperature and topP omitted via metadata, got temp=%v topP=%v", payload.GenerationConfig.Temperature, payload.GenerationConfig.TopP)
+	}
+
+	interReq := req
+	interReq.Metadata = map[string]any{"gemini_omit_sampling_params": true}
+	interPayload, err := buildGeminiInteractionsRequest(interReq, false)
+	if err != nil {
+		t.Fatalf("buildGeminiInteractionsRequest failed: %v", err)
+	}
+	if interPayload.GenerationConfig != nil && (interPayload.GenerationConfig.Temperature != 0 || interPayload.GenerationConfig.TopP != 0) {
+		t.Fatalf("expected interactions temperature and topP omitted via metadata, got %+v", interPayload.GenerationConfig)
+	}
+}

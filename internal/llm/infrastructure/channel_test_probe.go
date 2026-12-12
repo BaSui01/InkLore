@@ -442,6 +442,28 @@ func (s *ChannelProbeService) TestChannel(ctx context.Context, tenantID string, 
 	started := time.Now()
 	resp, err := client.Do(httpReq)
 	latency := time.Since(started).Milliseconds()
+	if err == nil &&
+		resp.StatusCode == http.StatusUnauthorized &&
+		protocol == protocolGemini &&
+		modelType == d.ModelTypeDecision &&
+		apiKey != "" &&
+		!isOfficialGoogleBaseURL(endpoint) {
+		_ = resp.Body.Close()
+		var retryBody io.Reader
+		if len(body) > 0 {
+			retryBody = bytes.NewReader(body)
+		}
+		if retryReq, rErr := http.NewRequestWithContext(reqCtx, method, endpoint, retryBody); rErr == nil {
+			retryReq.Header.Set("Accept", "application/json")
+			retryReq.Header.Set("User-Agent", "InkLore-ChannelProbe/1.0")
+			for k, v := range headers {
+				retryReq.Header.Set(k, v)
+			}
+			retryReq.Header.Set("Authorization", "Bearer "+apiKey)
+			resp, err = client.Do(retryReq)
+			latency = time.Since(started).Milliseconds()
+		}
+	}
 	if err != nil {
 		detail := sanitizeProbeSnippet(err.Error(), 240)
 		return d.ChannelTestResult{
@@ -462,8 +484,38 @@ func (s *ChannelProbeService) TestChannel(ctx context.Context, tenantID string, 
 	defer func() { _ = resp.Body.Close() }()
 
 	rawResp, _ := io.ReadAll(io.LimitReader(resp.Body, 16*1024))
+	return buildProbeHTTPResult(resp, rawResp, latency, endpoint, method, testModel, modelType, protocol, keyTitle, keySource), nil
+}
+
+func buildProbeHTTPResult(
+	resp *http.Response,
+	rawResp []byte,
+	latency int64,
+	endpoint, method, testModel, modelType, protocol, keyTitle, keySource string,
+) d.ChannelTestResult {
 	reqID := extractUpstreamRequestID(resp.Header)
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		ct := strings.ToLower(strings.TrimSpace(resp.Header.Get("Content-Type")))
+		trimmedResp := bytes.TrimSpace(rawResp)
+		if strings.Contains(ct, "text/html") || len(trimmedResp) == 0 || trimmedResp[0] == '<' || !json.Valid(trimmedResp) {
+			return d.ChannelTestResult{
+				OK:                false,
+				StatusCode:        resp.StatusCode,
+				LatencyMS:         latency,
+				Endpoint:          endpoint,
+				Method:            method,
+				Model:             testModel,
+				ModelType:         modelType,
+				Protocol:          protocol,
+				KeyTitle:          keyTitle,
+				KeySource:         keySource,
+				ResponsePreview:   sanitizeProbeSnippet(string(trimmedResp), 240),
+				UpstreamRequestID: reqID,
+				ErrorDetail:       "upstream returned non-JSON response",
+				DiagnosticHint:    "上游返回了 HTML 或非 JSON 内容，请检查 Base URL 路径前缀与协议是否匹配",
+				Message:           fmt.Sprintf("HTTP %d returned non-JSON response (%d ms)", resp.StatusCode, latency),
+			}
+		}
 		respModel, preview, usage := extractProbeSuccessDetails(protocol, modelType, rawResp)
 		return d.ChannelTestResult{
 			OK:                true,
@@ -481,7 +533,7 @@ func (s *ChannelProbeService) TestChannel(ctx context.Context, tenantID string, 
 			UpstreamRequestID: reqID,
 			Usage:             usage,
 			Message:           fmt.Sprintf("HTTP %d OK (%d ms)", resp.StatusCode, latency),
-		}, nil
+		}
 	}
 
 	errMsg := extractProbeErrorMessage(rawResp, resp.StatusCode)
@@ -504,7 +556,7 @@ func (s *ChannelProbeService) TestChannel(ctx context.Context, tenantID string, 
 		ErrorDetail:       errDetail,
 		DiagnosticHint:    buildHTTPStatusDiagnosticHint(resp.StatusCode, protocol, modelType, testModel, keySource),
 		Message:           errMsg,
-	}, nil
+	}
 }
 
 func buildProbeRequest(protocol, modelType string, metadata map[string]any, baseURL, apiKey, model string) (endpoint, method string, headers map[string]string, body []byte, err error) {
@@ -530,11 +582,7 @@ func buildLLMProbeRequest(protocol string, metadata map[string]any, baseURL, api
 
 	switch protocol {
 	case protocolOpenAI:
-		if strings.HasSuffix(base, "/chat/completions") {
-			endpoint = base
-		} else {
-			endpoint = base + "/chat/completions"
-		}
+		endpoint = openAIAPIEndpoint(base, "/chat/completions")
 		method = http.MethodPost
 		if apiKey != "" {
 			headers["Authorization"] = "Bearer " + apiKey
@@ -553,11 +601,7 @@ func buildLLMProbeRequest(protocol string, metadata map[string]any, baseURL, api
 		return endpoint, method, headers, body, err
 
 	case protocolResponses:
-		if strings.HasSuffix(base, "/responses") {
-			endpoint = base
-		} else {
-			endpoint = base + "/responses"
-		}
+		endpoint = openAIAPIEndpoint(base, "/responses")
 		method = http.MethodPost
 		if apiKey != "" {
 			headers["Authorization"] = "Bearer " + apiKey

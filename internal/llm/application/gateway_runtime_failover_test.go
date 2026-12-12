@@ -164,11 +164,16 @@ func (r *stubRuntimeRepo) SaveRawResult(context.Context, string, string, string,
 
 type stubDriver struct {
 	d.Gateway
-	onChat func(context.Context, d.TextGenerationRequest) (d.TextGenerationResponse, error)
+	onChat   func(context.Context, d.TextGenerationRequest) (d.TextGenerationResponse, error)
+	onDecide func(context.Context, d.DecisionRequest) (d.DecisionResult, error)
 }
 
 func (s *stubDriver) GenerateChat(ctx context.Context, req d.TextGenerationRequest) (d.TextGenerationResponse, error) {
 	return s.onChat(ctx, req)
+}
+
+func (s *stubDriver) Decide(ctx context.Context, req d.DecisionRequest) (d.DecisionResult, error) {
+	return s.onDecide(ctx, req)
 }
 
 func newFailoverTestRuntime(plan d.GatewayPlan) (*GatewayRuntime, *stubRuntimeBudgetRepo, *stubRuntimeAdmission, *stubRuntimeRepo) {
@@ -432,4 +437,53 @@ func TestGatewayRuntimeFailoverAndPreOutputRefund(t *testing.T) {
 			t.Fatalf("expected attempt 1 ServiceFailure report and 2 settlements, got reports=%+v settlements=%d", admission.reports, len(budgetRepo.settlements))
 		}
 	})
+}
+
+func TestGatewayRuntimeDecision401ScopesAwayFromKeyInvalidation(t *testing.T) {
+	tenantID := uuid.NewString()
+	modelID := uuid.NewString()
+	ch1 := uuid.NewString()
+	key1 := uuid.NewString()
+
+	plan := d.GatewayPlan{
+		InvocationKind:  d.InvocationDecision,
+		ModelType:       d.ModelTypeDecision,
+		Protocol:        d.ProtocolGemini,
+		Capabilities:    []string{"decision"},
+		ContextWindow:   100000,
+		MaxOutputTokens: 0,
+		TimeoutSeconds:  10,
+		MaxRetries:      0,
+		KeyVersions:     map[string]string{key1: "v1"},
+		KeyProtocols:    map[string]string{key1: d.ProtocolGemini},
+		Candidates: []d.Selection{
+			{ChannelID: ch1, KeyID: key1, ChannelPriority: 1, ChannelWeight: 10, KeyWeight: 10, ChannelRPM: 100, KeyRPM: 100, ChannelConcurrency: 10, KeyConcurrency: 10, Protocol: d.ProtocolGemini, BaseURL: "https://ai.basui.online"},
+		},
+	}
+
+	rt, budgetRepo, admission, _ := newFailoverTestRuntime(plan)
+	drv := &stubDriver{
+		onDecide: func(_ context.Context, _ d.DecisionRequest) (d.DecisionResult, error) {
+			return d.DecisionResult{}, fakeFailoverHTTPStatusErr{code: 401, msg: "Invalid token"}
+		},
+	}
+	_, err := rt.decide(context.Background(), drv, d.DecisionRequest{
+		TenantID:     tenantID,
+		ModelID:      modelID,
+		ExecutionKey: "decision-401-scope",
+		Model:        "gemini-decision-1",
+		Prompt:       "Should allow?",
+		Questions: []d.DecisionQuestion{
+			{Name: "allow", Kind: d.DecisionKindBoolean, Prompt: "Should allow?"},
+		},
+	})
+	if err == nil {
+		t.Fatal("expected decision 401 error")
+	}
+	if len(budgetRepo.settlements) != 1 || budgetRepo.settlements[0].Status != "failed" {
+		t.Fatalf("expected 1 failed settlement refund (err=%v), got %+v", err, budgetRepo.settlements)
+	}
+	if len(admission.reports) != 1 || admission.reports[0].Kind != d.OutcomeServiceFailure {
+		t.Fatalf("expected decision 401 to report OutcomeServiceFailure instead of OutcomeCredentialInvalid, got %+v", admission.reports)
+	}
 }

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -23,6 +24,22 @@ const (
 	protocolGeminiInteractions = "interactions"
 	protocolTypeSafe           = "typesafe"
 )
+
+func openAIAPIRelativePath(baseURL, action string) string {
+	base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if strings.HasSuffix(base, action) {
+		return ""
+	}
+	if u, err := url.Parse(base); err == nil && strings.Trim(u.Path, "/") != "" {
+		return action
+	}
+	return "/v1" + action
+}
+
+func openAIAPIEndpoint(baseURL, action string) string {
+	base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	return base + openAIAPIRelativePath(base, action)
+}
 
 func normalizeProtocol(value string) string {
 	switch strings.ToLower(strings.TrimSpace(value)) {

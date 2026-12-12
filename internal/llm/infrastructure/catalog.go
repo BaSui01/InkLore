@@ -622,7 +622,7 @@ func (s *Store) Delete(ctx context.Context, tenant string, kind d.Kind, id strin
 			{"DELETE FROM llm_channels WHERE tenant_id=? AND provider_id=?", []any{tenant, id}},
 			{"DELETE FROM llm_pricing_revisions WHERE tenant_id=? AND model_id IN (SELECT id FROM llm_models WHERE tenant_id=? AND provider_id=?)", []any{tenant, tenant, id}},
 			{"UPDATE llm_task_policies SET current_version_id=NULL WHERE tenant_id=? AND current_version_id IN (SELECT v.id FROM llm_task_policy_versions v JOIN llm_models m ON m.tenant_id=v.tenant_id AND m.id=v.primary_model_id WHERE m.tenant_id=? AND m.provider_id=?)", []any{tenant, tenant, id}},
-			{"DELETE FROM llm_task_policy_versions WHERE tenant_id=? AND primary_model_id IN (SELECT id FROM llm_models WHERE tenant_id=? AND provider_id=?)", []any{tenant, id}},
+			{"DELETE FROM llm_task_policy_versions WHERE tenant_id=? AND primary_model_id IN (SELECT id FROM llm_models WHERE tenant_id=? AND provider_id=?)", []any{tenant, tenant, id}},
 			{"DELETE FROM llm_task_policies WHERE tenant_id=? AND current_version_id IS NULL AND id NOT IN (SELECT policy_id FROM llm_task_policy_versions WHERE tenant_id=?)", []any{tenant, tenant}},
 			{"DELETE FROM llm_models WHERE tenant_id=? AND provider_id=?", []any{tenant, id}},
 		} {

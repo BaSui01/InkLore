@@ -121,7 +121,7 @@ func resolveTenantChannelRow(row tenantChannelRow) (TenantChannelTarget, error) 
 	endpoint := strings.TrimRight(strings.TrimSpace(row.BaseURL), "/")
 	parsed, err := url.Parse(endpoint)
 	if err != nil || parsed.Host == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" ||
-		parsed.Scheme != "https" {
+		(parsed.Scheme != "https" && !(parsed.Scheme == "http" && isLoopbackProbeHost(parsed.Host))) {
 		return TenantChannelTarget{}, d.ErrPolicy
 	}
 	modelName := strings.TrimSpace(row.UpstreamModel)

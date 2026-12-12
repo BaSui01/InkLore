@@ -446,6 +446,10 @@ func (h *Handler) generateImage(c *gin.Context) {
 	if strings.TrimSpace(req.ModelID) == "" && strings.TrimSpace(req.Model) != "" && h.Catalog != nil {
 		resolved, rErr := h.Catalog.ResolveEnabledModel(c.Request.Context(), p.TenantID, strings.TrimSpace(req.Model))
 		if rErr != nil {
+			if errors.Is(rErr, d.ErrNotFound) {
+				response.Fail(c, pe.Contract(404, "platform.resource_not_found", nil))
+				return
+			}
 			response.Fail(c, rErr)
 			return
 		}

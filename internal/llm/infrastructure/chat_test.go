@@ -34,7 +34,7 @@ func TestChatTokenLimitWireContract(t *testing.T) {
 			t.Run(fmt.Sprintf("%s/%s/stream=%t", tc.protocol, tc.model, stream), func(t *testing.T) {
 				var payload map[string]any
 				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					if r.Method != http.MethodPost || r.URL.Path != "/chat/completions" {
+					if r.Method != http.MethodPost || r.URL.Path != "/v1/chat/completions" {
 						t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
 					}
 					if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
@@ -327,6 +327,97 @@ func TestOpenAIAdapters_OmitSamplingParamsWhenThinkingEnabled(t *testing.T) {
 		}
 		if payload.Temperature != 0.7 || payload.TopP != 0.85 {
 			t.Fatalf("expected temperature=0.7 topP=0.85 preserved, got temp=%v topP=%v", payload.Temperature, payload.TopP)
+		}
+	})
+}
+
+func TestOpenAIAdapters_ServiceTierWireMapping(t *testing.T) {
+	t.Run("resolveServiceTier omits standard and normalizes case", func(t *testing.T) {
+		cases := []struct {
+			tier     string
+			fastMode bool
+			want     string
+		}{
+			{"standard", false, ""},
+			{"STANDARD", false, ""},
+			{" standard ", true, ""},
+			{"", false, ""},
+			{"", true, "fast"},
+			{"fast", false, "fast"},
+			{"ultrafast", false, "ultrafast"},
+		}
+		for _, tc := range cases {
+			if got := resolveServiceTier(tc.tier, tc.fastMode); got != tc.want {
+				t.Fatalf("resolveServiceTier(%q, %v) = %q, want %q", tc.tier, tc.fastMode, got, tc.want)
+			}
+		}
+	})
+
+	t.Run("chat completions omits service_tier for standard and preserves fast", func(t *testing.T) {
+		stdPayload, err := buildOpenAIChatRequest(upstreamTarget{}, "gpt-6-luna", domain.TextGenerationRequest{
+			Messages:    []domain.ChatMessage{{Role: domain.ChatMessageRoleUser, Content: "hi"}},
+			ServiceTier: "standard",
+		}, false)
+		if err != nil {
+			t.Fatalf("buildOpenAIChatRequest standard failed: %v", err)
+		}
+		stdBytes, err := json.Marshal(stdPayload)
+		if err != nil {
+			t.Fatalf("marshal standard failed: %v", err)
+		}
+		if strings.Contains(string(stdBytes), `"service_tier"`) {
+			t.Fatalf("expected standard service_tier omitted from wire JSON, got %s", stdBytes)
+		}
+
+		fastPayload, err := buildOpenAIChatRequest(upstreamTarget{}, "gpt-6-luna", domain.TextGenerationRequest{
+			Messages:    []domain.ChatMessage{{Role: domain.ChatMessageRoleUser, Content: "hi"}},
+			ServiceTier: "fast",
+		}, false)
+		if err != nil {
+			t.Fatalf("buildOpenAIChatRequest fast failed: %v", err)
+		}
+		fastBytes, err := json.Marshal(fastPayload)
+		if err != nil {
+			t.Fatalf("marshal fast failed: %v", err)
+		}
+		if !strings.Contains(string(fastBytes), `"service_tier":"fast"`) {
+			t.Fatalf("expected fast service_tier in wire JSON, got %s", fastBytes)
+		}
+	})
+
+	t.Run("responses omits service_tier for standard and preserves ultrafast", func(t *testing.T) {
+		stdPayload, err := buildResponsesRequest(nativeTextRequest{
+			Model:       "gpt-6-luna",
+			Messages:    []domain.ChatMessage{{Role: domain.ChatMessageRoleUser, Content: "hi"}},
+			MaxTokens:   256,
+			ServiceTier: "standard",
+		}, false)
+		if err != nil {
+			t.Fatalf("buildResponsesRequest standard failed: %v", err)
+		}
+		stdBytes, err := json.Marshal(stdPayload)
+		if err != nil {
+			t.Fatalf("marshal standard failed: %v", err)
+		}
+		if strings.Contains(string(stdBytes), `"service_tier"`) {
+			t.Fatalf("expected standard service_tier omitted from responses wire JSON, got %s", stdBytes)
+		}
+
+		ultraPayload, err := buildResponsesRequest(nativeTextRequest{
+			Model:       "gpt-6-luna",
+			Messages:    []domain.ChatMessage{{Role: domain.ChatMessageRoleUser, Content: "hi"}},
+			MaxTokens:   256,
+			ServiceTier: "ultrafast",
+		}, false)
+		if err != nil {
+			t.Fatalf("buildResponsesRequest ultrafast failed: %v", err)
+		}
+		ultraBytes, err := json.Marshal(ultraPayload)
+		if err != nil {
+			t.Fatalf("marshal ultrafast failed: %v", err)
+		}
+		if !strings.Contains(string(ultraBytes), `"service_tier":"ultrafast"`) {
+			t.Fatalf("expected ultrafast service_tier in responses wire JSON, got %s", ultraBytes)
 		}
 	})
 }

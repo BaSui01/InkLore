@@ -3,8 +3,10 @@ package infrastructure
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 	"time"
@@ -640,9 +642,25 @@ func (r *ProviderRouter) decideGemini(ctx context.Context, target upstreamTarget
 	}
 
 	var decoded geminiDecisionResponse
-	if _, err := r.doJSON(ctx, target, path, body, func(request *http.Request) {
+	_, err = r.doJSON(ctx, target, path, body, func(request *http.Request) {
 		request.Header.Set("x-goog-api-key", target.apiKey)
-	}, &decoded); err != nil {
+	}, &decoded)
+	if err != nil {
+		var statusErr domain.HTTPStatusError
+		if errors.As(err, &statusErr) &&
+			statusErr.ProviderHTTPStatus() == http.StatusUnauthorized &&
+			!isOfficialGoogleBaseURL(target.baseURL) &&
+			strings.TrimSpace(target.apiKey) != "" {
+			// Some non-Google relays (e.g. NewAPI) do not accept x-goog-api-key on custom Gemini
+			// decision routes and expect Authorization Bearer auth instead. Retry once with both.
+			decoded = geminiDecisionResponse{}
+			_, err = r.doJSON(ctx, target, path, body, func(request *http.Request) {
+				request.Header.Set("x-goog-api-key", target.apiKey)
+				request.Header.Set("Authorization", "Bearer "+target.apiKey)
+			}, &decoded)
+		}
+	}
+	if err != nil {
 		return domain.DecisionResult{}, err
 	}
 	if decoded.Error != nil {
@@ -855,6 +873,15 @@ func (r *ProviderRouter) decideTypeSafe(ctx context.Context, target upstreamTarg
 		}
 	}
 	return res, nil
+}
+
+func isOfficialGoogleBaseURL(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(strings.TrimSpace(u.Hostname()))
+	return host == "googleapis.com" || strings.HasSuffix(host, ".googleapis.com")
 }
 
 func firstNonEmptyDecisionStr(values ...string) string {

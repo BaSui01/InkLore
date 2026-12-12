@@ -683,11 +683,16 @@ func (r *ProviderRouter) resolveTenantTargetForNonChat(ctx context.Context, req 
 	return resolved, model, nil
 }
 
+var defaultEmbeddingHTTPClient = &http.Client{
+	Timeout:       60 * time.Second,
+	CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse },
+}
+
 func (r *ProviderRouter) httpClient() *http.Client {
 	if r != nil && r.client != nil {
 		return r.client
 	}
-	return http.DefaultClient
+	return defaultEmbeddingHTTPClient
 }
 
 func embeddingTargetHasCapability(target TenantChannelTarget, cap string) bool {

@@ -735,3 +735,57 @@ func TestDecisionVisionDenialMissingUsageAndZeroFallback(t *testing.T) {
 		}
 	})
 }
+
+func TestDecisionGeminiRetriesWithBearerOnNonGoogleRelay401(t *testing.T) {
+	if !isOfficialGoogleBaseURL("https://generativelanguage.googleapis.com/v1beta") {
+		t.Fatalf("expected generativelanguage.googleapis.com to be recognized as official Google URL")
+	}
+	if isOfficialGoogleBaseURL("https://ai.basui.online") {
+		t.Fatalf("expected custom relay not to be recognized as official Google URL")
+	}
+
+	var calls int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.Header().Set("Content-Type", "application/json")
+		if r.Header.Get("Authorization") != "Bearer test-secret-key" {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"error":{"message":"Invalid token"}}`))
+			return
+		}
+		if r.Header.Get("x-goog-api-key") != "test-secret-key" {
+			t.Fatalf("expected x-goog-api-key preserved on retry, got %q", r.Header.Get("x-goog-api-key"))
+		}
+		_, _ = w.Write([]byte(`{
+			"model": "gemini-decision-1",
+			"answers": {
+				"allow": {"type": "noul", "noul": 0.91, "confidence": 0.91, "reason": "ok"}
+			},
+			"usage": {"input_tokens": 64}
+		}`))
+	}))
+	defer server.Close()
+
+	router := newTestImageDecisionRouter(server, TenantChannelTarget{
+		Protocol:      domain.ProtocolGemini,
+		BaseURL:       server.URL,
+		UpstreamModel: "gemini-decision-1",
+		ModelType:     domain.ModelTypeDecision,
+		Capabilities:  []string{"decision"},
+	})
+	res, err := router.Decide(context.Background(), domain.DecisionRequest{
+		TenantID: "t-1",
+		ModelID:  "m-1",
+		Model:    "gemini-decision-1",
+		Prompt:   "Approve read-only action?",
+		Questions: []domain.DecisionQuestion{
+			{Name: "allow", Kind: domain.DecisionKindBoolean, Prompt: "Should allow?"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("expected relay 401 retry with Bearer to succeed, got %v", err)
+	}
+	if calls != 2 || res.Selected != "true" {
+		t.Fatalf("unexpected calls=%d selected=%q", calls, res.Selected)
+	}
+}

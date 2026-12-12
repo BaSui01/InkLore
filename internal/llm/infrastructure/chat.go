@@ -283,7 +283,7 @@ func (r *ProviderRouter) GenerateChat(ctx context.Context, req domain.TextGenera
 		return domain.TextGenerationResponse{}, platformerr.Internal("llm_marshal_failed", "llm.generation_failed", err.Error())
 	}
 
-	httpReq, err := http.NewRequestWithContext(ctx, "POST", strings.TrimRight(target.baseURL, "/")+"/chat/completions", bytes.NewReader(bodyBytes))
+	httpReq, err := http.NewRequestWithContext(ctx, "POST", openAIAPIEndpoint(target.baseURL, "/chat/completions"), bytes.NewReader(bodyBytes))
 	if err != nil {
 		return domain.TextGenerationResponse{}, platformerr.Internal("llm_request_failed", "llm.generation_failed", err.Error())
 	}
@@ -453,14 +453,18 @@ func normalizeToolCallType(value string) string {
 }
 
 func resolveServiceTier(tier string, fastMode bool) string {
-	t := strings.TrimSpace(tier)
-	if t != "" {
+	t := strings.ToLower(strings.TrimSpace(tier))
+	switch t {
+	case "":
+		if fastMode {
+			return "fast"
+		}
+		return ""
+	case "standard":
+		return ""
+	default:
 		return t
 	}
-	if fastMode {
-		return "fast"
-	}
-	return ""
 }
 
 // openAIStreamChunk 覆盖 OpenAI 兼容最新流式协议规范，

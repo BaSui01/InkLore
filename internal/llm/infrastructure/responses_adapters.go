@@ -274,7 +274,7 @@ func buildResponsesRequest(req nativeTextRequest, stream bool) (responsesRequest
 		ParallelToolCalls: parallelTools,
 		Reasoning:         reasoning,
 		Text:              textCfg,
-		ServiceTier:       strings.TrimSpace(req.ServiceTier),
+		ServiceTier:       resolveServiceTier(req.ServiceTier, false),
 		Temperature:       temp,
 		TopP:              topP,
 		PresencePenalty:   req.PresencePenalty,
@@ -297,7 +297,7 @@ func (r *ProviderRouter) responsesChat(ctx context.Context, target upstreamTarge
 		return domain.TextGenerationResponse{}, err
 	}
 	var decoded responsesResponse
-	if _, err = r.doJSON(ctx, target, "/responses", body, nil, &decoded); err != nil {
+	if _, err = r.doJSON(ctx, target, openAIAPIRelativePath(target.baseURL, "/responses"), body, nil, &decoded); err != nil {
 		return domain.TextGenerationResponse{}, err
 	}
 	if decoded.Error != nil {
@@ -372,7 +372,7 @@ func (r *ProviderRouter) responsesStream(ctx context.Context, target upstreamTar
 	doneSent := false
 	toolCallArgs := make(map[string]*strings.Builder)
 
-	err = r.nativeSSE(ctx, target, "/responses", body, nil, func(event string, data []byte) error {
+	err = r.nativeSSE(ctx, target, openAIAPIRelativePath(target.baseURL, "/responses"), body, nil, func(event string, data []byte) error {
 		if event == "error" {
 			var errPayload struct {
 				Error struct {

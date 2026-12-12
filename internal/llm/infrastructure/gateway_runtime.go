@@ -499,11 +499,11 @@ func (r *GatewayRuntimeRepository) ResolveDispatch(ctx context.Context, req d.Te
 		k.secret_kind, k.secret_locator, k.secret_version, k.encrypted_secret
 		FROM llm_reservations r
 		JOIN llm_channels c ON c.tenant_id=r.tenant_id AND c.id=r.channel_id
+		JOIN llm_providers pr ON pr.tenant_id=c.tenant_id AND pr.id=c.provider_id
 		JOIN llm_keys k ON k.tenant_id=r.tenant_id AND k.id=r.key_id AND k.channel_id=c.id
 		JOIN llm_channel_models cm ON cm.tenant_id=r.tenant_id AND cm.channel_id=r.channel_id AND cm.model_id=r.model_id
 			AND (NULLIF(r.protocol, '') IS NULL OR COALESCE(NULLIF(cm.protocol, ''), NULLIF(c.protocol, ''), pr.protocol) = r.protocol)
 		JOIN llm_models m ON m.tenant_id=cm.tenant_id AND m.id=cm.model_id
-		JOIN llm_providers pr ON pr.tenant_id=c.tenant_id AND pr.id=c.provider_id
 		WHERE r.tenant_id=? AND r.id=? AND r.invocation_id=? AND r.model_id=?`
 	args := []any{tenantID, dispatch.ReservationID, l.InvocationID, modelID}
 	if strings.TrimSpace(req.PolicyVersionID) != "" {

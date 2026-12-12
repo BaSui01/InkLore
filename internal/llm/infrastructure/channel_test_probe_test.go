@@ -1,7 +1,9 @@
 package infrastructure
 
 import (
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -173,11 +175,47 @@ func TestProbeSecurityAndEndpointParity(t *testing.T) {
 		t.Fatalf("openai endpoint = %q, err=%v", epOpenAI, err)
 	}
 	epOpenAIBare, _, _, _, err := buildProbeRequest(protocolOpenAI, d.ModelTypeLLM, nil, "https://api.example.com", "k", "gpt-4o")
-	if err != nil || epOpenAIBare != "https://api.example.com/chat/completions" {
+	if err != nil || epOpenAIBare != "https://api.example.com/v1/chat/completions" {
 		t.Fatalf("openai bare endpoint = %q, err=%v", epOpenAIBare, err)
+	}
+	epOpenAICustom, _, _, _, err := buildProbeRequest(protocolOpenAI, d.ModelTypeLLM, nil, "https://proxy.example.com/compatible-mode/v1", "k", "gpt-4o")
+	if err != nil || epOpenAICustom != "https://proxy.example.com/compatible-mode/v1/chat/completions" {
+		t.Fatalf("openai custom prefix endpoint = %q, err=%v", epOpenAICustom, err)
+	}
+	epResponsesBare, _, _, _, err := buildProbeRequest(protocolResponses, d.ModelTypeLLM, nil, "https://ai.example.com", "k", "gpt-6-luna")
+	if err != nil || epResponsesBare != "https://ai.example.com/v1/responses" {
+		t.Fatalf("responses bare endpoint = %q, err=%v", epResponsesBare, err)
 	}
 	_, _, _, body, err := buildProbeRequest(protocolTypeSafe, d.ModelTypeDecision, nil, "https://ts.example.com", "k", "jev")
 	if err != nil || !strings.Contains(string(body), `"question"`) || strings.Contains(string(body), `"instructions"`) {
 		t.Fatalf("unexpected typesafe probe payload: %s (err=%v)", string(body), err)
+	}
+}
+
+func TestProbeRejectsNonJSONHTMLResponse(t *testing.T) {
+	t.Parallel()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/responses" {
+			t.Fatalf("unexpected path: %s", r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte("<!doctype html><html><title>New API</title></html>"))
+	}))
+	defer srv.Close()
+
+	resp, err := srv.Client().Post(srv.URL+"/v1/responses", "application/json", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatalf("http post: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	rawResp, _ := io.ReadAll(resp.Body)
+
+	res := buildProbeHTTPResult(resp, rawResp, 12, srv.URL+"/v1/responses", http.MethodPost, "gpt-6-luna", d.ModelTypeLLM, protocolResponses, "k", "stored_key")
+	if res.OK {
+		t.Fatalf("expected OK=false when upstream returns HTML, got %+v", res)
+	}
+	if res.ErrorDetail != "upstream returned non-JSON response" {
+		t.Fatalf("unexpected error_detail: %q", res.ErrorDetail)
 	}
 }

@@ -431,7 +431,7 @@ func (r *ProviderRouter) GenerateChatStream(ctx context.Context, req domain.Text
 		return platformerr.Internal("llm_marshal_failed", "llm.generation_failed", err.Error())
 	}
 
-	httpReq, err := http.NewRequestWithContext(ctx, "POST", strings.TrimRight(target.baseURL, "/")+"/chat/completions", bytes.NewReader(bodyBytes))
+	httpReq, err := http.NewRequestWithContext(ctx, "POST", openAIAPIEndpoint(target.baseURL, "/chat/completions"), bytes.NewReader(bodyBytes))
 	if err != nil {
 		return platformerr.Internal("llm_request_failed", "llm.generation_failed", err.Error())
 	}
