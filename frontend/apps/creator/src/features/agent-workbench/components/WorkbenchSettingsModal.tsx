@@ -304,7 +304,7 @@ export const WorkbenchSettingsModal: React.FC<WorkbenchSettingsModalProps> = ({
   ]);
 
   if (!open) return null;
-  const zh = locale.startsWith("zh") || prefs.lang === "zh";
+  const zh = locale.startsWith("zh");
 
   const updateDraftAgentPref = (defId: string, patch: Partial<AgentModelOverridePref>) => {
     setAgentDirty(true);

@@ -7,11 +7,13 @@ import {
   toModelCapabilitySpecs,
   useAgentModelPreferences,
   WorkbenchSettingsModal,
+  type WorkbenchSettingsTab,
 } from "../features/agent-workbench";
 
 export interface CreatorAgentSettingsModalProps {
   open: boolean;
   onClose: () => void;
+  initialTab?: WorkbenchSettingsTab;
   novelId?: string | null;
   models?: LlmModel[];
   definitions?: CatalogDefinition[];
@@ -21,6 +23,7 @@ export interface CreatorAgentSettingsModalProps {
 export const CreatorAgentSettingsModal: React.FC<CreatorAgentSettingsModalProps> = ({
   open,
   onClose,
+  initialTab = "agent",
   novelId,
   models: propModels,
   definitions: propDefinitions,
@@ -124,7 +127,7 @@ export const CreatorAgentSettingsModal: React.FC<CreatorAgentSettingsModalProps>
     <WorkbenchSettingsModal
       open={open}
       prefs={prefs}
-      initialTab="agent"
+      initialTab={initialTab}
       novelId={novelId}
       prefScope={scopeMode}
       onChangePrefScope={setScopeMode}

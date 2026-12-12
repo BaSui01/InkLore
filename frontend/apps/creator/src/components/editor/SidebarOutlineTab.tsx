@@ -1,7 +1,10 @@
 import React, { useMemo, useState } from "react";
 import {
   Activity,
+  ArrowDown,
+  ArrowUp,
   Bookmark,
+  ChevronRight,
   Clapperboard,
   GitCommitHorizontal,
   Layers,
@@ -159,6 +162,7 @@ export function SidebarOutlineTab({
   const [savingNode, setSavingNode] = useState(false);
   const [deletingNode, setDeletingNode] = useState<OutlineNode | null>(null);
   const [nodeDeleting, setNodeDeleting] = useState(false);
+  const [reorderingNodeId, setReorderingNodeId] = useState<string | null>(null);
 
   // Beat Modal State
   const [beatModalOpen, setBeatModalOpen] = useState(false);
@@ -297,6 +301,55 @@ export function SidebarOutlineTab({
     const next = [...volRes.list, created];
     onNodesChange(next);
     return { node: created, list: next };
+  };
+
+  const handleReorderNode = async (node: OutlineNode, direction: -1 | 1) => {
+    if (!node.parent_id || reorderingNodeId) return;
+    const parentNode = nodeById.get(node.parent_id);
+    if (!parentNode) return;
+    const siblings = sortedNodes.filter(
+      (n) => n.parent_id === node.parent_id && n.level === node.level
+    );
+    const currentIndex = siblings.findIndex((n) => n.id === node.id);
+    const targetIndex = currentIndex + direction;
+    if (currentIndex < 0 || targetIndex < 0 || targetIndex >= siblings.length) return;
+
+    const reordered = [...siblings];
+    const [moved] = reordered.splice(currentIndex, 1);
+    reordered.splice(targetIndex, 0, moved);
+    const orderedIds = reordered.map((n) => n.id);
+    const rank = new Map(orderedIds.map((id, idx) => [id, idx]));
+
+    const prevNodes = nodes;
+    const nextNodes = nodes.map((item) => {
+      const nextPos = rank.get(item.id);
+      if (nextPos === undefined) return item;
+      return { ...item, position: nextPos, order_index: nextPos + 1 };
+    });
+    onNodesChange(nextNodes);
+    setReorderingNodeId(node.id);
+    try {
+      const result = await api.outline.reorder(parentNode.id, {
+        expected_revision: parentNode.revision,
+        resource: "nodes",
+        ordered_ids: orderedIds,
+      });
+      if (result?.parent) {
+        const updatedParent = result.parent;
+        onNodesChange((current) =>
+          current.map((item) =>
+            item.id === updatedParent.id ? { ...item, ...updatedParent } : item
+          )
+        );
+      }
+      toast.success(t("outline.toast.nodesReordered"));
+    } catch (err) {
+      onNodesChange(prevNodes);
+      reportSafeDiagnostic("creator.sidebar_reorder_outline_nodes_failed", err);
+      toast.error(safeErrorText(err, t));
+    } finally {
+      setReorderingNodeId(null);
+    }
   };
 
   // --- Filtered lists ---
@@ -780,6 +833,35 @@ export function SidebarOutlineTab({
         ]}
       />
 
+      <button
+        type="button"
+        onClick={() => onSelectCenter?.({ kind: "pacing_analysis" })}
+        style={{
+          background: isCenterSelectionActive(centerSelection, "pacing_analysis")
+            ? "linear-gradient(135deg, color-mix(in srgb, var(--action-primary) 16%, var(--bg-paper)), color-mix(in srgb, var(--action-primary) 6%, var(--bg-surface)))"
+            : "linear-gradient(135deg, color-mix(in srgb, var(--action-primary) 10%, var(--bg-paper)), var(--bg-surface))",
+        }}
+        className={cn(
+          "group w-full flex items-center justify-between gap-2 rounded-xl border px-2.5 py-2 text-left transition-all cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-[var(--action-primary)]/40",
+          isCenterSelectionActive(centerSelection, "pacing_analysis")
+            ? "border-[var(--action-primary)] shadow-xs"
+            : "border-[var(--action-primary)]/28 hover:border-[var(--action-primary)]/70"
+        )}
+      >
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="w-6 h-6 rounded-lg bg-[var(--action-primary)]/12 text-[var(--action-primary)] flex items-center justify-center shrink-0">
+            <Activity className="w-3.5 h-3.5" aria-hidden="true" />
+          </span>
+          <span className="text-xs font-semibold text-[var(--text-primary)] truncate">
+            节奏张力分析
+          </span>
+        </div>
+        <ChevronRight
+          className="w-3.5 h-3.5 text-[var(--text-muted)] group-hover:text-[var(--action-primary)] shrink-0 transition-transform group-hover:translate-x-0.5"
+          aria-hidden="true"
+        />
+      </button>
+
       {loading && nodes.length === 0 ? (
         <div className="p-4 text-center text-xs text-[var(--text-muted)]">{t("common.loading")}</div>
       ) : null}
@@ -804,6 +886,14 @@ export function SidebarOutlineTab({
             <div className="space-y-0.5">
               {filteredNodes.map((node) => {
                 const isSelected = isCenterSelectionActive(centerSelection, "outline_node", node.id);
+                const siblings =
+                  !normalizedQuery && node.parent_id
+                    ? sortedNodes.filter(
+                        (item) => item.parent_id === node.parent_id && item.level === node.level
+                      )
+                    : [];
+                const siblingIndex = siblings.findIndex((item) => item.id === node.id);
+                const canReorder = siblings.length > 1 && siblingIndex >= 0;
                 return (
                 <div
                   key={node.id}
@@ -841,6 +931,36 @@ export function SidebarOutlineTab({
                       )}
                     </div>
                     <div className="flex items-center gap-0.5 shrink-0 opacity-70 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+                      {canReorder && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={siblingIndex === 0 || reorderingNodeId !== null}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleReorderNode(node, -1);
+                            }}
+                            title="上移"
+                            aria-label={`上移节点 ${node.title}`}
+                            className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
+                          >
+                            <ArrowUp className="w-3 h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={siblingIndex === siblings.length - 1 || reorderingNodeId !== null}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleReorderNode(node, 1);
+                            }}
+                            title="下移"
+                            aria-label={`下移节点 ${node.title}`}
+                            className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
+                          >
+                            <ArrowDown className="w-3 h-3" />
+                          </button>
+                        </>
+                      )}
                       <button
                         type="button"
                         onClick={(e) => {

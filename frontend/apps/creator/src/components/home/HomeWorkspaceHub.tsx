@@ -19,12 +19,18 @@ import {
   type LlmModel,
   type Novel,
 } from "@inklore/contracts";
-import { Button, isImeComposing } from "@inklore/ui";
+import { Button, SegmentedControl, isImeComposing } from "@inklore/ui";
 import { useI18n } from "@inklore/i18n";
 import {
+  isDefinitionCompatibleWithScene,
+  isOrchestratorDefinition,
+  isWorkflowCompatibleWithScene,
   ModelCapabilityCascade,
   resolveDefaultOrchestrator,
   resolveEffectiveAgentModel,
+  RunPipelineTrack,
+  sortCatalogDefinitions,
+  sortCatalogWorkflows,
   THINK_LABELS,
   TIER_LABELS,
   toDecisionModelSpecs,
@@ -119,6 +125,36 @@ export function HomeWorkspaceHub({
   const selectionInvalid =
     modelsLoaded && modelSpecs.length > 0 && Boolean(effectiveSelection.modelId) && !selectedModel;
   const number = new Intl.NumberFormat(locale);
+  const homeScene = latestNovel?.id ? "chapter" : "workspace";
+  const selectedWorkflow =
+    orchestrationMode === "workflow" && selectedWorkflowId
+      ? workflows.find((w) => w.id === selectedWorkflowId) ?? null
+      : null;
+
+  const handleHomeModeSwitch = (nextMode: OrchestrationSelectionMode) => {
+    if (nextMode === orchestrationMode) return;
+    if (nextMode === "auto") {
+      onSelectAutoMode();
+      return;
+    }
+    if (nextMode === "manual") {
+      const sorted = sortCatalogDefinitions(definitions, homeScene);
+      const spec =
+        sorted.find((d) => !isOrchestratorDefinition(d) && isDefinitionCompatibleWithScene(d, homeScene)) ??
+        sorted.find((d) => !isOrchestratorDefinition(d)) ??
+        sorted[0];
+      if (spec) onSelectDefinition(spec.id);
+      return;
+    }
+    const sortedWfs = sortCatalogWorkflows(workflows, homeScene);
+    const wf =
+      sortedWfs.find((w) => w.id === selectedWorkflowId && isWorkflowCompatibleWithScene(w, homeScene)) ??
+      sortedWfs.find((w) => w.is_default && isWorkflowCompatibleWithScene(w, homeScene)) ??
+      sortedWfs.find((w) => isWorkflowCompatibleWithScene(w, homeScene)) ??
+      sortedWfs[0];
+    if (wf) onSelectWorkflow(wf.id);
+  };
+
   const hasBook = novelsCount > 0;
   const pct =
     latestNovel && latestNovel.target_words > 0
@@ -132,7 +168,6 @@ export function HomeWorkspaceHub({
           <div className="home-hub-head">
             <div>
               <h1 id="home-hub-title">{t("home.hub.greeting", displayName)}</h1>
-              <p className="home-hub-subtitle">{t("home.hub.subtitle")}</p>
             </div>
             <div className="home-hub-head-actions">
               {!showChecklist && (
@@ -149,6 +184,27 @@ export function HomeWorkspaceHub({
               <Feather size={16} aria-hidden="true" />
               <label htmlFor="home-idea">{t("home.ideaLabel")}</label>
               <span>{t("home.ideaBadge")}</span>
+              <div className="ml-auto">
+                <SegmentedControl
+                  size="sm"
+                  ariaLabel={t("agentWorkbench.modeSwitcherLabel")}
+                  value={orchestrationMode}
+                  onChange={handleHomeModeSwitch}
+                  options={[
+                    { value: "auto", label: t("agentWorkbench.modeAutoShort") },
+                    {
+                      value: "manual",
+                      label: t("agentWorkbench.modeManualShort"),
+                      disabled: offline || definitions.length === 0,
+                    },
+                    {
+                      value: "workflow",
+                      label: t("agentWorkbench.modeWorkflowShort"),
+                      disabled: offline || workflows.length === 0,
+                    },
+                  ]}
+                />
+              </div>
             </div>
             <textarea
               id="home-idea"
@@ -246,6 +302,20 @@ export function HomeWorkspaceHub({
                 </Button>
               </div>
             </div>
+            {selectedWorkflow?.nodes && selectedWorkflow.nodes.length > 0 ? (
+              <div className="mt-2 pt-2 border-t border-[var(--border-subtle)]/75">
+                <RunPipelineTrack
+                  isBlueprint
+                  workflow={selectedWorkflow}
+                  nodes={[]}
+                  definitions={definitions}
+                  modelSpecs={modelSpecs}
+                  defaultModel={selectedModel}
+                  agentModelPrefs={prefs.agentModelPrefs}
+                  animPack={prefs.animPack}
+                />
+              </div>
+            ) : null}
           </div>
         </div>
 
@@ -367,7 +437,6 @@ export function HomeWorkspaceHub({
           <div className="home-onboarding-head">
             <div>
               <h2>{t("home.hub.onboarding.title")}</h2>
-              <p>{t("home.hub.onboarding.subtitle")}</p>
             </div>
             <div className="home-onboarding-controls">
               <button type="button" className="home-text-button" onClick={onOpenDocs}>

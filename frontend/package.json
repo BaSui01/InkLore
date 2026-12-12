@@ -11,7 +11,8 @@
     "build:admin": "tsc -b && vite build --config vite.admin.config.ts",
     "build": "pnpm run build:creator && pnpm run build:admin",
     "codegen": "node ../scripts/codegen.mjs",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.108.4",
@@ -31,6 +32,7 @@
     "vite": "^8.4.1"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.0",
     "@tailwindcss/vite": "^4.3.5",
     "@types/cytoscape": "^3.21.9",
     "@types/react": "^19.3.3",

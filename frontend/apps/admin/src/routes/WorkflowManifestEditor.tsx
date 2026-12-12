@@ -1,12 +1,12 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, Code2, Layers, Plus, Trash2, Wrench } from "lucide-react";
-import { AgentAvatarIcon, Badge, Button, CopyButton, SegmentedControl } from "@inklore/ui";
+import { AgentAvatarIcon, Badge, Button, CopyButton, SegmentedControl, cn } from "@inklore/ui";
+import { DagTopologyView, type DagTopologyNodeInput } from "@inklore/run-ui";
 import { useTranslation } from "@inklore/i18n";
 import type { AgentDefinitionView, AgentToolView } from "../api/adminApi";
 import {
   buildUniqueNodeKey,
   getLocalizedToolName,
-  groupNodesByStage,
   inferNodeRoleForDefinition,
 } from "./agentLabels";
 
@@ -92,6 +92,8 @@ export function WorkflowManifestEditor({
   const { t } = useTranslation();
   const [mode, setMode] = useState<"visual" | "json">("visual");
   const [switchWarning, setSwitchWarning] = useState(false);
+  const [selectedDagNodeKey, setSelectedDagNodeKey] = useState<string | null>(null);
+  const nodeCardRefs = useRef<Map<string, HTMLDivElement | null>>(new Map());
 
   const parsed = useMemo(() => parseManifestSafely(value), [value]);
 
@@ -281,7 +283,59 @@ export function WorkflowManifestEditor({
     return t("admin.agents.wf_unbound_executor");
   };
 
-  const previewStages = useMemo(() => groupNodesByStage(parsed.nodes), [parsed.nodes]);
+  const dagTopologyNodes = useMemo<DagTopologyNodeInput[]>(() => {
+    const labelFor = (node: WorkflowNodeDraft): string => {
+      if (node.role === "tool" && node.tool_version_id) {
+        const tool = toolsByVersionId.get(node.tool_version_id);
+        return tool
+          ? getLocalizedToolName(tool.tool_key, tool.title, t)
+          : t("admin.agents.wf_historical_version", node.tool_version_id.slice(0, 8));
+      }
+      if (node.definition_version_id) {
+        const def = definitionsByVersionId.get(node.definition_version_id);
+        return def
+          ? def.title
+          : t("admin.agents.wf_historical_version", node.definition_version_id.slice(0, 8));
+      }
+      if (node.tool_version_id) {
+        const tool = toolsByVersionId.get(node.tool_version_id);
+        return tool
+          ? getLocalizedToolName(tool.tool_key, tool.title, t)
+          : t("admin.agents.wf_historical_version", node.tool_version_id.slice(0, 8));
+      }
+      return t("admin.agents.wf_unbound_executor");
+    };
+
+    return parsed.nodes.map((node) => {
+      const def = node.definition_version_id
+        ? definitionsByVersionId.get(node.definition_version_id)
+        : undefined;
+      return {
+        id: node.node_key,
+        key: node.node_key,
+        title: labelFor(node),
+        dependsOn: node.depends_on,
+        selected: selectedDagNodeKey === node.node_key,
+        leadingIcon:
+          node.role === "tool" ? (
+            <Wrench className="w-3.5 h-3.5 text-[var(--action-primary)] shrink-0" />
+          ) : (
+            <AgentAvatarIcon
+              definitionKey={def?.definition_key}
+              taskKinds={def?.task_kinds}
+              role={node.role}
+              size={15}
+            />
+          ),
+        footerLeft: t(getRoleI18nKey(node.role)),
+        footerRight: node.required ? (
+          <span className="rounded bg-[var(--bg-subtle)] px-1 py-px text-[10px] text-[var(--text-secondary)]">
+            {t("admin.agents.required_node")}
+          </span>
+        ) : undefined,
+      };
+    });
+  }, [parsed.nodes, toolsByVersionId, definitionsByVersionId, selectedDagNodeKey, t]);
 
   return (
     <div className="space-y-3">
@@ -390,7 +444,15 @@ export function WorkflowManifestEditor({
                 return (
                   <div
                     key={`${index}-${node.node_key}`}
-                    className="rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-paper)] p-3.5 space-y-3"
+                    ref={(el) => {
+                      nodeCardRefs.current.set(node.node_key, el);
+                    }}
+                    className={cn(
+                      "rounded-xl border bg-[var(--bg-paper)] p-3.5 space-y-3 transition-colors",
+                      selectedDagNodeKey === node.node_key
+                        ? "border-[var(--action-primary)] ring-1 ring-[var(--action-primary)]/35"
+                        : "border-[var(--border-decorative)]"
+                    )}
                   >
                     {/* Node Card Header */}
                     <div className="flex items-center justify-between gap-2">
@@ -574,77 +636,20 @@ export function WorkflowManifestEditor({
           </Badge>
         </div>
 
-        {previewStages.length === 0 ? (
+        {dagTopologyNodes.length === 0 ? (
           <p className="text-xs text-[var(--text-secondary)]">{t("admin.agents.no_preview_nodes")}</p>
         ) : (
-          <div className="flex flex-col items-stretch">
-            {previewStages.map((stageNodes, stageIdx) => {
-              const hasNext = stageIdx < previewStages.length - 1;
-              const isParallel = stageNodes.length > 1;
-              return (
-                <div key={stageIdx} className="flex flex-col items-stretch">
-                  <div
-                    className={
-                      isParallel
-                        ? "grid grid-cols-1 sm:grid-cols-2 gap-2 p-2 rounded-xl border border-dashed border-[var(--border-decorative)] bg-[var(--bg-paper)]/60"
-                        : "flex flex-col"
-                    }
-                  >
-                    {stageNodes.map(({ node, index }) => (
-                      <div
-                        key={`${node.node_key || "node"}-${index}`}
-                        className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs"
-                      >
-                        <div className="flex flex-wrap items-center gap-2 min-w-0">
-                          <span className="w-5 h-5 rounded-full bg-[var(--bg-subtle)] border border-[var(--border-decorative)] flex items-center justify-center text-[11px] font-mono font-bold tabular-nums text-[var(--text-secondary)] shrink-0">
-                            {index + 1}
-                          </span>
-                          {node.role === "tool" ? (
-                            <Wrench className="w-3.5 h-3.5 text-[var(--action-primary)] shrink-0" />
-                          ) : (
-                            <AgentAvatarIcon
-                              definitionKey={
-                                node.definition_version_id
-                                  ? definitionsByVersionId.get(node.definition_version_id)?.definition_key
-                                  : undefined
-                              }
-                              taskKinds={
-                                node.definition_version_id
-                                  ? definitionsByVersionId.get(node.definition_version_id)?.task_kinds
-                                  : undefined
-                              }
-                              role={node.role}
-                              className="w-5 h-5 shrink-0"
-                            />
-                          )}
-                          <span className="font-semibold text-[var(--text-primary)] truncate">
-                            {resolveBindingLabel(node)}
-                          </span>
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                          <Badge size="sm" variant="info">
-                            {t(getRoleI18nKey(node.role))}
-                          </Badge>
-                          {node.required && (
-                            <Badge size="sm" variant="secondary">
-                              {t("admin.agents.required_node")}
-                            </Badge>
-                          )}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-
-                  {hasNext && (
-                    <div className="flex items-center justify-center py-0.5" aria-hidden="true">
-                      <ArrowDown className="w-3.5 h-3.5 text-[var(--text-muted)]" />
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
+          <DagTopologyView
+            nodes={dagTopologyNodes}
+            className="border-none bg-transparent p-0"
+            onNodeClick={(nodeKey) => {
+              setSelectedDagNodeKey(nodeKey);
+              const el = nodeCardRefs.current.get(nodeKey);
+              if (el) {
+                el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+              }
+            }}
+          />
         )}
       </div>
     </div>

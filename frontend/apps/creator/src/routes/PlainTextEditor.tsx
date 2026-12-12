@@ -35,14 +35,14 @@ export interface PlainTextEditorProps {
 
 const SELECTION_AI_ACTIONS: Array<{
   id: SelectionAIAction;
-  label: string;
+  labelKey: string;
   icon: React.ComponentType<{ className?: string }>;
 }> = [
-  { id: "expand", label: "扩写", icon: Expand },
-  { id: "polish", label: "润色", icon: Sparkles },
-  { id: "rewrite", label: "改写", icon: PenLine },
-  { id: "check_consistency", label: "查矛盾", icon: FileSearch },
-  { id: "extract_card", label: "提炼设定", icon: Wand2 },
+  { id: "expand", labelKey: "editor.selAction.expand", icon: Expand },
+  { id: "polish", labelKey: "editor.selAction.polish", icon: Sparkles },
+  { id: "rewrite", labelKey: "editor.selAction.rewrite", icon: PenLine },
+  { id: "check_consistency", labelKey: "editor.selAction.check_consistency", icon: FileSearch },
+  { id: "extract_card", labelKey: "editor.selAction.extract_card", icon: Wand2 },
 ];
 
 export function PlainTextEditor({
@@ -144,7 +144,7 @@ export function PlainTextEditor({
         <div className="pointer-events-none absolute inset-x-3 bottom-4 z-30 flex justify-center">
           <div
             role="toolbar"
-            aria-label="选区 AI 快捷操作"
+            aria-label={t("editor.selectionToolbarLabel")}
             onMouseDown={(e) => e.preventDefault()}
             className="pointer-events-auto inline-flex max-w-full flex-wrap items-center justify-center gap-0.5 rounded-2xl border border-[var(--border-decorative)] bg-[var(--bg-surface)]/92 px-2 py-1 text-xs font-medium text-[var(--text-primary)] shadow-[0_12px_32px_-8px_rgba(20,25,21,0.22)] backdrop-blur-xl transition-all duration-150"
           >
@@ -161,10 +161,10 @@ export function PlainTextEditor({
                     onClick={() =>
                       onSelectionAction(item.id, selection.text, selection.start, selection.end)
                     }
-                    className="inline-flex items-center gap-1 rounded-xl px-2 py-1 text-[11.5px] font-medium text-[var(--text-secondary)] whitespace-nowrap hover:bg-[var(--action-primary)]/10 hover:text-[var(--action-primary)] transition-colors cursor-pointer"
+                    className="inline-flex min-h-[32px] md:min-h-0 items-center gap-1 rounded-xl px-2 py-1 text-[11.5px] font-medium text-[var(--text-secondary)] whitespace-nowrap hover:bg-[var(--action-primary)]/10 hover:text-[var(--action-primary)] transition-colors cursor-pointer"
                   >
                     <Icon className="h-3 w-3 shrink-0" />
-                    <span>{item.label}</span>
+                    <span>{t(item.labelKey)}</span>
                   </button>
                 );
               })}
@@ -181,8 +181,8 @@ export function PlainTextEditor({
             <button
               type="button"
               onClick={() => setSelection(null)}
-              aria-label="关闭选区操作栏"
-              className="ml-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] cursor-pointer"
+              aria-label={t("editor.selectionClose")}
+              className="ml-0.5 inline-flex h-7 w-7 md:h-6 md:w-6 shrink-0 items-center justify-center rounded-lg text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] cursor-pointer"
             >
               <X className="h-3 w-3" aria-hidden="true" />
             </button>

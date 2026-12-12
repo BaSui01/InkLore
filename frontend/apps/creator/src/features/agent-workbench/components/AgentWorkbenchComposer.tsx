@@ -96,6 +96,13 @@ export interface AgentWorkbenchComposerProps {
   novelRevision: number | null;
   chapterId: string;
   chapterRevision: number | null;
+  activeChapterTitle?: string;
+  chapterTextLength?: number;
+  characters?: Array<{ id: string; name: string }>;
+  openCluesCount?: number;
+  pinnedCharacterNames?: string[];
+  onTogglePinCharacter?: (name: string) => void;
+  onClearSelection?: () => void;
   hasRun: boolean;
   telemetryStripProps: Omit<React.ComponentProps<typeof RunTelemetryStrip>, 'placement'> | null;
 }
@@ -170,6 +177,13 @@ export function AgentWorkbenchComposer({
   novelRevision,
   chapterId,
   chapterRevision,
+  activeChapterTitle,
+  chapterTextLength = 0,
+  characters = [],
+  openCluesCount = 0,
+  pinnedCharacterNames = [],
+  onTogglePinCharacter,
+  onClearSelection,
   hasRun,
   telemetryStripProps,
 }: AgentWorkbenchComposerProps) {
@@ -268,16 +282,110 @@ export function AgentWorkbenchComposer({
           }}
         />
         <div className='px-3 pt-2 pb-1'>
-          {initialSelection ? (
-            <div className='mb-1.5 flex items-center gap-2 text-[10.5px] text-[var(--action-primary)]'>
-              <span className='rounded bg-[var(--action-primary)]/10 px-1.5 py-0.5 font-semibold'>
-                {t('agentWorkbench.selectionCount', Array.from(initialSelection.text).length)}
-              </span>
-              <span className='font-mono tabular-nums text-[var(--text-muted)]'>
-                {initialSelection.startOffset}–{initialSelection.endOffset}
-              </span>
-            </div>
-          ) : null}
+          {/* Real-time Context Assembly & 12,000-char Compiler Budget Chips */}
+          {(() => {
+            const instructionLen = Array.from(instruction).length;
+            const selectionLen = initialSelection ? Array.from(initialSelection.text).length : 0;
+            const activeLoadChars = (initialSelection ? selectionLen : chapterTextLength) + instructionLen;
+            const budgetCap = 12000;
+            const budgetPct = Math.min(100, Math.round((activeLoadChars / budgetCap) * 100));
+            const overBudget = activeLoadChars > budgetCap;
+            const hasContextChips =
+              Boolean(initialSelection) ||
+              (Boolean(chapterId) && chapterTextLength > 0) ||
+              characters.length > 0 ||
+              openCluesCount > 0;
+            if (!hasContextChips && instructionLen === 0) return null;
+
+            return (
+              <div className='mb-1.5 flex flex-wrap items-center justify-between gap-1.5 text-[10.5px]'>
+                <div className='flex flex-wrap items-center gap-1'>
+                  {initialSelection ? (
+                    <span className='inline-flex items-center gap-1 rounded-md border border-[var(--action-primary)]/30 bg-[var(--action-primary)]/10 px-1.5 py-0.5 font-medium text-[var(--action-primary)]'>
+                      <span>{t('agentWorkbench.contextSelectionChip', selectionLen.toLocaleString())}</span>
+                      <span className='font-mono text-[10px] opacity-75 tabular-nums'>
+                        {initialSelection.startOffset}–{initialSelection.endOffset}
+                      </span>
+                      {onClearSelection && !isRunActive ? (
+                        <button
+                          type='button'
+                          aria-label={t('common.close')}
+                          onClick={onClearSelection}
+                          className='rounded hover:bg-[var(--action-primary)]/15 p-0.5 cursor-pointer'
+                        >
+                          <X size={10} aria-hidden='true' />
+                        </button>
+                      ) : null}
+                    </span>
+                  ) : chapterId && chapterTextLength > 0 ? (
+                    <span
+                      className='inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[var(--text-secondary)]'
+                      title={activeChapterTitle || undefined}
+                    >
+                      <span className='max-w-[140px] truncate'>
+                        {activeChapterTitle ? `《${activeChapterTitle}》` : ''} · {chapterTextLength.toLocaleString()} 字
+                      </span>
+                    </span>
+                  ) : null}
+
+                  {characters.slice(0, 4).map((ch) => {
+                    const pinned = pinnedCharacterNames.includes(ch.name);
+                    return (
+                      <button
+                        key={ch.id}
+                        type='button'
+                        disabled={isRunActive || !onTogglePinCharacter}
+                        onClick={() => onTogglePinCharacter?.(ch.name)}
+                        title={t('agentWorkbench.contextPinChar')}
+                        className={cn(
+                          'inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 transition-colors',
+                          pinned
+                            ? 'border-[var(--action-primary)]/45 bg-[var(--action-primary)]/12 font-semibold text-[var(--action-primary)]'
+                            : 'border-[var(--border-subtle)] bg-[var(--bg-surface)]/75 text-[var(--text-muted)] hover:border-[var(--action-primary)]/35 hover:text-[var(--text-primary)]',
+                          !isRunActive && onTogglePinCharacter ? 'cursor-pointer' : 'cursor-default'
+                        )}
+                      >
+                        <span>@{ch.name}</span>
+                      </button>
+                    );
+                  })}
+
+                  {characters.length > 4 ? (
+                    <span className='rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)]/65 px-1.5 py-0.5 text-[var(--text-muted)] tabular-nums'>
+                      {t('agentWorkbench.contextCharsChip', characters.length)}
+                    </span>
+                  ) : null}
+
+                  {openCluesCount > 0 ? (
+                    <span className='rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)]/65 px-1.5 py-0.5 text-[var(--text-muted)] tabular-nums'>
+                      {t('agentWorkbench.contextCluesChip', openCluesCount)}
+                    </span>
+                  ) : null}
+                </div>
+
+                {activeLoadChars > 0 ? (
+                  <span
+                    title={overBudget ? t('agentWorkbench.contextOverBudgetHint') : undefined}
+                    className={cn(
+                      'inline-flex items-center gap-1.5 font-mono text-[10px] tabular-nums',
+                      overBudget ? 'font-semibold text-[var(--status-warning)]' : 'text-[var(--text-muted)]'
+                    )}
+                  >
+                    <span className='inline-block h-1.5 w-10 overflow-hidden rounded-full bg-[var(--bg-subtle)]'>
+                      <span
+                        className={cn(
+                          'block h-full rounded-full transition-[width] duration-200',
+                          overBudget ? 'bg-[var(--status-warning)]' : 'bg-[var(--action-primary)]/75'
+                        )}
+                        style={{ width: `${budgetPct}%` }}
+                      />
+                    </span>
+                    <span>{t('agentWorkbench.contextBudgetMeter', activeLoadChars.toLocaleString())}</span>
+                  </span>
+                ) : null}
+              </div>
+            );
+          })()}
           {attachedImages.length > 0 ? (
             <div className='mb-2 flex flex-wrap gap-1.5'>
               {attachedImages.map((img) => (

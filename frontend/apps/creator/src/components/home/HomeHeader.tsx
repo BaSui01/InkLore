@@ -9,15 +9,14 @@ import {
   Moon,
   SlidersHorizontal,
   Sun,
-  UserCog,
   X,
 } from "lucide-react";
 import { AuthenticatedImage, Button, useTheme } from "@inklore/ui";
 import { useI18n } from "@inklore/i18n";
 import { useCreatorSession } from "../../context/CreatorSessionContext";
+import { type WorkbenchSettingsTab } from "../../features/agent-workbench";
 import { type HomePageView } from "../../navigation";
 import { HomeNotice } from "./HomeNotice";
-import { ProfileSettingsModal } from "./ProfileSettingsModal";
 
 export function scrollHomeTop() {
   window.scrollTo({
@@ -29,20 +28,20 @@ export function scrollHomeTop() {
 export interface HomeHeaderProps {
   activePage: HomePageView;
   onSelectPage: (page: HomePageView) => void;
-  onOpenAgentSettings?: () => void;
+  onOpenSettings?: (tab?: WorkbenchSettingsTab) => void;
 }
 
-export function HomeHeader({ activePage, onSelectPage, onOpenAgentSettings }: HomeHeaderProps) {
+export function HomeHeader({ activePage, onSelectPage, onOpenSettings }: HomeHeaderProps) {
   const { t, locale, setLocale } = useI18n();
   const { mode, setMode } = useTheme();
   const { principal, profile, refreshProfile, logout, isAuthenticated, openAuthPage } = useCreatorSession();
   const [menu, setMenu] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
-  const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [avatarFailed, setAvatarFailed] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const accountMenuRef = useRef<HTMLDivElement | null>(null);
+  const accountTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   const displayName = profile?.display_name || principal?.display_name || t("home.author");
   const avatarUrl = (profile?.avatar_url ?? principal?.avatar_url ?? "").trim();
@@ -66,8 +65,12 @@ export function HomeHeader({ activePage, onSelectPage, onOpenAgentSettings }: Ho
     if (!menu && !accountMenuOpen) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
+        const wasAccountMenuOpen = accountMenuOpen;
         setMenu(false);
         setAccountMenuOpen(false);
+        if (wasAccountMenuOpen) {
+          accountTriggerRef.current?.focus();
+        }
       }
     };
     const onPointerDown = (event: PointerEvent) => {
@@ -193,6 +196,7 @@ export function HomeHeader({ activePage, onSelectPage, onOpenAgentSettings }: Ho
             {isAuthenticated ? (
               <div ref={accountMenuRef} className="home-account-menu">
                 <button
+                  ref={accountTriggerRef}
                   type="button"
                   className={`home-account-trigger${accountMenuOpen ? " is-open" : ""}`}
                   aria-haspopup="menu"
@@ -245,75 +249,23 @@ export function HomeHeader({ activePage, onSelectPage, onOpenAgentSettings }: Ho
                       </div>
                     </div>
 
-                    <div className="home-account-dropdown-section">
-                      <div className="home-account-dropdown-label">{t("home.profile.accountSection")}</div>
+                    {onOpenSettings ? (
                       <button
                         type="button"
                         role="menuitem"
                         className="home-account-dropdown-item"
                         onClick={() => {
                           setAccountMenuOpen(false);
-                          setProfileModalOpen(true);
+                          onOpenSettings("account");
                         }}
                       >
-                        <UserCog size={15} className="home-account-item-icon" aria-hidden="true" />
+                        <SlidersHorizontal size={15} className="home-account-item-icon" aria-hidden="true" />
                         <span className="flex-1 truncate">{t("home.profile.settings")}</span>
                         <ChevronRight size={13} className="home-account-item-arrow" aria-hidden="true" />
                       </button>
+                    ) : null}
 
-                      {onOpenAgentSettings ? (
-                        <button
-                          type="button"
-                          role="menuitem"
-                          className="home-account-dropdown-item"
-                          onClick={() => {
-                            setAccountMenuOpen(false);
-                            onOpenAgentSettings();
-                          }}
-                        >
-                          <SlidersHorizontal size={15} className="home-account-item-icon" aria-hidden="true" />
-                          <span className="flex-1 truncate">{t("agentWorkbench.openAgentSettings")}</span>
-                          <ChevronRight size={13} className="home-account-item-arrow" aria-hidden="true" />
-                        </button>
-                      ) : null}
-                    </div>
-
-                    <div className="home-account-dropdown-divider" role="separator" />
-
-                    <div className="home-account-dropdown-section">
-                      <div className="home-account-dropdown-label">{t("home.profile.quickPrefs")}</div>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="home-account-dropdown-item"
-                        onClick={() => setMode(mode === "light" ? "dark" : "light")}
-                      >
-                        {mode === "light" ? (
-                          <Moon size={15} className="home-account-item-icon" aria-hidden="true" />
-                        ) : (
-                          <Sun size={15} className="home-account-item-icon" aria-hidden="true" />
-                        )}
-                        <span className="flex-1 truncate">{t("home.profile.theme")}</span>
-                        <span className="home-account-dropdown-pill">
-                          {t(mode === "light" ? "theme.lightShort" : "theme.darkShort")}
-                        </span>
-                      </button>
-
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="home-account-dropdown-item"
-                        onClick={() => setLocale(locale === "zh-CN" ? "en-US" : "zh-CN")}
-                      >
-                        <Languages size={15} className="home-account-item-icon" aria-hidden="true" />
-                        <span className="flex-1 truncate">{t("home.profile.language")}</span>
-                        <span className="home-account-dropdown-pill">
-                          {locale === "zh-CN" ? "简体中文" : "English"}
-                        </span>
-                      </button>
-                    </div>
-
-                    <div className="home-account-dropdown-divider" role="separator" />
+                    <hr className="home-account-dropdown-divider" aria-hidden="true" />
 
                     <button
                       type="button"
@@ -359,13 +311,6 @@ export function HomeHeader({ activePage, onSelectPage, onOpenAgentSettings }: Ho
         <div className="home-container">
           <HomeNotice error={error} retry={() => setError(null)} />
         </div>
-      )}
-      {isAuthenticated && (
-        <ProfileSettingsModal
-          open={profileModalOpen}
-          onClose={() => setProfileModalOpen(false)}
-          onOpenAgentSettings={onOpenAgentSettings}
-        />
       )}
     </>
   );

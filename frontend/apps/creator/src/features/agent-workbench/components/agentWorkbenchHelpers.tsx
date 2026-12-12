@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { RotateCcw } from 'lucide-react';
+import { useTranslation } from '@inklore/i18n';
 import type {
+  AgentAnsweredQuestion,
   ArtifactView,
   CatalogDefinition,
   CatalogWorkflow,
@@ -72,6 +74,7 @@ export interface WorkbenchNodeItem {
   id: string;
   node_key?: string;
   role: string;
+  parent_node_id?: string | null;
   definition_key?: string;
   model_id?: string | null;
   model_used?: string | null;
@@ -160,6 +163,7 @@ export interface ArchivedTurn {
   reasoningSummary: string;
   timeline?: RunTimelineItem[];
   guardDecisions?: ToolGuardDecidedPayload[];
+  answeredQuestions?: AgentAnsweredQuestion[];
   completedTools: ToolCompletedPayload[];
   textBuffer: string;
   artifacts: ArtifactView[];
@@ -175,6 +179,7 @@ export interface ArchivedTurn {
   modelSpec?: ModelCapabilitySpec | null;
   chapterId?: string;
   preRunChapterRevision?: number | null;
+  sourceSnapshot?: string;
   workspaceChanges?: WorkspaceChangedPayload[];
   createdAt?: string | null;
 }
@@ -204,6 +209,7 @@ export function ReplyFooterBar({
   terminalDurationMs,
   runCreatedAt,
 }: ReplyFooterBarProps) {
+  const { t } = useTranslation();
   const stats = computeRunTelemetryStats({
     usage,
     llmRounds,
@@ -239,23 +245,24 @@ export function ReplyFooterBar({
         </span>
       ) : null}
       {stats.inputTokens > 0 || stats.outputTokens > 0 ? (
-        <span title={`输入 ${stats.inputTokens} / 输出 ${stats.outputTokens} tokens`}>
+        <span title={t('agentWorkbench.telemetry.inputOutput', stats.inputTokens, stats.outputTokens)}>
           ↑{formatTokenCount(stats.inputTokens)} ↓{formatTokenCount(stats.outputTokens)}
         </span>
       ) : null}
       {stats.genSpeed !== null ? (
-        <span title='平均生成速度'>{stats.genSpeed.toFixed(1)} tok/s</span>
+        <span title={t('agentWorkbench.telemetry.avgSpeed')}>{stats.genSpeed.toFixed(1)} tok/s</span>
       ) : null}
       {stats.ttftMs !== null ? (
-        <span title='首字响应延迟'>
-          首字 {stats.ttftMs >= 1000 ? `${(stats.ttftMs / 1000).toFixed(2)}s` : `${Math.round(stats.ttftMs)}ms`}
+        <span title={t('agentWorkbench.telemetry.ttftTitle')}>
+          {t('agentWorkbench.telemetry.ttftLabel')}{' '}
+          {stats.ttftMs >= 1000 ? `${(stats.ttftMs / 1000).toFixed(2)}s` : `${Math.round(stats.ttftMs)}ms`}
         </span>
       ) : null}
       {stats.elapsedSec > 0 ? (
-        <span title='总耗时'>{formatDurationLabel(stats.elapsedSec)}</span>
+        <span title={t('agentWorkbench.telemetry.totalTime')}>{formatDurationLabel(stats.elapsedSec)}</span>
       ) : null}
       {stats.costMicros > 0 ? (
-        <span title='本次折合费用'>{formatCnyFromMicros(stats.costMicros)}</span>
+        <span title={t('agentWorkbench.telemetry.costTitle')}>{formatCnyFromMicros(stats.costMicros)}</span>
       ) : null}
     </div>
   );
@@ -284,6 +291,7 @@ export function UserPromptBubble({
   onCancelConfirm,
   onRollback,
 }: UserPromptBubbleProps) {
+  const { t } = useTranslation();
   const [hovered, setHovered] = useState(false);
   const showRollbackIcon = hovered || isConfirming;
 
@@ -307,8 +315,8 @@ export function UserPromptBubble({
           <div className='absolute top-full right-0.5 z-10 pt-0.5'>
             <button
               type='button'
-              title='回滚到此轮次'
-              aria-label='回滚到此轮次'
+              title={t('agentWorkbench.promptRollback')}
+              aria-label={t('agentWorkbench.promptRollback')}
               disabled={disabled || rollingBack}
               onClick={onToggleConfirm}
               className={cn(
@@ -329,7 +337,7 @@ export function UserPromptBubble({
           <span>
             {hasChapterChanges
               ? chapterNotice
-              : '将回滚此轮对话并将指令填回输入框，可重新编辑发送。'}
+              : t('agentWorkbench.rollbackConfirmHint')}
           </span>
           <div className='flex items-center gap-1.5'>
             <button
@@ -338,7 +346,7 @@ export function UserPromptBubble({
               onClick={onCancelConfirm}
               className='rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1 text-[10.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer'
             >
-              取消
+              {t('common.cancel')}
             </button>
             <button
               type='button'
@@ -346,7 +354,9 @@ export function UserPromptBubble({
               onClick={() => onRollback(false)}
               className='rounded-md border border-[var(--action-primary)]/40 bg-[var(--action-primary)]/10 px-2 py-1 text-[10.5px] font-semibold text-[var(--action-primary)] hover:bg-[var(--action-primary)]/18 cursor-pointer disabled:opacity-50'
             >
-              {hasChapterChanges ? '仅回滚对话' : '确认回滚'}
+              {hasChapterChanges
+                ? t('agentWorkbench.rollbackOnlyChat')
+                : t('agentWorkbench.rollbackConfirm')}
             </button>
             {hasChapterChanges ? (
               <button
@@ -355,7 +365,9 @@ export function UserPromptBubble({
                 onClick={() => onRollback(true)}
                 className='rounded-md bg-[var(--action-primary)] px-2 py-1 text-[10.5px] font-semibold text-[var(--action-on-primary)] hover:opacity-90 cursor-pointer disabled:opacity-50'
               >
-                {rollingBack ? '回滚中...' : '回滚对话并恢复章节'}
+                {rollingBack
+                  ? t('agentWorkbench.rollbackBusy')
+                  : t('agentWorkbench.rollbackWithChapter')}
               </button>
             ) : null}
           </div>
@@ -438,6 +450,12 @@ export function describeRunFailure(
         title: t('agentWorkbench.failure.loopDetected.title'),
         hint: t('agentWorkbench.failure.loopDetected.hint'),
       };
+    case 'agent.max_iterations_exceeded':
+      return {
+        badge: t('agentWorkbench.failure.maxIterationsExceeded.badge'),
+        title: t('agentWorkbench.failure.maxIterationsExceeded.title'),
+        hint: t('agentWorkbench.failure.maxIterationsExceeded.hint'),
+      };
     case 'agent.timeout':
       return {
         badge: t('agentWorkbench.failure.timeout.badge'),
@@ -454,9 +472,7 @@ export function describeRunFailure(
       return {
         badge: t('agentWorkbench.failure.generic.badge'),
         title: t('agentWorkbench.failure.generic.title'),
-        hint: code
-          ? t('agentWorkbench.failure.generic.hintWithCode', code)
-          : t('agentWorkbench.failure.generic.hint'),
+        hint: t('agentWorkbench.failure.generic.hint'),
       };
   }
 }
@@ -465,7 +481,15 @@ export const NOVEL_TASK_KINDS = ['outline_suggest', 'worldview_suggest', 'inspir
 export const CHAPTER_TASK_KINDS = ['chapter_draft', 'chapter_rewrite', 'compliance_audit', 'compliance_rewrite'] as const;
 export const ALL_WORKBENCH_TASK_KINDS = [...CHAPTER_TASK_KINDS, ...NOVEL_TASK_KINDS] as const;
 
-export function taskKindLabel(kind: string): string {
+export function taskKindLabel(
+  kind: string,
+  t?: (key: string, ...args: Array<string | number>) => string
+): string {
+  if (t) {
+    const i18nKey = `agentWorkbench.taskKind.${kind}`;
+    const resolved = t(i18nKey);
+    if (resolved && resolved !== i18nKey) return resolved;
+  }
   switch (kind) {
     case 'chapter_draft':
       return '续写章节';
@@ -482,7 +506,7 @@ export function taskKindLabel(kind: string): string {
     case 'compliance_rewrite':
       return '合规改写';
     default:
-      return kind;
+      return kind.replace(/_/g, ' ');
   }
 }
 

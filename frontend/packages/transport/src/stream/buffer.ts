@@ -96,10 +96,21 @@ export interface RunTimelineSubagentItem {
   modelUsed?: string;
 }
 
+export interface RunTimelineQuestionItem {
+  kind: "question";
+  id: string;
+  seq: number;
+  nodeId: string;
+  questionId: string;
+  status: "open" | "answered";
+  timestamp: string;
+}
+
 export type RunTimelineItem =
   | RunTimelineThinkingItem
   | RunTimelineToolItem
-  | RunTimelineSubagentItem;
+  | RunTimelineSubagentItem
+  | RunTimelineQuestionItem;
 
 export interface AggregatedRunState {
   runId: string;
@@ -473,11 +484,46 @@ export class RunEventBuffer {
         break;
       }
       case "question.required": {
-        this.pendingQuestionId = (payload as { question_id: string }).question_id;
+        const p = payload as { question_id: string; node_id?: string };
+        this.pendingQuestionId = p.question_id;
+        this.closeOpenThinking(ts);
+        const existing = this.timeline.find(
+          (item): item is RunTimelineQuestionItem =>
+            item.kind === "question" && item.questionId === p.question_id
+        );
+        if (!existing) {
+          this.timeline.push({
+            kind: "question",
+            id: `question-${p.question_id}`,
+            seq: envelope.seq,
+            nodeId: p.node_id ?? "",
+            questionId: p.question_id,
+            status: "open",
+            timestamp: envelope.occurred_at || new Date(ts).toISOString(),
+          });
+        }
         break;
       }
       case "question.answered": {
-        if (this.pendingQuestionId === (payload as { question_id: string }).question_id) this.pendingQuestionId = null;
+        const p = payload as { question_id: string; node_id?: string };
+        if (this.pendingQuestionId === p.question_id) this.pendingQuestionId = null;
+        const existing = this.timeline.find(
+          (item): item is RunTimelineQuestionItem =>
+            item.kind === "question" && item.questionId === p.question_id
+        );
+        if (existing) {
+          existing.status = "answered";
+        } else {
+          this.timeline.push({
+            kind: "question",
+            id: `question-${p.question_id}`,
+            seq: envelope.seq,
+            nodeId: p.node_id ?? "",
+            questionId: p.question_id,
+            status: "answered",
+            timestamp: envelope.occurred_at || new Date(ts).toISOString(),
+          });
+        }
         break;
       }
       case "node.updated": {

@@ -879,6 +879,10 @@ export interface components {
             node_id: components["schemas"]["UUID"];
             owner_user_id: components["schemas"]["UUID"];
             tool_version_id: components["schemas"]["UUID"];
+            tool_key: string;
+            tool_title: string;
+            /** @enum {string} */
+            side_effect: "read_only" | "transactional" | "external";
             arguments_hash: string;
             /** @description 冻结工具参数的规范JSON文本，仅本人可读，依据注册Schema解释。 */
             arguments_json: string;

@@ -19,7 +19,7 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { Badge, Button, Input, useToast } from "@inklore/ui";
+import { Badge, Button, Input, cn, useToast } from "@inklore/ui";
 import { getApiSDK, reportSafeDiagnostic, safeErrorText } from "@inklore/transport";
 import { useTranslation } from "@inklore/i18n";
 import type {
@@ -31,6 +31,7 @@ import type {
   Novel,
   WorldRelation,
 } from "@inklore/contracts";
+import { useWorkspaceSync } from "../../context/WorkspaceSyncContext";
 import type { CenterWorkspaceSelection } from "./workspaceSelection";
 import { InlineEditableBlock } from "./InlineEditableBlock";
 import { RichMarkdownEditor } from "./RichMarkdownEditor";
@@ -52,6 +53,11 @@ export interface WorldviewDetailPanelProps {
   onNovelUpdated: (updated: Novel) => void;
   onLoreUpdated: (updated: LoreEntry) => void;
   onRelationUpdated: (updated: WorldRelation) => void;
+  onCollaborateWorldview?: (context: {
+    mode: "book" | "lore" | "relation";
+    title: string;
+    prompt: string;
+  }) => void;
   onMediaGenerated?: () => void;
   onSelectCenter: (selection: CenterWorkspaceSelection) => void;
 }
@@ -114,12 +120,14 @@ export function WorldviewDetailPanel({
   onNovelUpdated,
   onLoreUpdated,
   onRelationUpdated,
+  onCollaborateWorldview,
   onMediaGenerated,
   onSelectCenter,
 }: WorldviewDetailPanelProps) {
   const { t } = useTranslation();
   const toast = useToast();
   const api = getApiSDK();
+  const { highlightedIds } = useWorkspaceSync();
 
   const novelRef = useRef(novel);
   novelRef.current = novel;
@@ -345,8 +353,44 @@ export function WorldviewDetailPanel({
     return Object.entries(loreItem.profile).filter(([, v]) => typeof v === "string" && v.trim());
   }, [loreItem]);
 
+  const activeSyncId =
+    mode === "lore"
+      ? loreItem?.id
+      : mode === "relation"
+        ? relationItem?.id
+        : novel?.id;
+  const isSyncedHighlight = Boolean(activeSyncId && highlightedIds[activeSyncId]);
+
+  const handleTriggerAiOptimize = () => {
+    if (!onCollaborateWorldview) return;
+    if (mode === "lore" && loreItem) {
+      onCollaborateWorldview({
+        mode,
+        title: loreItem.title,
+        prompt: `请结合全书设定、章节上下文与关联人物，推演并核查世界观词条《${loreItem.title}》（分类：${loreCategoryLabel(loreItem.category)}）是否存在规则漏洞或前后冲突，提出补充维度并可直接调用世界观工具更新完善该词条。`,
+      });
+    } else if (mode === "relation" && relationItem) {
+      onCollaborateWorldview({
+        mode,
+        title: headerTitle,
+        prompt: `请结合已确认的章节与人物设定，核查关系链「${headerTitle}」的因果依据、羁绊张力演变与后续伏笔空间，给出深化建议或直接调用世界观工具完善关系描述。`,
+      });
+    } else if (novel) {
+      onCollaborateWorldview({
+        mode: "book",
+        title: novel.title,
+        prompt: `请结合全书既有设定与章节进展，审视作品《${novel.title}》的核心卖点、基调设定与主线方向，给出深化优化建议。`,
+      });
+    }
+  };
+
   return (
-    <div className="flex-1 min-h-0 flex flex-col w-full bg-[var(--bg-paper)] overflow-hidden">
+    <div
+      className={cn(
+        "flex-1 min-h-0 flex flex-col w-full bg-[var(--bg-paper)] overflow-hidden transition-shadow duration-500",
+        isSyncedHighlight && "ring-2 ring-inset ring-[var(--action-primary)]/45"
+      )}
+    >
       {/* Top Bar */}
       <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)]/80 bg-[var(--bg-surface)]/45 px-5 sm:px-7 py-2.5">
         <div className="flex items-center gap-2.5 min-w-0">
@@ -384,10 +428,26 @@ export function WorldviewDetailPanel({
                 已停用
               </Badge>
             )}
+            {isSyncedHighlight && (
+              <Badge size="sm" variant="success" className="animate-pulse">
+                {t("detailPanel.aiSynced")}
+              </Badge>
+            )}
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+          {onCollaborateWorldview && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              icon={<Sparkles className="w-3.5 h-3.5 text-[var(--action-primary)]" />}
+              onClick={handleTriggerAiOptimize}
+            >
+              {t("detailPanel.aiOptimizeWorldview")}
+            </Button>
+          )}
           <Button
             type="button"
             size="sm"

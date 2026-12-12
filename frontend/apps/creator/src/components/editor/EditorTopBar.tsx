@@ -126,12 +126,12 @@ export function EditorTopBar({
           >
             {zenMode ? t("editor.zenExit") : t("editor.zenEnter")}
           </Button>
-          {/* Save Status (only shown while loading, saving, or unsaved) */}
-          {(!isChapterLoaded || saveStatus !== "saved") && (
+          {/* Save Status (only shown while loading body, saving, or unsaved) */}
+          {(bodyLoading || (isChapterLoaded && saveStatus !== "saved")) && (
             <div className="flex items-center gap-1.5 text-xs font-medium tabular-nums">
-              {!isChapterLoaded ? (
+              {bodyLoading ? (
                 <span className="hidden sm:inline text-[var(--text-muted)]" role="status">
-                  {bodyLoading ? t("editor.bodyLoading") : t("editor.bodyUnavailable")}
+                  {t("editor.bodyLoading")}
                 </span>
               ) : saveStatus === "saving" ? (
                 <span className="inline-flex items-center gap-1 text-[var(--status-warning)]">

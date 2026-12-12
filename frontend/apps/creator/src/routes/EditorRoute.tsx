@@ -1,5 +1,6 @@
-import React, { useState, useEffect, useRef, useCallback } from "react";
+import React, { Suspense, lazy, useState, useEffect, useRef, useCallback } from "react";
 import {
+  Activity,
   BookOpen,
   ArrowLeft,
   Edit3,
@@ -66,12 +67,51 @@ import { OutlineDetailPanel } from "../components/editor/OutlineDetailPanel";
 import { DocsDetailPanel } from "../components/editor/DocsDetailPanel";
 import { ChapterVersionPanel } from "../components/editor/ChapterVersionDrawer";
 import { useEditorExtraDomains } from "../components/editor/useEditorExtraDomains";
-import type { CenterWorkspaceSelection } from "../components/editor/workspaceSelection";
+import {
+  getCenterSelectionKey,
+  removeCenterTab,
+  upsertCenterTab,
+  type CenterWorkspaceSelection,
+} from "../components/editor/workspaceSelection";
+import {
+  CenterWorkspaceTabBar,
+  type CenterWorkspaceTabMeta,
+} from "../components/editor/CenterWorkspaceTabBar";
 import { PlainTextEditor, type SelectionAIAction } from "./PlainTextEditor";
 import { CreatorCommandPalette, type CommandPaletteAction } from "../components/CreatorCommandPalette";
+import { parseEditorPanel, type EditorPanelTarget } from "../navigation";
+
+const PacingAnalysisPanel = lazy(() =>
+  import("../components/editor/PacingAnalysisPanel").then((m) => ({ default: m.PacingAnalysisPanel }))
+);
+const InspirationPanel = lazy(() =>
+  import("../components/knowledge/InspirationPanel").then((m) => ({ default: m.InspirationPanel }))
+);
+
+function resolvePanelPreset(
+  panel: EditorPanelTarget | null | undefined,
+  hasNovel: boolean
+): {
+  tab: "settings" | "outline" | "catalog" | "docs";
+  center: CenterWorkspaceSelection;
+} {
+  switch (panel) {
+    case "outline":
+      return { tab: "outline", center: { kind: "chapter" } };
+    case "worldview":
+      return { tab: "settings", center: { kind: "worldview_graph" } };
+    case "knowledge":
+      return { tab: "docs", center: hasNovel ? { kind: "chapter" } : { kind: "inspiration" } };
+    case "analysis":
+      return { tab: "outline", center: { kind: "pacing_analysis" } };
+    default:
+      return { tab: "catalog", center: { kind: "chapter" } };
+  }
+}
 
 export interface EditorRouteProps {
   novelId: string;
+  initialPanel?: EditorPanelTarget | null;
   initialAgentLaunch?: {
     role: "architect" | "writer";
     instruction?: string;
@@ -86,8 +126,47 @@ export interface EditorRouteProps {
   onBack: () => void;
 }
 
+function readStoredWorkspaceTabs(
+  novelId: string,
+  fallbackSelection: CenterWorkspaceSelection
+): { tabs: CenterWorkspaceSelection[]; active: CenterWorkspaceSelection } {
+  const defaultState = {
+    tabs:
+      fallbackSelection.kind === "chapter"
+        ? [{ kind: "chapter" as const }]
+        : [{ kind: "chapter" as const }, fallbackSelection],
+    active: fallbackSelection,
+  };
+  if (!novelId || typeof window === "undefined") return defaultState;
+  try {
+    const raw = window.sessionStorage.getItem(`inklore:creator-tabs:${novelId}`);
+    if (!raw) return defaultState;
+    const parsed = JSON.parse(raw) as {
+      tabs?: CenterWorkspaceSelection[];
+      activeKey?: string;
+    };
+    if (!Array.isArray(parsed.tabs) || parsed.tabs.length === 0) return defaultState;
+    let tabs = parsed.tabs.filter((item) => item && typeof item.kind === "string");
+    if (!tabs.some((item) => item.kind === "chapter")) {
+      tabs = [{ kind: "chapter" }, ...tabs];
+    }
+    if (fallbackSelection.kind !== "chapter") {
+      tabs = upsertCenterTab(tabs, fallbackSelection);
+      return { tabs, active: fallbackSelection };
+    }
+    const matchedActive =
+      (parsed.activeKey
+        ? tabs.find((item) => getCenterSelectionKey(item) === parsed.activeKey)
+        : undefined) ?? tabs[0];
+    return { tabs, active: matchedActive };
+  } catch {
+    return defaultState;
+  }
+}
+
 export function EditorRoute({
   novelId,
+  initialPanel,
   initialAgentLaunch,
   onConsumeAgentLaunch,
   onNovelBound,
@@ -102,8 +181,18 @@ export function EditorRoute({
     if (novelId) setBoundNovelId(novelId);
   }, [novelId]);
   const effectiveNovelId = novelId || boundNovelId;
+  const resolvedInitialPanel =
+    initialPanel ?? parseEditorPanel(new URL(window.location.href).searchParams.get("panel")) ?? null;
+  const prevNovelIdRef = useRef(effectiveNovelId);
   useEffect(() => {
-    setCenterSelection({ kind: "chapter" });
+    if (prevNovelIdRef.current !== effectiveNovelId) {
+      if (prevNovelIdRef.current) {
+        const restored = readStoredWorkspaceTabs(effectiveNovelId, { kind: "chapter" });
+        setCenterTabs(restored.tabs);
+        setCenterSelectionState(restored.active);
+      }
+      prevNovelIdRef.current = effectiveNovelId;
+    }
   }, [effectiveNovelId]);
 
   const [isDesktop, setIsDesktop] = useState(() =>
@@ -135,6 +224,7 @@ export function EditorRoute({
   });
   const [sidebarOpen, setSidebarOpen] = useState(() => {
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") return true;
+    if (resolvedInitialPanel) return true;
     if (window.matchMedia("(min-width: 1180px)").matches) return true;
     if (!window.matchMedia("(min-width: 768px)").matches) return false;
     const params = new URL(window.location.href).searchParams;
@@ -183,9 +273,61 @@ export function EditorRoute({
     }
   }, [workbenchOpen, isDesktop, isWideDesktop]);
 
-  const [activeTab, setActiveTab] = useState<"settings" | "outline" | "catalog" | "docs">("catalog");
+  const [activeTab, setActiveTab] = useState<"settings" | "outline" | "catalog" | "docs">(
+    () => resolvePanelPreset(resolvedInitialPanel, Boolean(effectiveNovelId)).tab
+  );
   const [sidebarRefreshSeq, setSidebarRefreshSeq] = useState(0);
-  const [centerSelection, setCenterSelection] = useState<CenterWorkspaceSelection>({ kind: "chapter" });
+  const initialTabState = useRef(
+    readStoredWorkspaceTabs(
+      effectiveNovelId,
+      resolvePanelPreset(resolvedInitialPanel, Boolean(effectiveNovelId)).center
+    )
+  ).current;
+  const [centerSelection, setCenterSelectionState] = useState<CenterWorkspaceSelection>(
+    initialTabState.active
+  );
+  const [centerTabs, setCenterTabs] = useState<CenterWorkspaceSelection[]>(initialTabState.tabs);
+
+  useEffect(() => {
+    if (!effectiveNovelId || typeof window === "undefined") return;
+    try {
+      window.sessionStorage.setItem(
+        `inklore:creator-tabs:${effectiveNovelId}`,
+        JSON.stringify({
+          tabs: centerTabs,
+          activeKey: getCenterSelectionKey(centerSelection),
+        })
+      );
+    } catch {
+      // Ignore storage quota or private mode failures.
+    }
+  }, [effectiveNovelId, centerTabs, centerSelection]);
+  const setCenterSelection = useCallback((next: CenterWorkspaceSelection) => {
+    setCenterSelectionState(next);
+    setCenterTabs((prev) => upsertCenterTab(prev, next));
+  }, []);
+  const handleCloseCenterTab = useCallback(
+    (tabKey: string) => {
+      setCenterTabs((prev) => {
+        const result = removeCenterTab(prev, tabKey, centerSelection);
+        setCenterSelectionState(result.active);
+        return result.tabs;
+      });
+    },
+    [centerSelection]
+  );
+  const mountedPanelRef = useRef(true);
+  useEffect(() => {
+    if (mountedPanelRef.current) {
+      mountedPanelRef.current = false;
+      return;
+    }
+    if (!initialPanel) return;
+    const preset = resolvePanelPreset(initialPanel, Boolean(effectiveNovelId));
+    setActiveTab(preset.tab);
+    setCenterSelection(preset.center);
+    setSidebarOpen(true);
+  }, [initialPanel]);
   const [fontSize, setFontSize] = useState(18);
   const initialAgentRole = (() => {
     if (initialAgentLaunch?.role) return initialAgentLaunch.role;
@@ -224,6 +366,7 @@ export function EditorRoute({
   const [inlineTitleValue, setInlineTitleValue] = useState("");
   const [selectionPrompt, setSelectionPrompt] = useState<string | null>(null);
   const [selectionTaskKind, setSelectionTaskKind] = useState<string | null>(null);
+  const [selectionDefinitionKey, setSelectionDefinitionKey] = useState<string | null>(null);
   const { versions: syncVersions, subscribeChange } = useWorkspaceSync();
   const { prefs: workbenchPrefs, updatePrefs: updateWorkbenchPrefs } = useWorkbenchPrefs();
   const autoSaveDelayMsRef = useRef<number>((workbenchPrefs.editorAutoSaveSeconds ?? 3) * 1000);
@@ -654,7 +797,7 @@ export function EditorRoute({
             const persistedChapter = persistedChapterId
               ? items.find((chapter) => chapter.id === persistedChapterId)
               : undefined;
-            selectChapter(persistedChapter ?? items[0]);
+            selectChapter(persistedChapter ?? items[0], { preserveCenter: true });
           } else {
             bodyLoadTokenRef.current += 1;
             activeChapterRef.current = null;
@@ -722,7 +865,7 @@ export function EditorRoute({
 
   // 切换章节前先保住当前草稿；新章节正文未读取成功时绝不展示旧章正文。
   // 允许在 Agent 运行期间自由切换章节或点击刷新工作区，不再强行拦截。
-  const selectChapter = (chapter: Chapter) => {
+  const selectChapter = (chapter: Chapter, options?: { preserveCenter?: boolean }) => {
     if (
       chapter.id !== activeChapterRef.current?.id &&
       (dirtyRef.current || saveInFlightRef.current || saveIntentRef.current)
@@ -731,16 +874,18 @@ export function EditorRoute({
       toast.warning(t("editor.switchBlocked"));
       return;
     }
-    setCenterSelection({ kind: "chapter" });
+    if (!options?.preserveCenter) {
+      setCenterSelection({ kind: "chapter" });
+    }
     if (chapter.id === loadedChapterIdRef.current && !bodyLoadError) {
-      if (!isDesktop) setMobileTab("writing");
+      if (!isDesktop && !options?.preserveCenter) setMobileTab("writing");
       return;
     }
     if (activeChapterRef.current && activeChapterRef.current.id !== chapter.id && !agentInteractionPending) {
       const url = new URL(window.location.href);
       for (const key of ["agentRun", "agentCreate", "agentChapter"]) url.searchParams.delete(key);
       window.history.replaceState(window.history.state, "", url);
-      if (!isDesktop) setWorkbenchOpen(false);
+      if (!isDesktop && !options?.preserveCenter) setWorkbenchOpen(false);
     }
     if (recoveryTimerRef.current) {
       clearTimeout(recoveryTimerRef.current);
@@ -751,7 +896,7 @@ export function EditorRoute({
     activeChapterRef.current = chapter;
     setActiveChapter(chapter);
     setSwitchBlocked(false);
-    if (!isDesktop) setMobileTab("writing");
+    if (!isDesktop && !options?.preserveCenter) setMobileTab("writing");
     void loadChapterBody(chapter.id);
   };
 
@@ -1214,31 +1359,46 @@ export function EditorRoute({
   const handleAgentAdopt = (
     artifact: ArtifactView,
     selection: { text: string; startOffset: number; endOffset: number } | null | undefined,
-    sourceSnapshot: string
+    sourceSnapshot: string,
+    overrideDraftText?: string
   ) => {
+    const incomingText = overrideDraftText ?? artifact.text_content;
     if (
-      normalizeLf(bodyTextRef.current) !== sourceSnapshot ||
       artifact.is_partial ||
-      !artifact.text_content ||
-      artifact.target_resource_id !== activeChapterRef.current?.id ||
-      artifact.source_revision !== revisionRef.current
-    )
+      !incomingText ||
+      artifact.target_resource_id !== activeChapterRef.current?.id
+    ) {
       return;
-    const codepoints = Array.from(normalizeLf(bodyTextRef.current));
+    }
+    const normalizedBody = normalizeLf(bodyTextRef.current);
+    const codepoints = Array.from(normalizedBody);
     let next: string;
     if (selection) {
-      if (codepoints.slice(selection.startOffset, selection.endOffset).join("") !== selection.text)
-        return;
-      next = [
-        ...codepoints.slice(0, selection.startOffset),
-        ...Array.from(artifact.text_content),
-        ...codepoints.slice(selection.endOffset),
-      ].join("");
+      if (codepoints.slice(selection.startOffset, selection.endOffset).join("") === selection.text) {
+        if (artifact.source_revision !== revisionRef.current) return;
+        next = [
+          ...codepoints.slice(0, selection.startOffset),
+          ...Array.from(incomingText),
+          ...codepoints.slice(selection.endOffset),
+        ].join("");
+      } else {
+        if (artifact.source_revision !== revisionRef.current || !selection.text) return;
+        const firstIdx = normalizedBody.indexOf(selection.text);
+        if (firstIdx < 0) return;
+        const secondIdx = normalizedBody.indexOf(selection.text, firstIdx + selection.text.length);
+        if (secondIdx >= 0) return;
+        next =
+          normalizedBody.slice(0, firstIdx) +
+          incomingText +
+          normalizedBody.slice(firstIdx + selection.text.length);
+      }
     } else {
-      next = artifact.text_content;
+      if (normalizedBody !== sourceSnapshot || artifact.source_revision !== revisionRef.current) {
+        return;
+      }
+      next = incomingText;
     }
     handleBodyChange(normalizeLf(next));
-    setWorkbenchOpen(false);
     if (!isDesktop) setMobileTab("writing");
     toast.success("已采纳工作台建议至本地草稿");
   };
@@ -2075,9 +2235,134 @@ export function EditorRoute({
               </div>
             )}
 
+            {/* Top Reusable Workspace Document Tabs */}
+            {!zenMode && effectiveNovelId ? (() => {
+              const tabItems: CenterWorkspaceTabMeta[] = [];
+              for (const tabSel of centerTabs) {
+                const key = getCenterSelectionKey(tabSel);
+                let label = "";
+                if (tabSel.kind === "chapter") {
+                  label = activeChapter?.title || t("workspaceTabs.chapterFallback");
+                } else if (tabSel.kind === "versions") {
+                  label = t("workspaceTabs.versions");
+                } else if (tabSel.kind === "book") {
+                  label = novel?.title || t("workspaceTabs.book");
+                } else if (tabSel.kind === "worldview_graph") {
+                  label = t("workspaceTabs.worldviewGraph");
+                } else if (tabSel.kind === "pacing_analysis") {
+                  label = t("workspaceTabs.pacingAnalysis");
+                } else if (tabSel.kind === "inspiration") {
+                  label = t("workspaceTabs.inspiration");
+                } else if (tabSel.kind === "character") {
+                  const found = characters.find((c) => c.id === tabSel.id);
+                  if (!found) continue;
+                  label = found.name;
+                } else if (tabSel.kind === "lore") {
+                  const found = lore.find((l) => l.id === tabSel.id);
+                  if (!found) continue;
+                  label = found.title;
+                } else if (tabSel.kind === "relation") {
+                  const found = relations.find((r) => r.id === tabSel.id);
+                  if (!found) continue;
+                  label = found.predicate || "关系详情";
+                } else if (tabSel.kind === "outline_node") {
+                  const found = outlineNodes.find((n) => n.id === tabSel.id);
+                  if (!found) continue;
+                  label = found.title;
+                } else if (tabSel.kind === "outline_beat") {
+                  const found = beats.find((b) => b.id === tabSel.id);
+                  if (!found) continue;
+                  label = found.title || "节奏节拍";
+                } else if (tabSel.kind === "scene") {
+                  const found = scenes.find((s) => s.id === tabSel.id);
+                  if (!found) continue;
+                  label = found.title;
+                } else if (tabSel.kind === "clue") {
+                  const found = clues.find((c) => c.id === tabSel.id);
+                  if (!found) continue;
+                  label = found.title;
+                } else if (tabSel.kind === "knowledge_doc") {
+                  const found = knowledgeDocs.find((d) => d.id === tabSel.id);
+                  if (!found) continue;
+                  label = found.title;
+                } else if (tabSel.kind === "media_asset") {
+                  const found = mediaAssets.find((m) => m.id === tabSel.id);
+                  if (!found) continue;
+                  label = found.prompt?.slice(0, 18) || "视觉素材";
+                }
+                tabItems.push({
+                  key,
+                  selection: tabSel,
+                  label,
+                  closable: tabSel.kind !== "chapter",
+                  dirty: tabSel.kind === "chapter" && (saveStatus === "unsaved" || saveStatus === "saving"),
+                });
+              }
+              return (
+                <CenterWorkspaceTabBar
+                  tabs={tabItems}
+                  activeKey={getCenterSelectionKey(centerSelection)}
+                  onSelect={(sel) => setCenterSelection(sel)}
+                  onClose={handleCloseCenterTab}
+                  quickActions={
+                    !workbenchOpen ? (
+                      <button
+                        type="button"
+                        onClick={() => openAgentWorkbench()}
+                        className="inline-flex h-6 items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-paper)] px-2 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--action-primary)]/40 hover:text-[var(--action-primary)] cursor-pointer"
+                      >
+                        <Bot className="h-3 w-3" aria-hidden="true" />
+                        <span>AI 工作台</span>
+                      </button>
+                    ) : null
+                  }
+                />
+              );
+            })() : null}
+
             {/* Full-Bleed Center Content: Version Timeline / Domain Cards OR Prose Editor */}
             <div className="flex-1 min-h-0 flex flex-col w-full bg-[var(--bg-paper)] overflow-hidden">
-              {centerSelection.kind === "versions" && activeChapter ? (
+              {centerSelection.kind === "inspiration" ? (
+                <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-[var(--bg-canvas)]">
+                  <div className="shrink-0 flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-2.5">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Sparkles className="w-4 h-4 text-[var(--action-primary)] shrink-0" aria-hidden="true" />
+                      <span className="text-sm font-semibold text-[var(--text-primary)] truncate">
+                        灵感拆书
+                      </span>
+                    </div>
+                    {effectiveNovelId ? (
+                      <Button size="sm" variant="ghost" onClick={() => setCenterSelection({ kind: "chapter" })}>
+                        返回正文编辑
+                      </Button>
+                    ) : null}
+                  </div>
+                  <div className="flex-1 min-h-0 overflow-y-auto">
+                    <Suspense
+                      fallback={
+                        <div className="p-8 text-center text-xs text-[var(--text-muted)]">
+                          {t("common.loading")}
+                        </div>
+                      }
+                    >
+                      <InspirationPanel novelId={effectiveNovelId || undefined} />
+                    </Suspense>
+                  </div>
+                </div>
+              ) : centerSelection.kind === "pacing_analysis" && effectiveNovelId ? (
+                <Suspense
+                  fallback={
+                    <div className="flex-1 flex items-center justify-center text-xs text-[var(--text-muted)]">
+                      {t("common.loading")}
+                    </div>
+                  }
+                >
+                  <PacingAnalysisPanel
+                    novelId={effectiveNovelId}
+                    onBackToEditor={() => setCenterSelection({ kind: "chapter" })}
+                  />
+                </Suspense>
+              ) : centerSelection.kind === "versions" && activeChapter ? (
                 <ChapterVersionPanel
                   chapterId={activeChapter.id}
                   chapterTitle={activeChapter.title}
@@ -2125,6 +2410,21 @@ export function EditorRoute({
                   onCharacterUpdated={(updated) => {
                     setCharacters((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
                   }}
+                  onRelationCreated={(created) => {
+                    setRelations((prev) => [created, ...prev.filter((r) => r.id !== created.id)]);
+                  }}
+                  onCollaborateCharacter={(char, missingLabels) => {
+                    const missingNote =
+                      missingLabels.length > 0
+                        ? `当前尚未完善维度：${missingLabels.join("、")}。`
+                        : "当前基础维度已齐全，重点打磨人物张力与言行一致性。";
+                    setSelectionPrompt(
+                      `请结合当前作品既有剧情、人物关系网与章节上下文，协同优化角色「${char.name}」的立体档案设定。${missingNote}请提出具体改进建议，并可直接调用世界观工具将优化后的说话风格、隐藏秘密、核心动机与成长弧光写回该角色卡。`
+                    );
+                    setSelectionTaskKind("worldview_suggest");
+                    setSelectionDefinitionKey("worldview_archivist");
+                    openAgentWorkbench();
+                  }}
                   onMediaGenerated={() => void loadExtraDomains()}
                   onSelectCenter={setCenterSelection}
                 />
@@ -2157,6 +2457,12 @@ export function EditorRoute({
                   }}
                   onRelationUpdated={(updated) => {
                     setRelations((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+                  }}
+                  onCollaborateWorldview={(ctx) => {
+                    setSelectionPrompt(ctx.prompt);
+                    setSelectionTaskKind("worldview_suggest");
+                    setSelectionDefinitionKey("worldview_archivist");
+                    openAgentWorkbench();
                   }}
                   onMediaGenerated={() => void loadExtraDomains()}
                   onSelectCenter={setCenterSelection}
@@ -2200,6 +2506,12 @@ export function EditorRoute({
                   }}
                   onClueUpdated={(updated) => {
                     setClues((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+                  }}
+                  onCollaborateOutline={(ctx) => {
+                    setSelectionPrompt(ctx.prompt);
+                    setSelectionTaskKind("outline_suggest");
+                    setSelectionDefinitionKey("outline_architect");
+                    openAgentWorkbench();
                   }}
                   onSelectCenter={setCenterSelection}
                 />
@@ -2409,14 +2721,20 @@ export function EditorRoute({
           initialAgentRole={initialAgentRole}
           initialApprovalMode={initialApprovalMode}
           initialDefinitionId={initialAgentLaunch?.definitionId}
+          initialDefinitionKey={selectionDefinitionKey ?? undefined}
           initialWorkflowId={initialAgentLaunch?.workflowId}
           initialInstruction={selectionPrompt ?? initialAgentLaunch?.instruction}
           initialTaskKind={selectionTaskKind ?? undefined}
           autoStart={initialAgentLaunch?.autoStart}
           initialSelection={workbenchSelection}
+          activeChapterTitle={activeChapter?.title}
+          characters={characters}
+          openCluesCount={clues.filter((c) => c.status !== "resolved").length}
+          onClearSelection={() => setWorkbenchSelection(null)}
           onConsumeLaunch={() => {
             setSelectionPrompt(null);
             setSelectionTaskKind(null);
+            setSelectionDefinitionKey(null);
             onConsumeAgentLaunch?.();
           }}
           onNovelBound={handleNovelBound}
@@ -2683,6 +3001,39 @@ export function EditorRoute({
               setSidebarOpen(true);
               setActiveTab("docs");
             },
+          },
+          ...(effectiveNovelId
+            ? [
+                {
+                  id: "cmd-pacing",
+                  group: "分析",
+                  label: "打开节奏张力分析",
+                  icon: <Activity className="w-3.5 h-3.5" />,
+                  onSelect: () => {
+                    setSidebarOpen(true);
+                    setActiveTab("outline");
+                    setCenterSelection({ kind: "pacing_analysis" });
+                  },
+                },
+              ]
+            : []),
+          {
+            id: "cmd-inspiration",
+            group: "灵感",
+            label: "打开灵感拆书",
+            icon: <Sparkles className="w-3.5 h-3.5" />,
+            onSelect: () => {
+              setSidebarOpen(true);
+              setActiveTab("docs");
+              setCenterSelection({ kind: "inspiration" });
+            },
+          },
+          {
+            id: "cmd-settings",
+            group: "配置",
+            label: "打开偏好与模型设置",
+            icon: <Sparkles className="w-3.5 h-3.5" />,
+            onSelect: () => setAgentModelSettingsOpen(true),
           },
           {
             id: "cmd-home",

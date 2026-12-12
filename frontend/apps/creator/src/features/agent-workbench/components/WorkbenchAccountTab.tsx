@@ -121,7 +121,7 @@ export function WorkbenchAccountTab({
             <input
               ref={avatarInputRef}
               type="file"
-              accept="image/png,image/jpeg,image/webp"
+              accept="image/png,image/jpeg,image/webp,image/gif"
               className="hidden"
               onChange={(e) => {
                 const f = e.target.files?.[0];
@@ -144,6 +144,20 @@ export function WorkbenchAccountTab({
                     : "Upload Avatar"}
               </span>
             </button>
+            {accountAvatar.trim() ? (
+              <button
+                type="button"
+                disabled={accountUploading || accountSaving}
+                onClick={() => {
+                  setAccountAvatar("");
+                  setAccountAvatarBroken(false);
+                  setAccountDirty(true);
+                }}
+                className="rounded-lg px-2.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] disabled:opacity-50 cursor-pointer"
+              >
+                {zh ? "使用默认头像" : "Use initial avatar"}
+              </button>
+            ) : null}
           </div>
         </div>
 

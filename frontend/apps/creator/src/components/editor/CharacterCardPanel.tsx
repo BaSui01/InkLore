@@ -3,8 +3,10 @@ import {
   ArrowRight,
   Check,
   GitFork,
+  Plus,
   Share2,
   SlidersHorizontal,
+  Sparkles,
   User,
   X,
 } from "lucide-react";
@@ -12,6 +14,7 @@ import { Badge, Button, Input, cn, useToast } from "@inklore/ui";
 import { getApiSDK, reportSafeDiagnostic, safeErrorText } from "@inklore/transport";
 import { useTranslation } from "@inklore/i18n";
 import { Character, CharacterProfile, LoreEntry, MediaAsset, WorldRelation } from "@inklore/contracts";
+import { useWorkspaceSync } from "../../context/WorkspaceSyncContext";
 import type { CenterWorkspaceSelection } from "./workspaceSelection";
 import { InlineEditableBlock } from "./InlineEditableBlock";
 import { RichMarkdownEditor } from "./RichMarkdownEditor";
@@ -27,6 +30,8 @@ export interface CharacterCardPanelProps {
   activeChapterTitle?: string;
   onBackToEditor?: () => void;
   onCharacterUpdated: (updated: Character) => void;
+  onRelationCreated?: (created: WorldRelation) => void;
+  onCollaborateCharacter?: (character: Character, missingLabels: string[]) => void;
   onMediaGenerated?: () => void;
   onSelectCenter?: (selection: CenterWorkspaceSelection) => void;
 }
@@ -57,6 +62,8 @@ const PROFILE_FIELD_LABELS: Array<{ key: string; label: string }> = [
 ];
 
 const KNOWN_PROFILE_KEYS = new Set(PROFILE_FIELD_LABELS.map((item) => item.key));
+const STEREO_CORE_KEYS = new Set(["speech_style", "motivation", "flaw", "secret", "arc"]);
+const QUICK_PREDICATES = ["挚友", "师徒", "宿敌", "效忠", "暗探", "亲属"];
 
 function normalizeRoleForBackend(role: string | undefined): BackendRoleType {
   if (role === "protagonist" || role === "supporting" || role === "antagonist") return role;
@@ -120,15 +127,24 @@ export function CharacterCardPanel({
   relations,
   mediaAssets = [],
   onCharacterUpdated,
+  onRelationCreated,
+  onCollaborateCharacter,
   onMediaGenerated,
   onSelectCenter,
 }: CharacterCardPanelProps) {
   const { t } = useTranslation();
   const toast = useToast();
   const api = getApiSDK();
+  const { highlightedIds, publishChange } = useWorkspaceSync();
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [addRelOpen, setAddRelOpen] = useState(false);
+  const [relTargetId, setRelTargetId] = useState("");
+  const [relPredicate, setRelPredicate] = useState("");
+  const [relWeight, setRelWeight] = useState(65);
+  const [relDesc, setRelDesc] = useState("");
+  const [creatingRel, setCreatingRel] = useState(false);
 
   const [name, setName] = useState(character.name);
   const [roleType, setRoleType] = useState<BackendRoleType>(normalizeRoleForBackend(character.role_type));
@@ -169,22 +185,76 @@ export function CharacterCardPanel({
     return relations.filter((r) => r.subject_id === character.id || r.object_id === character.id);
   }, [relations, character.id]);
 
-  const extraProfileFields = useMemo(() => {
-    const profile = character.profile;
-    if (!profile) return [];
+  const { extraProfileFields, missingStereoLabels } = useMemo(() => {
+    const profile = character.profile || {};
     const items: Array<{ key: string; label: string; value: string }> = [];
+    const missing: string[] = [];
     for (const field of PROFILE_FIELD_LABELS) {
       const value = profileStr(profile, field.key).trim();
-      if (value) items.push({ key: field.key, label: field.label, value });
+      if (value || STEREO_CORE_KEYS.has(field.key)) {
+        items.push({ key: field.key, label: field.label, value });
+      }
+      if (!value && STEREO_CORE_KEYS.has(field.key)) {
+        missing.push(field.label);
+      }
     }
     for (const [key, rawVal] of Object.entries(profile)) {
       if (KNOWN_PROFILE_KEYS.has(key)) continue;
       if (typeof rawVal === "string" && rawVal.trim()) {
-        items.push({ key, label: key, value: rawVal.trim() });
+        items.push({ key, label: key.replace(/_/g, " "), value: rawVal.trim() });
       }
     }
-    return items;
+    return { extraProfileFields: items, missingStereoLabels: missing };
   }, [character.profile]);
+
+  const relationTargetOptions = useMemo(() => {
+    const opts: Array<{ id: string; label: string; group: string }> = [];
+    for (const c of allCharacters) {
+      if (c.id !== character.id) opts.push({ id: c.id, label: c.name, group: "角色" });
+    }
+    for (const l of allLore) {
+      opts.push({ id: l.id, label: l.title, group: "世界观" });
+    }
+    return opts;
+  }, [allCharacters, allLore, character.id]);
+
+  const handleCreateInlineRelation = async () => {
+    const pred = relPredicate.trim().slice(0, 60);
+    if (!relTargetId || !pred) {
+      toast.warning("请选择关联对象并填写关系称谓");
+      return;
+    }
+    setCreatingRel(true);
+    try {
+      const created = await api.worldview.createRelation(novelId, {
+        subject_id: character.id,
+        predicate: pred,
+        object_id: relTargetId,
+        description: relDesc.trim().slice(0, 2000),
+        weight: Math.max(0, Math.min(100, Math.round(relWeight))),
+      });
+      onRelationCreated?.(created);
+      publishChange({
+        novel_id: novelId,
+        resource_type: "relation",
+        resource_id: created.id,
+        action: "created",
+        title: created.predicate,
+      });
+      setAddRelOpen(false);
+      setRelPredicate("");
+      setRelDesc("");
+      setRelTargetId("");
+      toast.success(`已建立关系：${created.predicate}`);
+    } catch (err) {
+      reportSafeDiagnostic("creator.character_create_relation_failed", err);
+      toast.error(safeErrorText(err, t));
+    } finally {
+      setCreatingRel(false);
+    }
+  };
+
+  const isSyncedHighlight = Boolean(highlightedIds[character.id]);
 
   const handleSaveSettings = async () => {
     if (!name.trim()) {
@@ -227,7 +297,12 @@ export function CharacterCardPanel({
   const initialChar = character.name.trim().slice(0, 1) || "角";
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col w-full bg-[var(--bg-paper)] overflow-hidden">
+    <div
+      className={cn(
+        "flex-1 min-h-0 flex flex-col w-full bg-[var(--bg-paper)] overflow-hidden transition-shadow duration-500",
+        isSyncedHighlight && "ring-2 ring-inset ring-[var(--action-primary)]/45"
+      )}
+    >
       <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)]/80 bg-[var(--bg-surface)]/45 px-5 sm:px-7 py-2.5">
         <div className="flex items-center gap-2.5 min-w-0">
           <div className="flex items-center gap-2 min-w-0">
@@ -251,10 +326,26 @@ export function CharacterCardPanel({
                 已归档
               </Badge>
             )}
+            {isSyncedHighlight && (
+              <Badge size="sm" variant="success" className="animate-pulse">
+                {t("characterPanel.aiSyncedBadge")}
+              </Badge>
+            )}
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+          {onCollaborateCharacter && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              icon={<Sparkles className="w-3.5 h-3.5 text-[var(--action-primary)]" />}
+              onClick={() => onCollaborateCharacter(character, missingStereoLabels)}
+            >
+              {t("characterPanel.aiOptimize")}
+            </Button>
+          )}
           {onSelectCenter && (
             <Button
               type="button"
@@ -550,22 +641,116 @@ export function CharacterCardPanel({
             )}
 
             <section className="space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--text-muted)]">
                   <GitFork className="w-3.5 h-3.5" />
                   <span>关联人物关系 ({relatedLinks.length})</span>
                 </h3>
-                {onSelectCenter && (
-                  <button
-                    type="button"
-                    onClick={() => onSelectCenter({ kind: "worldview_graph" })}
-                    className="inline-flex items-center gap-1 text-xs font-medium text-[var(--action-primary)] hover:underline cursor-pointer"
-                  >
-                    <Share2 className="w-3.5 h-3.5" />
-                    <span>查看全书关系图谱</span>
-                  </button>
-                )}
+                <div className="flex items-center gap-2">
+                  {relationTargetOptions.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setAddRelOpen((prev) => !prev)}
+                      className="inline-flex items-center gap-1 text-xs font-medium text-[var(--action-primary)] hover:underline cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>{t("characterPanel.addRelation")}</span>
+                    </button>
+                  )}
+                  {onSelectCenter && (
+                    <button
+                      type="button"
+                      onClick={() => onSelectCenter({ kind: "worldview_graph" })}
+                      className="inline-flex items-center gap-1 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--action-primary)] hover:underline cursor-pointer"
+                    >
+                      <Share2 className="w-3.5 h-3.5" />
+                      <span>查看全书关系图谱</span>
+                    </button>
+                  )}
+                </div>
               </div>
+
+              {addRelOpen && (
+                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/75 p-3.5 space-y-3 text-xs">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-medium text-[var(--text-secondary)]">
+                        {t("characterPanel.relationTarget")}
+                      </label>
+                      <select
+                        value={relTargetId}
+                        onChange={(e) => setRelTargetId(e.target.value)}
+                        className="h-9 w-full rounded-lg border border-[var(--border-control)] bg-[var(--bg-surface)] px-2.5 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--action-primary)]"
+                      >
+                        <option value="">请选择...</option>
+                        {relationTargetOptions.map((opt) => (
+                          <option key={opt.id} value={opt.id}>
+                            [{opt.group}] {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-medium text-[var(--text-secondary)]">
+                        {t("characterPanel.relationPredicate")}
+                      </label>
+                      <Input
+                        value={relPredicate}
+                        onChange={(e) => setRelPredicate(e.target.value)}
+                        placeholder="例如：同门暗敌"
+                      />
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {QUICK_PREDICATES.map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => setRelPredicate(preset)}
+                        className={cn(
+                          "rounded-md border px-2 py-0.5 text-[11px] transition-colors cursor-pointer",
+                          relPredicate === preset
+                            ? "border-[var(--action-primary)] bg-[var(--action-primary)]/12 text-[var(--action-primary)] font-medium"
+                            : "border-[var(--border-subtle)] bg-[var(--bg-paper)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                        )}
+                      >
+                        {preset}
+                      </button>
+                    ))}
+                    <label className="ml-auto inline-flex items-center gap-2 text-[11px] text-[var(--text-muted)] tabular-nums">
+                      <span>{t("characterPanel.relationWeight")}: {relWeight}</span>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        value={relWeight}
+                        onChange={(e) => setRelWeight(Number(e.target.value))}
+                        className="w-20 accent-[var(--action-primary)]"
+                      />
+                    </label>
+                  </div>
+                  <Input
+                    value={relDesc}
+                    onChange={(e) => setRelDesc(e.target.value)}
+                    placeholder={t("characterPanel.relationDesc")}
+                  />
+                  <div className="flex justify-end gap-2">
+                    <Button type="button" size="sm" variant="ghost" onClick={() => setAddRelOpen(false)}>
+                      取消
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="primary"
+                      loading={creatingRel}
+                      disabled={!relTargetId || !relPredicate.trim()}
+                      onClick={() => void handleCreateInlineRelation()}
+                    >
+                      {t("characterPanel.relationCreateBtn")}
+                    </Button>
+                  </div>
+                </div>
+              )}
               {relatedLinks.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-[var(--border-subtle)] px-4 py-3 text-xs text-[var(--text-muted)]">
                   暂无关联人物关系，可在左侧「设定 → 关系」中添加或由智能体自动抽取。
@@ -587,7 +772,12 @@ export function CharacterCardPanel({
                     return (
                       <div
                         key={rel.id}
-                        className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/45 p-3 space-y-1.5"
+                        className={cn(
+                          "rounded-xl border bg-[var(--bg-surface)]/45 p-3 space-y-1.5 transition-all duration-500",
+                          highlightedIds[rel.id]
+                            ? "border-[var(--action-primary)]/55 ring-1 ring-[var(--action-primary)]/35"
+                            : "border-[var(--border-subtle)]"
+                        )}
                       >
                         <div className="flex flex-wrap items-center gap-1.5 text-xs">
                           <span

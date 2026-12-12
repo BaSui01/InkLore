@@ -8,9 +8,10 @@ import {
   GitCommitHorizontal,
   Layers,
   SlidersHorizontal,
+  Sparkles,
   X,
 } from "lucide-react";
-import { Badge, Button, Input, useToast } from "@inklore/ui";
+import { Badge, Button, Input, cn, useToast } from "@inklore/ui";
 import { getApiSDK, reportSafeDiagnostic, safeErrorText } from "@inklore/transport";
 import { useTranslation } from "@inklore/i18n";
 import type {
@@ -25,6 +26,7 @@ import type {
   OutlineNode,
   Scene,
 } from "@inklore/contracts";
+import { useWorkspaceSync } from "../../context/WorkspaceSyncContext";
 import type { CenterWorkspaceSelection } from "./workspaceSelection";
 import { RichMarkdownEditor } from "./RichMarkdownEditor";
 
@@ -47,6 +49,11 @@ export interface OutlineDetailPanelProps {
   onBeatUpdated: (updated: OutlineBeat) => void;
   onSceneUpdated: (updated: Scene) => void;
   onClueUpdated: (updated: OutlineClue) => void;
+  onCollaborateOutline?: (context: {
+    mode: "outline_node" | "outline_beat" | "scene" | "clue";
+    title: string;
+    prompt: string;
+  }) => void;
   onSelectCenter: (selection: CenterWorkspaceSelection) => void;
 }
 
@@ -126,11 +133,13 @@ export function OutlineDetailPanel({
   onBeatUpdated,
   onSceneUpdated,
   onClueUpdated,
+  onCollaborateOutline,
   onSelectCenter,
 }: OutlineDetailPanelProps) {
   const { t } = useTranslation();
   const toast = useToast();
   const api = getApiSDK();
+  const { highlightedIds } = useWorkspaceSync();
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -362,9 +371,44 @@ export function OutlineDetailPanel({
           : undefined;
 
   const canTransitionClue = Boolean(mode === "clue" && clue && CLUE_TRANSITIONS[clue.status]?.length);
+  const isSyncedHighlight = Boolean(activeId && highlightedIds[activeId]);
+
+  const handleTriggerAiOutline = () => {
+    if (!onCollaborateOutline) return;
+    if (mode === "clue" && clue) {
+      onCollaborateOutline({
+        mode,
+        title: clue.title,
+        prompt: `请围绕伏笔「${clue.title}」（当前状态：${CLUE_STATUS_LABELS[clue.status] || clue.status}）结合已写章节与大纲结构，规划该伏笔的中段推进时机与高潮回收方案，并可直接调用大纲工具更新计划回收节点。`,
+      });
+    } else if (mode === "outline_beat" && beat) {
+      onCollaborateOutline({
+        mode,
+        title: beat.title,
+        prompt: `请围绕剧情节拍「${beat.title}」（张力值：${beat.tension}/100）检验节奏推进与结尾钩子设计，给出张力拉升建议或直接更新节拍细纲。`,
+      });
+    } else if (mode === "scene" && scene) {
+      onCollaborateOutline({
+        mode,
+        title: scene.title,
+        prompt: `请审视场景卡「${scene.title}」的视角人物、冲突目标与因果衔接，补充细节或推进章节细纲完善。`,
+      });
+    } else if (node) {
+      onCollaborateOutline({
+        mode: "outline_node",
+        title: node.title,
+        prompt: `请围绕${levelLabel(node.level)}「${node.title}」结合前后章纲与未收伏笔，细化事件因果链、拆分关键剧情节拍与冲突高潮。`,
+      });
+    }
+  };
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col w-full bg-[var(--bg-paper)] overflow-hidden">
+    <div
+      className={cn(
+        "flex-1 min-h-0 flex flex-col w-full bg-[var(--bg-paper)] overflow-hidden transition-shadow duration-500",
+        isSyncedHighlight && "ring-2 ring-inset ring-[var(--action-primary)]/45"
+      )}
+    >
       {/* Header Bar */}
       <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)]/80 bg-[var(--bg-surface)]/45 px-5 sm:px-7 py-2.5">
         <div className="flex items-center gap-2.5 min-w-0">
@@ -398,10 +442,26 @@ export function OutlineDetailPanel({
                 {CLUE_STATUS_LABELS[clue.status] || clue.status}
               </Badge>
             )}
+            {isSyncedHighlight && (
+              <Badge size="sm" variant="success" className="animate-pulse">
+                {t("detailPanel.aiSynced")}
+              </Badge>
+            )}
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+          {onCollaborateOutline && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              icon={<Sparkles className="w-3.5 h-3.5 text-[var(--action-primary)]" />}
+              onClick={handleTriggerAiOutline}
+            >
+              {t("detailPanel.aiOptimizeOutline")}
+            </Button>
+          )}
           {linkedChapter && (
             <Button
               type="button"

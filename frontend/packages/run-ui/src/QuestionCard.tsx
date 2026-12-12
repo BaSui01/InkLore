@@ -27,6 +27,17 @@ const EMPTY_DRAFT: QuestionDraft = {
   customText: "",
 };
 
+const FREE_TEXT_MAX_LENGTH = 8000;
+const CUSTOM_OPTION_MAX_LENGTH = 4000;
+
+interface ScalarValidationResult {
+  answer: string | string[];
+  valid: boolean;
+  errorReason?: "empty" | "too_long" | "invalid";
+  length?: number;
+  maxLength?: number;
+}
+
 function splitOptionLabel(text: string): { title: string; detail?: string } {
   const trimmed = text.trim();
   const match = /^([^（(]+?)\s*[（(]([^）)]+)[）)]$/.exec(trimmed);
@@ -45,7 +56,7 @@ function getChoiceValues(schema: ScalarOrArrayQuestionSchema): string[] | null {
 function buildEffectiveScalarAnswer(
   schema: ScalarOrArrayQuestionSchema,
   draft: QuestionDraft
-): { answer: string | string[]; valid: boolean } {
+): ScalarValidationResult {
   const choices = getChoiceValues(schema);
   if (schema.type === "array") {
     const orderedPresets = choices ? choices.filter((v) => draft.selected.includes(v)) : [];
@@ -53,8 +64,12 @@ function buildEffectiveScalarAnswer(
     const allowCustom = schema.allow_custom === true;
     const out = [...orderedPresets];
     if (allowCustom && draft.useCustom) {
-      if (!customTrimmed || [...customTrimmed].length > 1000) {
-        return { answer: out, valid: false };
+      const customLen = [...customTrimmed].length;
+      if (!customTrimmed) {
+        return { answer: out, valid: false, errorReason: "empty", length: 0, maxLength: CUSTOM_OPTION_MAX_LENGTH };
+      }
+      if (customLen > CUSTOM_OPTION_MAX_LENGTH) {
+        return { answer: out, valid: false, errorReason: "too_long", length: customLen, maxLength: CUSTOM_OPTION_MAX_LENGTH };
       }
       if (!out.includes(customTrimmed)) {
         out.push(customTrimmed);
@@ -62,7 +77,7 @@ function buildEffectiveScalarAnswer(
     }
     const minItems = schema.minItems ?? 0;
     const valid = out.length >= minItems && out.length <= schema.maxItems && out.length <= 20;
-    return { answer: out, valid };
+    return { answer: out, valid, errorReason: valid ? undefined : "invalid" };
   }
 
   if ("enum" in schema) {
@@ -70,15 +85,30 @@ function buildEffectiveScalarAnswer(
     if (allowCustom && draft.useCustom) {
       const trimmed = draft.customText.trim();
       const len = [...trimmed].length;
-      return { answer: trimmed, valid: len >= 1 && len <= 1500 };
+      if (len < 1) {
+        return { answer: trimmed, valid: false, errorReason: "empty", length: len, maxLength: CUSTOM_OPTION_MAX_LENGTH };
+      }
+      if (len > CUSTOM_OPTION_MAX_LENGTH) {
+        return { answer: trimmed, valid: false, errorReason: "too_long", length: len, maxLength: CUSTOM_OPTION_MAX_LENGTH };
+      }
+      return { answer: trimmed, valid: true, length: len, maxLength: CUSTOM_OPTION_MAX_LENGTH };
     }
     const picked = draft.selected[0] ?? "";
-    return { answer: picked, valid: picked !== "" && schema.enum.includes(picked) };
+    const valid = picked !== "" && schema.enum.includes(picked);
+    return { answer: picked, valid, errorReason: valid ? undefined : "empty" };
   }
 
+  const effectiveMax = FREE_TEXT_MAX_LENGTH;
   const len = [...draft.text].length;
+  const trimmedLen = [...draft.text.trim()].length;
   const minLen = schema.minLength ?? 0;
-  return { answer: draft.text, valid: len >= minLen && len <= schema.maxLength };
+  if (len > effectiveMax) {
+    return { answer: draft.text, valid: false, errorReason: "too_long", length: len, maxLength: effectiveMax };
+  }
+  if ((minLen > 0 && trimmedLen === 0) || len < minLen) {
+    return { answer: draft.text, valid: false, errorReason: "empty", length: len, maxLength: effectiveMax };
+  }
+  return { answer: draft.text, valid: true, length: len, maxLength: effectiveMax };
 }
 
 interface SingleChoiceEditorProps {
@@ -115,23 +145,48 @@ function SingleChoiceEditor({
   };
 
   if (!choices) {
+    const textLen = [...draft.text].length;
+    const isTextTooLong = textLen > FREE_TEXT_MAX_LENGTH;
     return (
-      <Textarea
-        aria-label={t("agentQuestion.text")}
-        placeholder={t("agentQuestion.textPlaceholder")}
-        rows={3}
-        disabled={disabled}
-        value={draft.text}
-        className="bg-[var(--bg-canvas)]/70 border-[var(--border-decorative)] focus:border-[var(--action-primary)] text-[13px] leading-relaxed"
-        onChange={(e) => {
-          const val = e.target.value;
-          onChange((prev) => ({ ...prev, text: val }));
-        }}
-        onCompositionStart={ime.handleCompositionStart}
-        onCompositionEnd={ime.handleCompositionEnd}
-      />
+      <div className="space-y-1.5">
+        <Textarea
+          aria-label={t("agentQuestion.text")}
+          placeholder={t("agentQuestion.textPlaceholder")}
+          rows={4}
+          disabled={disabled}
+          value={draft.text}
+          className={cn(
+            "max-h-64 resize-y bg-[var(--bg-canvas)]/70 border-[var(--border-decorative)] focus:border-[var(--action-primary)] text-[13px] leading-relaxed",
+            isTextTooLong && "border-[var(--status-danger)] focus:border-[var(--status-danger)]"
+          )}
+          onChange={(e) => {
+            const val = e.target.value;
+            onChange((prev) => ({ ...prev, text: val }));
+          }}
+          onCompositionStart={ime.handleCompositionStart}
+          onCompositionEnd={ime.handleCompositionEnd}
+        />
+        <div className="flex items-center justify-between gap-2">
+          {isTextTooLong ? (
+            <span role="alert" className="text-[11px] font-medium text-[var(--status-danger)]">
+              {t("agentQuestion.tooLong", textLen, FREE_TEXT_MAX_LENGTH)}
+            </span>
+          ) : null}
+          <span
+            className={cn(
+              "ml-auto text-[11px] tabular-nums",
+              isTextTooLong ? "font-medium text-[var(--status-danger)]" : "text-[var(--text-muted)]"
+            )}
+          >
+            {textLen} / {FREE_TEXT_MAX_LENGTH}
+          </span>
+        </div>
+      </div>
     );
   }
+
+  const customLen = [...draft.customText.trim()].length;
+  const isCustomTooLong = draft.useCustom && customLen > CUSTOM_OPTION_MAX_LENGTH;
 
   return (
     <div className="space-y-1.5" role={multiple ? "group" : "radiogroup"}>
@@ -308,8 +363,28 @@ function SingleChoiceEditor({
                 }}
                 onCompositionStart={ime.handleCompositionStart}
                 onCompositionEnd={ime.handleCompositionEnd}
-                className="w-full rounded-md border border-[var(--border-decorative)]/80 bg-[var(--bg-canvas)]/75 px-2.5 py-1.5 text-[12.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none transition-colors focus:border-[var(--action-primary)]"
+                className={cn(
+                  "w-full rounded-md border border-[var(--border-decorative)]/80 bg-[var(--bg-canvas)]/75 px-2.5 py-1.5 text-[12.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none transition-colors focus:border-[var(--action-primary)]",
+                  isCustomTooLong && "border-[var(--status-danger)] focus:border-[var(--status-danger)]"
+                )}
               />
+              {draft.useCustom && customLen > 0 ? (
+                <div className="flex items-center justify-between gap-2">
+                  {isCustomTooLong ? (
+                    <span role="alert" className="text-[11px] font-medium text-[var(--status-danger)]">
+                      {t("agentQuestion.tooLong", customLen, CUSTOM_OPTION_MAX_LENGTH)}
+                    </span>
+                  ) : null}
+                  <span
+                    className={cn(
+                      "ml-auto text-[11px] tabular-nums",
+                      isCustomTooLong ? "font-medium text-[var(--status-danger)]" : "text-[var(--text-muted)]"
+                    )}
+                  >
+                    {customLen} / {CUSTOM_OPTION_MAX_LENGTH}
+                  </span>
+                </div>
+              ) : null}
             </div>
           </div>
         ) : null}
@@ -598,10 +673,12 @@ export function QuestionCard({
                 className="flex flex-wrap items-center gap-1 border-b border-[var(--border-subtle)]/70 pb-2"
               >
                 {subQuestions.map((sub, idx) => {
-                  const done = buildEffectiveScalarAnswer(
+                  const subResult = buildEffectiveScalarAnswer(
                     sub.response_schema,
                     getDraft(sub.id)
-                  ).valid;
+                  );
+                  const done = subResult.valid;
+                  const tooLong = subResult.errorReason === "too_long";
                   const active = idx === safeTab;
                   const tabTitle = sub.tab_label.trim() || t("agentQuestion.tabFallback", idx + 1);
                   return (
@@ -640,7 +717,10 @@ export function QuestionCard({
                       ) : (
                         <span
                           aria-hidden="true"
-                          className="h-1.5 w-1.5 rounded-full bg-[var(--accent-gold)]/85"
+                          className={cn(
+                            "h-1.5 w-1.5 rounded-full",
+                            tooLong ? "bg-[var(--status-danger)]" : "bg-[var(--accent-gold)]/85"
+                          )}
                         />
                       )}
                     </button>

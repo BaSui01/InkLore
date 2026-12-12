@@ -693,8 +693,7 @@ export interface components {
         };
         KeyInput: {
             channel_id: components["schemas"]["UUID"];
-            /** @enum {string} */
-            protocol?: "openai" | "responses" | "anthropic" | "gemini" | "interactions" | "typesafe";
+            protocols: ("openai" | "responses" | "anthropic" | "gemini" | "interactions" | "typesafe")[];
             model_ids?: components["schemas"]["UUID"][];
             title: string;
             secret_ref?: components["schemas"]["KeySecretRef"];
@@ -710,8 +709,7 @@ export interface components {
             created_at: components["schemas"]["Timestamp"];
             updated_at: components["schemas"]["Timestamp"];
             channel_id: components["schemas"]["UUID"];
-            /** @enum {string} */
-            protocol?: "openai" | "responses" | "anthropic" | "gemini" | "interactions" | "typesafe";
+            protocols?: ("openai" | "responses" | "anthropic" | "gemini" | "interactions" | "typesafe")[];
             model_ids?: components["schemas"]["UUID"][];
             title: string;
             secret_ref: components["schemas"]["SecretRef"];
@@ -957,8 +955,7 @@ export interface components {
         };
         KeyUpdate: {
             channel_id: components["schemas"]["UUID"];
-            /** @enum {string} */
-            protocol?: "openai" | "responses" | "anthropic" | "gemini" | "interactions" | "typesafe";
+            protocols: ("openai" | "responses" | "anthropic" | "gemini" | "interactions" | "typesafe")[];
             model_ids?: components["schemas"]["UUID"][];
             title: string;
             secret_ref?: components["schemas"]["KeySecretRef"];

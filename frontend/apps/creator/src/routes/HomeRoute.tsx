@@ -51,6 +51,7 @@ import {
   resolveDefaultOrchestrator,
   resolveDefaultWorkflow,
   type OrchestrationSelectionMode,
+  type WorkbenchSettingsTab,
 } from "../features/agent-workbench";
 import { type HomePageView } from "../navigation";
 import "../components/home/home.css";
@@ -72,7 +73,7 @@ export interface HomeRouteProps {
     }
   ) => void;
   onNavigate: (view: "outline" | "worldview" | "analysis" | "knowledge", novelId?: string) => void;
-  onOpenAgentSettings?: () => void;
+  onOpenSettings?: (tab?: WorkbenchSettingsTab) => void;
 }
 
 const IDEA_DRAFT_KEY = "inklore.creator.home.idea_draft";
@@ -104,7 +105,7 @@ function HomePage({
   onNavigate,
   idea,
   onIdeaChange,
-  onOpenAgentSettings,
+  onOpenSettings,
 }: HomeRouteProps) {
   const { t, locale } = useI18n();
   const toast = useToast();
@@ -490,9 +491,6 @@ function HomePage({
             <h2 id="home-bookshelf-title" tabIndex={-1}>
               {compactRecent ? t("home.hub.recentBooks") : t("home.myBooks")}
             </h2>
-            <p>
-              {t("home.booksKicker")} · {t("home.booksDescription")}
-            </p>
           </div>
           <div className="home-section-actions">
             {compactRecent && novels.length > 0 && (
@@ -1050,7 +1048,7 @@ function HomePage({
           }}
           approvalMode={approvalMode}
           onSelectApprovalMode={setApprovalMode}
-          onOpenAgentSettings={onOpenAgentSettings}
+          onOpenAgentSettings={onOpenSettings ? () => onOpenSettings("agent") : undefined}
         />
         {renderBookshelfContent(true)}
       </>
@@ -1073,7 +1071,7 @@ function HomePage({
       <HomeHeader
         activePage={activePage}
         onSelectPage={onSelectPage}
-        onOpenAgentSettings={onOpenAgentSettings}
+        onOpenSettings={onOpenSettings}
       />
 
       <main id="home-main" className="home-main-stage" tabIndex={-1}>

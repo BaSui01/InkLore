@@ -6,18 +6,23 @@ import { AgentAvatarIcon, Button, cn } from '@inklore/ui';
 import type { WorkbenchSettingsTab } from './WorkbenchSettingsModal';
 import { taskKindLabel } from './agentWorkbenchHelpers';
 
+const NON_TERMINAL_RUN_STATUSES = new Set([
+  'queued',
+  'pending',
+  'ready',
+  'running',
+  'retry_wait',
+  'waiting_approval',
+  'waiting_clarification',
+  'cancelling',
+]);
+
 export interface AgentWorkbenchHeaderProps {
   definition?: CatalogDefinition | null;
   isDesktop: boolean;
   isFullWidth?: boolean;
   onToggleFullWidth?: () => void;
   isRunActive: boolean;
-  activeRunStatus: string | null;
-  isReconnecting: boolean;
-  hasActiveSubagent: boolean;
-  hasActiveTools: boolean;
-  hasTextBuffer: boolean;
-  leadNodePhase?: string;
   canStartNewSession: boolean;
   onStartNewSession: () => void;
   historyToggleRef: React.RefObject<HTMLButtonElement | null>;
@@ -27,9 +32,12 @@ export interface AgentWorkbenchHeaderProps {
   history: AgentRunSummary[];
   historyChecked: boolean;
   activeRunId?: string;
+  concurrentRuns?: AgentRunSummary[];
   onSelectHistoryRun: (runId: string) => void;
   onOpenSettings: (tab: WorkbenchSettingsTab) => void;
   onAttemptClose: () => void;
+  sessionTabs?: React.ReactNode;
+  topologyTrigger?: React.ReactNode;
 }
 
 export function AgentWorkbenchHeader({
@@ -38,12 +46,6 @@ export function AgentWorkbenchHeader({
   isFullWidth,
   onToggleFullWidth,
   isRunActive,
-  activeRunStatus,
-  isReconnecting,
-  hasActiveSubagent,
-  hasActiveTools,
-  hasTextBuffer,
-  leadNodePhase,
   canStartNewSession,
   onStartNewSession,
   historyToggleRef,
@@ -53,111 +55,68 @@ export function AgentWorkbenchHeader({
   history,
   historyChecked,
   activeRunId,
+  concurrentRuns = [],
   onSelectHistoryRun,
   onOpenSettings,
   onAttemptClose,
+  sessionTabs,
+  topologyTrigger,
 }: AgentWorkbenchHeaderProps) {
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
+
+  const activeRuns = concurrentRuns.filter((r) => NON_TERMINAL_RUN_STATUSES.has(r.status));
+  const archivedRuns = history.filter((r) => !NON_TERMINAL_RUN_STATUSES.has(r.status));
 
   return (
     <header
       className={cn(
-        'relative flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 sm:px-4',
+        'relative flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 sm:px-3.5',
         isDesktop ? 'h-10' : 'h-11'
       )}
     >
-      <div className='flex min-w-0 items-center gap-2'>
-        <AgentAvatarIcon
-          definitionKey={definition?.definition_key ?? 'chief_orchestrator'}
-          taskKinds={definition?.task_kinds}
-          size={18}
-          animated={isRunActive}
-        />
-        <h2 id='agent-workbench-title' className='truncate text-xs font-bold text-[var(--text-primary)]'>
-          {t('agentWorkbench.title')}
-        </h2>
-        {(() => {
-          if (!activeRunStatus) return null;
-          let badgeLabel = t(`agentState.${activeRunStatus}`);
-          let badgeTone: 'primary' | 'warning' | 'danger' | 'neutral' = 'primary';
-          let animateDot = isRunActive;
+      <h2 id='agent-workbench-title' className='sr-only'>
+        {t('agentWorkbench.title')}
+      </h2>
+      {sessionTabs ? (
+        <div className='flex min-w-0 flex-1 items-center gap-1.5'>
+          {sessionTabs}
+          {topologyTrigger}
+        </div>
+      ) : (
+        <div className='flex min-w-0 items-center gap-2'>
+          <AgentAvatarIcon
+            definitionKey={definition?.definition_key ?? 'chief_orchestrator'}
+            taskKinds={definition?.task_kinds}
+            size={16}
+            animated={isRunActive}
+          />
+          <span className='truncate text-xs font-semibold text-[var(--text-primary)]'>
+            {definition?.title || t('agentWorkbench.title')}
+          </span>
+        </div>
+      )}
 
-          if (isRunActive && isReconnecting) {
-            badgeLabel = '重连事件流';
-            badgeTone = 'warning';
-          } else if (activeRunStatus === 'waiting_clarification') {
-            badgeLabel = t('agentState.waiting_clarification');
-            badgeTone = 'warning';
-            animateDot = false;
-          } else if (activeRunStatus === 'waiting_approval') {
-            badgeLabel = t('agentState.waiting_approval');
-            badgeTone = 'warning';
-            animateDot = false;
-          } else if (activeRunStatus === 'queued') {
-            badgeLabel = t('agentState.queued');
-            badgeTone = 'neutral';
-          } else if (activeRunStatus === 'cancelling') {
-            badgeLabel = t('agentState.cancelling');
-            badgeTone = 'warning';
-          } else if (isRunActive) {
-            if (hasActiveSubagent) badgeLabel = '子代理执行中';
-            else if (hasActiveTools) badgeLabel = '调用工具中';
-            else if (hasTextBuffer) badgeLabel = '生成正文中';
-            else if (leadNodePhase === 'observe') badgeLabel = '整理结果中';
-            else badgeLabel = '思考中';
-            badgeTone = 'primary';
-          } else if (activeRunStatus === 'failed') {
-            badgeLabel = t('agentState.failed');
-            badgeTone = 'danger';
-            animateDot = false;
-          } else if (activeRunStatus === 'cancelled') {
-            badgeLabel = t('agentState.cancelled');
-            badgeTone = 'neutral';
-            animateDot = false;
-          } else {
-            return null;
-          }
+      <div className='flex shrink-0 items-center gap-1'>
+        {activeRuns.length > 0 ? (
+          <button
+            type='button'
+            onClick={onToggleHistoryMenu}
+            title={t('agentWorkbench.concurrentSection', activeRuns.length)}
+            className='inline-flex h-7 items-center gap-1 rounded-full border border-[var(--action-primary)]/30 bg-[var(--action-primary)]/10 px-2 text-[11px] font-semibold text-[var(--action-primary)] tabular-nums transition-colors hover:bg-[var(--action-primary)]/16 cursor-pointer'
+          >
+            <span className='h-1.5 w-1.5 rounded-full bg-[var(--action-primary)] animate-pulse' />
+            <span>{t('agentWorkbench.concurrentActive', activeRuns.length)}</span>
+          </button>
+        ) : null}
 
-          const toneClasses =
-            badgeTone === 'danger'
-              ? 'bg-[var(--status-danger-bg)] text-[var(--status-danger)]'
-              : badgeTone === 'warning'
-                ? 'bg-[var(--status-warning-bg)] text-[var(--status-warning)]'
-                : badgeTone === 'neutral'
-                  ? 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
-                  : 'bg-[var(--action-primary)]/10 text-[var(--action-primary)]';
-          const dotClasses =
-            badgeTone === 'danger'
-              ? 'bg-[var(--status-danger)]'
-              : badgeTone === 'warning'
-                ? 'bg-[var(--status-warning)]'
-                : badgeTone === 'neutral'
-                  ? 'bg-[var(--text-muted)]'
-                  : 'bg-[var(--action-primary)]';
-
-          return (
-            <span
-              data-testid='workbench-run-status-pill'
-              className={cn(
-                'inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold',
-                toneClasses
-              )}
-            >
-              <span className={cn('h-1.5 w-1.5 rounded-full', dotClasses, animateDot && 'animate-pulse')} />
-              <span>{badgeLabel}</span>
-            </span>
-          );
-        })()}
-      </div>
-      <div className='flex items-center gap-0.5'>
         <Button
           type='button'
           variant='ghost'
           size='icon'
           disabled={!canStartNewSession}
           onClick={onStartNewSession}
-          aria-label='新建会话'
-          title='新建空白会话'
+          aria-label={t('agentWorkbench.newSession')}
+          title={t('agentWorkbench.newSessionTip')}
         >
           <SquarePen size={14} />
         </Button>
@@ -167,8 +126,8 @@ export function AgentWorkbenchHeader({
             variant={isFullWidth ? 'secondary' : 'ghost'}
             size='icon'
             onClick={onToggleFullWidth}
-            aria-label={isFullWidth ? '退出全页展开' : '全页展开工作台'}
-            title={isFullWidth ? '退出全页展开' : '全页展开工作台'}
+            aria-label={isFullWidth ? t('agentWorkbench.exitFull') : t('agentWorkbench.expandFull')}
+            title={isFullWidth ? t('agentWorkbench.exitFull') : t('agentWorkbench.expandFull')}
           >
             {isFullWidth ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
           </Button>
@@ -179,8 +138,8 @@ export function AgentWorkbenchHeader({
           variant={historyMenuOpen ? 'secondary' : 'ghost'}
           size='icon'
           onClick={onToggleHistoryMenu}
-          aria-label='历史会话切换'
-          title='切换历史会话'
+          aria-label={t('agentWorkbench.historySwitch')}
+          title={t('agentWorkbench.historySwitchTip')}
         >
           <History size={14} />
         </Button>
@@ -189,8 +148,8 @@ export function AgentWorkbenchHeader({
           variant='ghost'
           size='icon'
           onClick={() => onOpenSettings('layout')}
-          aria-label='工作台设置'
-          title='工作台设置与模型偏好'
+          aria-label={t('agentWorkbench.settingsTip')}
+          title={t('agentWorkbench.settingsTip')}
         >
           <Settings size={14} />
         </Button>
@@ -198,13 +157,14 @@ export function AgentWorkbenchHeader({
           <X size={14} />
         </Button>
       </div>
+
       {historyMenuOpen ? (
         <div
           ref={historyPopoverRef}
-          className='absolute right-3 top-11 z-40 w-76 rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-surface)]/95 p-2 shadow-xl backdrop-blur-md space-y-1.5'
+          className='absolute right-3 top-11 z-40 w-80 max-w-[calc(100vw-24px)] rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-surface)]/95 p-2 shadow-xl backdrop-blur-md space-y-2'
         >
           <div className='flex items-center justify-between px-2 py-1 text-[11px] font-semibold text-[var(--text-muted)]'>
-            <span>最近会话记录</span>
+            <span>{t('agentWorkbench.historyRecent')}</span>
             <button
               type='button'
               disabled={isRunActive}
@@ -212,22 +172,52 @@ export function AgentWorkbenchHeader({
               className='inline-flex items-center gap-1 text-[var(--action-primary)] hover:underline disabled:opacity-45 cursor-pointer'
             >
               <SquarePen size={11} aria-hidden='true' />
-              <span>新建会话</span>
+              <span>{t('agentWorkbench.newSession')}</span>
             </button>
           </div>
+
+          {activeRuns.length > 0 ? (
+            <div className='space-y-1 border-b border-[var(--border-subtle)]/75 pb-2'>
+              <div className='px-2 text-[10.5px] font-semibold text-[var(--action-primary)]'>
+                {t('agentWorkbench.concurrentSection', activeRuns.length)}
+              </div>
+              {activeRuns.map((item) => (
+                <button
+                  key={item.id}
+                  type='button'
+                  onClick={() => onSelectHistoryRun(item.id)}
+                  className={cn(
+                    'flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11.5px] transition-colors cursor-pointer',
+                    activeRunId === item.id
+                      ? 'bg-[var(--action-primary)]/12 text-[var(--action-primary)] font-semibold'
+                      : 'hover:bg-[var(--bg-subtle)]/75 text-[var(--text-primary)]'
+                  )}
+                >
+                  <span className='flex min-w-0 items-center gap-2'>
+                    <span className='h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--action-primary)] animate-pulse' />
+                    <span className='truncate font-medium'>{taskKindLabel(item.task_kind, t)}</span>
+                  </span>
+                  <span className='shrink-0 text-[10.5px] font-medium text-[var(--text-muted)]'>
+                    {t(`agentState.${item.status}`)}
+                  </span>
+                </button>
+              ))}
+            </div>
+          ) : null}
+
           <div className='max-h-60 overflow-y-auto space-y-0.5'>
-            {history.length === 0 ? (
+            {archivedRuns.length === 0 && activeRuns.length === 0 ? (
               <p className='px-2 py-4 text-center text-[11px] text-[var(--text-muted)]'>
-                {historyChecked ? '暂无历史运行会话' : '正在加载历史会话...'}
+                {historyChecked ? t('agentWorkbench.historyEmpty') : t('agentWorkbench.historyLoading')}
               </p>
             ) : (
-              history.slice(0, 12).map((item) => {
+              archivedRuns.slice(0, 12).map((item) => {
                 const isSuccess = item.status === 'succeeded' || item.status === 'completed';
                 const isFailed = item.status === 'failed' || item.status === 'cancelled';
                 const timeStr = (() => {
                   const ts = Date.parse(item.created_at);
                   if (!Number.isFinite(ts)) return '';
-                  return new Date(ts).toLocaleString('zh-CN', {
+                  return new Date(ts).toLocaleString(locale === 'en-US' ? 'en-US' : 'zh-CN', {
                     month: '2-digit',
                     day: '2-digit',
                     hour: '2-digit',
@@ -258,15 +248,15 @@ export function AgentWorkbenchHeader({
                         )}
                       />
                       <span className='min-w-0'>
-                        <span className='block truncate font-medium'>{taskKindLabel(item.task_kind)}</span>
+                        <span className='block truncate font-medium'>{taskKindLabel(item.task_kind, t)}</span>
                         {timeStr ? (
-                          <span className='block font-mono text-[10px] text-[var(--text-muted)]'>
+                          <span className='block font-mono text-[10.5px] text-[var(--text-muted)]'>
                             {timeStr}
                           </span>
                         ) : null}
                       </span>
                     </span>
-                    <span className='shrink-0 text-[10px] font-medium text-[var(--text-muted)]'>
+                    <span className='shrink-0 text-[10.5px] font-medium text-[var(--text-muted)]'>
                       {t(`agentState.${item.status}`)}
                     </span>
                   </button>

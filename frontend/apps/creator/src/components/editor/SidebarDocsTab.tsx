@@ -1,21 +1,24 @@
-import React, { useMemo, useState } from "react";
-import { FileCode2, Image as ImageIcon, Pencil, Pin, Plus, Trash2 } from "lucide-react";
+import React, { useMemo, useRef, useState } from "react";
+import { ChevronRight, FileCode2, FileUp, Image as ImageIcon, Pencil, Pin, Plus, Search, Sparkles, Trash2 } from "lucide-react";
 import {
   AuthenticatedImage,
   Badge,
   Button,
   ConfirmDialog,
+  Drawer,
+  ErrorPresenter,
   Input,
   Modal,
   SegmentedControl,
   Textarea,
   cn,
+  useImeComposition,
   useToast,
 } from "@inklore/ui";
 import { getApiSDK, reportSafeDiagnostic, safeErrorText } from "@inklore/transport";
 import { useTranslation } from "@inklore/i18n";
 import { useWorkspaceSync } from "../../context/WorkspaceSyncContext";
-import { KnowledgeCategory, KnowledgeDoc, MediaAsset } from "@inklore/contracts";
+import type { KnowledgeCategory, KnowledgeDoc, KnowledgeSearchResult, MediaAsset } from "@inklore/contracts";
 import { isCenterSelectionActive, type CenterWorkspaceSelection } from "./workspaceSelection";
 
 export type DocsSubTab = "knowledge" | "media";
@@ -122,6 +125,17 @@ export function SidebarDocsTab({
   const [deletingMedia, setDeletingMedia] = useState<MediaAsset | null>(null);
   const [mediaDeleting, setMediaDeleting] = useState(false);
   const [failedMediaIds, setFailedMediaIds] = useState<Record<string, boolean>>({});
+
+  // Import & Semantic Retrieval Drawer
+  const importFileRef = useRef<HTMLInputElement | null>(null);
+  const testIme = useImeComposition();
+  const [searchDrawerOpen, setSearchDrawerOpen] = useState(false);
+  const [searchScope, setSearchScope] = useState<"novel" | "global">("novel");
+  const [testQuery, setTestQuery] = useState("");
+  const [testPinnedOnly, setTestPinnedOnly] = useState(false);
+  const [searching, setSearching] = useState(false);
+  const [searchResult, setSearchResult] = useState<KnowledgeSearchResult | null>(null);
+  const [searchError, setSearchError] = useState<unknown>(null);
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
 
@@ -273,6 +287,65 @@ export function SidebarDocsTab({
     }
   };
 
+  const handleImportTextFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    try {
+      const rawText = await file.text();
+      setEditingDoc(null);
+      setDocTitle(file.name.replace(/\.(txt|md)$/i, "").slice(0, 120));
+      setDocCategory("research");
+      setDocScope("novel");
+      setDocPinned(false);
+      setDocTags("");
+      setDocSourceUrl("");
+      setDocContent(rawText.slice(0, 200000));
+      setDocModalOpen(true);
+    } catch (err) {
+      reportSafeDiagnostic("creator.sidebar_import_doc_failed", err);
+      toast.error(safeErrorText(err, t));
+    }
+  };
+
+  const handleRunSearchTest = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const q = testQuery.trim();
+    if (!q || searching) return;
+    setSearching(true);
+    setSearchError(null);
+    try {
+      const res = await api.content.searchKnowledge({
+        novel_id: searchScope === "novel" ? effectiveNovelId : null,
+        query: q,
+        pinned_only: testPinnedOnly || undefined,
+        limit: 10,
+      });
+      setSearchResult(res);
+    } catch (err) {
+      setSearchError(err);
+    } finally {
+      setSearching(false);
+    }
+  };
+
+  const handleSelectHitDoc = async (docId: string) => {
+    const existing = docs.find((d) => d.id === docId);
+    if (existing) {
+      onSelectCenter?.({ kind: "knowledge_doc", id: existing.id });
+      setSearchDrawerOpen(false);
+      return;
+    }
+    try {
+      const loaded = await api.content.getKnowledgeDoc(docId);
+      onDocsChange((prev) => (prev.some((d) => d.id === loaded.id) ? prev : [loaded, ...prev]));
+      onSelectCenter?.({ kind: "knowledge_doc", id: loaded.id });
+      setSearchDrawerOpen(false);
+    } catch (err) {
+      setSearchError(err);
+    }
+  };
+
   return (
     <div className="space-y-2.5">
       <SegmentedControl
@@ -287,15 +360,71 @@ export function SidebarDocsTab({
         ]}
       />
 
+      <button
+        type="button"
+        onClick={() => onSelectCenter?.({ kind: "inspiration" })}
+        style={{
+          background: isCenterSelectionActive(centerSelection, "inspiration")
+            ? "linear-gradient(135deg, color-mix(in srgb, var(--action-primary) 16%, var(--bg-paper)), color-mix(in srgb, var(--action-primary) 6%, var(--bg-surface)))"
+            : "linear-gradient(135deg, color-mix(in srgb, var(--action-primary) 10%, var(--bg-paper)), var(--bg-surface))",
+        }}
+        className={cn(
+          "group w-full flex items-center justify-between gap-2 rounded-xl border px-2.5 py-2 text-left transition-all cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-[var(--action-primary)]/40",
+          isCenterSelectionActive(centerSelection, "inspiration")
+            ? "border-[var(--action-primary)] shadow-xs"
+            : "border-[var(--action-primary)]/28 hover:border-[var(--action-primary)]/70"
+        )}
+      >
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="w-6 h-6 rounded-lg bg-[var(--action-primary)]/12 text-[var(--action-primary)] flex items-center justify-center shrink-0">
+            <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+          </span>
+          <span className="text-xs font-semibold text-[var(--text-primary)] truncate">
+            灵感拆书
+          </span>
+        </div>
+        <ChevronRight
+          className="w-3.5 h-3.5 text-[var(--text-muted)] group-hover:text-[var(--action-primary)] shrink-0 transition-transform group-hover:translate-x-0.5"
+          aria-hidden="true"
+        />
+      </button>
+
       {subTab === "knowledge" && (
         <div className="space-y-2">
-          <div className="flex items-center justify-between px-1">
-            <span className="text-[11px] font-semibold text-[var(--text-muted)] tabular-nums">
-              作品与全局资料 ({filteredDocs.length})
+          <div className="flex items-center justify-between gap-1 px-1">
+            <span className="text-[11px] font-semibold text-[var(--text-muted)] tabular-nums truncate">
+              资料 ({filteredDocs.length})
             </span>
-            <Button size="sm" variant="ghost" icon={<Plus className="w-3 h-3" />} onClick={openCreateDoc} className="h-6 px-2 text-[11px] text-[var(--action-primary)]">
-              新增文档
-            </Button>
+            <div className="flex items-center gap-0.5 shrink-0">
+              <input
+                ref={importFileRef}
+                type="file"
+                accept=".txt,.md,text/plain,text/markdown"
+                className="hidden"
+                onChange={(e) => void handleImportTextFile(e)}
+              />
+              <button
+                type="button"
+                onClick={() => importFileRef.current?.click()}
+                title={t("knowledge.importFile")}
+                aria-label={t("knowledge.importFile")}
+                className="h-6 w-6 rounded-md flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
+              >
+                <FileUp className="w-3 h-3" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setSearchDrawerOpen(true)}
+                title={t("knowledge.testSearchBtn")}
+                aria-label={t("knowledge.testSearchBtn")}
+                className="h-6 w-6 rounded-md flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
+              >
+                <Search className="w-3 h-3" aria-hidden="true" />
+              </button>
+              <Button size="sm" variant="ghost" icon={<Plus className="w-3 h-3" />} onClick={openCreateDoc} className="h-6 px-2 text-[11px] text-[var(--action-primary)]">
+                新增文档
+              </Button>
+            </div>
           </div>
           {loading && docs.length === 0 ? (
             <div className="p-4 text-center text-xs text-[var(--text-muted)]">{t("common.loading")}</div>
@@ -629,6 +758,150 @@ export function SidebarDocsTab({
         title="确认删除视觉素材？"
         description={deletingMedia ? `将软删除素材（${mediaKindLabel(deletingMedia.kind)}）。` : undefined}
       />
+
+      {/* Semantic Retrieval Hit Test Drawer */}
+      <Drawer
+        open={searchDrawerOpen}
+        onClose={() => setSearchDrawerOpen(false)}
+        size="lg"
+        title={t("knowledge.testSearchBtn")}
+        subtitle={searchScope === "novel" ? t("knowledge.scope.novel") : t("knowledge.scope.global")}
+      >
+        <div className="space-y-4">
+          <form onSubmit={(e) => void handleRunSearchTest(e)} className="space-y-3">
+            <div className="flex items-center gap-2">
+              <div className="relative flex-1">
+                <Search
+                  className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                  aria-hidden="true"
+                />
+                <input
+                  type="text"
+                  value={testQuery}
+                  onChange={(e) => setTestQuery(e.target.value)}
+                  onCompositionStart={testIme.handleCompositionStart}
+                  onCompositionEnd={testIme.handleCompositionEnd}
+                  onKeyDown={(e) => {
+                    if (testIme.shouldBlockKeyAction(e)) return;
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      void handleRunSearchTest();
+                    }
+                  }}
+                  placeholder={t("knowledge.testSearchPh")}
+                  aria-label={t("knowledge.testSearchPh")}
+                  className="w-full h-10 pl-9 pr-3 rounded-lg border border-[var(--border-decorative)] bg-[var(--bg-paper)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--focus-ring)]/25 focus:border-[var(--action-primary)]"
+                />
+              </div>
+              <Button
+                type="submit"
+                size="sm"
+                variant="primary"
+                loading={searching}
+                disabled={!testQuery.trim()}
+              >
+                {t("knowledge.testSearchRun")}
+              </Button>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <SegmentedControl
+                  size="sm"
+                  ariaLabel={t("knowledge.title")}
+                  value={searchScope}
+                  onChange={setSearchScope}
+                  options={[
+                    { value: "novel", label: t("knowledge.scope.novel") },
+                    { value: "global", label: t("knowledge.scope.global") },
+                  ]}
+                />
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={testPinnedOnly}
+                  onClick={() => setTestPinnedOnly((prev) => !prev)}
+                  className={cn(
+                    "inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 transition-colors cursor-pointer",
+                    testPinnedOnly
+                      ? "border-[var(--accent-gold)] bg-[var(--accent-gold-subtle)] text-[var(--accent-gold-text)] font-medium"
+                      : "border-[var(--border-decorative)] bg-[var(--bg-paper)] text-[var(--text-secondary)]"
+                  )}
+                >
+                  <Pin className="w-3 h-3" aria-hidden="true" />
+                  <span>{t("knowledge.pinned.true")}</span>
+                </button>
+              </div>
+
+              {searchResult && (
+                <Badge size="sm" variant="info">
+                  {searchResult.mode}
+                </Badge>
+              )}
+            </div>
+          </form>
+
+          {searchError != null && (
+            <ErrorPresenter
+              error={searchError}
+              variant="inline"
+              onRetry={() => void handleRunSearchTest()}
+            />
+          )}
+
+          {searchResult && (
+            <div className="space-y-2.5">
+              {searchResult.hits.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-[var(--border-decorative)] bg-[var(--bg-paper)] p-6 text-center text-xs text-[var(--text-muted)]">
+                  {t("knowledge.empty")}
+                </div>
+              ) : (
+                searchResult.hits.map((hit) => (
+                  <button
+                    key={`${hit.doc_id}:${hit.chunk_index}`}
+                    type="button"
+                    onClick={() => void handleSelectHitDoc(hit.doc_id)}
+                    className="w-full text-left rounded-xl border border-[var(--border-decorative)] bg-[var(--bg-paper)] p-3.5 space-y-2 hover:border-[var(--action-primary)] transition-colors cursor-pointer"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-[var(--text-primary)]">
+                        {hit.title}
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <Badge size="sm" variant="secondary">
+                          {hit.source}
+                        </Badge>
+                        <span className="font-mono text-[11px] tabular-nums text-[var(--action-primary)] font-semibold">
+                          {hit.score.toFixed(4)}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Badge size="sm" variant="default">
+                        {t(`knowledge.category.${hit.category}`)}
+                      </Badge>
+                      <span className="text-[11px] font-mono text-[var(--text-muted)]">
+                        #{hit.chunk_index}
+                      </span>
+                      {hit.pinned && (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-[var(--accent-gold)]/50 bg-[var(--accent-gold-subtle)] px-2 py-0.5 text-[10px] font-semibold text-[var(--accent-gold-text)]">
+                          <Pin className="w-2.5 h-2.5" aria-hidden="true" />
+                          {t("knowledge.badgePinned")}
+                        </span>
+                      )}
+                    </div>
+
+                    <p className="text-xs leading-relaxed text-[var(--text-secondary)] whitespace-pre-wrap">
+                      {hit.snippet}
+                    </p>
+                  </button>
+                ))
+              )}
+            </div>
+          )}
+        </div>
+      </Drawer>
     </div>
   );
 }

@@ -6,9 +6,11 @@ import {
   CheckCircle2,
   ChevronRight,
   ChevronsUpDown,
+  Globe,
   ShieldCheck,
 } from 'lucide-react';
 import type { ToolCompletedPayload, ToolGuardDecidedPayload } from '@inklore/contracts';
+import { useTranslation } from '@inklore/i18n';
 import { AgentAvatarIcon, Badge, cn } from '@inklore/ui';
 import { AgentMotionIcon, type MotionIconKind } from './AgentMotionIcons';
 import type { AgentMotionPack } from '../types';
@@ -40,159 +42,55 @@ export interface ToolExecutionTimelineProps {
   hideAgentPrefix?: boolean;
 }
 
-const ARG_FIELD_LABELS: Record<string, string> = {
-  action: '操作类型',
-  title: '标题',
-  volume_title: '分卷名',
-  name: '名称',
-  query: '检索词',
-  keyword: '关键词',
-  novel_id: '作品 ID',
-  chapter_id: '章节 ID',
-  volume_id: '分卷 ID',
-  node_id: '节点 ID',
-  parent_id: '父节点 ID',
-  doc_id: '文档 ID',
-  entity_id: '实体 ID',
-  relation_id: '关系 ID',
-  subject_id: '主体 ID',
-  subject_name: '主体实体',
-  object_id: '客体 ID',
-  object_name: '客体实体',
-  predicate: '关系谓词',
-  relation_type: '关系类型',
-  weight: '羁绊强度',
-  relations: '批量关系',
-  agent_key: '目标子智能体',
-  task_prompt: '委派任务',
-  context_summary: '交接上下文',
-  role_filter: '角色筛选',
-  role_type: '角色定位',
-  category: '分类',
-  genre: '题材',
-  scope: '范围',
-  level: '层级',
-  status: '状态',
-  summary: '摘要',
-  synopsis: '简介',
-  description: '说明',
-  content: '内容预览',
-  outline_summary: '章纲摘要',
-  chapter_summary: '章节摘要',
-  prompt: '提示词',
-  url: '目标地址',
-  tags: '标签',
-  limit: '条数上限',
-  target_words: '目标字数',
-  clue_id: '伏笔 ID',
-  clue_status: '伏笔状态',
-  planned_reveal_node_id: '计划回收节点',
-  planted_node_id: '埋设节点',
-  to_status: '目标状态',
-  reason: '原因',
-  story_time: '故事时间锚点',
-  change_summary: '变更说明',
-  expected_revision: '期望版本',
-  position: '排序位置',
-  pinned: '置顶状态',
-  min_words: '最低字数',
-  max_words: '字数上限',
-  current_words: '当前字数',
-  word_count: '字数统计',
-  revision: '版本号',
-  mode: '读取模式',
-};
+const HIDDEN_TECH_KEYS = new Set([
+  'novel_id',
+  'chapter_id',
+  'volume_id',
+  'node_id',
+  'parent_id',
+  'doc_id',
+  'entity_id',
+  'relation_id',
+  'subject_id',
+  'object_id',
+  'clue_id',
+  'sub_node_id',
+  'planned_reveal_node_id',
+  'planted_node_id',
+  'expected_revision',
+  'source_revision',
+  'revision',
+  'world_revision',
+  'tool_key',
+  'invocation_id',
+  'agent_key',
+  'target_resource_id',
+  'bound_to_run',
+]);
 
-const ERROR_CODE_LABELS: Record<string, string> = {
-  'agent.tool_arguments_invalid': '参数校验未通过',
-  'agent.execution_outcome_unknown': '执行状态未知',
-  'agent.tool_failed': '工具执行失败',
-  'agent.timeout': '执行超时',
-  'agent.cancelled': '任务已取消',
-  'agent.budget_exceeded': '超出预算上限',
-  'llm.wallet_insufficient': '余额不足',
-  'llm.budget_exceeded': '配额预算不足',
-  'outline.validation_failed': '大纲参数校验未通过',
-  'outline.invalid_state': '大纲状态流转无效',
-  'outline.version_conflict': '大纲版本冲突',
-  'outline.not_found': '未找到大纲或伏笔',
-  'content.validation_failed': '内容参数校验未通过',
-  'content.version_conflict': '章节版本冲突',
-  'worldview.validation_failed': '世界观参数校验未通过',
-  'worldview.version_conflict': '世界观版本冲突',
-};
+const UUID_VALUE_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-const RESULT_FIELD_LABELS: Record<string, string> = {
-  ok: '执行状态',
-  action: '操作',
-  novel_id: '作品 ID',
-  chapter_id: '章节 ID',
-  doc_id: '文档 ID',
-  sub_node_id: '子节点 ID',
-  bound_to_run: '绑定当前会话',
-  count: '数量',
-  revision: '版本号',
-  world_revision: '世界观版本',
-  agent_key: '子智能体键名',
-  agent_title: '子智能体名称',
-  model_used: '使用模型',
-  reasoning_effort: '思考强度',
-  scope: '范围',
-  title: '标题',
-  message: '说明',
-  summary: '返回摘要',
-  error: '错误信息',
-  error_code: '错误码',
-  novel: '作品信息',
-  chapter: '章节信息',
-  volume: '分卷信息',
-  volumes: '分卷列表',
-  chapters: '章节列表',
-  subagents: '可用子智能体',
-  entities: '实体列表',
-  relations: '关系列表',
-  relation: '关系链路',
-  unlinked_entities: '未连线实体',
-  saved_count: '保存条数',
-  relations_count: '关系总数',
-  deleted: '已删除',
-  operation: '执行动作',
-  facts: '事实条目',
-  nodes: '大纲节点',
-  clues: '伏笔列表',
-  beats: '节拍列表',
-  scenes: '场景列表',
-  hits: '检索命中',
-  docs: '知识库文档',
-  doc: '文档详情',
-  text: '文本输出',
-};
+type TranslateFn = (key: string, ...args: Array<string | number>) => string;
 
-const ACTION_VALUE_LABELS: Record<string, string> = {
-  get: '读取',
-  read: '读取',
-  list: '列表',
-  query: '检索',
-  search: '搜索',
-  create: '创建',
-  update: '更新',
-  update_meta: '更新元信息',
-  upsert_volume: '保存分卷',
-  write_draft: '写入草稿',
-  upsert_node: '保存大纲节点',
-  upsert_beat: '保存节拍',
-  upsert_scene: '保存场景',
-  upsert_clue: '保存伏笔',
-  upsert_character: '保存角色',
-  upsert_lore: '保存设定',
-  upsert_relation: '维护关系',
-  batch_upsert_relations: '批量维护关系',
-  delete_relation: '删除关系',
-  check_facts: '校验事实',
-  save_note: '保存笔记',
-  created: '新建',
-  updated: '更新',
-};
+function translateField(t: TranslateFn, key: string): string {
+  const i18nKey = `agentField.${key}`;
+  const val = t(i18nKey);
+  return val && val !== i18nKey ? val : key.replace(/_/g, ' ');
+}
+
+function translateAction(t: TranslateFn, action: string): string {
+  const clean = action.trim();
+  const i18nKey = `agentAction.${clean.toLowerCase()}`;
+  const val = t(i18nKey);
+  return val && val !== i18nKey ? val : clean;
+}
+
+function translateErrorCode(t: TranslateFn, errorCode?: string | null): string {
+  if (!errorCode) return t('agentError.fallback');
+  const i18nKey = `agentError.${errorCode}`;
+  const val = t(i18nKey);
+  return val && val !== i18nKey ? val : t('agentError.fallback');
+}
 
 export function resolveActionFromPreviews(
   argsPreview?: Record<string, unknown>,
@@ -219,6 +117,7 @@ type ToolGlyphKind =
   | 'delete'
   | 'ask'
   | 'web'
+  | 'web_fetch'
   | 'generic';
 
 function resolveToolGlyphKind(
@@ -263,7 +162,9 @@ function resolveToolGlyphKind(
     case 'ask_user':
       return { kind: 'ask', color: 'var(--status-warning)' };
     case 'web_research':
-      return { kind: 'web', color: 'var(--status-info)' };
+      return action === 'fetch'
+        ? { kind: 'web_fetch', color: 'var(--accent-gold-text)' }
+        : { kind: 'web', color: 'var(--status-info)' };
     default:
       return { kind: 'generic', color: 'var(--text-secondary)' };
   }
@@ -397,6 +298,22 @@ function ToolGlyph({
           <circle cx='8' cy='10.8' r='0.7' fill={stroke} />
         </svg>
       );
+    case 'web':
+      return (
+        <svg {...props}>
+          <circle cx='8' cy='8' r='5.4' stroke={stroke} strokeWidth='1.3' fill={stroke} fillOpacity='0.08' />
+          <ellipse cx='8' cy='8' rx='2.4' ry='5.4' stroke={stroke} strokeWidth='1.15' />
+          <path d='M3 6.2H13M3 9.8H13' stroke={stroke} strokeWidth='1.1' strokeLinecap='round' />
+        </svg>
+      );
+    case 'web_fetch':
+      return (
+        <svg {...props}>
+          <rect x='2.8' y='2.8' width='8.4' height='10.4' rx='1.8' stroke={stroke} strokeWidth='1.3' fill={stroke} fillOpacity='0.08' />
+          <path d='M5 6.2H8.8M5 8.8H7.8' stroke={stroke} strokeWidth='1.2' strokeLinecap='round' />
+          <path d='M10.2 5.8L13.4 2.6M11 2.6H13.4V5' stroke={stroke} strokeWidth='1.3' strokeLinecap='round' strokeLinejoin='round' />
+        </svg>
+      );
     default:
       return (
         <svg {...props}>
@@ -413,58 +330,300 @@ function formatDuration(ms?: number): string | null {
   return `${(ms / 1000).toFixed(1)}s`;
 }
 
-function formatScalarValue(key: string, val: unknown): string {
+function formatScalarValue(key: string, val: unknown, t: TranslateFn): string {
   if (val === null || val === undefined) return '—';
-  if (typeof val === 'boolean') return val ? '是' : '否';
+  if (typeof val === 'boolean') return val ? t('agentApproval.booleanYes') : t('agentApproval.booleanNo');
   if (typeof val === 'number') return String(val);
   if (typeof val === 'string') {
-    if (key === 'action') {
-      return ACTION_VALUE_LABELS[val] ?? val;
+    if (key === 'action' || key === 'operation') {
+      return translateAction(t, val);
     }
     if (key === 'error_code') {
-      return ERROR_CODE_LABELS[val] ?? val;
+      return translateErrorCode(t, val);
     }
     return val;
   }
   return JSON.stringify(val);
 }
 
+function formatProviderDisplay(raw?: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const clean = raw.trim().toLowerCase();
+  if (!clean) return '';
+  const map: Record<string, string> = {
+    tavily: 'Tavily',
+    exa: 'Exa',
+    bocha: '博查',
+    serper: 'Serper',
+    brave: 'Brave',
+    searxng: 'SearXNG',
+    wikipedia: 'Wikipedia',
+    duckduckgo: 'DuckDuckGo',
+    jina: 'Jina',
+    firecrawl: 'Firecrawl',
+    anysearch: 'AnySearch',
+  };
+  return map[clean] ?? raw.trim();
+}
+
+function safeExternalHref(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function extractDomainLabel(rawUrl: string): string {
+  try {
+    return new URL(rawUrl).hostname.replace(/^www\./i, '');
+  } catch {
+    return rawUrl;
+  }
+}
+
+function WebSearchResultList({
+  preview,
+  argQuery,
+}: {
+  preview?: Record<string, unknown>;
+  argQuery?: string;
+}) {
+  const providerLabel = formatProviderDisplay(preview?.provider);
+  const query =
+    (typeof preview?.query === 'string' && preview.query.trim()) ||
+    (argQuery && argQuery.trim()) ||
+    '';
+  const rawResults = Array.isArray(preview?.results) ? preview.results : [];
+  const totalCount =
+    typeof preview?.results_count === 'number' ? preview.results_count : rawResults.length;
+
+  const items = rawResults
+    .map((item) => {
+      if (!item || typeof item !== 'object') return null;
+      const rec = item as Record<string, unknown>;
+      const href = safeExternalHref(rec.url);
+      const title = typeof rec.title === 'string' && rec.title.trim() ? rec.title.trim() : href || '未知网页';
+      const snippet = typeof rec.snippet === 'string' ? rec.snippet.trim() : '';
+      return { href, title, snippet, domain: href ? extractDomainLabel(href) : '' };
+    })
+    .filter((v): v is { href: string | null; title: string; snippet: string; domain: string } => Boolean(v));
+
+  return (
+    <div className='space-y-2'>
+      <div className='flex flex-wrap items-center justify-between gap-2 text-[10.5px]'>
+        <div className='flex min-w-0 items-center gap-1.5'>
+          {providerLabel ? (
+            <span className='inline-flex items-center gap-1 rounded-full bg-[var(--bg-subtle)] px-2 py-0.5 font-medium text-[var(--text-primary)]'>
+              <Globe size={10} className='text-[var(--status-info)]' aria-hidden='true' />
+              {providerLabel}
+            </span>
+          ) : null}
+          {query ? (
+            <span className='truncate text-[var(--text-secondary)]' title={query}>
+              检索词：{query}
+            </span>
+          ) : null}
+        </div>
+        {totalCount > 0 ? (
+          <span className='shrink-0 rounded-full bg-[var(--status-success-bg)] px-2 py-0.5 font-medium text-[var(--status-success)] tabular-nums'>
+            命中 {totalCount} 条
+          </span>
+        ) : null}
+      </div>
+
+      {items.length > 0 ? (
+        <div className='space-y-1.5'>
+          {items.map((item, idx) => {
+            const inner = (
+              <div className='flex items-start justify-between gap-2'>
+                <div className='min-w-0 flex-1 space-y-0.5'>
+                  <div className='flex flex-wrap items-center gap-1.5'>
+                    {item.domain ? (
+                      <span className='shrink-0 rounded bg-[var(--bg-subtle)] px-1.5 py-px font-mono text-[9.5px] text-[var(--text-muted)]'>
+                        {item.domain}
+                      </span>
+                    ) : null}
+                    <span className='truncate font-medium text-[11px] text-[var(--text-primary)] group-hover/src:text-[var(--action-primary)]'>
+                      {item.title}
+                    </span>
+                  </div>
+                  {item.snippet ? (
+                    <p className='line-clamp-2 text-[10.5px] leading-relaxed text-[var(--text-secondary)]'>
+                      {item.snippet}
+                    </p>
+                  ) : null}
+                </div>
+                {item.href ? (
+                  <ArrowUpRight
+                    size={12}
+                    className='mt-0.5 shrink-0 text-[var(--text-muted)] transition-transform duration-150 group-hover/src:translate-x-0.5 group-hover/src:-translate-y-0.5 group-hover/src:text-[var(--action-primary)]'
+                    aria-hidden='true'
+                  />
+                ) : null}
+              </div>
+            );
+
+            return item.href ? (
+              <a
+                key={`${item.href}-${idx}`}
+                href={item.href}
+                target='_blank'
+                rel='noopener noreferrer'
+                className='group/src block rounded-md border border-[var(--border-subtle)]/75 bg-[var(--bg-subtle)]/35 px-2.5 py-2 transition-colors hover:border-[var(--action-primary)]/40 hover:bg-[var(--bg-subtle)]/70 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--action-primary)]/40'
+              >
+                {inner}
+              </a>
+            ) : (
+              <div
+                key={`item-${idx}`}
+                className='rounded-md border border-[var(--border-subtle)]/75 bg-[var(--bg-subtle)]/35 px-2.5 py-2'
+              >
+                {inner}
+              </div>
+            );
+          })}
+          {totalCount > items.length ? (
+            <div className='px-1 text-[10px] text-[var(--text-muted)]'>
+              已展示前 {items.length} 条精选来源（共 {totalCount} 条结果已供模型阅读）
+            </div>
+          ) : null}
+        </div>
+      ) : (
+        <div className='rounded-md border border-dashed border-[var(--border-subtle)] px-2.5 py-2 text-[10.5px] text-[var(--text-muted)]'>
+          该历史记录未保存明细列表，新发起的联网检索将完整呈现来源标题、链接与正文摘录。
+        </div>
+      )}
+    </div>
+  );
+}
+
+function WebFetchResultCard({
+  preview,
+  argUrl,
+}: {
+  preview?: Record<string, unknown>;
+  argUrl?: string;
+}) {
+  const href = safeExternalHref(preview?.url) ?? safeExternalHref(argUrl);
+  const title = typeof preview?.title === 'string' && preview.title.trim() ? preview.title.trim() : '';
+  const excerpt =
+    (typeof preview?.excerpt === 'string' && preview.excerpt.trim()) ||
+    (typeof preview?.content === 'string' && preview.content.trim()) ||
+    '';
+  const contentLen = typeof preview?.content_length === 'number' ? preview.content_length : 0;
+  const truncated = preview?.truncated === true;
+
+  return (
+    <div className='space-y-2'>
+      <div className='flex flex-wrap items-center justify-between gap-2 text-[10.5px]'>
+        {href ? (
+          <a
+            href={href}
+            target='_blank'
+            rel='noopener noreferrer'
+            className='inline-flex min-w-0 max-w-full items-center gap-1.5 font-medium text-[var(--action-primary)] hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--action-primary)]/40'
+          >
+            <span className='shrink-0 rounded bg-[var(--bg-subtle)] px-1.5 py-px font-mono text-[9.5px] text-[var(--text-muted)]'>
+              {extractDomainLabel(href)}
+            </span>
+            <span className='truncate'>{title || href}</span>
+            <ArrowUpRight size={11} className='shrink-0' aria-hidden='true' />
+          </a>
+        ) : (
+          <span className='truncate font-medium text-[var(--text-primary)]'>{title || '网页内容'}</span>
+        )}
+        <div className='flex shrink-0 items-center gap-1.5'>
+          {contentLen > 0 ? (
+            <span className='rounded-full bg-[var(--bg-subtle)] px-2 py-0.5 font-mono text-[10px] text-[var(--text-muted)] tabular-nums'>
+              {contentLen} 字
+            </span>
+          ) : null}
+          {truncated ? (
+            <span className='rounded-full bg-[var(--bg-subtle)] px-2 py-0.5 text-[10px] text-[var(--text-muted)]'>
+              已截断精简
+            </span>
+          ) : null}
+        </div>
+      </div>
+      {excerpt ? (
+        <div className='rounded-md border border-[var(--border-subtle)]/70 bg-[var(--bg-subtle)]/40 px-2.5 py-2 text-[11px] leading-relaxed text-[var(--text-secondary)] whitespace-pre-wrap'>
+          {excerpt}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function renderArrayPreview(arr: unknown[]): React.ReactNode {
   if (arr.length === 0) {
-    return <span className='text-[var(--text-muted)]'>空（0 项）</span>;
+    return <span className='text-[var(--text-muted)]'>—</span>;
+  }
+  const hasObjects = arr.some((item) => item && typeof item === 'object');
+  if (hasObjects) {
+    return (
+      <div className='space-y-1'>
+        {arr.map((item, idx) => {
+          if (!item || typeof item !== 'object') {
+            return (
+              <div key={idx} className='text-[10.5px] text-[var(--text-muted)]'>
+                {String(item)}
+              </div>
+            );
+          }
+          const obj = item as Record<string, unknown>;
+          const primary =
+            (typeof obj.title === 'string' && obj.title) ||
+            (typeof obj.name === 'string' && obj.name) ||
+            (typeof obj.agent_title === 'string' && obj.agent_title) ||
+            `#${idx + 1}`;
+          const secondary =
+            (typeof obj.category === 'string' ? obj.category : '') ||
+            (typeof obj.status === 'string' ? obj.status : '');
+          const excerpt =
+            (typeof obj.excerpt === 'string' && obj.excerpt.trim()) ||
+            (typeof obj.snippet === 'string' && obj.snippet.trim()) ||
+            '';
+          return (
+            <div
+              key={idx}
+              className='rounded-md border border-[var(--border-subtle)]/70 bg-[var(--bg-subtle)]/45 px-2 py-1.5 text-[10.5px]'
+            >
+              <div className='flex flex-wrap items-center gap-1.5'>
+                <span className='font-medium text-[var(--text-primary)]'>{primary}</span>
+                {secondary ? (
+                  <span className='rounded bg-[var(--bg-surface)] px-1.5 py-px text-[9.5px] text-[var(--text-muted)]'>
+                    {secondary}
+                  </span>
+                ) : null}
+              </div>
+              {excerpt ? (
+                <p className='mt-0.5 line-clamp-2 leading-relaxed text-[var(--text-secondary)]'>{excerpt}</p>
+              ) : null}
+            </div>
+          );
+        })}
+      </div>
+    );
   }
   return (
     <div className='flex flex-wrap gap-1'>
       {arr.map((item, idx) => {
         if (typeof item === 'string' || typeof item === 'number' || typeof item === 'boolean') {
+          if (typeof item === 'string' && UUID_VALUE_RE.test(item.trim())) return null;
           return (
             <span
               key={idx}
               className='inline-flex items-center rounded-md bg-[var(--bg-subtle)]/75 px-1.5 py-0.5 text-[10.5px] text-[var(--text-secondary)]'
             >
               {String(item)}
-            </span>
-          );
-        }
-        if (item && typeof item === 'object') {
-          const obj = item as Record<string, unknown>;
-          const primary =
-            (typeof obj.title === 'string' && obj.title) ||
-            (typeof obj.name === 'string' && obj.name) ||
-            (typeof obj.agent_key === 'string' && obj.agent_key) ||
-            (typeof obj.id === 'string' && obj.id.slice(0, 8)) ||
-            `#${idx + 1}`;
-          const secondary =
-            (typeof obj.agent_key === 'string' && obj.title ? obj.agent_key : '') ||
-            (typeof obj.category === 'string' ? obj.category : '') ||
-            (typeof obj.status === 'string' ? obj.status : '');
-          return (
-            <span
-              key={idx}
-              className='inline-flex items-center gap-1 rounded-md bg-[var(--bg-subtle)]/75 px-1.5 py-0.5 text-[10.5px] text-[var(--text-primary)]'
-            >
-              <span>{primary}</span>
-              {secondary ? <span className='text-[var(--text-muted)]'>({secondary})</span> : null}
             </span>
           );
         }
@@ -480,20 +639,25 @@ function renderArrayPreview(arr: unknown[]): React.ReactNode {
 
 function PreviewKeyValueList({
   data,
-  labels,
+  t,
 }: {
   data: Record<string, unknown>;
-  labels: Record<string, string>;
+  t: TranslateFn;
 }) {
-  const entries = Object.entries(data).filter(([, val]) => val !== undefined && val !== null && val !== '');
+  const entries = Object.entries(data).filter(([key, val]) => {
+    if (val === undefined || val === null || val === '') return false;
+    if (HIDDEN_TECH_KEYS.has(key)) return false;
+    if (typeof val === 'string' && UUID_VALUE_RE.test(val.trim())) return false;
+    return true;
+  });
   if (entries.length === 0) {
-    return <span className='text-[11px] text-[var(--text-muted)]'>无结构化字段</span>;
+    return <span className='text-[11px] text-[var(--text-muted)]'>{t('agentApproval.noParams')}</span>;
   }
 
   return (
     <dl className='grid grid-cols-[minmax(68px,auto)_1fr] gap-x-3 gap-y-1 text-[11px] leading-relaxed'>
       {entries.map(([key, val]) => {
-        const label = labels[key] ?? key;
+        const label = translateField(t, key);
         return (
           <React.Fragment key={key}>
             <dt className='truncate font-medium text-[var(--text-muted)]'>{label}</dt>
@@ -503,21 +667,26 @@ function PreviewKeyValueList({
               ) : val && typeof val === 'object' ? (
                 <div className='space-y-0.5 pl-2 border-l border-[var(--border-subtle)]'>
                   {Object.entries(val as Record<string, unknown>)
-                    .filter(([, subVal]) => subVal !== undefined && subVal !== null && subVal !== '')
+                    .filter(([subKey, subVal]) => {
+                      if (subVal === undefined || subVal === null || subVal === '') return false;
+                      if (HIDDEN_TECH_KEYS.has(subKey)) return false;
+                      if (typeof subVal === 'string' && UUID_VALUE_RE.test(subVal.trim())) return false;
+                      return true;
+                    })
                     .map(([subKey, subVal]) => (
                       <div key={subKey} className='flex flex-wrap items-baseline gap-1.5'>
                         <span className='text-[10.5px] text-[var(--text-muted)]'>
-                          {labels[subKey] ?? ARG_FIELD_LABELS[subKey] ?? subKey}:
+                          {translateField(t, subKey)}:
                         </span>
                         <span className='break-words text-[var(--text-primary)]'>
-                          {Array.isArray(subVal) ? renderArrayPreview(subVal) : formatScalarValue(subKey, subVal)}
+                          {Array.isArray(subVal) ? renderArrayPreview(subVal) : formatScalarValue(subKey, subVal, t)}
                         </span>
                       </div>
                     ))}
                 </div>
               ) : (
                 <span className='whitespace-pre-wrap font-normal text-[var(--text-primary)]'>
-                  {formatScalarValue(key, val)}
+                  {formatScalarValue(key, val, t)}
                 </span>
               )}
             </dd>
@@ -732,8 +901,44 @@ export const ToolExecutionTimeline: React.FC<ToolExecutionTimelineProps> = ({
   hideHeader = false,
   hideAgentPrefix = false,
 }) => {
+  const { t } = useTranslation();
   const [groupOpen, setGroupOpen] = useState(!defaultCollapsed);
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
+
+  // Match AI guard decisions directly to the completed tool invocation row when possible.
+  const { guardByToolIdx, unattachedGuards } = useMemo(() => {
+    const byIdx = new Map<number, ToolGuardDecidedPayload[]>();
+    const remaining: ToolGuardDecidedPayload[] = [];
+    for (const decision of guardDecisions) {
+      let matchedIdx = -1;
+      for (let i = completedTools.length - 1; i >= 0; i -= 1) {
+        const tool = completedTools[i];
+        const tk = tool.tool_key ?? seenTools?.get(tool.invocation_id)?.key;
+        if (tool.node_id === decision.node_id && (!decision.tool_key || decision.tool_key === tk)) {
+          matchedIdx = i;
+          break;
+        }
+      }
+      if (matchedIdx < 0 && decision.tool_key) {
+        for (let i = completedTools.length - 1; i >= 0; i -= 1) {
+          const tool = completedTools[i];
+          const tk = tool.tool_key ?? seenTools?.get(tool.invocation_id)?.key;
+          if (tk === decision.tool_key) {
+            matchedIdx = i;
+            break;
+          }
+        }
+      }
+      if (matchedIdx >= 0) {
+        const list = byIdx.get(matchedIdx) ?? [];
+        list.push(decision);
+        byIdx.set(matchedIdx, list);
+      } else {
+        remaining.push(decision);
+      }
+    }
+    return { guardByToolIdx: byIdx, unattachedGuards: remaining };
+  }, [guardDecisions, completedTools, seenTools]);
 
   const totalCount = activeTools.length + completedTools.length;
   const hasGuards = guardDecisions.length > 0;
@@ -767,11 +972,37 @@ export const ToolExecutionTimeline: React.FC<ToolExecutionTimelineProps> = ({
     if (activeTools.length > 0) {
       return `执行步骤 · 进行中 ${activeTools.length} · 已完成 ${completedTools.length}`;
     }
+    if (completedTools.length >= 2) {
+      const allWeb = completedTools.every((item) => {
+        const tk = item.tool_key ?? seenTools?.get(item.invocation_id)?.key;
+        return tk === 'web_research';
+      });
+      if (allWeb) {
+        let totalHits = 0;
+        let fetchCount = 0;
+        for (const item of completedTools) {
+          const rp = item.result_preview as Record<string, unknown> | undefined;
+          const ap = item.arguments_preview as Record<string, unknown> | undefined;
+          const act = resolveActionFromPreviews(ap, rp);
+          if (act === 'fetch') {
+            fetchCount += 1;
+          } else if (rp) {
+            if (typeof rp.results_count === 'number') totalHits += rp.results_count;
+            else if (Array.isArray(rp.results)) totalHits += rp.results.length;
+          }
+        }
+        const parts = [`联网考据 × ${completedTools.length}`];
+        if (totalHits > 0) parts.push(`命中 ${totalHits} 条网页`);
+        if (fetchCount > 0) parts.push(`抓页 ${fetchCount} 篇`);
+        if (failCount > 0) parts.push(`${failCount} 项异常`);
+        return parts.join(' · ');
+      }
+    }
     if (failCount > 0) {
       return `执行步骤 · 共 ${completedTools.length} 步（${failCount} 步异常）`;
     }
     return `执行步骤 · 共 ${completedTools.length} 步`;
-  }, [activeTools.length, compactHeaderLabel, completedTools.length, failCount]);
+  }, [activeTools.length, compactHeaderLabel, completedTools, failCount, seenTools]);
 
   if (totalCount === 0 && !hasGuards) return null;
 
@@ -786,7 +1017,7 @@ export const ToolExecutionTimeline: React.FC<ToolExecutionTimelineProps> = ({
           <button
             type='button'
             onClick={() => setGroupOpen((v) => !v)}
-            className='inline-flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-subtle)]/55 hover:text-[var(--text-primary)] cursor-pointer'
+            className='inline-flex min-w-0 items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-subtle)]/65 hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--action-primary)]/40 cursor-pointer'
           >
             <ChevronRight
               size={12}
@@ -841,7 +1072,7 @@ export const ToolExecutionTimeline: React.FC<ToolExecutionTimelineProps> = ({
             <button
               type='button'
               onClick={toggleAllCompleted}
-              className='inline-flex shrink-0 items-center gap-1 px-1 py-0.5 text-[10.5px] font-medium text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)] cursor-pointer'
+              className='inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-subtle)]/60 hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--action-primary)]/40 cursor-pointer'
             >
               <ChevronsUpDown size={11} aria-hidden='true' />
               <span>{allCompletedExpanded ? '全部收起' : '全部展开'}</span>
@@ -851,7 +1082,7 @@ export const ToolExecutionTimeline: React.FC<ToolExecutionTimelineProps> = ({
       ) : null}
 
       {hideHeader || groupOpen ? (
-        <div className={cn('space-y-0.5', !hideHeader && 'ml-2 border-l border-[var(--border-subtle)]/65 pl-3')}>
+        <div className={cn('space-y-0.5', !hideHeader && 'ml-2.5 border-l border-[var(--border-subtle)]/75 pl-3')}>
           {activeTools.map(([id, tool]) => {
             const toolKey = tool.toolKey ?? tool.toolName;
             const toolLabel = resolveToolLabel(toolKey, tool.toolTitle);
@@ -871,8 +1102,8 @@ export const ToolExecutionTimeline: React.FC<ToolExecutionTimelineProps> = ({
                   onClick={() => hasArgsPreview && toggleItem(`active-${id}`)}
                   title={argSummary ? `${toolLabel} · ${argSummary}` : toolLabel}
                   className={cn(
-                    'flex w-full items-center justify-between gap-2 rounded px-1 py-0.5 text-left text-xs transition-colors',
-                    hasArgsPreview ? 'hover:bg-[var(--bg-subtle)]/35 cursor-pointer' : 'cursor-default'
+                    'flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--action-primary)]/40',
+                    hasArgsPreview ? 'hover:bg-[var(--bg-subtle)]/50 cursor-pointer' : 'cursor-default'
                   )}
                 >
                   <span className='flex min-w-0 items-center gap-2'>
@@ -902,9 +1133,9 @@ export const ToolExecutionTimeline: React.FC<ToolExecutionTimelineProps> = ({
                 {isExpanded && hasArgsPreview && tool.argumentsPreview ? (
                   <div className='ml-5 mt-1 mb-2 border-l border-[var(--border-subtle)]/80 pl-3 py-0.5 space-y-1.5 text-[11px]'>
                     <div className='text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]'>
-                      调用参数
+                      {t('agentField.operation')}
                     </div>
-                    <PreviewKeyValueList data={tool.argumentsPreview} labels={ARG_FIELD_LABELS} />
+                    <PreviewKeyValueList data={tool.argumentsPreview} t={t} />
                   </div>
                 ) : null}
               </div>
@@ -927,7 +1158,12 @@ export const ToolExecutionTimeline: React.FC<ToolExecutionTimelineProps> = ({
             const targetAgentKey = typeof rawTargetAgentKey === 'string' ? rawTargetAgentKey : undefined;
             const rawResSummary =
               tool.result_summary ||
-              (tool.error_code ? `失败：${ERROR_CODE_LABELS[tool.error_code] ?? tool.error_code}` : tool.success ? '已完成' : '执行失败');
+              (tool.error_code
+                ? translateErrorCode(t, tool.error_code)
+                : tool.success
+                  ? t('agentState.completed')
+                  : t('agentError.fallback'));
+            const attachedGuards = guardByToolIdx.get(idx) ?? [];
             const resSummary =
               toolKey === 'novel_chapters' && (action === 'read' || action === 'get') && rawResSummary.startsWith('已保存')
                 ? rawResSummary.replace(/^已保存/, '已读取')
@@ -948,6 +1184,13 @@ export const ToolExecutionTimeline: React.FC<ToolExecutionTimelineProps> = ({
             const hasResPreview = Boolean(
               filteredResPreview && Object.keys(filteredResPreview).length > 0
             );
+            const isWebSearchResult =
+              tool.success &&
+              toolKey === 'web_research' &&
+              action !== 'fetch' &&
+              (action === 'search' || Array.isArray(rawResPreview?.results));
+            const isWebFetchResult =
+              tool.success && toolKey === 'web_research' && action === 'fetch';
 
             return (
               <div key={rowKey} className='group'>
@@ -956,7 +1199,10 @@ export const ToolExecutionTimeline: React.FC<ToolExecutionTimelineProps> = ({
                   onClick={() => toggleItem(rowKey)}
                   aria-expanded={isExpanded}
                   title={argSummary ? `${toolLabel} · ${argSummary}` : toolLabel}
-                  className='flex w-full flex-wrap sm:flex-nowrap items-center justify-between gap-x-2 gap-y-0.5 rounded px-1 py-1 text-left text-xs transition-colors hover:bg-[var(--bg-subtle)]/35 cursor-pointer'
+                  className={cn(
+                    'flex w-full flex-wrap sm:flex-nowrap items-center justify-between gap-x-2 gap-y-0.5 rounded-lg px-2 py-1.5 text-left text-xs transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--action-primary)]/40 cursor-pointer',
+                    isExpanded ? 'bg-[var(--bg-subtle)]/50' : 'hover:bg-[var(--bg-subtle)]/45'
+                  )}
                 >
                   <span className='flex min-w-0 flex-1 items-center gap-2'>
                     <ToolGlyph
@@ -975,18 +1221,43 @@ export const ToolExecutionTimeline: React.FC<ToolExecutionTimelineProps> = ({
                     </span>
                   </span>
 
-                  <span className='flex max-w-full sm:max-w-[46%] shrink-0 items-center gap-1.5'>
+                  <span className='flex max-w-full sm:max-w-[56%] shrink-0 items-center gap-1.5'>
+                    {attachedGuards.map((dec, gIdx) => {
+                      const pct = Math.round(dec.confidence <= 1 ? dec.confidence * 100 : dec.confidence);
+                      const variant =
+                        dec.verdict === 'approve' ? 'success' : dec.verdict === 'reject' ? 'danger' : 'warning';
+                      const label =
+                        dec.verdict === 'approve'
+                          ? t('agentGuard.approve', pct)
+                          : dec.verdict === 'reject'
+                            ? t('agentGuard.reject', pct)
+                            : t('agentGuard.require_human', pct);
+                      return (
+                        <Badge
+                          key={gIdx}
+                          size='sm'
+                          variant={variant}
+                          className='gap-1 font-medium'
+                          title={dec.reason || label}
+                        >
+                          <ShieldCheck size={10} aria-hidden='true' />
+                          <span>{label}</span>
+                        </Badge>
+                      );
+                    })}
                     <span
                       className={cn(
-                        'truncate text-[11px]',
-                        tool.success ? 'text-[var(--text-muted)]' : 'font-medium text-[var(--status-danger)]'
+                        'truncate rounded-full px-2 py-0.5 text-[10.5px] font-medium',
+                        tool.success
+                          ? 'bg-[var(--bg-subtle)]/80 text-[var(--text-secondary)]'
+                          : 'bg-[var(--status-danger-bg)] text-[var(--status-danger)]'
                       )}
                       title={resSummary}
                     >
                       {resSummary}
                     </span>
                     {durationText ? (
-                      <span className='shrink-0 font-mono text-[10px] tabular-nums text-[var(--text-muted)]/80'>
+                      <span className='shrink-0 font-mono text-[10px] tabular-nums text-[var(--text-muted)]/85'>
                         {durationText}
                       </span>
                     ) : null}
@@ -1015,7 +1286,7 @@ export const ToolExecutionTimeline: React.FC<ToolExecutionTimelineProps> = ({
                 ) : null}
 
                 {isExpanded ? (
-                  <div className='ml-5 mt-1 mb-2 border-l border-[var(--border-subtle)]/80 pl-3 py-0.5 space-y-2.5 text-[11px]'>
+                  <div className='ml-5 mt-1 mb-2.5 rounded-lg border border-[var(--border-subtle)]/80 bg-[var(--bg-surface)]/85 p-3 space-y-2.5 text-[11px]'>
                     {inlineRelations.length > 0 ? (
                       <div className='space-y-1'>
                         <div className='text-[10px] font-semibold tracking-wide text-[var(--text-muted)]'>
@@ -1030,56 +1301,60 @@ export const ToolExecutionTimeline: React.FC<ToolExecutionTimelineProps> = ({
                       </div>
                     ) : null}
 
-                    <div className='space-y-1'>
-                      <div className='text-[10px] font-semibold tracking-wide text-[var(--text-muted)]'>
-                        调用参数
-                      </div>
-                      {hasArgsPreview && rawArgsPreview ? (
-                        <PreviewKeyValueList data={rawArgsPreview} labels={ARG_FIELD_LABELS} />
-                      ) : argSummary ? (
-                        <div className='text-[var(--text-secondary)]'>{argSummary}</div>
-                      ) : (
-                        <div className='text-[var(--text-muted)]'>无额外入参</div>
-                      )}
-                    </div>
-
-                    <div className='space-y-1'>
-                      <div className='flex items-center gap-1.5 text-[10px] font-semibold tracking-wide text-[var(--text-muted)]'>
-                        <span>执行返回</span>
-                        <span
-                          className={cn(
-                            'rounded px-1 py-0.2 font-medium',
-                            tool.success
-                              ? 'bg-[var(--status-success-bg)] text-[var(--status-success)]'
-                              : 'bg-[var(--status-danger-bg)] text-[var(--status-danger)]'
-                          )}
-                        >
-                          {tool.success ? '成功' : '失败'}
-                        </span>
-                        {tool.error_code ? (
-                          <span
-                            title={tool.error_code}
-                            className='rounded px-1 py-0.2 text-[10px] font-medium text-[var(--status-danger)]'
-                          >
-                            {ERROR_CODE_LABELS[tool.error_code] ?? '执行异常'}
-                          </span>
+                    {isWebSearchResult ? (
+                      <WebSearchResultList
+                        preview={rawResPreview}
+                        argQuery={typeof rawArgsPreview?.query === 'string' ? rawArgsPreview.query : undefined}
+                      />
+                    ) : isWebFetchResult ? (
+                      <WebFetchResultCard
+                        preview={rawResPreview}
+                        argUrl={typeof rawArgsPreview?.url === 'string' ? rawArgsPreview.url : undefined}
+                      />
+                    ) : (
+                      <>
+                        {hasArgsPreview && rawArgsPreview ? (
+                          <div className='space-y-1'>
+                            <div className='text-[10px] font-semibold tracking-wide text-[var(--text-muted)]'>
+                              调用参数
+                            </div>
+                            <PreviewKeyValueList data={rawArgsPreview} t={t} />
+                          </div>
+                        ) : argSummary ? (
+                          <div className='text-[var(--text-secondary)]'>{argSummary}</div>
                         ) : null}
-                      </div>
-                      {hasResPreview && filteredResPreview ? (
-                        <PreviewKeyValueList data={filteredResPreview} labels={RESULT_FIELD_LABELS} />
-                      ) : (
-                        <div className={tool.success ? 'text-[var(--text-secondary)]' : 'text-[var(--status-danger)]'}>
-                          {resSummary}
+
+                        <div className='space-y-1 border-t border-[var(--border-subtle)]/60 pt-2'>
+                          <div className='flex items-center gap-1.5 text-[10px] font-semibold tracking-wide text-[var(--text-muted)]'>
+                            <span>返回结果</span>
+                            <span
+                              className={cn(
+                                'rounded px-1.5 py-0.5 font-medium',
+                                tool.success
+                                  ? 'bg-[var(--status-success-bg)] text-[var(--status-success)]'
+                                  : 'bg-[var(--status-danger-bg)] text-[var(--status-danger)]'
+                              )}
+                            >
+                              {tool.success ? t('agentState.succeeded') : translateErrorCode(t, tool.error_code)}
+                            </span>
+                          </div>
+                          {hasResPreview && filteredResPreview ? (
+                            <PreviewKeyValueList data={filteredResPreview} t={t} />
+                          ) : (
+                            <div className={tool.success ? 'text-[var(--text-secondary)]' : 'text-[var(--status-danger)]'}>
+                              {resSummary}
+                            </div>
+                          )}
                         </div>
-                      )}
-                    </div>
+                      </>
+                    )}
                   </div>
                 ) : null}
               </div>
             );
           })}
 
-          {guardDecisions.map((decision, idx) => {
+          {unattachedGuards.map((decision, idx) => {
             const confidencePct = Math.round(
               decision.confidence <= 1 ? decision.confidence * 100 : decision.confidence
             );
@@ -1092,15 +1367,15 @@ export const ToolExecutionTimeline: React.FC<ToolExecutionTimelineProps> = ({
             const guardLabel = formatGuardDecision
               ? formatGuardDecision(decision.verdict, confidencePct)
               : decision.verdict === 'approve'
-                ? `AI 代审放行 (${confidencePct}%)`
+                ? t('agentGuard.approve', confidencePct)
                 : decision.verdict === 'reject'
-                  ? `AI 拦截 (${confidencePct}%)`
-                  : `转作者确认 (${confidencePct}%)`;
+                  ? t('agentGuard.reject', confidencePct)
+                  : t('agentGuard.require_human', confidencePct);
 
             return (
               <div
-                key={`${decision.node_id}-${decision.tool_key}-${idx}`}
-                className='flex flex-col gap-1 rounded-lg border-l-2 border-[var(--border-decorative)] pl-2.5 py-1 text-[11px] text-[var(--text-secondary)]'
+                key={`${decision.node_id}-${idx}`}
+                className='flex flex-col gap-1 pl-2.5 py-1 text-[11px] text-[var(--text-secondary)]'
               >
                 <div className='flex flex-wrap items-center gap-1.5'>
                   <Badge size='sm' variant={verdictVariant} className='gap-1 font-semibold'>

@@ -154,7 +154,11 @@ function requireQuestion(value: AgentQuestion, runId: string, questionId: string
 
 function requireApproval(value: AgentApproval, id?: string): AgentApproval {
   if (!value || typeof value.id !== "string" || (id && value.id !== id) || !isValidRevision(value.revision) || !isValidRevision(value.source_revision) ||
-      typeof value.run_id !== "string" || typeof value.owner_user_id !== "string" || typeof value.arguments_json !== "string" ||
+      typeof value.run_id !== "string" || typeof value.owner_user_id !== "string" || typeof value.tool_version_id !== "string" ||
+      typeof value.tool_key !== "string" || value.tool_key.trim().length === 0 ||
+      typeof value.tool_title !== "string" || value.tool_title.trim().length === 0 ||
+      !["read_only", "transactional", "external"].includes(value.side_effect) ||
+      typeof value.arguments_json !== "string" ||
       !/^[a-f0-9]{64}$/.test(value.arguments_hash) || !Number.isFinite(Date.parse(value.expires_at)) ||
       !["pending", "consumed", "rejected", "expired", "cancelled"].includes(value.status)) throw new NetworkError("Incomplete approval response");
   return value;

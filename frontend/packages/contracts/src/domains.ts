@@ -695,6 +695,7 @@ export interface AgentRun {
   policy_version_id: string;
   approval_mode?: AgentApprovalMode;
   pending_questions: AgentQuestion[];
+  answered_questions?: AgentAnsweredQuestion[];
   nodes?: AgentRunNode[];
   status: "queued" | "pending" | "running" | "waiting_approval" | "waiting_clarification" | "cancelling" | "succeeded" | "completed" | "failed" | "cancelled";
   instruction?: string;
@@ -815,6 +816,20 @@ export interface AgentQuestion {
   expires_at: string;
   answer_hash: string | null;
   answered_at: string | null;
+}
+
+export interface AgentAnsweredQuestion {
+  id: string;
+  run_id: string;
+  node_id: string;
+  status: "answered";
+  title_key: string;
+  help_key: string;
+  context_summary: string;
+  response_schema: QuestionResponseSchema;
+  options: Array<{ value: string; label_key: string }>;
+  answered_at: string | null;
+  answer: string | string[] | Record<string, string | string[]> | null;
 }
 
 export interface AnswerQuestionInput {
@@ -1127,6 +1142,9 @@ export interface AgentApproval {
   node_id: string;
   owner_user_id: string;
   tool_version_id: string;
+  tool_key: string;
+  tool_title: string;
+  side_effect: "read_only" | "transactional" | "external";
   arguments_hash: string;
   arguments_json: string;
   source_revision: number;

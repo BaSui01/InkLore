@@ -39,27 +39,29 @@ import {
   useToast,
   useUnsavedGuard,
 } from '@inklore/ui';
-import { getApiSDK, reportSafeDiagnostic, safeErrorText } from '@inklore/transport';
+import { getApiSDK, reportSafeDiagnostic, safeErrorText, type RunTimelineSubagentItem } from '@inklore/transport';
 import { QuestionCard, RunApprovals } from '@inklore/run-ui';
 import { MarkdownPreview } from '../components/editor/MarkdownPreview';
 import {
-  AgentMotionIcon,
+  AgentSessionTabBar,
+  type AgentSessionTabItem,
+  ArtifactAdoptPanel,
   isDefinitionCompatibleWithScene,
   isOrchestratorDefinition,
-  resolveActionFromPreviews,
   resolveAgentSpecialty,
   resolveDefaultOrchestrator,
   resolveDefaultWorkflow,
   resolveEffectiveAgentModel,
-  resolveToolMotionKind,
+  RsiScoreTimeline,
   RunChronologicalStream,
+  RunPipelineTrack,
   RunTelemetryStrip,
+  SubagentSessionView,
   toDecisionModelSpecs,
   toModelCapabilitySpecs,
   useAgentModelPreferences,
   WorkbenchSettingsModal,
   type ModelCapabilitySpec,
-  type MotionIconKind,
   type OrchestrationScene,
   type OrchestrationSelectionMode,
   type WorkbenchImageAttachment,
@@ -113,12 +115,17 @@ export interface AgentWorkbenchProps {
   selectedModelId: string;
   initialAgentRole?: 'architect' | 'writer';
   initialDefinitionId?: string;
+  initialDefinitionKey?: string;
   initialWorkflowId?: string;
   initialInstruction?: string;
   initialApprovalMode?: AgentApprovalMode;
   initialTaskKind?: string;
   autoStart?: boolean;
   initialSelection?: { text: string; startOffset: number; endOffset: number } | null;
+  activeChapterTitle?: string;
+  characters?: Array<{ id: string; name: string }>;
+  openCluesCount?: number;
+  onClearSelection?: () => void;
   layoutPlacement?: 'right' | 'center' | 'full';
   isFullWidth?: boolean;
   onToggleFullWidth?: () => void;
@@ -132,7 +139,8 @@ export interface AgentWorkbenchProps {
   onAdopt: (
     artifact: ArtifactView,
     selection: AgentWorkbenchProps['initialSelection'],
-    sourceSnapshot: string
+    sourceSnapshot: string,
+    overrideDraftText?: string
   ) => void;
 }
 
@@ -177,6 +185,7 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
     props.initialApprovalMode ?? 'decision_auto'
   );
   const [instruction, setInstruction] = useState('');
+  const [pinnedCharacterNames, setPinnedCharacterNames] = useState<string[]>([]);
   const [mentionedDefinitionId, setMentionedDefinitionId] = useState<string | null>(null);
   const [mentionMenuOpen, setMentionMenuOpen] = useState(false);
   const [mentionQuery, setMentionQuery] = useState('');
@@ -192,6 +201,7 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
   const [history, setHistory] = useState<AgentRunSummary[]>([]);
   const [historyChecked, setHistoryChecked] = useState(false);
   const [historyMenuOpen, setHistoryMenuOpen] = useState(false);
+  const [archivedSubagentTabByTurn, setArchivedSubagentTabByTurn] = useState<Record<string, string>>({});
   const [showScrollBottom, setShowScrollBottom] = useState(false);
   const [pendingRollbackTarget, setPendingRollbackTarget] = useState<
     { kind: 'archived'; index: number } | { kind: 'active' } | null
@@ -500,10 +510,9 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
     const requestedTaskKind = props.initialTaskKind;
 
     if (
-      hasChapterResource &&
       !run &&
       requestedTaskKind &&
-      CHAPTER_TASK_KINDS.includes(requestedTaskKind as (typeof CHAPTER_TASK_KINDS)[number])
+      ALL_WORKBENCH_TASK_KINDS.includes(requestedTaskKind as (typeof ALL_WORKBENCH_TASK_KINDS)[number])
     ) {
       const target = findPolicyForKinds([requestedTaskKind]);
       if (target) {
@@ -671,13 +680,25 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
   ]);
 
   useEffect(() => {
-    if (!props.open || !props.initialInstruction || draftTouched) return;
+    if (!props.open || !props.initialInstruction) return;
+    if (draftTouched && instruction.trim() !== '') return;
     if (run && !terminalRun(run.status)) return;
     setInstruction(props.initialInstruction);
     if (!props.autoStart) {
       props.onConsumeLaunch?.();
     }
-  }, [props.open, props.initialInstruction, props.autoStart, props.onConsumeLaunch, run, draftTouched]);
+  }, [props.open, props.initialInstruction, props.autoStart, props.onConsumeLaunch, run, draftTouched, instruction]);
+
+  useEffect(() => {
+    if (!props.open || !props.initialDefinitionKey || !catalogReady || isRunActive) return;
+    const matched = catalog.definitions.find((d) => d.definition_key === props.initialDefinitionKey);
+    if (matched) {
+      setDefinitionId(matched.id);
+      setWorkflowId('');
+      setOrchestrationMode('manual');
+      setSelectorTouched(true);
+    }
+  }, [props.open, props.initialDefinitionKey, catalogReady, catalog.definitions]);
 
   const modelSpecs = useMemo<ModelCapabilitySpec[]>(
     () => toModelCapabilitySpecs(props.models),
@@ -995,7 +1016,15 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
   const executeSubmit = async (overrideInstruction?: string) => {
     if (createLock.current || offline || state.denied || ime.isComposingRef.current || ime.justEndedRef.current) return;
     if (!createIntent.current && (!selectedModel || selectionInvalid || noModelsAvailable || visionMismatch)) return;
-    const promptText = (overrideInstruction ?? instruction).trim();
+    const rawPrompt = (overrideInstruction ?? instruction).trim();
+    const pinPrefix =
+      !overrideInstruction && pinnedCharacterNames.length > 0
+        ? `[聚焦角色：${pinnedCharacterNames.join('、')}] `
+        : '';
+    const promptText =
+      pinPrefix && [...`${pinPrefix}${rawPrompt}`].length <= 8000
+        ? `${pinPrefix}${rawPrompt}`
+        : rawPrompt;
     const isNovelTask = NOVEL_TASK_KINDS.includes(taskKind as (typeof NOVEL_TASK_KINDS)[number]);
     const targetReady = isNovelTask
       ? !props.novelId || props.novelRevision !== null
@@ -1037,6 +1066,7 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
           reasoningSummary: snapshot?.reasoningSummary ?? '',
           timeline: snapshot?.timeline ?? [],
           guardDecisions: snapshot?.guardDecisions ?? [],
+          answeredQuestions: run.answered_questions ?? [],
           completedTools: completedTools.map((tool) => {
             const remembered = seenToolsRef.current.get(tool.invocation_id);
             return {
@@ -1059,6 +1089,7 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
           modelSpec: replyModelSpec,
           chapterId: prevChapterId,
           preRunChapterRevision: prevChapterRevision,
+          sourceSnapshot,
           workspaceChanges: snapshot?.workspaceChanges ?? [],
           createdAt: run.created_at ?? null,
         },
@@ -1444,6 +1475,12 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
 
   const activeRunStatus = status ?? run?.status ?? null;
   const isRunActive = Boolean(activeRunStatus && !terminalRun(activeRunStatus));
+
+  useEffect(() => {
+    if (props.open && !recoveringCreate && !offline && !state.denied) {
+      void restoreHistory();
+    }
+  }, [props.open, recoveringCreate, props.novelId, props.chapterId, run?.id, activeRunStatus, offline, state.denied, restoreHistory]);
   const activeApprovalMode: AgentApprovalMode =
     isRunActive && run?.approval_mode ? run.approval_mode : approvalMode;
   const activeResourceRevision =
@@ -1462,9 +1499,13 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
     setConversationTurns([]);
     setActivePrompt('');
     setInstruction('');
+    setPinnedCharacterNames([]);
     setMentionedDefinitionId(null);
     setMentionMenuOpen(false);
     setDraftTouched(false);
+    setActiveAgentTabId('lead');
+    setOpenSubagentIds([]);
+    setClosedSubagentIds([]);
     window.requestAnimationFrame(() => textareaRef.current?.focus());
   }, [isRunActive, state]);
 
@@ -1706,6 +1747,7 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
       return {
         id: n.id,
         node_key: n.node_key,
+        parent_node_id: n.parent_node_id,
         role: n.role,
         definition_key: n.definition_key,
         model_id: n.model_id,
@@ -1742,7 +1784,11 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
   }, [run?.nodes, snapshot?.nodeStates, activeRunStatus, activeToolCount, hasReasoningSummary, definition?.definition_key, selectedModel?.id, activeThinking]);
 
   const leadNode = useMemo(
-    () => nodes.find((n) => n.node_key === 'root' || n.role === 'supervisor') ?? nodes[0] ?? null,
+    () =>
+      nodes.find((n) => n.node_key === 'root') ??
+      nodes.find((n) => !n.parent_node_id && !n.node_key?.startsWith('sub_')) ??
+      nodes[0] ??
+      null,
     [nodes]
   );
 
@@ -1764,6 +1810,202 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
     return matched ?? selectedModel ?? null;
   }, [modelSpecs, usage?.model_used, leadNode?.model_used, leadNode?.model_id, selectedModel]);
   const activeContextWindow = replyModelSpec?.contextWindow;
+
+  const [activeAgentTabId, setActiveAgentTabId] = useState<string>('lead');
+  const [openSubagentIds, setOpenSubagentIds] = useState<string[]>([]);
+  const [closedSubagentIds, setClosedSubagentIds] = useState<string[]>([]);
+
+  useEffect(() => {
+    setActiveAgentTabId('lead');
+    setOpenSubagentIds([]);
+    setClosedSubagentIds([]);
+  }, [run?.id]);
+
+  const timelineSubagents = useMemo<RunTimelineSubagentItem[]>(
+    () =>
+      (snapshot?.timeline ?? []).filter(
+        (item): item is RunTimelineSubagentItem => item.kind === 'subagent'
+      ),
+    [snapshot?.timeline]
+  );
+
+  // Auto-surface newly spawned subagents into the reusable agent tab bar unless explicitly closed.
+  useEffect(() => {
+    if (timelineSubagents.length === 0) return;
+    setOpenSubagentIds((prev) => {
+      const next = [...prev];
+      let changed = false;
+      for (const sub of timelineSubagents) {
+        if (!closedSubagentIds.includes(sub.nodeId) && !next.includes(sub.nodeId)) {
+          next.push(sub.nodeId);
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [timelineSubagents, closedSubagentIds]);
+
+  const openSubagentTab = useCallback((nodeId: string) => {
+    if (nodeId === 'lead') {
+      setActiveAgentTabId('lead');
+      return;
+    }
+    setClosedSubagentIds((prev) => prev.filter((id) => id !== nodeId));
+    setOpenSubagentIds((prev) => (prev.includes(nodeId) ? prev : [...prev, nodeId]));
+    setActiveAgentTabId(nodeId);
+  }, []);
+
+  const closeSubagentTab = useCallback(
+    (nodeId: string) => {
+      if (nodeId === 'lead') return;
+      setClosedSubagentIds((prev) => (prev.includes(nodeId) ? prev : [...prev, nodeId]));
+      setOpenSubagentIds((prev) => prev.filter((id) => id !== nodeId));
+      if (activeAgentTabId === nodeId) {
+        setActiveAgentTabId('lead');
+      }
+    },
+    [activeAgentTabId]
+  );
+
+  const followUpSubagent = useCallback(
+    (agentKey: string) => {
+      const matchedDef = catalog.definitions.find((d) => d.definition_key === agentKey);
+      if (matchedDef) {
+        setMentionedDefinitionId(matchedDef.id);
+      }
+      setActiveAgentTabId('lead');
+      setSelectorTouched(true);
+      window.requestAnimationFrame(() => textareaRef.current?.focus());
+    },
+    [catalog.definitions]
+  );
+
+  const activeWorkflow = useMemo(() => {
+    const targetId = run ? run.workflow_id || workflowId : effectiveWorkflowId;
+    return targetId ? catalog.workflows.find((w) => w.id === targetId) ?? null : null;
+  }, [run, workflowId, effectiveWorkflowId, catalog.workflows]);
+
+  const agentSessionTabs = useMemo<AgentSessionTabItem[]>(() => {
+    if (!run) return [];
+    const leadTitle =
+      orchestrationMode === 'workflow' && activeWorkflow
+        ? activeWorkflow.title
+        : leadNode
+          ? resolveNodeTitle(leadNode, catalog.definitions, definition, 0)
+          : definition?.title || t('agentWorkbench.leadSessionTab');
+    const leadNodeId = leadNode?.id ?? 'lead';
+    const rootTab: AgentSessionTabItem = {
+      id: 'lead',
+      nodeId: leadNodeId,
+      parentId: null,
+      depth: 0,
+      title: leadTitle,
+      definitionKey: leadNode?.definition_key ?? definition?.definition_key,
+      role: leadNode?.role ?? 'supervisor',
+      nodeKey: leadNode?.node_key,
+      status: activeRunStatus ?? undefined,
+      modelSpec: replyModelSpec,
+      closable: false,
+    };
+
+    const rawSubTabs: AgentSessionTabItem[] = [];
+    for (const nodeId of openSubagentIds) {
+      const sub = timelineSubagents.find((s) => s.nodeId === nodeId);
+      if (!sub) continue;
+      const meta = nodes.find((n) => n.id === nodeId);
+      const modelKey = sub.modelUsed || meta?.model_used || meta?.model_id;
+      const subModel =
+        (modelKey
+          ? modelSpecs.find(
+              (m) => m.id === modelKey || m.upstreamName === modelKey || m.label === modelKey
+            )
+          : undefined) ?? selectedModel;
+      const parentId = meta?.parent_node_id || sub.parentNodeId || leadNodeId;
+      rawSubTabs.push({
+        id: nodeId,
+        nodeId,
+        parentId,
+        title: meta
+          ? resolveNodeTitle(meta, catalog.definitions, definition, rawSubTabs.length + 1)
+          : sub.agentTitle || sub.agentKey || '子代理',
+        definitionKey: meta?.definition_key ?? sub.agentKey,
+        role: meta?.role ?? 'subagent',
+        nodeKey: meta?.node_key,
+        status: meta?.status ?? sub.status,
+        modelSpec: subModel,
+        closable: true,
+      });
+    }
+
+    const titleByNodeId = new Map<string, string>([[leadNodeId, leadTitle], ['lead', leadTitle]]);
+    for (const item of rawSubTabs) {
+      if (item.nodeId) titleByNodeId.set(item.nodeId, item.title);
+    }
+
+    const ordered: AgentSessionTabItem[] = [rootTab];
+    const visited = new Set<string>(['lead']);
+    const appendChildren = (parentNodeId: string, depth: number) => {
+      for (const item of rawSubTabs) {
+        if (visited.has(item.id)) continue;
+        if (item.parentId === parentNodeId) {
+          visited.add(item.id);
+          ordered.push({
+            ...item,
+            depth,
+            parentTitle: titleByNodeId.get(parentNodeId) ?? leadTitle,
+          });
+          if (item.nodeId) appendChildren(item.nodeId, depth + 1);
+        }
+      }
+    };
+    appendChildren(leadNodeId, 1);
+    for (const item of rawSubTabs) {
+      if (!visited.has(item.id)) {
+        visited.add(item.id);
+        ordered.push({
+          ...item,
+          depth: 1,
+          parentTitle: (item.parentId && titleByNodeId.get(item.parentId)) || leadTitle,
+        });
+      }
+    }
+    return ordered;
+  }, [
+    run,
+    orchestrationMode,
+    activeWorkflow,
+    leadNode,
+    catalog.definitions,
+    definition,
+    t,
+    activeRunStatus,
+    replyModelSpec,
+    openSubagentIds,
+    timelineSubagents,
+    nodes,
+    modelSpecs,
+    selectedModel,
+  ]);
+
+  const resolveLocalizedToolLabel = useCallback(
+    (toolKey?: string | null, toolTitle?: string | null): string => {
+      if (toolKey) {
+        const key = `agentTool.${toolKey}`;
+        const translated = t(key);
+        if (translated && translated !== key) return translated;
+      }
+      return resolveToolLabel(toolKey, toolTitle);
+    },
+    [t]
+  );
+
+  const activeSubagentTab = useMemo(
+    () =>
+      activeAgentTabId !== 'lead'
+        ? timelineSubagents.find((s) => s.nodeId === activeAgentTabId) ?? null
+        : null,
+    [activeAgentTabId, timelineSubagents]
+  );
 
   const resolveTelemetryModelLabel = useCallback(
     (modelUsed?: string | null): string | undefined => {
@@ -1870,21 +2112,6 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
           isFullWidth={props.isFullWidth}
           onToggleFullWidth={props.onToggleFullWidth}
           isRunActive={isRunActive}
-          activeRunStatus={activeRunStatus}
-          isReconnecting={state.connection === 'reconnecting'}
-          hasActiveSubagent={Boolean(
-            snapshot?.timeline.some(
-              (item) =>
-                item.kind === 'subagent' &&
-                (item.status === 'running' ||
-                  item.status === 'pending' ||
-                  item.status === 'ready' ||
-                  item.status === 'retry_wait')
-            )
-          )}
-          hasActiveTools={activeTools.length > 0}
-          hasTextBuffer={Boolean(snapshot?.textBuffer)}
-          leadNodePhase={leadNode?.phase}
           canStartNewSession={!(isRunActive || (!run && conversationTurns.length === 0 && !instruction.trim()))}
           onStartNewSession={startNewSession}
           historyToggleRef={historyToggleRef}
@@ -1898,12 +2125,43 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
           history={history}
           historyChecked={historyChecked}
           activeRunId={run?.id}
+          concurrentRuns={history}
           onSelectHistoryRun={(runId) => {
             setHistoryMenuOpen(false);
             void state.refresh(runId).catch((err) => reportSafeDiagnostic('creator.agent_workbench_refresh_failed', err));
           }}
           onOpenSettings={openSettings}
           onAttemptClose={attemptClose}
+          sessionTabs={
+            run ? (
+              <AgentSessionTabBar
+                variant='inline'
+                tabs={agentSessionTabs}
+                activeTabId={activeSubagentTab ? activeAgentTabId : 'lead'}
+                animPack={prefs.animPack}
+                leadDefinition={definition}
+                onSelectTab={setActiveAgentTabId}
+                onCloseTab={closeSubagentTab}
+              />
+            ) : undefined
+          }
+          topologyTrigger={
+            run && (activeWorkflow || nodes.length > 1 || timelineSubagents.length > 0) ? (
+              <RunPipelineTrack
+                compactHeader
+                workflow={activeWorkflow}
+                nodes={nodes}
+                definitions={catalog.definitions}
+                leadDefinition={definition}
+                modelSpecs={modelSpecs}
+                defaultModel={selectedModel}
+                agentModelPrefs={prefs.agentModelPrefs}
+                animPack={prefs.animPack}
+                activeTabId={activeSubagentTab ? activeAgentTabId : 'lead'}
+                onSelectNodeTab={openSubagentTab}
+              />
+            ) : undefined
+          }
         />
 
         {confirmingDiscard ? (
@@ -2023,7 +2281,7 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
             </section>
           ) : null}
 
-          {conversationTurns.map((turn, turnIdx) => {
+          {!activeSubagentTab ? conversationTurns.map((turn, turnIdx) => {
             const turnFail = turn.status === 'failed' ? describeRunFailure(turn.errorCode, t) : null;
             const isConfirmingRollback =
               pendingRollbackTarget?.kind === 'archived' && pendingRollbackTarget.index === turnIdx;
@@ -2039,7 +2297,7 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                     rollingBack={rollingBackTurn}
                     isConfirming={isConfirmingRollback}
                     hasChapterChanges={Boolean(rollbackMeta?.hasChapterChanges)}
-                    chapterNotice='检测到该轮次及之后包含章节内容改动，请选择回滚方式：'
+                    chapterNotice={t('agentWorkbench.rollbackChapterNotice')}
                     onToggleConfirm={() =>
                       setPendingRollbackTarget(
                         isConfirmingRollback ? null : { kind: 'archived', index: turnIdx }
@@ -2068,35 +2326,102 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                       {t(`agentState.${turn.status}`)}
                     </Badge>
                   </div>
-                  <RunChronologicalStream
-                    timeline={turn.timeline ?? []}
-                    guardDecisions={turn.guardDecisions ?? []}
-                    nodes={turn.nodes}
-                    definitions={catalog.definitions}
-                    leadDefinition={definition}
-                    leadNodeId={turn.nodes.find((n) => n.node_key === 'root' || n.role === 'supervisor')?.id ?? turn.nodes[0]?.id}
-                    modelSpecs={modelSpecs}
-                    selectedModel={turn.modelSpec ?? selectedModel}
-                    artifacts={turn.artifacts}
-                    animPack={prefs.animPack}
-                    isRunActive={false}
-                    fallbackReasoningSummary={turn.reasoningSummary}
-                    fallbackCompletedTools={turn.completedTools}
-                    resolveToolLabel={resolveToolLabel}
-                    resolveNodeTitle={resolveNodeTitle}
-                    resolveNodePhaseText={resolveNodePhaseText}
-                    formatGuardDecision={(verdict, confidencePct) =>
-                      t('agentWorkbench.guardDecision', verdict, confidencePct)
-                    }
-                    onNavigateRelation={(relId) =>
-                      props.onNavigateSyncedResource?.({
-                        novel_id: props.novelId,
-                        resource_type: 'relation',
-                        resource_id: relId,
-                        action: 'updated',
-                      })
-                    }
-                  />
+                  {(() => {
+                    const archivedSubs = (turn.timeline ?? []).filter(
+                      (item): item is RunTimelineSubagentItem => item.kind === 'subagent'
+                    );
+                    const activeArchivedSubId = archivedSubagentTabByTurn[turn.id] || 'lead';
+                    const activeArchivedSub =
+                      activeArchivedSubId !== 'lead'
+                        ? archivedSubs.find((s) => s.nodeId === activeArchivedSubId) ?? null
+                        : null;
+                    const turnHasDag = turn.nodes.length > 1 || archivedSubs.length > 0;
+                    return (
+                      <>
+                        {turnHasDag ? (
+                          <RunPipelineTrack
+                            nodes={turn.nodes}
+                            definitions={catalog.definitions}
+                            leadDefinition={definition}
+                            modelSpecs={modelSpecs}
+                            defaultModel={turn.modelSpec ?? selectedModel}
+                            agentModelPrefs={prefs.agentModelPrefs}
+                            animPack={prefs.animPack}
+                            activeTabId={activeArchivedSub ? activeArchivedSubId : 'lead'}
+                            onSelectNodeTab={(targetNodeId) =>
+                              setArchivedSubagentTabByTurn((prev) => ({
+                                ...prev,
+                                [turn.id]: targetNodeId,
+                              }))
+                            }
+                          />
+                        ) : null}
+                        {activeArchivedSub ? (
+                          <SubagentSessionView
+                            subagent={activeArchivedSub}
+                            nodeMeta={turn.nodes.find((n) => n.id === activeArchivedSub.nodeId)}
+                            guardDecisions={(turn.guardDecisions ?? []).filter(
+                              (g) => g.node_id === activeArchivedSub.nodeId
+                            )}
+                            definitions={catalog.definitions}
+                            modelSpecs={modelSpecs}
+                            selectedModel={turn.modelSpec ?? selectedModel}
+                            artifacts={turn.artifacts}
+                            seenTools={seenToolsRef.current}
+                            animPack={prefs.animPack}
+                            isRunActive={false}
+                            resolveToolLabel={resolveLocalizedToolLabel}
+                            resolveNodeTitle={resolveNodeTitle}
+                            resolveNodePhaseText={resolveNodePhaseText}
+                            onBackToLead={() =>
+                              setArchivedSubagentTabByTurn((prev) => ({
+                                ...prev,
+                                [turn.id]: 'lead',
+                              }))
+                            }
+                            onFollowUp={followUpSubagent}
+                          />
+                        ) : (
+                          <RunChronologicalStream
+                            timeline={turn.timeline ?? []}
+                            guardDecisions={turn.guardDecisions ?? []}
+                            answeredQuestions={turn.answeredQuestions ?? []}
+                            nodes={turn.nodes}
+                            definitions={catalog.definitions}
+                            leadDefinition={definition}
+                            leadNodeId={turn.nodes.find((n) => n.node_key === 'root' || n.role === 'supervisor')?.id ?? turn.nodes[0]?.id}
+                            modelSpecs={modelSpecs}
+                            selectedModel={turn.modelSpec ?? selectedModel}
+                            artifacts={turn.artifacts}
+                            animPack={prefs.animPack}
+                            isRunActive={false}
+                            fallbackReasoningSummary={turn.reasoningSummary}
+                            fallbackCompletedTools={turn.completedTools}
+                            resolveToolLabel={resolveLocalizedToolLabel}
+                            resolveNodeTitle={resolveNodeTitle}
+                            resolveNodePhaseText={resolveNodePhaseText}
+                            formatGuardDecision={(verdict, confidencePct) =>
+                              t('agentWorkbench.guardDecision', verdict, confidencePct)
+                            }
+                            onOpenSubagentTab={(nodeId) =>
+                              setArchivedSubagentTabByTurn((prev) => ({
+                                ...prev,
+                                [turn.id]: nodeId,
+                              }))
+                            }
+                            onNavigateRelation={(relId) =>
+                              props.onNavigateSyncedResource?.({
+                                novel_id: props.novelId,
+                                resource_type: 'relation',
+                                resource_id: relId,
+                                action: 'updated',
+                              })
+                            }
+                          />
+                        )}
+                      </>
+                    );
+                  })()}
                   {turn.textBuffer ? (
                     <div className='space-y-2 pt-0.5'>
                       <div className='max-h-56 overflow-auto'>
@@ -2135,6 +2460,19 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                       fallbackNodes={turn.nodes}
                     />
                   )}
+                  {turn.artifacts && turn.artifacts.length > 0 ? (
+                    <ArtifactAdoptPanel
+                      artifacts={turn.artifacts}
+                      nodes={turn.nodes}
+                      definitions={catalog.definitions}
+                      chapterId={props.chapterId}
+                      chapterRevision={props.chapterRevision}
+                      chapterText={props.chapterText}
+                      sourceSnapshot={turn.sourceSnapshot ?? sourceSnapshot}
+                      sourceSelection={null}
+                      onAdopt={props.onAdopt}
+                    />
+                  ) : null}
                   {turnFail ? (
                     <div className='rounded-lg bg-[var(--status-danger-bg)]/80 px-2.5 py-1.5 text-[11px] text-[var(--status-danger)]'>
                       {turnFail.title}：{turnFail.hint}
@@ -2143,7 +2481,7 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                 </div>
               </div>
             );
-          })}
+          }) : null}
 
           {!run && !state.denied && !state.restoring && !recoveringCreate && conversationTurns.length === 0 ? (
             <div className='flex flex-col items-center justify-center gap-4 py-10 text-center'>
@@ -2193,6 +2531,21 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                   ))}
                 </div>
               )}
+              {orchestrationMode === 'workflow' && activeWorkflow?.nodes && activeWorkflow.nodes.length > 0 ? (
+                <div className='w-full max-w-xl text-left'>
+                  <RunPipelineTrack
+                    isBlueprint
+                    workflow={activeWorkflow}
+                    nodes={[]}
+                    definitions={catalog.definitions}
+                    leadDefinition={definition}
+                    modelSpecs={modelSpecs}
+                    defaultModel={selectedModel}
+                    agentModelPrefs={prefs.agentModelPrefs}
+                    animPack={prefs.animPack}
+                  />
+                </div>
+              ) : null}
             </div>
           ) : null}
 
@@ -2205,7 +2558,7 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                 </div>
               ) : null}
 
-              {(() => {
+              {!activeSubagentTab ? (() => {
                 const displayPrompt = (activePrompt || run.instruction || run.prompt || '').trim();
                 if (!displayPrompt) return null;
                 const isConfirmingRollback = pendingRollbackTarget?.kind === 'active';
@@ -2219,7 +2572,7 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                     rollingBack={rollingBackTurn}
                     isConfirming={isConfirmingRollback}
                     hasChapterChanges={Boolean(rollbackMeta?.hasChapterChanges)}
-                    chapterNotice='检测到该轮次包含章节内容改动，请选择回滚方式：'
+                    chapterNotice={t('agentWorkbench.rollbackChapterNotice')}
                     onToggleConfirm={() =>
                       setPendingRollbackTarget(
                         isConfirmingRollback ? null : { kind: 'active' }
@@ -2231,83 +2584,48 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                     }
                   />
                 );
-              })()}
+              })() : null}
 
+              {activeSubagentTab ? (
+                <SubagentSessionView
+                  subagent={activeSubagentTab}
+                  nodeMeta={nodes.find((n) => n.id === activeSubagentTab.nodeId)}
+                  guardDecisions={guardDecisions.filter((g) => g.node_id === activeSubagentTab.nodeId)}
+                  definitions={catalog.definitions}
+                  modelSpecs={modelSpecs}
+                  selectedModel={selectedModel}
+                  artifacts={artifacts}
+                  seenTools={seenToolsRef.current}
+                  animPack={prefs.animPack}
+                  isRunActive={isRunActive}
+                  resolveToolLabel={resolveLocalizedToolLabel}
+                  resolveNodeTitle={resolveNodeTitle}
+                  resolveNodePhaseText={resolveNodePhaseText}
+                  onNavigateRelation={(relId) =>
+                    props.onNavigateSyncedResource?.({
+                      novel_id: props.novelId,
+                      resource_type: 'relation',
+                      resource_id: relId,
+                      action: 'updated',
+                    })
+                  }
+                  onBackToLead={() => setActiveAgentTabId('lead')}
+                  onFollowUp={followUpSubagent}
+                />
+              ) : (
               <div className='space-y-2.5 pt-0.5'>
-                {/* Lead Agent Header - blended into conversation flow */}
-                <div className='flex items-center justify-between gap-2'>
-                  <div className='flex min-w-0 items-center gap-2'>
-                    <AgentAvatarIcon
-                      definitionKey={leadNode?.definition_key ?? definition?.definition_key}
-                      taskKinds={definition?.task_kinds}
-                      role={leadNode?.role ?? 'supervisor'}
-                      nodeKey={leadNode?.node_key}
-                      size={24}
-                      animated={isRunActive}
-                    />
-                    <div className='min-w-0'>
-                      <div className='flex items-center gap-1.5 text-xs font-bold text-[var(--text-primary)]'>
-                        <span className='truncate'>
-                          {leadNode
-                            ? resolveNodeTitle(leadNode, catalog.definitions, definition, 0)
-                            : definition?.title || '主控代理'}
-                        </span>
-                        <span className='shrink-0 rounded-full bg-[var(--action-primary)]/12 px-1.5 py-0.5 text-[9.5px] font-semibold text-[var(--action-primary)]'>
-                          主控
-                        </span>
-                      </div>
-                      <div className={cn('flex items-center gap-1 text-[10.5px]', isRunActive ? 'font-semibold ink-shimmer-text' : 'text-[var(--text-muted)]')}>
-                        {isRunActive ? (() => {
-                          let leadMotionKind: MotionIconKind = 'orbit';
-                          if (activeRunStatus === 'queued' || leadNode?.status === 'pending' || leadNode?.status === 'ready') {
-                            leadMotionKind = 'queued';
-                          } else if (activeRunStatus === 'waiting_approval' || activeRunStatus === 'waiting_clarification') {
-                            leadMotionKind = 'clarify';
-                          } else if (activeRunStatus === 'cancelling') {
-                            leadMotionKind = 'delete';
-                          } else if (leadNode?.status === 'retry_wait') {
-                            leadMotionKind = 'retry';
-                          } else if (activeTools.length > 0) {
-                            const headTool = activeTools[0][1];
-                            leadMotionKind = resolveToolMotionKind(
-                              headTool.toolKey ?? headTool.toolName,
-                              resolveActionFromPreviews(headTool.argumentsPreview)
-                            );
-                          } else if (snapshot?.textBuffer) {
-                            leadMotionKind = 'nib';
-                          } else if (leadNode?.phase === 'think') {
-                            leadMotionKind = 'think';
-                          } else if (leadNode?.phase === 'observe') {
-                            leadMotionKind = 'observe';
-                          }
-                          return <AgentMotionIcon kind={leadMotionKind} pack={prefs.animPack} />;
-                        })() : activeRunStatus === 'failed' || activeRunStatus === 'cancelled' || leadNode?.status === 'failed' ? (
-                          <AlertTriangle size={11} className='shrink-0 text-[var(--status-danger)]' aria-hidden='true' />
-                        ) : activeRunStatus === 'succeeded' || activeRunStatus === 'completed' || leadNode?.status === 'succeeded' ? (
-                          <CheckCircle2 size={11} className='shrink-0 text-[var(--status-success)]' aria-hidden='true' />
-                        ) : null}
-                        <span className='truncate'>
-                          {!isRunActive && activeRunStatus
-                            ? t(`agentState.${activeRunStatus}`)
-                            : leadNode
-                              ? resolveNodePhaseText(leadNode.status, leadNode.phase)
-                              : activeRunStatus
-                                ? t(`agentState.${activeRunStatus}`)
-                                : '就绪'}
-                          {catalog.workflows.find((w) => w.id === (run.workflow_id || workflowId))
-                            ? ` · ${catalog.workflows.find((w) => w.id === (run.workflow_id || workflowId))!.title}`
-                            : ''}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
                 {isRunActive ? (
                   <div className='ink-sweep-track'><div className='ink-sweep-bar' /></div>
                 ) : null}
 
                 <div className='space-y-2.5'>
+                  {(leadNode?.rsi_rounds || (leadNode?.rsi_scores && leadNode.rsi_scores.length > 0)) ? (
+                    <RsiScoreTimeline
+                      rsiRounds={leadNode.rsi_rounds}
+                      rsiScores={leadNode.rsi_scores}
+                    />
+                  ) : null}
+
                   {/* Chronological Reasoning, Tools & Subagents Stream */}
                   <RunChronologicalStream
                     timeline={snapshot?.timeline ?? []}
@@ -2325,12 +2643,15 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                     fallbackReasoningSummary={snapshot?.reasoningSummary ?? ''}
                     fallbackActiveTools={activeTools}
                     fallbackCompletedTools={completedTools}
-                    resolveToolLabel={resolveToolLabel}
+                    answeredQuestions={run.answered_questions ?? []}
+                    pendingQuestionIds={pendingQuestions.map((q) => q.id)}
+                    resolveToolLabel={resolveLocalizedToolLabel}
                     resolveNodeTitle={resolveNodeTitle}
                     resolveNodePhaseText={resolveNodePhaseText}
                     formatGuardDecision={(verdict, confidencePct) =>
                       t('agentWorkbench.guardDecision', verdict, confidencePct)
                     }
+                    onOpenSubagentTab={openSubagentTab}
                     onNavigateRelation={(relId) =>
                       props.onNavigateSyncedResource?.({
                         novel_id: props.novelId,
@@ -2424,7 +2745,11 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                             <div>
                               <div className='font-bold'>{failInfo.title}</div>
                               <p className='mt-0.5 text-[11.5px] leading-relaxed opacity-90'>
-                                {snapshot?.failureMessage || failInfo.hint}
+                                {snapshot?.failureMessage ||
+                                  (run.terminal_reason && /[\u4e00-\u9fff]|\s/.test(run.terminal_reason)
+                                    ? run.terminal_reason
+                                    : null) ||
+                                  failInfo.hint}
                               </p>
                               {failedSubNotes.length > 0 ? (
                                 <ul className='mt-1.5 space-y-0.5 text-[11px] text-[var(--text-secondary)]'>
@@ -2437,12 +2762,9 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                               ) : null}
                             </div>
                           </div>
-                          {failInfo.badge || effectiveErrorCode ? (
-                            <span
-                              title={effectiveErrorCode || undefined}
-                              className='shrink-0 rounded-full border border-[var(--status-danger)]/25 bg-[var(--bg-surface)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--status-danger)]'
-                            >
-                              {failInfo.badge || effectiveErrorCode}
+                          {failInfo.badge ? (
+                            <span className='shrink-0 rounded-full border border-[var(--status-danger)]/25 bg-[var(--bg-surface)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--status-danger)]'>
+                              {failInfo.badge}
                             </span>
                           ) : null}
                         </div>
@@ -2465,6 +2787,21 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                   })() : null}
                 </div>
               </div>
+              )}
+
+              {!activeSubagentTab && !isRunActive && artifacts.length > 0 ? (
+                <ArtifactAdoptPanel
+                  artifacts={artifacts}
+                  nodes={nodes}
+                  definitions={catalog.definitions}
+                  chapterId={props.chapterId}
+                  chapterRevision={props.chapterRevision}
+                  chapterText={props.chapterText}
+                  sourceSnapshot={sourceSnapshot}
+                  sourceSelection={sourceSelection}
+                  onAdopt={props.onAdopt}
+                />
+              ) : null}
 
               {pendingQuestions.length > 0 && currentQuestion ? (
                 <div className='ink-inline-hitl'>
@@ -2505,6 +2842,7 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                     runRevision={run.revision}
                     sourceRevision={activeResourceRevision}
                     disabled={offline}
+                    guardDecisions={guardDecisions}
                     onRefresh={() => state.refresh()}
                     onDenied={state.handleError}
                   />
@@ -2604,6 +2942,17 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
           novelRevision={props.novelRevision}
           chapterId={props.chapterId}
           chapterRevision={props.chapterRevision}
+          activeChapterTitle={props.activeChapterTitle}
+          chapterTextLength={Array.from(props.chapterText).length}
+          characters={props.characters}
+          openCluesCount={props.openCluesCount}
+          pinnedCharacterNames={pinnedCharacterNames}
+          onTogglePinCharacter={(charName) =>
+            setPinnedCharacterNames((prev) =>
+              prev.includes(charName) ? prev.filter((item) => item !== charName) : [...prev, charName]
+            )
+          }
+          onClearSelection={props.onClearSelection}
           hasRun={Boolean(run)}
           telemetryStripProps={
             run

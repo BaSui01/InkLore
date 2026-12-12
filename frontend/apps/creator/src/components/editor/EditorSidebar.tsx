@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { BookPlus, RefreshCw, Search, X } from "lucide-react";
+import { BookPlus, RefreshCw, Search, Sparkles, X } from "lucide-react";
 import { Button, ErrorPresenter, Input, isImeComposing, Modal, Textarea, cn, useToast } from "@inklore/ui";
 import { getApiSDK, reportSafeDiagnostic, safeErrorText } from "@inklore/transport";
 import { useTranslation } from "@inklore/i18n";
@@ -243,14 +243,24 @@ export function EditorSidebar({
                 你可以在右侧让多智能体策划立项并自动建书，或直接手动创建作品以解锁目录、章纲、设定与知识库管理。
               </p>
             </div>
-            <Button
-              size="sm"
-              variant="primary"
-              icon={<BookPlus className="w-3.5 h-3.5" />}
-              onClick={() => setCreateNovelOpen(true)}
-            >
-              新建作品
-            </Button>
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <Button
+                size="sm"
+                variant="primary"
+                icon={<BookPlus className="w-3.5 h-3.5" />}
+                onClick={() => setCreateNovelOpen(true)}
+              >
+                新建作品
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                icon={<Sparkles className="w-3.5 h-3.5" />}
+                onClick={() => onSelectCenter({ kind: "inspiration" })}
+              >
+                灵感拆书
+              </Button>
+            </div>
           </div>
         ) : (
           <>
