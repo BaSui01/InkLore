@@ -243,13 +243,20 @@ func (s *Service) ExecuteAnalysis(ctx context.Context, p scope.Principal, analys
 		return out, errors.New("inspiration generation port is not configured")
 	}
 
-	claimed, err := s.o.Repository.ClaimAnalysis(ctx, p.TenantID, analysisID, runID, executionKey, fence, expectedRevision)
+	var claimed d.Analysis
+	err := s.o.UoW.Within(ctx, func(tx context.Context) error {
+		var claimErr error
+		claimed, claimErr = s.o.Repository.ClaimAnalysis(tx, p.TenantID, analysisID, runID, executionKey, fence, expectedRevision)
+		return claimErr
+	})
 	if err != nil {
 		return out, err
 	}
 
 	failClaimed := func(code string, usedTokens, callsUsed int, cause error) error {
-		failErr := s.o.Repository.FailAnalysis(context.WithoutCancel(ctx), p.TenantID, analysisID, fence, code, usedTokens, callsUsed)
+		failErr := s.o.UoW.Within(context.WithoutCancel(ctx), func(tx context.Context) error {
+			return s.o.Repository.FailAnalysis(tx, p.TenantID, analysisID, fence, code, usedTokens, callsUsed)
+		})
 		if failErr != nil {
 			return errors.Join(cause, failErr)
 		}
@@ -274,7 +281,18 @@ func (s *Service) ExecuteAnalysis(ctx context.Context, p scope.Principal, analys
 			return out, failClaimed("inspiration.source_changed", 0, 0, scErr)
 		}
 		assetHash = asset.ContentHash
-		bytes, err := s.o.Files.ReadAuthorized(ctx, identity.Principal{TenantID: p.TenantID, UserID: p.ActorID, SessionID: p.SessionID, Audience: p.Audience}, asset.FileID)
+		var bytes []byte
+		if p.SessionID == "" {
+			if workerReader, ok := s.o.Files.(interface {
+				ReadOwnedSource(context.Context, string, string, string) ([]byte, error)
+			}); ok {
+				bytes, err = workerReader.ReadOwnedSource(ctx, p.TenantID, p.ActorID, asset.FileID)
+			} else {
+				bytes, err = s.o.Files.ReadAuthorized(ctx, identity.Principal{TenantID: p.TenantID, UserID: p.ActorID, SessionID: p.SessionID, Audience: p.Audience}, asset.FileID)
+			}
+		} else {
+			bytes, err = s.o.Files.ReadAuthorized(ctx, identity.Principal{TenantID: p.TenantID, UserID: p.ActorID, SessionID: p.SessionID, Audience: p.Audience}, asset.FileID)
+		}
 		if err != nil {
 			return out, failClaimed("inspiration.invalid_source", 0, 0, err)
 		}
@@ -291,10 +309,28 @@ func (s *Service) ExecuteAnalysis(ctx context.Context, p scope.Principal, analys
 	}
 
 	contextStrings := make([]string, 0, len(segments))
+	segmentContexts := make([]SegmentContext, 0, len(segments))
 	for _, seg := range segments {
 		if seg.EndOffset <= len(rawRunes) {
-			contextStrings = append(contextStrings, string(rawRunes[seg.StartOffset:seg.EndOffset]))
+			segText := string(rawRunes[seg.StartOffset:seg.EndOffset])
+			contextStrings = append(contextStrings, segText)
+			segmentContexts = append(segmentContexts, SegmentContext{
+				ID:          seg.ID,
+				Seq:         seg.Seq,
+				StartOffset: seg.StartOffset,
+				EndOffset:   seg.EndOffset,
+				Text:        segText,
+			})
 		}
+	}
+
+	var assetID string
+	var assetRevision int64
+	if claimed.AssetID != nil {
+		assetID = *claimed.AssetID
+	}
+	if claimed.AssetRevision != nil {
+		assetRevision = *claimed.AssetRevision
 	}
 
 	// Call LLM Generation port
@@ -302,7 +338,11 @@ func (s *Service) ExecuteAnalysis(ctx context.Context, p scope.Principal, analys
 		TenantID:        p.TenantID,
 		ActorUserID:     p.ActorID,
 		TaskKind:        claimed.Kind,
+		AssetID:         assetID,
+		AssetRevision:   assetRevision,
+		ContentHash:     assetHash,
 		ContextSegments: contextStrings,
+		SegmentContexts: segmentContexts,
 		Brief:           claimed.Brief,
 		MaxOutputTokens: claimed.Budget.MaxOutputTokens,
 		ExecutionKey:    executionKey,
@@ -384,18 +424,20 @@ func (s *Service) CancelExecution(ctx context.Context, p scope.Principal, analys
 }
 
 func (s *Service) FailExecution(ctx context.Context, p scope.Principal, analysisID, executionKey string, fence int64, failureCode string, usedTokens, callsUsed int) error {
-	curr, err := s.o.Repository.GetAnalysis(ctx, p.TenantID, analysisID)
-	if err != nil {
-		if isNotFoundErr(err) {
+	return s.o.UoW.Within(ctx, func(tx context.Context) error {
+		curr, err := s.o.Repository.GetAnalysis(tx, p.TenantID, analysisID)
+		if err != nil {
+			if isNotFoundErr(err) {
+				return missing()
+			}
+			return err
+		}
+		if p.ActorID != "" && curr.OwnerUserID != p.ActorID {
 			return missing()
 		}
-		return err
-	}
-	if p.ActorID != "" && curr.OwnerUserID != p.ActorID {
-		return missing()
-	}
-	if executionKey != "" && curr.ExecutionKey != nil && *curr.ExecutionKey != executionKey {
-		return stateError()
-	}
-	return s.o.Repository.FailAnalysis(ctx, p.TenantID, analysisID, fence, failureCode, usedTokens, callsUsed)
+		if executionKey != "" && curr.ExecutionKey != nil && *curr.ExecutionKey != executionKey {
+			return stateError()
+		}
+		return s.o.Repository.FailAnalysis(tx, p.TenantID, analysisID, fence, failureCode, usedTokens, callsUsed)
+	})
 }

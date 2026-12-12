@@ -41,11 +41,23 @@ type FilePort interface {
 	InUse(ctx context.Context, tenantID, fileID string) (bool, error)
 }
 
+type SegmentContext struct {
+	ID          string
+	Seq         int
+	StartOffset int
+	EndOffset   int
+	Text        string
+}
+
 type GenerationRequest struct {
 	TenantID        string
 	ActorUserID     string
 	TaskKind        string
+	AssetID         string
+	AssetRevision   int64
+	ContentHash     string
 	ContextSegments []string
+	SegmentContexts []SegmentContext
 	Brief           string
 	MaxOutputTokens int
 	ExecutionKey    string

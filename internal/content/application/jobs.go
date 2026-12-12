@@ -15,7 +15,7 @@ import (
 func (s *Service) CreateImport(ctx context.Context, c Command, novel string, r d.CreateImport) (idempotency.Result, error) {
 	bind(&c, "POST", "/v1/content/novels/"+novel+"/imports", r)
 	if err := d.ValidateCreateImport(r); err != nil {
-		return idempotency.Result{}, err
+		return idempotency.Result{}, public(err)
 	}
 	if s.o.Files == nil {
 		return idempotency.Result{}, pe.Contract(503, "platform.dependency_unavailable", nil)
@@ -144,7 +144,7 @@ func (s *Service) PreviewImport(ctx context.Context, p identity.Principal, jobID
 func (s *Service) CommitImport(ctx context.Context, c Command, jobID string, r d.CommitImport) (idempotency.Result, error) {
 	bind(&c, "POST", "/v1/content/imports/"+jobID+"/commit", r)
 	if err := d.ValidateCommitImport(r); err != nil {
-		return idempotency.Result{}, err
+		return idempotency.Result{}, public(err)
 	}
 	if !scope.ValidID(jobID) {
 		return idempotency.Result{}, invalid()
@@ -260,7 +260,7 @@ func (s *Service) CommitImport(ctx context.Context, c Command, jobID string, r d
 func (s *Service) CreateExport(ctx context.Context, c Command, novel string, r d.CreateExport) (idempotency.Result, error) {
 	bind(&c, "POST", "/v1/content/novels/"+novel+"/exports", r)
 	if err := d.ValidateCreateExport(r); err != nil {
-		return idempotency.Result{}, err
+		return idempotency.Result{}, public(err)
 	}
 	if s.o.Files == nil || s.o.Reviews == nil {
 		return idempotency.Result{}, pe.Contract(503, "platform.dependency_unavailable", nil)
@@ -414,7 +414,7 @@ func (s *Service) CreateExport(ctx context.Context, c Command, novel string, r d
 func (s *Service) CopyNovel(ctx context.Context, c Command, novel string, r d.CopyNovel) (idempotency.Result, error) {
 	bind(&c, "POST", "/v1/content/novels/"+novel+"/copy", r)
 	if err := d.ValidateCopyNovel(r); err != nil {
-		return idempotency.Result{}, err
+		return idempotency.Result{}, public(err)
 	}
 	var preparedCopy any
 	if s.o.Copy != nil && (r.IncludePlanning || r.IncludeWorldview) {

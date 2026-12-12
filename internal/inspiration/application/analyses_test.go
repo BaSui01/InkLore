@@ -15,13 +15,19 @@ import (
 	"github.com/google/uuid"
 )
 
+type inspTxKey struct{}
+
 type stubInspUoW struct{}
 
 func (stubInspUoW) Within(ctx context.Context, fn func(context.Context) error) error {
-	return fn(ctx)
+	return fn(context.WithValue(ctx, inspTxKey{}, true))
 }
 func (stubInspUoW) WithinReadSnapshot(ctx context.Context, fn func(context.Context) error) error {
-	return fn(ctx)
+	return fn(context.WithValue(ctx, inspTxKey{}, true))
+}
+func inInspTx(ctx context.Context) bool {
+	v, _ := ctx.Value(inspTxKey{}).(bool)
+	return v
 }
 
 type stubInspFiles struct {
@@ -41,11 +47,15 @@ func (stubInspFiles) StoreText(context.Context, identity.Principal, string, stri
 func (stubInspFiles) InUse(context.Context, string, string) (bool, error) { return false, nil }
 
 type stubInspGen struct {
-	resp GenerationResponse
-	err  error
+	resp       GenerationResponse
+	err        error
+	calledInTx *bool
 }
 
-func (g stubInspGen) Generate(context.Context, GenerationRequest) (GenerationResponse, error) {
+func (g stubInspGen) Generate(ctx context.Context, _ GenerationRequest) (GenerationResponse, error) {
+	if g.calledInTx != nil {
+		*g.calledInTx = inInspTx(ctx)
+	}
 	if g.err != nil {
 		return GenerationResponse{}, g.err
 	}
@@ -54,15 +64,23 @@ func (g stubInspGen) Generate(context.Context, GenerationRequest) (GenerationRes
 
 type stubInspRepo struct {
 	d.Repository
-	asset        d.Asset
-	segments     []d.Segment
-	analysis     d.Analysis
-	pending      []d.Analysis
-	failedCalled bool
-	failCode     string
-	completed    bool
+	asset         d.Asset
+	segments      []d.Segment
+	analysis      d.Analysis
+	pending       []d.Analysis
+	failedCalled  bool
+	failCode      string
+	completed     bool
+	claimInTx     bool
+	failInTx      bool
+	completeInTx  bool
+	getAnalysisTx bool
 }
 
+func (r *stubInspRepo) GetAnalysis(ctx context.Context, _, _ string) (d.Analysis, error) {
+	r.getAnalysisTx = inInspTx(ctx)
+	return r.analysis, nil
+}
 func (r *stubInspRepo) GetAsset(context.Context, string, string, bool) (d.Asset, error) {
 	return r.asset, nil
 }
@@ -72,7 +90,8 @@ func (r *stubInspRepo) GetSegments(context.Context, string, string, int, int) ([
 func (r *stubInspRepo) ListPendingAnalyses(context.Context, int) ([]d.Analysis, error) {
 	return r.pending, nil
 }
-func (r *stubInspRepo) ClaimAnalysis(_ context.Context, _, id, runID, execKey string, fence int64, _ int64) (d.Analysis, error) {
+func (r *stubInspRepo) ClaimAnalysis(ctx context.Context, _, id, runID, execKey string, fence int64, _ int64) (d.Analysis, error) {
+	r.claimInTx = inInspTx(ctx)
 	r.analysis.ID = id
 	r.analysis.State = d.AnalysisStateRunning
 	r.analysis.RunID = &runID
@@ -80,13 +99,15 @@ func (r *stubInspRepo) ClaimAnalysis(_ context.Context, _, id, runID, execKey st
 	r.analysis.ExecutionFence = fence
 	return r.analysis, nil
 }
-func (r *stubInspRepo) FailAnalysis(_ context.Context, _, _ string, _ int64, code string, _, _ int) error {
+func (r *stubInspRepo) FailAnalysis(ctx context.Context, _, _ string, _ int64, code string, _, _ int) error {
+	r.failInTx = inInspTx(ctx)
 	r.failedCalled = true
 	r.failCode = code
 	r.analysis.State = d.AnalysisStateFailed
 	return nil
 }
-func (r *stubInspRepo) CompleteAnalysisWithReport(_ context.Context, _, _ string, _ int64, _ d.Report, _, _ int) error {
+func (r *stubInspRepo) CompleteAnalysisWithReport(ctx context.Context, _, _ string, _ int64, _ d.Report, _, _ int) error {
+	r.completeInTx = inInspTx(ctx)
 	r.completed = true
 	r.analysis.State = d.AnalysisStateSucceeded
 	return nil
@@ -216,10 +237,15 @@ func TestInspirationExecuteAnalysisAndSegments_NoSilentFallback(t *testing.T) {
 				Budget:      d.Budget{TotalTokens: 10000, MaxOutputTokens: 2000, MaxCalls: 3},
 			}},
 		}
+		genCalledInTx := false
+		gen := stubInspGen{
+			resp:       GenerationResponse{Summary: "ideas ready", UsedTokens: 100, CallsUsed: 1},
+			calledInTx: &genCalledInTx,
+		}
 		svc, err := NewService(Options{
 			Repository: repo,
 			UoW:        stubInspUoW{},
-			Generation: stubInspGen{resp: GenerationResponse{Summary: "ideas ready", UsedTokens: 100, CallsUsed: 1}},
+			Generation: gen,
 		})
 		if err != nil {
 			t.Fatalf("NewService: %v", err)
@@ -227,6 +253,36 @@ func TestInspirationExecuteAnalysisAndSegments_NoSilentFallback(t *testing.T) {
 		count, err := svc.ProcessPendingAnalyses(context.Background(), 5)
 		if err != nil || count != 1 || !repo.completed {
 			t.Fatalf("expected 1 processed completed analysis, got count=%d completed=%v err=%v", count, repo.completed, err)
+		}
+		if !repo.claimInTx || !repo.completeInTx {
+			t.Fatalf("expected ClaimAnalysis and CompleteAnalysisWithReport in tx, got claim=%v complete=%v", repo.claimInTx, repo.completeInTx)
+		}
+		if genCalledInTx {
+			t.Fatal("expected Generation.Generate to run outside DB transaction")
+		}
+	})
+
+	t.Run("FailExecution wraps GetAnalysis and FailAnalysis in UoW tx", func(t *testing.T) {
+		repo := &stubInspRepo{
+			analysis: d.Analysis{
+				ID:          analysisID,
+				TenantID:    tenantID,
+				OwnerUserID: userID,
+				State:       d.AnalysisStateRunning,
+			},
+		}
+		svc, err := NewService(Options{
+			Repository: repo,
+			UoW:        stubInspUoW{},
+		})
+		if err != nil {
+			t.Fatalf("NewService: %v", err)
+		}
+		if err := svc.FailExecution(context.Background(), p, analysisID, "", 1, "inspiration.generation_failed", 10, 1); err != nil {
+			t.Fatalf("FailExecution failed: %v", err)
+		}
+		if !repo.getAnalysisTx || !repo.failInTx || !repo.failedCalled {
+			t.Fatalf("expected FailExecution repo calls in tx, got get=%v fail=%v called=%v", repo.getAnalysisTx, repo.failInTx, repo.failedCalled)
 		}
 	})
 
@@ -253,4 +309,79 @@ func TestInspirationExecuteAnalysisAndSegments_NoSilentFallback(t *testing.T) {
 			t.Fatal("expected ListSegments to return storage error instead of empty segment text")
 		}
 	})
+
+	t.Run("ExecuteAnalysis uses ReadOwnedSource when SessionID is empty", func(t *testing.T) {
+		workerFileReadCalled := false
+		authFileReadCalled := false
+		workerFiles := &workerInspFiles{
+			data: []byte("蒸汽钟楼"),
+			onWorkerRead: func() {
+				workerFileReadCalled = true
+			},
+			onAuthRead: func() {
+				authFileReadCalled = true
+			},
+		}
+		assetRev := int64(1)
+		repo := &stubInspRepo{
+			asset: d.Asset{
+				ID:          assetID,
+				TenantID:    tenantID,
+				OwnerUserID: userID,
+				FileID:      uuid.NewString(),
+				Revision:    assetRev,
+				ContentHash: "hash1",
+				State:       d.AssetStateReady,
+			},
+			analysis: d.Analysis{
+				ID:            analysisID,
+				TenantID:      tenantID,
+				OwnerUserID:   userID,
+				AssetID:       &assetID,
+				AssetRevision: &assetRev,
+				Kind:          d.AnalysisKindDeconstruction,
+				State:         d.AnalysisStatePending,
+				Revision:      1,
+			},
+		}
+		svc, err := NewService(Options{
+			Repository: repo,
+			UoW:        stubInspUoW{},
+			Files:      workerFiles,
+			Generation: stubInspGen{resp: GenerationResponse{Summary: "ok", UsedTokens: 10, CallsUsed: 1}},
+		})
+		if err != nil {
+			t.Fatalf("NewService: %v", err)
+		}
+		workerPrincipal := scope.Principal{TenantID: tenantID, ActorID: userID, Audience: "creator"}
+		if _, err := svc.ExecuteAnalysis(context.Background(), workerPrincipal, analysisID, uuid.NewString(), uuid.NewString(), 1, 1); err != nil {
+			t.Fatalf("ExecuteAnalysis with empty SessionID failed: %v", err)
+		}
+		if !workerFileReadCalled || authFileReadCalled {
+			t.Fatalf("expected ReadOwnedSource without session, got worker=%v auth=%v", workerFileReadCalled, authFileReadCalled)
+		}
+	})
 }
+
+type workerInspFiles struct {
+	data         []byte
+	onWorkerRead func()
+	onAuthRead   func()
+}
+
+func (f *workerInspFiles) ReadAuthorized(context.Context, identity.Principal, string) ([]byte, error) {
+	if f.onAuthRead != nil {
+		f.onAuthRead()
+	}
+	return f.data, nil
+}
+func (f *workerInspFiles) ReadOwnedSource(context.Context, string, string, string) ([]byte, error) {
+	if f.onWorkerRead != nil {
+		f.onWorkerRead()
+	}
+	return f.data, nil
+}
+func (f *workerInspFiles) StoreText(context.Context, identity.Principal, string, string, string) (string, error) {
+	return uuid.NewString(), nil
+}
+func (f *workerInspFiles) InUse(context.Context, string, string) (bool, error) { return false, nil }

@@ -42,9 +42,14 @@ func (s *Service) RecordAdoption(ctx context.Context, p scope.Principal, cardID 
 		return out, err
 	}
 
-	// Verify target revision against platform scope projection
+	// Verify target revision against platform scope projection.
+	// API target_domain ("content"/"outline") maps to the underlying scope resource kinds.
 	if s.o.Scope != nil {
-		_, err := s.o.Scope.AssertResourceRevision(ctx, p, scope.Resource{Kind: in.TargetDomain, ID: in.TargetID}, in.TargetRevision, in.TargetHash)
+		resourceKind := "chapter"
+		if in.TargetDomain == d.AdoptionDomainOutline {
+			resourceKind = "outline_node"
+		}
+		_, err := s.o.Scope.AssertResourceRevision(ctx, p, scope.Resource{Kind: resourceKind, ID: in.TargetID}, in.TargetRevision, in.TargetHash)
 		if err != nil {
 			return out, targetRevisionMismatch()
 		}

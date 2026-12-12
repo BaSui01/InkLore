@@ -387,33 +387,57 @@ func (r *Repository) FailAnalysis(ctx context.Context, tenantID, id string, fenc
 	return res.Error
 }
 
+func marshalReportPayloads(report d.Report) (findings string, patterns string, styleMetrics any, ideas string, err error) {
+	findingsSlice := report.Findings
+	if findingsSlice == nil {
+		findingsSlice = []d.Finding{}
+	}
+	findingsJSON, err := json.Marshal(findingsSlice)
+	if err != nil {
+		return "", "", nil, "", err
+	}
+
+	patternsSlice := report.Patterns
+	if patternsSlice == nil {
+		patternsSlice = []d.Pattern{}
+	}
+	patternsJSON, err := json.Marshal(patternsSlice)
+	if err != nil {
+		return "", "", nil, "", err
+	}
+
+	ideasSlice := report.Ideas
+	if ideasSlice == nil {
+		ideasSlice = []d.Idea{}
+	}
+	ideasJSON, err := json.Marshal(ideasSlice)
+	if err != nil {
+		return "", "", nil, "", err
+	}
+
+	if report.StyleMetrics != nil {
+		b, err := json.Marshal(report.StyleMetrics)
+		if err != nil {
+			return "", "", nil, "", err
+		}
+		styleMetrics = string(b)
+	}
+
+	return string(findingsJSON), string(patternsJSON), styleMetrics, string(ideasJSON), nil
+}
+
 func (r *Repository) CompleteAnalysisWithReport(ctx context.Context, tenantID, id string, fence int64, report d.Report, usedTokens, callsUsed int) error {
 	db, err := r.db(ctx, true)
 	if err != nil {
 		return err
 	}
-	findingsJSON, err := json.Marshal(report.Findings)
+	findingsJSON, patternsJSON, styleMetricsVal, ideasJSON, err := marshalReportPayloads(report)
 	if err != nil {
 		return err
-	}
-	patternsJSON, err := json.Marshal(report.Patterns)
-	if err != nil {
-		return err
-	}
-	ideasJSON, err := json.Marshal(report.Ideas)
-	if err != nil {
-		return err
-	}
-	var styleMetricsJSON []byte
-	if report.StyleMetrics != nil {
-		styleMetricsJSON, err = json.Marshal(report.StyleMetrics)
-		if err != nil {
-			return err
-		}
 	}
 
 	const repSQL = `INSERT INTO inspiration_reports (id, tenant_id, created_at, updated_at, revision, analysis_id, summary, findings, patterns, style_metrics, ideas) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-	repRes := db.Exec(repSQL, report.ID, report.TenantID, report.CreatedAt, report.UpdatedAt, report.Revision, report.AnalysisID, report.Summary, findingsJSON, patternsJSON, styleMetricsJSON, ideasJSON)
+	repRes := db.Exec(repSQL, report.ID, report.TenantID, report.CreatedAt, report.UpdatedAt, report.Revision, report.AnalysisID, report.Summary, findingsJSON, patternsJSON, styleMetricsVal, ideasJSON)
 	if repRes.Error != nil {
 		return repRes.Error
 	}
@@ -771,12 +795,23 @@ func rowToCard(row cardRow) (d.Card, error) {
 	return c, nil
 }
 
+func marshalCardEvidence(evidence []d.Evidence) (string, error) {
+	if evidence == nil {
+		evidence = []d.Evidence{}
+	}
+	raw, err := json.Marshal(evidence)
+	if err != nil {
+		return "", err
+	}
+	return string(raw), nil
+}
+
 func (r *Repository) CreateCard(ctx context.Context, c d.Card) error {
 	db, err := r.db(ctx, true)
 	if err != nil {
 		return err
 	}
-	evidenceJSON, err := json.Marshal(c.Evidence)
+	evidenceJSON, err := marshalCardEvidence(c.Evidence)
 	if err != nil {
 		return err
 	}
@@ -790,7 +825,7 @@ func (r *Repository) UpdateCard(ctx context.Context, c d.Card, expectedRevision 
 	if err != nil {
 		return err
 	}
-	evidenceJSON, err := json.Marshal(c.Evidence)
+	evidenceJSON, err := marshalCardEvidence(c.Evidence)
 	if err != nil {
 		return err
 	}

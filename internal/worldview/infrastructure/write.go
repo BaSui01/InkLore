@@ -63,8 +63,19 @@ func (r *Repository) Save(ctx context.Context, c d.Changes) error {
 	}
 	return nil
 }
+func marshalEntityAliases(aliases []string) (string, error) {
+	if aliases == nil {
+		aliases = []string{}
+	}
+	raw, err := json.Marshal(aliases)
+	if err != nil {
+		return "", err
+	}
+	return string(raw), nil
+}
+
 func saveEntity(db *gorm.DB, e d.Entity) error {
-	aliases, err := json.Marshal(e.Aliases)
+	aliases, err := marshalEntityAliases(e.Aliases)
 	if err != nil {
 		return err
 	}
