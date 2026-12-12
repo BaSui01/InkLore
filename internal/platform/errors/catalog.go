@@ -14,6 +14,7 @@ var contractStatus = map[string]int{
 	"agent.invalid_configuration":          422,
 	"agent.invalid_dag":                    422,
 	"agent.loop_detected":                  422,
+	"agent.max_iterations_exceeded":        422,
 	"agent.question_already_answered":      409,
 	"agent.question_binding_mismatch":      409,
 	"agent.question_expired":               409,

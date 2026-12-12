@@ -325,60 +325,60 @@ func (e KeyHealth) Valid() bool {
 	}
 }
 
-// Defines values for KeyProtocol.
+// Defines values for KeyProtocols.
 const (
-	KeyProtocolAnthropic    KeyProtocol = "anthropic"
-	KeyProtocolGemini       KeyProtocol = "gemini"
-	KeyProtocolInteractions KeyProtocol = "interactions"
-	KeyProtocolOpenai       KeyProtocol = "openai"
-	KeyProtocolResponses    KeyProtocol = "responses"
-	KeyProtocolTypesafe     KeyProtocol = "typesafe"
+	KeyProtocolsAnthropic    KeyProtocols = "anthropic"
+	KeyProtocolsGemini       KeyProtocols = "gemini"
+	KeyProtocolsInteractions KeyProtocols = "interactions"
+	KeyProtocolsOpenai       KeyProtocols = "openai"
+	KeyProtocolsResponses    KeyProtocols = "responses"
+	KeyProtocolsTypesafe     KeyProtocols = "typesafe"
 )
 
-// Valid indicates whether the value is a known member of the KeyProtocol enum.
-func (e KeyProtocol) Valid() bool {
+// Valid indicates whether the value is a known member of the KeyProtocols enum.
+func (e KeyProtocols) Valid() bool {
 	switch e {
-	case KeyProtocolAnthropic:
+	case KeyProtocolsAnthropic:
 		return true
-	case KeyProtocolGemini:
+	case KeyProtocolsGemini:
 		return true
-	case KeyProtocolInteractions:
+	case KeyProtocolsInteractions:
 		return true
-	case KeyProtocolOpenai:
+	case KeyProtocolsOpenai:
 		return true
-	case KeyProtocolResponses:
+	case KeyProtocolsResponses:
 		return true
-	case KeyProtocolTypesafe:
+	case KeyProtocolsTypesafe:
 		return true
 	default:
 		return false
 	}
 }
 
-// Defines values for KeyInputProtocol.
+// Defines values for KeyInputProtocols.
 const (
-	KeyInputProtocolAnthropic    KeyInputProtocol = "anthropic"
-	KeyInputProtocolGemini       KeyInputProtocol = "gemini"
-	KeyInputProtocolInteractions KeyInputProtocol = "interactions"
-	KeyInputProtocolOpenai       KeyInputProtocol = "openai"
-	KeyInputProtocolResponses    KeyInputProtocol = "responses"
-	KeyInputProtocolTypesafe     KeyInputProtocol = "typesafe"
+	KeyInputProtocolsAnthropic    KeyInputProtocols = "anthropic"
+	KeyInputProtocolsGemini       KeyInputProtocols = "gemini"
+	KeyInputProtocolsInteractions KeyInputProtocols = "interactions"
+	KeyInputProtocolsOpenai       KeyInputProtocols = "openai"
+	KeyInputProtocolsResponses    KeyInputProtocols = "responses"
+	KeyInputProtocolsTypesafe     KeyInputProtocols = "typesafe"
 )
 
-// Valid indicates whether the value is a known member of the KeyInputProtocol enum.
-func (e KeyInputProtocol) Valid() bool {
+// Valid indicates whether the value is a known member of the KeyInputProtocols enum.
+func (e KeyInputProtocols) Valid() bool {
 	switch e {
-	case KeyInputProtocolAnthropic:
+	case KeyInputProtocolsAnthropic:
 		return true
-	case KeyInputProtocolGemini:
+	case KeyInputProtocolsGemini:
 		return true
-	case KeyInputProtocolInteractions:
+	case KeyInputProtocolsInteractions:
 		return true
-	case KeyInputProtocolOpenai:
+	case KeyInputProtocolsOpenai:
 		return true
-	case KeyInputProtocolResponses:
+	case KeyInputProtocolsResponses:
 		return true
-	case KeyInputProtocolTypesafe:
+	case KeyInputProtocolsTypesafe:
 		return true
 	default:
 		return false
@@ -403,30 +403,30 @@ func (e KeySecretRefKind) Valid() bool {
 	}
 }
 
-// Defines values for KeyUpdateProtocol.
+// Defines values for KeyUpdateProtocols.
 const (
-	KeyUpdateProtocolAnthropic    KeyUpdateProtocol = "anthropic"
-	KeyUpdateProtocolGemini       KeyUpdateProtocol = "gemini"
-	KeyUpdateProtocolInteractions KeyUpdateProtocol = "interactions"
-	KeyUpdateProtocolOpenai       KeyUpdateProtocol = "openai"
-	KeyUpdateProtocolResponses    KeyUpdateProtocol = "responses"
-	KeyUpdateProtocolTypesafe     KeyUpdateProtocol = "typesafe"
+	KeyUpdateProtocolsAnthropic    KeyUpdateProtocols = "anthropic"
+	KeyUpdateProtocolsGemini       KeyUpdateProtocols = "gemini"
+	KeyUpdateProtocolsInteractions KeyUpdateProtocols = "interactions"
+	KeyUpdateProtocolsOpenai       KeyUpdateProtocols = "openai"
+	KeyUpdateProtocolsResponses    KeyUpdateProtocols = "responses"
+	KeyUpdateProtocolsTypesafe     KeyUpdateProtocols = "typesafe"
 )
 
-// Valid indicates whether the value is a known member of the KeyUpdateProtocol enum.
-func (e KeyUpdateProtocol) Valid() bool {
+// Valid indicates whether the value is a known member of the KeyUpdateProtocols enum.
+func (e KeyUpdateProtocols) Valid() bool {
 	switch e {
-	case KeyUpdateProtocolAnthropic:
+	case KeyUpdateProtocolsAnthropic:
 		return true
-	case KeyUpdateProtocolGemini:
+	case KeyUpdateProtocolsGemini:
 		return true
-	case KeyUpdateProtocolInteractions:
+	case KeyUpdateProtocolsInteractions:
 		return true
-	case KeyUpdateProtocolOpenai:
+	case KeyUpdateProtocolsOpenai:
 		return true
-	case KeyUpdateProtocolResponses:
+	case KeyUpdateProtocolsResponses:
 		return true
-	case KeyUpdateProtocolTypesafe:
+	case KeyUpdateProtocolsTypesafe:
 		return true
 	default:
 		return false
@@ -1897,17 +1897,17 @@ type FieldError struct {
 
 // Key defines model for Key.
 type Key struct {
-	ChannelId   UUID         `json:"channel_id"`
-	Concurrency int          `json:"concurrency"`
-	CreatedAt   Timestamp    `json:"created_at"`
-	Enabled     bool         `json:"enabled"`
-	Fingerprint string       `json:"fingerprint"`
-	Health      KeyHealth    `json:"health"`
-	Id          UUID         `json:"id"`
-	ModelIds    *[]UUID      `json:"model_ids,omitempty"`
-	Protocol    *KeyProtocol `json:"protocol,omitempty"`
-	Revision    Revision     `json:"revision"`
-	Rpm         int          `json:"rpm"`
+	ChannelId   UUID            `json:"channel_id"`
+	Concurrency int             `json:"concurrency"`
+	CreatedAt   Timestamp       `json:"created_at"`
+	Enabled     bool            `json:"enabled"`
+	Fingerprint string          `json:"fingerprint"`
+	Health      KeyHealth       `json:"health"`
+	Id          UUID            `json:"id"`
+	ModelIds    *[]UUID         `json:"model_ids,omitempty"`
+	Protocols   *[]KeyProtocols `json:"protocols,omitempty"`
+	Revision    Revision        `json:"revision"`
+	Rpm         int             `json:"rpm"`
 
 	// SecretRef Read-only credential metadata. Legacy sensitive locators are returned as a fixed mask.
 	SecretRef SecretRef `json:"secret_ref"`
@@ -1919,18 +1919,18 @@ type Key struct {
 // KeyHealth defines model for Key.Health.
 type KeyHealth string
 
-// KeyProtocol defines model for Key.Protocol.
-type KeyProtocol string
+// KeyProtocols defines model for Key.Protocols.
+type KeyProtocols string
 
 // KeyInput defines model for KeyInput.
 type KeyInput struct {
-	ApiKey      *string           `json:"api_key,omitempty"`
-	ChannelId   UUID              `json:"channel_id"`
-	Concurrency int               `json:"concurrency"`
-	Enabled     bool              `json:"enabled"`
-	ModelIds    *[]UUID           `json:"model_ids,omitempty"`
-	Protocol    *KeyInputProtocol `json:"protocol,omitempty"`
-	Rpm         int               `json:"rpm"`
+	ApiKey      *string             `json:"api_key,omitempty"`
+	ChannelId   UUID                `json:"channel_id"`
+	Concurrency int                 `json:"concurrency"`
+	Enabled     bool                `json:"enabled"`
+	ModelIds    *[]UUID             `json:"model_ids,omitempty"`
+	Protocols   []KeyInputProtocols `json:"protocols"`
+	Rpm         int                 `json:"rpm"`
 
 	// SecretRef A deployment-managed credential reference. Plaintext keys and legacy encrypted locators cannot be written.
 	SecretRef *KeySecretRef `json:"secret_ref,omitempty"`
@@ -1938,8 +1938,8 @@ type KeyInput struct {
 	Weight    int           `json:"weight"`
 }
 
-// KeyInputProtocol defines model for KeyInput.Protocol.
-type KeyInputProtocol string
+// KeyInputProtocols defines model for KeyInput.Protocols.
+type KeyInputProtocols string
 
 // KeyPage defines model for KeyPage.
 type KeyPage struct {
@@ -1960,14 +1960,14 @@ type KeySecretRefKind string
 
 // KeyUpdate defines model for KeyUpdate.
 type KeyUpdate struct {
-	ApiKey           *string            `json:"api_key,omitempty"`
-	ChannelId        UUID               `json:"channel_id"`
-	Concurrency      int                `json:"concurrency"`
-	Enabled          bool               `json:"enabled"`
-	ExpectedRevision Revision           `json:"expected_revision"`
-	ModelIds         *[]UUID            `json:"model_ids,omitempty"`
-	Protocol         *KeyUpdateProtocol `json:"protocol,omitempty"`
-	Rpm              int                `json:"rpm"`
+	ApiKey           *string              `json:"api_key,omitempty"`
+	ChannelId        UUID                 `json:"channel_id"`
+	Concurrency      int                  `json:"concurrency"`
+	Enabled          bool                 `json:"enabled"`
+	ExpectedRevision Revision             `json:"expected_revision"`
+	ModelIds         *[]UUID              `json:"model_ids,omitempty"`
+	Protocols        []KeyUpdateProtocols `json:"protocols"`
+	Rpm              int                  `json:"rpm"`
 
 	// SecretRef A deployment-managed credential reference. Plaintext keys and legacy encrypted locators cannot be written.
 	SecretRef *KeySecretRef `json:"secret_ref,omitempty"`
@@ -1975,8 +1975,8 @@ type KeyUpdate struct {
 	Weight    int           `json:"weight"`
 }
 
-// KeyUpdateProtocol defines model for KeyUpdate.Protocol.
-type KeyUpdateProtocol string
+// KeyUpdateProtocols defines model for KeyUpdate.Protocols.
+type KeyUpdateProtocols string
 
 // Model defines model for Model.
 type Model struct {

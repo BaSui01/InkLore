@@ -50,6 +50,7 @@
     "llm_update_model",
     "llm_update_channel",
     "llm_update_key",
+    "llm_batch_create_models",
     "llm_create_policy",
     "llm_publish_policy"
    ]
@@ -75,26 +76,6 @@
    ]
   },
   {
-   "code": "llm.channel_unavailable",
-   "http_status": 503,
-   "recovery": "retry_later",
-   "delivery": "stream_or_preflight",
-   "message_key": "errors.llm.channel_unavailable",
-   "operations": [
-    "agent_subscribe_events"
-   ]
-  },
-  {
-   "code": "llm.input_tokens_exceeded",
-   "http_status": 422,
-   "recovery": "fix_input",
-   "delivery": "stream_or_preflight",
-   "message_key": "errors.llm.input_tokens_exceeded",
-   "operations": [
-    "agent_subscribe_events"
-   ]
-  },
-  {
    "code": "llm.invalid_configuration",
    "http_status": 422,
    "recovery": "fix_input",
@@ -102,22 +83,12 @@
    "operations": [
     "llm_create_provider",
     "llm_create_model",
-    "llm_batch_create_models",
     "llm_create_channel",
     "llm_create_key",
-    "llm_create_pricing",
+    "llm_batch_create_models",
     "llm_preview_pricing",
-    "llm_create_billing_group"
-   ]
-  },
-  {
-   "code": "llm.output_tokens_exceeded",
-   "http_status": 422,
-   "recovery": "fix_input",
-   "delivery": "stream_or_preflight",
-   "message_key": "errors.llm.output_tokens_exceeded",
-   "operations": [
-    "agent_subscribe_events"
+    "llm_create_billing_group",
+    "llm_create_pricing"
    ]
   },
   {
@@ -173,7 +144,8 @@
     "llm_create_provider",
     "llm_create_model",
     "llm_create_channel",
-    "llm_create_key"
+    "llm_create_key",
+    "llm_batch_create_models"
    ]
   },
   {
@@ -219,16 +191,6 @@
    ]
   },
   {
-   "code": "llm.usage_missing",
-   "http_status": 502,
-   "recovery": "contact_operator",
-   "delivery": "stream_or_preflight",
-   "message_key": "errors.llm.usage_missing",
-   "operations": [
-    "agent_subscribe_events"
-   ]
-  },
-  {
    "code": "llm.version_conflict",
    "http_status": 409,
    "recovery": "refresh_then_merge",
@@ -242,31 +204,19 @@
     "llm_delete_channel",
     "llm_update_key",
     "llm_delete_key",
+    "llm_update_billing_group",
+    "llm_adjust_wallet",
     "llm_publish_policy",
     "llm_delete_policy",
-    "llm_configure_budget",
-    "llm_update_billing_group",
-    "llm_adjust_wallet"
-   ]
-  },
-  {
-   "code": "llm.vision_not_supported",
-   "http_status": 422,
-   "recovery": "fix_input",
-   "delivery": "stream_or_preflight",
-   "message_key": "errors.llm.vision_not_supported",
-   "operations": [
-    "agent_subscribe_events"
+    "llm_configure_budget"
    ]
   },
   {
    "code": "llm.wallet_insufficient",
    "http_status": 429,
    "recovery": "contact_operator",
-   "delivery": "stream_or_preflight",
    "message_key": "errors.llm.wallet_insufficient",
    "operations": [
-    "agent_subscribe_events",
     "llm_adjust_wallet"
    ]
   }

@@ -4728,16 +4728,22 @@
           "channel_id": {
             "$ref": "#/components/schemas/UUID"
           },
-          "protocol": {
-            "type": "string",
-            "enum": [
-              "openai",
-              "responses",
-              "anthropic",
-              "gemini",
-              "interactions",
-              "typesafe"
-            ]
+          "protocols": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "openai",
+                "responses",
+                "anthropic",
+                "gemini",
+                "interactions",
+                "typesafe"
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 6,
+            "uniqueItems": true
           },
           "model_ids": {
             "type": "array",
@@ -4782,6 +4788,7 @@
         },
         "required": [
           "channel_id",
+          "protocols",
           "title",
           "weight",
           "rpm",
@@ -4808,16 +4815,22 @@
           "channel_id": {
             "$ref": "#/components/schemas/UUID"
           },
-          "protocol": {
-            "type": "string",
-            "enum": [
-              "openai",
-              "responses",
-              "anthropic",
-              "gemini",
-              "interactions",
-              "typesafe"
-            ]
+          "protocols": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "openai",
+                "responses",
+                "anthropic",
+                "gemini",
+                "interactions",
+                "typesafe"
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 6,
+            "uniqueItems": true
           },
           "model_ids": {
             "type": "array",
@@ -6036,16 +6049,22 @@
           "channel_id": {
             "$ref": "#/components/schemas/UUID"
           },
-          "protocol": {
-            "type": "string",
-            "enum": [
-              "openai",
-              "responses",
-              "anthropic",
-              "gemini",
-              "interactions",
-              "typesafe"
-            ]
+          "protocols": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "openai",
+                "responses",
+                "anthropic",
+                "gemini",
+                "interactions",
+                "typesafe"
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 6,
+            "uniqueItems": true
           },
           "model_ids": {
             "type": "array",
@@ -6093,6 +6112,7 @@
         },
         "required": [
           "channel_id",
+          "protocols",
           "title",
           "weight",
           "rpm",

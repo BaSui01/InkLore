@@ -4862,6 +4862,24 @@
           "tool_version_id": {
             "$ref": "#/components/schemas/UUID"
           },
+          "tool_key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "tool_title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "side_effect": {
+            "type": "string",
+            "enum": [
+              "read_only",
+              "transactional",
+              "external"
+            ]
+          },
           "arguments_hash": {
             "type": "string",
             "pattern": "^[0-9a-f]{64}$"
@@ -4920,6 +4938,9 @@
           "node_id",
           "owner_user_id",
           "tool_version_id",
+          "tool_key",
+          "tool_title",
+          "side_effect",
           "arguments_hash",
           "arguments_json",
           "source_revision",
