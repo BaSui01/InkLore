@@ -15,7 +15,6 @@ type Config struct {
 	StyleLibrary   StyleLibraryConfig   `yaml:"style_library"`
 	SoftDelete     SoftDeleteConfig     `yaml:"soft_delete"`
 	Callback       CallbackConfig       `yaml:"callback"`
-	AgentAuxiliary AgentAuxiliaryConfig `yaml:"agent_auxiliary"`
 	Database       DatabaseConfig       `yaml:"database"`
 	Redis          RedisConfig          `yaml:"redis"`
 	RateLimit      RateLimitConfig      `yaml:"rate_limit"`
@@ -278,16 +277,3 @@ type LoggingConfig struct {
 // 模型只按 model_key 声明：运行时到 Provider 注册表（llm_models / llm_providers）
 // 解析出模型 ID 与供应商，保证「配置里写的模型一定是管理端真实存在且启用的模型」，
 // 而不是在上下文压缩运行到一半才发现模型不存在。
-type AuxiliaryTaskConfig struct {
-	Enabled      bool    `yaml:"enabled"`
-	ModelKey     string  `yaml:"model_key"`
-	SystemPrompt string  `yaml:"system_prompt"`
-	UserPrompt   string  `yaml:"user_prompt"`
-	MaxTokens    int     `yaml:"max_tokens"`
-	Temperature  float64 `yaml:"temperature"`
-}
-
-// AgentAuxiliaryConfig 汇总各辅助任务的绑定；目前只有上下文压缩在用。
-type AgentAuxiliaryConfig struct {
-	Compression AuxiliaryTaskConfig `yaml:"compression"`
-}
