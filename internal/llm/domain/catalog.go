@@ -34,6 +34,12 @@ type CatalogRepository interface {
 	InUse(context.Context, string, Kind, string) (bool, error)
 	Publish(context.Context, string, string, int64, PolicyInput) (Policy, error)
 	Price(context.Context, string, PricingInput) (Pricing, error)
+	CurrentPolicyVersion(context.Context, string, string) (string, error)
+	ReadFrozenPolicy(context.Context, string, string) (FrozenPolicy, error)
+	ResolveEnabledModel(context.Context, string, string) (EnabledModel, error)
+	CurrentPolicySnapshot(context.Context, string, string) (FrozenPolicy, error)
+	RecordPolicyVersionReference(context.Context, string, string, string, string) error
+	ReleasePolicyVersionReferences(context.Context, string, string, []string) error
 }
 
 type SecretMetadataPort interface {
@@ -94,18 +100,18 @@ type ChannelModelBindingInput struct {
 }
 
 type ChannelInput struct {
-	ProviderID    string                      `json:"provider_id"`
-	ModelID       string                      `json:"model_id,omitempty"`
-	ModelIDs      []string                    `json:"model_ids,omitempty"`
-	Models        []ChannelModelBindingInput  `json:"models,omitempty"`
-	Title         string                      `json:"title"`
-	BaseURL       string                      `json:"base_url"`
-	UpstreamModel string                      `json:"upstream_model,omitempty"`
-	Priority      int64                       `json:"priority"`
-	Weight        int64                       `json:"weight"`
-	RPM           int64                       `json:"rpm"`
-	Concurrency   int64                       `json:"concurrency"`
-	Enabled       bool                        `json:"enabled"`
+	ProviderID    string                     `json:"provider_id"`
+	ModelID       string                     `json:"model_id,omitempty"`
+	ModelIDs      []string                   `json:"model_ids,omitempty"`
+	Models        []ChannelModelBindingInput `json:"models,omitempty"`
+	Title         string                     `json:"title"`
+	BaseURL       string                     `json:"base_url"`
+	UpstreamModel string                     `json:"upstream_model,omitempty"`
+	Priority      int64                      `json:"priority"`
+	Weight        int64                      `json:"weight"`
+	RPM           int64                      `json:"rpm"`
+	Concurrency   int64                      `json:"concurrency"`
+	Enabled       bool                       `json:"enabled"`
 }
 
 type UpstreamModelItem struct {
@@ -185,8 +191,26 @@ type Key struct {
 	Health      string    `json:"health"`
 }
 
+// EnabledModel identifies the selected model without relying on a potentially ambiguous upstream name.
+type EnabledModel struct {
+	ID              string
+	Name            string
+	MaxOutputTokens int64
+}
+
+// FrozenPolicy is the immutable model configuration used by an existing Agent run.
+type FrozenPolicy struct {
+	VersionID       string
+	TaskKey         string
+	ModelID         string
+	ModelName       string
+	MaxOutputTokens int
+	Temperature     float64
+}
+
 type PolicyInput struct {
 	TaskKey              string   `json:"task_key"`
+	TaskKinds            []string `json:"task_kinds"`
 	Title                string   `json:"title"`
 	Enabled              bool     `json:"enabled"`
 	PrimaryModelID       string   `json:"primary_model_id"`
@@ -205,6 +229,7 @@ type Policy struct {
 	CreatedAt            string   `json:"created_at"`
 	UpdatedAt            string   `json:"updated_at"`
 	TaskKey              string   `json:"task_key"`
+	TaskKinds            []string `json:"task_kinds"`
 	Title                string   `json:"title"`
 	Enabled              bool     `json:"enabled"`
 	PrimaryModelID       string   `json:"primary_model_id"`
@@ -262,31 +287,32 @@ type Budget struct {
 }
 
 type Usage struct {
-	ID                string        `json:"id"`
-	CreatedAt         string        `json:"created_at"`
-	UpdatedAt         string        `json:"updated_at"`
-	InvocationID      string        `json:"invocation_id"`
-	Attempt           int64         `json:"attempt"`
-	ReservationID     string        `json:"reservation_id"`
-	PolicyVersionID   string        `json:"policy_version_id"`
-	ModelID           string        `json:"model_id"`
-	ChannelID         *string       `json:"channel_id"`
-	KeyID             *string       `json:"key_id"`
-	PricingRevisionID string        `json:"pricing_revision_id"`
-	BusinessDate      string        `json:"business_date"`
-	InputTokens       int64         `json:"input_tokens"`
-	OutputTokens      int64         `json:"output_tokens"`
-	CachedInputTokens int64         `json:"cached_input_tokens"`
-	CostMicros        int64         `json:"cost_micros"`
-	AdjustmentMicros  int64         `json:"adjustment_micros"`
-	Currency          string        `json:"currency"`
-	PriceSnapshot     PriceSnapshot `json:"price_snapshot"`
-	Estimated         bool          `json:"estimated"`
-	EstimateReason    *string       `json:"estimate_reason"`
-	Status            string        `json:"status"`
-	ErrorCode         *string       `json:"error_code"`
-	DurationMs        int64         `json:"duration_ms"`
-	TraceID           string        `json:"trace_id"`
+	ReservationRevision int64         `json:"-"`
+	ID                  string        `json:"id"`
+	CreatedAt           string        `json:"created_at"`
+	UpdatedAt           string        `json:"updated_at"`
+	InvocationID        string        `json:"invocation_id"`
+	Attempt             int64         `json:"attempt"`
+	ReservationID       string        `json:"reservation_id"`
+	PolicyVersionID     string        `json:"policy_version_id"`
+	ModelID             string        `json:"model_id"`
+	ChannelID           *string       `json:"channel_id"`
+	KeyID               *string       `json:"key_id"`
+	PricingRevisionID   string        `json:"pricing_revision_id"`
+	BusinessDate        string        `json:"business_date"`
+	InputTokens         int64         `json:"input_tokens"`
+	OutputTokens        int64         `json:"output_tokens"`
+	CachedInputTokens   int64         `json:"cached_input_tokens"`
+	CostMicros          int64         `json:"cost_micros"`
+	AdjustmentMicros    int64         `json:"adjustment_micros"`
+	Currency            string        `json:"currency"`
+	PriceSnapshot       PriceSnapshot `json:"price_snapshot"`
+	Estimated           bool          `json:"estimated"`
+	EstimateReason      *string       `json:"estimate_reason"`
+	Status              string        `json:"status"`
+	ErrorCode           *string       `json:"error_code"`
+	DurationMs          int64         `json:"duration_ms"`
+	TraceID             string        `json:"trace_id"`
 }
 
 // ProviderRecord 表达系统接入的模型供应商实体

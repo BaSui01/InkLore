@@ -5,7 +5,7 @@
 //	go run ./cmd/migrate -cmd up
 //	go run ./cmd/migrate -cmd status
 //	go run ./cmd/migrate -cmd down -n 1
-//	DATABASE_DSN is injected through the process environment; target an isolated R1 database.
+//	DATABASE_DSN is injected through the process environment; target an isolated database.
 //
 // 迁移脚本通过 embed 打包进二进制，无需依赖运行目录下的 SQL 文件。
 //
@@ -14,6 +14,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -21,7 +22,8 @@ import (
 
 	"InkLore/internal/platform/config"
 	"InkLore/internal/platform/database"
-	"InkLore/migrations/r1"
+	"InkLore/migrations"
+	"InkLore/migrations/extensions"
 )
 
 func main() {
@@ -60,9 +62,9 @@ func main() {
 
 	switch *command {
 	case "up":
-		result, upErr := database.Up(ctx, db, r1.FS(), r1.Dir)
+		result, upErr := database.Up(ctx, db, migrations.FS(), migrations.Dir)
 		if upErr != nil {
-			fail(1, "R1 migration refused; verify database identity, migration checksums and PostgreSQL prerequisites")
+			fail(1, "migration refused; verify database identity, migration checksums and PostgreSQL prerequisites")
 			return
 		}
 		for _, label := range result.Skipped {
@@ -71,10 +73,27 @@ func main() {
 		for _, label := range result.Applied {
 			fmt.Printf("  已应用 %s\n", label)
 		}
-		fmt.Printf("up 完成：新应用 %d 条，跳过 %d 条\n", len(result.Applied), len(result.Skipped))
+		fmt.Printf("up 完成（主流）：新应用 %d 条，跳过 %d 条\n", len(result.Applied), len(result.Skipped))
+
+		postResult, postErr := database.UpExtensions(ctx, db, extensions.FS(), extensions.Dir)
+		if postErr != nil {
+			if errors.Is(postErr, database.ErrLegacyExtensionHistory) {
+				fail(1, "%v", postErr)
+				return
+			}
+			fail(1, "extension migration refused; verify database identity, migration checksums and PostgreSQL prerequisites")
+			return
+		}
+		for _, label := range postResult.Skipped {
+			fmt.Printf("  跳过   %s（此前已应用）\n", label)
+		}
+		for _, label := range postResult.Applied {
+			fmt.Printf("  已应用 %s\n", label)
+		}
+		fmt.Printf("up 完成（扩展流）：新应用 %d 条，跳过 %d 条\n", len(postResult.Applied), len(postResult.Skipped))
 
 	case "down":
-		reverted, downErr := database.Down(ctx, db, r1.FS(), r1.Dir, *steps)
+		reverted, downErr := database.Down(ctx, db, migrations.FS(), migrations.Dir, *steps)
 		if downErr != nil {
 			fail(1, "回滚失败: %v", downErr)
 		}
@@ -84,11 +103,24 @@ func main() {
 		fmt.Printf("down 完成：回滚 %d 条\n", len(reverted))
 
 	case "status":
-		rows, statusErr := database.Status(ctx, db, r1.FS(), r1.Dir)
+		rows, statusErr := database.Status(ctx, db, migrations.FS(), migrations.Dir)
 		if statusErr != nil {
 			fail(1, "读取迁移状态失败: %v", statusErr)
 		}
+		fmt.Println("[main]")
 		for _, row := range rows {
+			state := "未应用"
+			if row.Applied {
+				state = "已应用 " + row.AppliedAt.UTC().Format(time.RFC3339)
+			}
+			fmt.Printf("  %s_%s  %s\n", row.Version, row.Name, state)
+		}
+		postRows, postStatusErr := database.StatusExtensions(ctx, db, extensions.FS(), extensions.Dir)
+		if postStatusErr != nil {
+			fail(1, "读取扩展迁移状态失败: %v", postStatusErr)
+		}
+		fmt.Println("[extensions]")
+		for _, row := range postRows {
 			state := "未应用"
 			if row.Applied {
 				state = "已应用 " + row.AppliedAt.UTC().Format(time.RFC3339)

@@ -108,11 +108,17 @@ type TextGenerationRequest struct {
 	MaxTokens         int                      `json:"max_tokens,omitempty"`
 	Options           map[string]interface{}   `json:"options,omitempty"`
 	TaskKey           string                   `json:"task_key,omitempty"`
+	TenantID          string                   `json:"-"`
+	PolicyVersionID   string                   `json:"-"`
+	ModelID           string                   `json:"-"`
+	ExecutionKey      string                   `json:"-"`
+	Dispatch          *GatewayDispatch         `json:"-"`
 	RequestID         string                   `json:"request_id,omitempty"`
 	OnReasoningChunk  func(chunk string) error `json:"-"`
 	OnTextChunk       func(chunk string) error `json:"-"`
 	OnToolCalls       func(calls []ToolCall)   `json:"-"`
 	OnUsage           func(usage *TokenUsage)  `json:"-"`
+	OnReceipt         func(receipt *Usage)     `json:"-"`
 }
 
 type TextGenerationResponse struct {
@@ -122,6 +128,7 @@ type TextGenerationResponse struct {
 	Model        string      `json:"model"`
 	FinishReason string      `json:"finish_reason"`
 	Usage        *TokenUsage `json:"usage,omitempty"`
+	Receipt      *Usage      `json:"-"`
 }
 
 func CloneTokenUsage(u *TokenUsage) *TokenUsage {
@@ -175,6 +182,7 @@ type GenerationUsage struct {
 	InputTokens  int `json:"input_tokens"`
 	OutputTokens int `json:"output_tokens"`
 	TotalTokens  int `json:"total_tokens"`
+	CachedTokens int `json:"cached_tokens,omitempty"`
 }
 
 type GenerateResult struct {
@@ -194,6 +202,7 @@ const (
 	StreamEventToolCall   StreamEventType = "tool_call"
 	StreamEventToolResult StreamEventType = "tool_result"
 	StreamEventDone       StreamEventType = "done"
+	StreamEventUsage      StreamEventType = "usage"
 	StreamEventError      StreamEventType = "error"
 )
 

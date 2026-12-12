@@ -4,9 +4,7 @@ import (
 	"InkLore/internal/app/adapters"
 	"context"
 	"errors"
-	"os"
 	"strconv"
-	"strings"
 
 	agentapp "InkLore/internal/agent/application"
 	agentinfra "InkLore/internal/agent/infrastructure"
@@ -20,10 +18,10 @@ import (
 	inspapp "InkLore/internal/inspiration/application"
 	inspinfra "InkLore/internal/inspiration/infrastructure"
 	insphttp "InkLore/internal/inspiration/transport/http"
-	llmr1app "InkLore/internal/llm/application"
-	llmr1domain "InkLore/internal/llm/domain"
-	llmr1infra "InkLore/internal/llm/infrastructure"
-	llmr1http "InkLore/internal/llm/transport/http"
+	llmapp "InkLore/internal/llm/application"
+	llmdomain "InkLore/internal/llm/domain"
+	llminfra "InkLore/internal/llm/infrastructure"
+	llmhttp "InkLore/internal/llm/transport/http"
 	outlineapp "InkLore/internal/outline/application"
 	outlineinfra "InkLore/internal/outline/infrastructure"
 	outlinehttp "InkLore/internal/outline/transport/http"
@@ -42,9 +40,9 @@ type DomainRuntime struct {
 	Content     *contentapp.Service
 	Outline     *outlineapp.Service
 	Worldview   *worldviewapp.Service
-	LLM         *llmr1app.Catalog
-	Gateway     *llmr1app.GatewayService
-	Budget      *llmr1app.Budget
+	LLM         *llmapp.Catalog
+	Gateway     *llmapp.GatewayService
+	Budget      *llmapp.Budget
 	Outbox      *outbox.Service
 	Inspiration *inspapp.Service
 	Compliance  *compapp.Service
@@ -70,14 +68,15 @@ func (a *App) registerDomainRoutes(engine *gin.Engine) error {
 	if err = world.ValidateOptions(); err != nil {
 		return err
 	}
-	content, err := contentapp.New(contentapp.Options{Repo: contentinfra.NewRepository(p.UoW), UOW: p.UoW, Scope: p.Scope, Identity: p.Identity, Idempotency: p.Idempotency, Cursor: p.Cursor, Events: contentEventAdapter{a}, World: world, Facts: adapters.WorldFactAdapter{World: world}})
+	if err = a.ensureFileService(); err != nil {
+		return err
+	}
+	contentReviews := &adapters.ContentExportReviews{}
+	content, err := contentapp.New(contentapp.Options{Repo: contentinfra.NewRepository(p.UoW), UOW: p.UoW, Scope: p.Scope, Identity: p.Identity, Idempotency: p.Idempotency, Cursor: p.Cursor, Events: contentEventAdapter{a}, World: world, Facts: adapters.WorldFactAdapter{World: world}, Files: adapters.ContentFiles{Service: p.Files}, Reviews: contentReviews})
 	if err != nil {
 		return err
 	}
 	a.domains.Content = content
-	if err = a.ensureFileService(); err != nil {
-		return err
-	}
 	outline, err := outlineapp.NewService(outlineapp.Options{Repository: outlineinfra.NewRepository(p.UoW), UoW: p.UoW, Scope: p.Scope, ChapterContext: adapters.ChapterContextAdapter{Content: content}, OnMutation: func(ctx context.Context, e outlineapp.Mutation) error {
 		action, ok := outlineActions[e.Action]
 		if !ok {
@@ -90,25 +89,25 @@ func (a *App) registerDomainRoutes(engine *gin.Engine) error {
 	}
 	a.domains.Outline = outline
 	a.domains.Worldview = world
-	validateLLM := func(llmr1domain.Kind, []byte) error { return nil }
+	validateLLM := func(llmdomain.Kind, []byte) error { return nil }
 	secrets, err := adapters.NewLLMSecrets()
 	if err != nil {
 		return err
 	}
-	llmStore, err := llmr1infra.NewStore(p.UoW)
+	llmStore, err := llminfra.NewStore(p.UoW)
 	if err != nil {
 		return err
 	}
-	llmCatalog, err := llmr1app.NewCatalog(llmr1app.CatalogOptions{
+	llmCatalog, err := llmapp.NewCatalog(llmapp.CatalogOptions{
 		Repository:    llmStore,
 		UoW:           p.UoW,
 		Identity:      adapters.LLMAuthorizer{Service: p.Identity},
 		Secrets:       secrets,
 		ValidateInput: validateLLM,
-		Upstream:      &llmr1infra.UpstreamModelService{},
-		OnMutation: func(ctx context.Context, m llmr1app.Mutation) error {
+		Upstream:      &llminfra.UpstreamModelService{},
+		OnMutation: func(ctx context.Context, m llmapp.Mutation) error {
 			kind := string(m.Kind)
-			if m.Kind == llmr1domain.Policies {
+			if m.Kind == llmdomain.Policies {
 				kind = "task_policies"
 			}
 			return a.recordDomainMutation(ctx, "llm", "llm.catalog_mutation", scope.Principal{TenantID: m.Principal.TenantID, ActorID: m.Principal.UserID, SessionID: m.Principal.SessionID, Audience: m.Principal.Audience}, kind, m.ID, "", m.Revision)
@@ -117,65 +116,45 @@ func (a *App) registerDomainRoutes(engine *gin.Engine) error {
 	if err != nil {
 		return err
 	}
-	budgetRepo := llmr1infra.NewBudgetRepository(p.UoW)
-	llmBudget, err := llmr1app.NewBudget(llmr1app.BudgetOptions{
+	budgetRepo := llminfra.NewBudgetRepository(p.UoW)
+	llmBudget, err := llmapp.NewBudget(llmapp.BudgetOptions{
 		Repository: budgetRepo,
 		UoW:        p.UoW,
 		Identity:   adapters.LLMAuthorizer{Service: p.Identity},
-		OnEvent: func(ctx context.Context, e llmr1domain.BudgetEvent) error {
+		OnEvent: func(ctx context.Context, e llmdomain.BudgetEvent) error {
 			return a.recordDomainMutation(ctx, "llm", e.Action, scope.Principal{TenantID: e.TenantID, Audience: "system"}, "budget", e.ResourceID, "", e.Revision)
 		},
 	})
 	if err != nil {
 		return err
 	}
-	llmHandler, err := llmr1http.NewHandler(llmr1http.HTTPOptions{Catalog: llmCatalog, Budget: llmBudget, Identity: p.Identity, Idempotency: p.Idempotency, Cursor: p.Cursor})
+	llmHandler, err := llmhttp.NewHandler(llmhttp.HTTPOptions{Catalog: llmCatalog, Budget: llmBudget, Identity: p.Identity, Idempotency: p.Idempotency, Cursor: p.Cursor})
 	if err != nil {
 		return err
 	}
 	a.domains.LLM = llmCatalog
 	a.domains.Budget = llmBudget
 	llmHandler.Register(engine)
-	providerRouter := llmr1infra.NewProviderRouter()
-	providerRouter.SetDBResolver(func(ctx context.Context, modelOrProtocol string) (string, string, int64, string, error) {
-		db, err := p.UoW.Require(ctx)
+	providerRouter := llminfra.NewProviderRouter()
+	runtimeRepo, err := llminfra.NewGatewayRuntimeRepository(p.UoW)
+	if err != nil {
+		return err
+	}
+	providerRouter.SetTenantDispatchResolver(runtimeRepo.ResolveDispatch)
+	llmGateway := llmapp.NewGatewayService(providerRouter)
+	// Without Redis, tenant generation remains unavailable rather than bypassing
+	// the durable capacity and budget admission boundary.
+	if p.Redis != nil {
+		admission, err := llminfra.NewRedisAdmission(llminfra.GatewayRedisOptions{Client: p.Redis, Recovery: runtimeRepo, KeyHealth: runtimeRepo})
 		if err != nil {
-			return "", "", 0, "", err
+			return err
 		}
-		type Row struct {
-			BaseURL       string `gorm:"column:base_url"`
-			SecretKind    string `gorm:"column:secret_kind"`
-			SecretLocator string `gorm:"column:secret_locator"`
-			Protocol      string `gorm:"column:protocol"`
+		runtime, err := llmapp.NewGatewayRuntime(llmapp.GatewayRuntimeOptions{Budget: llmBudget, Admission: admission, Repository: runtimeRepo, UoW: p.UoW})
+		if err != nil {
+			return err
 		}
-		var row Row
-		query := "SELECT c.base_url, k.secret_kind, k.secret_locator, pr.protocol FROM llm_channels c JOIN llm_keys k ON k.channel_id = c.id JOIN llm_providers pr ON pr.id = c.provider_id WHERE c.enabled = true AND k.enabled = true AND c.deleted_at IS NULL AND k.deleted_at IS NULL AND pr.deleted_at IS NULL AND (c.upstream_model = ? OR pr.protocol = ? OR pr.code = ? OR ? = '') ORDER BY c.priority ASC, c.weight DESC, c.created_at DESC LIMIT 1"
-		err = db.Raw(query, modelOrProtocol, modelOrProtocol, modelOrProtocol, modelOrProtocol).Scan(&row).Error
-		if err != nil || row.BaseURL == "" {
-			return "", "", 0, "", errors.New("no active channel in db")
-		}
-		var key string
-		loc := strings.TrimSpace(row.SecretLocator)
-		if llmr1infra.IsEncryptedSecret(loc) {
-			decrypted, err := llmr1infra.DecryptSecret(loc)
-			if err == nil && decrypted != "" {
-				key = decrypted
-			}
-		} else if row.SecretKind == "env" {
-			if val := os.Getenv(loc); strings.TrimSpace(val) != "" {
-				key = strings.TrimSpace(val)
-			} else {
-				key = loc
-			}
-		} else {
-			key = loc
-		}
-		if key == "" {
-			return "", "", 0, "", errors.New("selected channel secret is unavailable")
-		}
-		return row.BaseURL, key, 0, row.Protocol, nil
-	})
-	llmGateway := llmr1app.NewGatewayService(providerRouter)
+		llmGateway.SetRuntime(runtime)
+	}
 	a.domains.Gateway = llmGateway
 	contenthttp.New(content).RegisterRoutes(engine)
 	handler, err := outlinehttp.NewHandler(outlinehttp.Options{Service: outline, Identity: p.Identity, Idempotency: p.Idempotency, Cursor: p.Cursor})
@@ -193,7 +172,7 @@ func (a *App) registerDomainRoutes(engine *gin.Engine) error {
 		Idempotency: p.Idempotency,
 		Cursor:      p.Cursor,
 		Files:       adapters.InspirationFiles{Service: p.Files, Content: content},
-		Generation:  adapters.NewInspirationGeneration(llmGateway),
+		Generation:  adapters.NewInspirationGeneration(llmGateway, llmCatalog),
 	})
 	if err != nil {
 		return err
@@ -217,7 +196,7 @@ func (a *App) registerDomainRoutes(engine *gin.Engine) error {
 		Repositories:  compRepos,
 		UoW:           p.UoW,
 		Scope:         p.Scope,
-		Generation:    adapters.NewComplianceGeneration(llmGateway),
+		Generation:    adapters.NewComplianceGeneration(llmGateway, llmCatalog),
 		Outbox:        adapters.ComplianceOutboxAdapter{Outbox: events},
 		SnapshotCache: compCache,
 	})
@@ -225,6 +204,7 @@ func (a *App) registerDomainRoutes(engine *gin.Engine) error {
 		return err
 	}
 	a.domains.Compliance = compService
+	contentReviews.Compliance = compService
 	compHandler, err := comphttp.NewHandler(comphttp.Options{
 		Service:     compService,
 		Identity:    p.Identity,
@@ -256,7 +236,10 @@ func (a *App) registerDomainRoutes(engine *gin.Engine) error {
 	if err != nil {
 		return err
 	}
-	agentModelGateway := adapters.NewAgentTaskModelGateway(llmGateway, p.UoW)
+	agentModelGateway := adapters.NewAgentTaskModelGateway(llmGateway, llmCatalog)
+	// Member cleanup releases LLM-owned policy pins inside its own deletion
+	// transaction through the composition-root adapter.
+	p.Members.SetPolicyReferenceReleaser(adapters.NewMembershipPolicyReferenceReleaser(llmCatalog))
 	agentNovelGuideRepo, err := agentinfra.NewNovelGuideRepository(p.UoW)
 	if err != nil {
 		return err

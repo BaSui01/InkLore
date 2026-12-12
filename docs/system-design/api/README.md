@@ -1,10 +1,10 @@
-# R1 API目录
+# InkLore API目录
 
-唯一入口：[openapi.json](openapi.json)。源分片定义操作与Schema；generated/是确定性编译视图，不手改。字段蛇形命名、错误、权限与事务遵守[基线](../00-CONTRACT-BASELINE.md)。
+唯一入口：[openapi.json](openapi.json)。源分片定义操作与Schema；generated/是确定性编译视图，不手改。接口兼容、错误、权限与事务见[当前工程规则](../../../AGENTS.md)；源码接线与运行证据需单独核对。
 
 | 分组 | 操作数 | 明细 |
 | --- | ---: | --- |
-| agents | 43 | [agents](catalog/agents.md) |
+| agents | 41 | [agents](catalog/agents.md) |
 | auth | 13 | [auth](catalog/auth.md) |
 | compliance | 21 | [compliance](catalog/compliance.md) |
 | content | 38 | [content](catalog/content.md) |

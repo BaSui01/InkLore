@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: "安全漏洞或凭据泄露"
+    url: "https://github.com/BaSui01/InkLore/blob/dev/SECURITY.md"
+    about: "先阅读安全政策；请勿在公开 Issue 中发布敏感信息。"
+  - name: "任务与设计文档"
+    url: "https://github.com/BaSui01/InkLore/issues"
+    about: "先搜索现有任务与验收范围，避免重复。"

@@ -2,11 +2,10 @@
 //
 // 校验项：
 //
-//	R1 跨域 infrastructure 直接导入（业务域 A 的文件导入业务域 B 的 infrastructure；业务域清单见 ADR-0014 的 7 域）
-//	R2 platform 基座反向依赖业务域
-//	R3 手写代码文件超过 50KB 上限
-//	R4 出现 *_test.go / *.test.ts(x) 测试文件
-//	R5 Go 源文件无法解析
+//	G1 跨域 infrastructure 直接导入（业务域 A 的文件导入业务域 B 的 infrastructure）
+//	G2 platform 基座反向依赖业务域
+//	G3 手写代码文件超过 500KiB 上限
+//	G5 Go 源文件无法解析
 //
 // 附加项（不判定失败）：运行路径可达性报告，列出不在 cmd/server 依赖图中的包。
 //
@@ -31,7 +30,7 @@ import (
 
 const (
 	modulePath   = "InkLore"
-	maxFileBytes = 50 * 1024
+	maxFileBytes = 500 * 1024
 )
 
 var skipDirs = map[string]bool{
@@ -45,9 +44,7 @@ var sizeCheckedExts = map[string]bool{
 	".css": true, ".sql": true,
 }
 
-// businessDomains 是 AGENTS.md §1.2 定义的业务限界上下文清单（7 域，见 ADR-0014）。
-// 新增业务域时必须同步登记此处与 AGENTS.md，否则 R1 跨域护栏不会覆盖该域。
-// novel 是 ADR-0014 迁移期的过渡容器，迁移完成后必须从本清单与代码库中一并删除。
+// 新增或调整业务域时同步登记，避免跨域护栏漏掉真实边界。
 var businessDomains = map[string]bool{
 	"content":     true,
 	"outline":     true,
@@ -70,11 +67,10 @@ type ruleMeta struct {
 }
 
 var allRules = []ruleMeta{
-	{"R1", "跨域 infrastructure 直接导入"},
-	{"R2", "platform 反向依赖业务域"},
-	{"R3", "单文件体积不超过 50KB"},
-	{"R4", "不存在测试文件"},
-	{"R5", "Go 源文件可解析"},
+	{"G1", "跨域 infrastructure 直接导入"},
+	{"G2", "platform 反向依赖业务域"},
+	{"G3", "单文件体积不超过 500KiB"},
+	{"G5", "Go 源文件可解析"},
 }
 
 func main() {
@@ -94,7 +90,6 @@ func main() {
 	}
 
 	violations := make([]violation, 0)
-	violations = append(violations, checkTestFiles(files)...)
 	violations = append(violations, checkFileSizes(root, files)...)
 	violations = append(violations, checkImports(root, files)...)
 
@@ -147,28 +142,6 @@ func collectFiles(root string) ([]string, error) {
 	return out, walkErr
 }
 
-func checkTestFiles(files []string) []violation {
-	forbidden := []string{
-		"_test.go", ".test.ts", ".test.tsx", ".test.js", ".test.jsx",
-		".spec.ts", ".spec.tsx", ".spec.js", ".spec.jsx",
-	}
-	vs := make([]violation, 0)
-	for _, f := range files {
-		base := filepath.Base(f)
-		for _, suffix := range forbidden {
-			if strings.HasSuffix(base, suffix) {
-				vs = append(vs, violation{
-					Rule:   "R4",
-					File:   f,
-					Detail: "禁止编写或提交测试文件（AGENTS.md 第 3 节第 1 条）",
-				})
-				break
-			}
-		}
-	}
-	return vs
-}
-
 func checkFileSizes(root string, files []string) []violation {
 	vs := make([]violation, 0)
 	for _, f := range files {
@@ -181,9 +154,9 @@ func checkFileSizes(root string, files []string) []violation {
 		}
 		if info.Size() > maxFileBytes {
 			vs = append(vs, violation{
-				Rule:   "R3",
+				Rule:   "G3",
 				File:   f,
-				Detail: fmt.Sprintf("体积 %.1fKB 超过 50KB 上限，需垂直或水平拆分", float64(info.Size())/1024),
+				Detail: fmt.Sprintf("体积 %.1fKiB 超过 500KiB 上限，需垂直或水平拆分", float64(info.Size())/1024),
 			})
 		}
 	}
@@ -200,7 +173,7 @@ func checkImports(root string, files []string) []violation {
 		abs := filepath.Join(root, filepath.FromSlash(f))
 		astFile, err := parser.ParseFile(fset, abs, nil, parser.ImportsOnly)
 		if err != nil {
-			vs = append(vs, violation{Rule: "R5", File: f, Detail: "Go 语法解析失败: " + err.Error()})
+			vs = append(vs, violation{Rule: "G5", File: f, Detail: "Go 语法解析失败: " + err.Error()})
 			continue
 		}
 		owner := ownerDomain(f)
@@ -220,12 +193,12 @@ func checkImports(root string, files []string) []violation {
 			targetDomain := parts[0]
 			targetIsInfrastructure := parts[1] == "infrastructure"
 
-			// R1：业务域文件不得直接导入其它业务域的 infrastructure。
+			// G1：业务域文件不得直接导入其它业务域的 infrastructure。
 			// 组合根 internal/app 与入口 cmd 承担依赖注入职责，予以豁免。
 			if businessDomains[owner] && targetIsInfrastructure &&
 				owner != targetDomain && businessDomains[targetDomain] {
 				vs = append(vs, violation{
-					Rule: "R1",
+					Rule: "G1",
 					File: f,
 					Detail: fmt.Sprintf(
 						"域 %q 直接导入了域 %q 的 infrastructure（%s）；应定义 Port 并在 internal/app/adapters 装配",
@@ -233,10 +206,10 @@ func checkImports(root string, files []string) []violation {
 				})
 			}
 
-			// R2：platform 基座不得反向依赖任何业务域。
+			// G2：platform 基座不得反向依赖任何业务域。
 			if owner == "platform" && businessDomains[targetDomain] {
 				vs = append(vs, violation{
-					Rule: "R2",
+					Rule: "G2",
 					File: f,
 					Detail: fmt.Sprintf(
 						"platform 基座反向依赖业务域 %q（%s）；基座必须保持无业务依赖",

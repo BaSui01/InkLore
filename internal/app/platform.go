@@ -19,6 +19,7 @@ import (
 	"InkLore/internal/platform/idempotency"
 	"InkLore/internal/platform/identity"
 	"InkLore/internal/platform/logger"
+	"InkLore/internal/platform/mail"
 	"InkLore/internal/platform/membership"
 	"InkLore/internal/platform/middleware"
 	"InkLore/internal/platform/notifications"
@@ -28,13 +29,13 @@ import (
 	"InkLore/internal/platform/scope"
 	"InkLore/internal/platform/uow"
 	"InkLore/internal/platform/version"
-	"InkLore/migrations/r1"
+	"InkLore/migrations"
 
 	"github.com/gin-gonic/gin"
 	"github.com/redis/go-redis/v9"
 )
 
-// Platform owns the R1 shared dependencies. Domain ports are wired only by app.
+// Platform owns the shared platform dependencies. Domain ports are wired only by app.
 type Platform struct {
 	Files                      *files.Service
 	Notifications              *notifications.Service
@@ -44,6 +45,7 @@ type Platform struct {
 	Scope                      *scope.Authorizer
 	Idempotency                *idempotency.Executor
 	Identity                   *identity.Service
+	Mail                       *mail.Service
 	Members                    *membership.Service
 	Audit                      *audit.Store
 	ProjectLogs                *logger.ProjectLogStore
@@ -52,7 +54,7 @@ type Platform struct {
 	CreatorOrigin, AdminOrigin string
 }
 
-// NewWithConfig builds only the R1 runtime. Retired routes are not mounted.
+// NewWithConfig builds the platform and domain runtime. Retired routes are not mounted.
 func NewWithConfig(cfg *config.Config) (*App, error) {
 	if cfg == nil {
 		return nil, fmt.Errorf("configuration is required")
@@ -68,7 +70,7 @@ func NewWithConfig(cfg *config.Config) (*App, error) {
 	defer cancel()
 	db, err := database.Open(ctx, database.OptionsFromConfig(cfg))
 	if err != nil {
-		return nil, fmt.Errorf("R1 PostgreSQL unavailable")
+		return nil, fmt.Errorf("PostgreSQL unavailable")
 	}
 	success := false
 	defer func() {
@@ -77,11 +79,11 @@ func NewWithConfig(cfg *config.Config) (*App, error) {
 		}
 	}()
 	if migrateOnStart(cfg) {
-		if _, err = database.Up(ctx, db, r1.FS(), r1.Dir); err != nil {
+		if _, err = database.Up(ctx, db, migrations.FS(), migrations.Dir); err != nil {
 			return nil, err
 		}
 	} else {
-		if err := database.Verify(ctx, db, r1.FS(), r1.Dir); err != nil {
+		if err := database.Verify(ctx, db, migrations.FS(), migrations.Dir); err != nil {
 			return nil, err
 		}
 	}
@@ -114,6 +116,19 @@ func NewWithConfig(cfg *config.Config) (*App, error) {
 	}
 	platform.Identity, err = identity.New(manager, identity.Options{JWTKey: []byte(os.Getenv("JWT_SIGNING_KEY")), CSRFKey: []byte(os.Getenv("CSRF_KEY")), Limiter: limiter, OnEvent: identityAudit(platform.Audit)})
 	if err != nil {
+		return nil, err
+	}
+	mailOptions, err := mail.EnvironmentOptions()
+	if err != nil {
+		return nil, err
+	}
+	mailOptions.Identity = platform.Identity
+	mailOptions.OnEvent = mailAudit(platform.Audit)
+	platform.Mail, err = mail.New(manager, mailOptions)
+	if err != nil {
+		return nil, err
+	}
+	if err = platform.Identity.ConfigureEmail(platform.Mail, []byte(os.Getenv("MAIL_OTP_HASH_KEY"))); err != nil {
 		return nil, err
 	}
 	platform.Members = membership.New(manager, platform.Identity)
@@ -150,6 +165,7 @@ func NewWithConfig(cfg *config.Config) (*App, error) {
 	})
 	application := &App{config: cfg, db: db, router: engine, platform: platform}
 	application.registerIdentityRoutes(engine)
+	application.registerMailRoutes(engine)
 	application.registerPasswordRoute(engine)
 	application.registerMembershipRoutes(engine)
 	application.registerAuditRoutes(engine)
@@ -184,7 +200,7 @@ func platformConfig() ([]string, error) {
 			return nil, fmt.Errorf("%s requires at least 32 bytes from environment", name)
 		}
 		if seen[key] {
-			return nil, fmt.Errorf("R1 signing keys must be independent")
+			return nil, fmt.Errorf("signing keys must be independent")
 		}
 		seen[key] = true
 	}

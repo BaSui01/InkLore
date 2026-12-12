@@ -653,6 +653,8 @@ export interface components {
             resource_type: "chapter" | "novel" | "analysis" | "report" | "rewrite";
             source_revision: components["schemas"]["Revision"];
             source_hash?: string;
+            /** @description True only when a Run's full or selected scope was durably persisted. */
+            selection_scope_verified?: boolean;
             /** @description Unicode码点半开选区；start<end且≤源正文长度，绑定source_revision/hash；省略表示全章。 */
             selection?: {
                 start_offset: number;
@@ -838,6 +840,7 @@ export interface components {
             terminal_reason: string | null;
             /** @description 仅提示人工新请求的可能性；未知模型/工具结果固定false，绝不表示可自动重发原run。 */
             retryable: boolean;
+            pending_questions: components["schemas"]["Question"][];
         };
         RunSummary: {
             id: components["schemas"]["UUID"];
@@ -860,7 +863,8 @@ export interface components {
             status: components["schemas"]["RunStatus"];
             node_count: number;
             duration_ms: number;
-            cost_micros: number;
+            /** @description Actual persisted receipt total; null when billing evidence is unavailable. Missing receipts do not prove zero cost. */
+            cost_micros: number | null;
             error_code: string | null;
         };
         CancelRun: {
@@ -1170,16 +1174,23 @@ export interface components {
             next_cursor: string | null;
             has_more: boolean;
         };
-        /** @description 仅白名单标量/有界enum字段；服务端投影去除内部字段，不含远程引用/default/条件/组合schema。 */
-        SafeInputSchema: {
-            /** @enum {string} */
-            type: "object";
-            properties: {
-                [key: string]: components["schemas"]["SafeInputField"];
+        CatalogTaskPolicy: {
+            policy_id: components["schemas"]["UUID"];
+            policy_version_id: components["schemas"]["UUID"];
+            task_key: string;
+            title: string;
+            version: number;
+            task_kinds: string[];
+            input_schema: components["schemas"]["SafeInputSchema"];
+            budget: {
+                max_output_tokens: number;
+                timeout_seconds: number;
             };
-            required?: string[];
-            /** @enum {boolean} */
-            additionalProperties: false;
+        };
+        CatalogTaskPolicyPage: {
+            items: components["schemas"]["CatalogTaskPolicy"][];
+            next_cursor: string | null;
+            has_more: boolean;
         };
         Question: {
             id: components["schemas"]["UUID"];
@@ -1207,6 +1218,17 @@ export interface components {
             /** @enum {number} */
             question_version: 1;
             answer: string | string[];
+        };
+        /** @description 仅白名单标量/有界enum字段；服务端投影去除内部字段，不含远程引用/default/条件/组合schema。 */
+        SafeInputSchema: {
+            /** @enum {string} */
+            type: "object";
+            properties: {
+                [key: string]: components["schemas"]["SafeInputField"];
+            };
+            required?: string[];
+            /** @enum {boolean} */
+            additionalProperties: false;
         };
         SafeInputField: {
             /** @enum {string} */
@@ -1243,24 +1265,6 @@ export interface components {
         QuestionOption: {
             value: string;
             label_key: string;
-        };
-        CatalogTaskPolicy: {
-            policy_id: components["schemas"]["UUID"];
-            policy_version_id: components["schemas"]["UUID"];
-            task_key: string;
-            title: string;
-            version: number;
-            task_kinds: string[];
-            input_schema: components["schemas"]["SafeInputSchema"];
-            budget: {
-                max_output_tokens: number;
-                timeout_seconds: number;
-            };
-        };
-        CatalogTaskPolicyPage: {
-            items: components["schemas"]["CatalogTaskPolicy"][];
-            next_cursor: string | null;
-            has_more: boolean;
         };
         RunStarted: {
             run_id: components["schemas"]["UUID"];

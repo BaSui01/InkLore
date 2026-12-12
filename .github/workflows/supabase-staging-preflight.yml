@@ -1,0 +1,44 @@
+name: Supabase Staging Preflight
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: supabase-preflight-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify-supabase:
+    name: Trusted Supabase isolated schema (read-only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: supabase-staging
+    steps:
+      - name: Checkout trusted repository scripts
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Confirm credentials exist
+        env:
+          STAGING_DSN: ${{ secrets.SUPABASE_STAGING_DATABASE_URL }}
+        shell: bash
+        run: |
+          if [ -z "$STAGING_DSN" ]; then
+            echo "::error::Set SUPABASE_STAGING_DATABASE_URL in environment supabase-staging first."
+            exit 1
+          fi
+          if [[ "$STAGING_DSN" != *"sslmode=require"* && "$STAGING_DSN" != *"sslmode=verify-full"* ]]; then
+            echo "::error::Staging connection must require TLS."
+            exit 1
+          fi
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-client
+      - name: Verify Supabase with IPv4 session pooler (read-only)
+        env:
+          STAGING_DSN: ${{ secrets.SUPABASE_STAGING_DATABASE_URL }}
+        run: python3 scripts/ci/supabase_staging_preflight.py

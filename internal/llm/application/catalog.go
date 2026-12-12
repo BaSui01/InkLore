@@ -1,4 +1,4 @@
-// Package r1 implements LLM administration and dispatch boundaries without legacy fallbacks.
+// Package application implements LLM administration and dispatch boundaries without legacy fallbacks.
 package application
 
 import (
@@ -133,10 +133,16 @@ func (s *Catalog) Get(ctx context.Context, p identity.Principal, kind d.Kind, id
 	if err != nil {
 		return nil, err
 	}
+	if p.Audience == "creator" && kind != d.Models {
+		return nil, pe.Contract(403, "auth.forbidden", nil)
+	}
 	if !scope.ValidID(id) {
 		return nil, pe.Contract(400, "platform.validation_failed", nil)
 	}
 	raw, err := s.opts.Repository.Get(ctx, p.TenantID, kind, id)
+	if err == nil && p.Audience == "creator" {
+		raw, err = creatorModelProjection(raw)
+	}
 	return raw, public(err)
 }
 
@@ -147,10 +153,21 @@ func (s *Catalog) List(ctx context.Context, p identity.Principal, kind d.Kind, q
 	if err != nil {
 		return nil, err
 	}
+	if p.Audience == "creator" && kind != d.Models {
+		return nil, pe.Contract(403, "auth.forbidden", nil)
+	}
 	if q.Limit < 1 || q.Limit > 101 {
 		return nil, invalid()
 	}
 	rows, err := s.opts.Repository.List(ctx, p.TenantID, kind, q)
+	if err == nil && p.Audience == "creator" {
+		for i, raw := range rows {
+			rows[i], err = creatorModelProjection(raw)
+			if err != nil {
+				return nil, public(err)
+			}
+		}
+	}
 	return rows, public(err)
 }
 
@@ -455,6 +472,9 @@ func (s *Catalog) validate(ctx context.Context, tenant string, kind d.Kind, old 
 		if json.Unmarshal(b, &ref) != nil {
 			return d.ErrInvalid
 		}
+		if err := d.ValidateSecretRef(ref); err != nil {
+			return err
+		}
 		fingerprint, err := s.opts.Secrets.Fingerprint(ctx, strFrom(channel, "provider_id"), ref)
 		if err != nil {
 			return d.ErrSecret
@@ -479,6 +499,9 @@ func (s *Catalog) validate(ctx context.Context, tenant string, kind d.Kind, old 
 		var in d.PolicyInput
 		b, _ := json.Marshal(data)
 		if json.Unmarshal(b, &in) != nil {
+			return d.ErrInvalid
+		}
+		if !d.ValidPolicyTaskKinds(in.TaskKinds) {
 			return d.ErrInvalid
 		}
 		seen := map[string]bool{}
@@ -535,6 +558,11 @@ func strFrom(m map[string]any, k string) string { v, _ := m[k].(string); return 
 func mapObject(v any) map[string]any            { m, _ := v.(map[string]any); return m }
 
 func (s *Catalog) FetchUpstreamModels(ctx context.Context, p identity.Principal, q d.UpstreamModelsQuery) ([]d.UpstreamModelItem, error) {
+	// Discovery performs outbound requests and must never be available to
+	// creator or auditor read roles.
+	if _, err := s.Authorize(ctx, p, true); err != nil {
+		return nil, err
+	}
 	if s.opts.Upstream == nil {
 		return nil, errors.New("llm: upstream model fetcher unavailable")
 	}

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	d "InkLore/internal/agent/domain"
 	"InkLore/internal/platform/identity"
@@ -101,13 +102,13 @@ func (s *RunService) CreateRun(ctx context.Context, p identity.Principal, in d.C
 	}
 
 	// Validate instruction
-	if len(in.Instruction) < 1 || len(in.Instruction) > MaxInstructionLen {
+	if length := utf8.RuneCountInString(in.Instruction); length < 1 || length > MaxInstructionLen {
 		return nil, d.ErrValidationFailed(map[string]any{"reason": "instruction must be between 1 and 8000 codepoints"})
 	}
 
 	// Validate task_kind and task_key
-	if in.TaskKind == "" || in.TaskKey == "" {
-		return nil, d.ErrValidationFailed(map[string]any{"reason": "task_kind and task_key are required"})
+	if !d.IsCreatorTaskKind(in.TaskKind) || (in.TaskPolicyVersionID == "" && in.TaskKey == "") || (in.TaskPolicyVersionID != "" && !scope.ValidID(in.TaskPolicyVersionID)) {
+		return nil, d.ErrValidationFailed(map[string]any{"reason": "task_kind and published task policy are required"})
 	}
 
 	// Resource validation
@@ -135,6 +136,13 @@ func (s *RunService) CreateRun(ctx context.Context, p identity.Principal, in d.C
 		})
 	}
 
+	// Selection bounds and digest must be frozen with the chapter revision.
+	if selection := in.Resource.Selection; selection != nil {
+		if in.Resource.ResourceType != "chapter" || selection.StartOffset < 0 || selection.EndOffset <= selection.StartOffset || selection.EndOffset > 200000 ||
+			in.Resource.SourceHash == nil || selection.SourceHash != *in.Resource.SourceHash {
+			return nil, d.ErrValidationFailed(map[string]any{"reason": "invalid chapter selection binding"})
+		}
+	}
 	// Verify and prepare source snapshot
 	sourceRevision := in.Resource.SourceRevision
 	sourceHash := ""
@@ -198,7 +206,7 @@ func (s *RunService) CreateRun(ctx context.Context, p identity.Principal, in d.C
 		}
 	}
 
-	// A workflow omitted by the R1 request contract uses one definition-bound root node.
+	// A workflow omitted by the current request contract uses one definition-bound root node.
 	if len(manifestNodes) == 0 {
 		manifestNodes = []d.ManifestNode{
 			{
@@ -216,43 +224,37 @@ func (s *RunService) CreateRun(ctx context.Context, p identity.Principal, in d.C
 	if s.gateway == nil {
 		return nil, d.ErrInvalidConfiguration(map[string]any{"reason": "model gateway is not configured"})
 	}
-	policyVerID, err := s.gateway.ResolvePolicy(ctx, p.TenantID, in.TaskKey)
-	if err != nil {
-		return nil, err
-	}
-	if policyVerID == "" {
-		return nil, d.ErrInvalidConfiguration(map[string]any{"reason": "enabled llm policy is required for task_key"})
-	}
-
 	runID := uuid.NewString()
 	now := time.Now().UTC()
 	deadLine := now.Add(DefaultRunDeadline)
 
 	run := &d.AgentRun{
-		ID:                  runID,
-		TenantID:            p.TenantID,
-		CreatedAt:           now,
-		UpdatedAt:           now,
-		Revision:            1,
-		OwnerUserID:         p.UserID,
-		Kind:                "creator",
-		TaskKind:            in.TaskKind,
-		TaskKey:             in.TaskKey,
-		ResourceType:        &in.Resource.ResourceType,
-		ResourceID:          &in.Resource.ResourceID,
-		NovelID:             in.Resource.NovelID,
-		SourceRevision:      &sourceRevision,
-		SourceHash:          &sourceHash,
-		Instruction:         in.Instruction,
-		DefinitionVersionID: defVerID,
-		WorkflowVersionID:   wfVerID,
-		PolicyVersionID:     policyVerID,
-		Status:              d.RunStatusQueued,
-		NextSeq:             2, // Seq 1 is run.started
-		RetainedFromSeq:     1,
-		DeadlineAt:          deadLine,
-		Retryable:           false,
-		UsageReceiptIDs:     []string{},
+		ID:                     runID,
+		TenantID:               p.TenantID,
+		CreatedAt:              now,
+		UpdatedAt:              now,
+		Revision:               1,
+		OwnerUserID:            p.UserID,
+		Kind:                   "creator",
+		TaskKind:               in.TaskKind,
+		TaskKey:                in.TaskKey,
+		ResourceType:           &in.Resource.ResourceType,
+		ResourceID:             &in.Resource.ResourceID,
+		NovelID:                in.Resource.NovelID,
+		SourceRevision:         &sourceRevision,
+		SourceHash:             &sourceHash,
+		Selection:              in.Resource.Selection,
+		SelectionScopeVerified: true,
+		Instruction:            in.Instruction,
+		DefinitionVersionID:    defVerID,
+		WorkflowVersionID:      wfVerID,
+		PolicyVersionID:        "",
+		Status:                 d.RunStatusQueued,
+		NextSeq:                2, // Seq 1 is run.started
+		RetainedFromSeq:        1,
+		DeadlineAt:             deadLine,
+		Retryable:              false,
+		UsageReceiptIDs:        []string{},
 	}
 
 	// Build nodes
@@ -302,6 +304,31 @@ func (s *RunService) CreateRun(ctx context.Context, p identity.Principal, in d.C
 
 	// In single UoW transaction: enqueue job, create run + nodes + run.started event
 	err = s.manager.Within(ctx, func(tx context.Context) error {
+		var policyVersionID string
+		if in.TaskPolicyVersionID != "" {
+			resolver, ok := s.gateway.(d.CreatorPolicyPort)
+			if !ok {
+				return d.ErrInvalidConfiguration(map[string]any{"reason": "creator policy resolver is unavailable"})
+			}
+			policy, err := resolver.LockCreatorTaskPolicy(tx, p, in.TaskPolicyVersionID, in.TaskKind)
+			if err != nil {
+				return err
+			}
+			policyVersionID = policy.PolicyVersionID
+			run.TaskKey = policy.TaskKey
+		} else {
+			// Internal maintenance callers retain the legacy task-key boundary.
+			// Creator HTTP requires an explicit immutable version before dispatch.
+			var err error
+			policyVersionID, err = s.gateway.ResolvePolicy(tx, p.TenantID, in.TaskKey)
+			if err != nil {
+				return err
+			}
+		}
+		if policyVersionID == "" {
+			return d.ErrInvalidConfiguration(map[string]any{"reason": "enabled llm policy is required for task_key"})
+		}
+		run.PolicyVersionID = policyVersionID
 		jobID, err := s.jobs.EnqueueRunJob(tx, p, runID)
 		if err != nil {
 			return err
@@ -309,6 +336,11 @@ func (s *RunService) CreateRun(ctx context.Context, p identity.Principal, in d.C
 		run.PlatformJobID = jobID
 
 		if err := s.repo.CreateRun(tx, p.TenantID, run, nodes); err != nil {
+			return err
+		}
+		// Pin the frozen policy version on the LLM-owned ledger inside the
+		// same UoW so deletion refusal never reads Agent private tables.
+		if err := s.gateway.RecordPolicyVersionReference(tx, p.TenantID, policyVersionID, "run", runID); err != nil {
 			return err
 		}
 
@@ -339,6 +371,11 @@ func (s *RunService) CreateRun(ctx context.Context, p identity.Principal, in d.C
 
 // GetRun fetches a run and its nodes for the owner.
 func (s *RunService) GetRun(ctx context.Context, p identity.Principal, runID string) (*d.RunView, error) {
+	if !uow.InTransaction(ctx) {
+		var view *d.RunView
+		err := s.manager.WithinReadSnapshot(ctx, func(tx context.Context) (err error) { view, err = s.GetRun(tx, p, runID); return err })
+		return view, err
+	}
 	if err := s.AuthorizeCreator(p); err != nil {
 		return nil, err
 	}
@@ -355,6 +392,10 @@ func (s *RunService) GetRun(ctx context.Context, p identity.Principal, runID str
 	}
 
 	view := s.buildRunView(run, nodes)
+	view.PendingQuestions, err = s.repo.ListOpenQuestions(ctx, p.TenantID, runID)
+	if err != nil {
+		return nil, err
+	}
 	if s.resources == nil {
 		return nil, d.ErrNotFound()
 	}
@@ -417,7 +458,7 @@ func (s *RunService) CancelRun(ctx context.Context, p identity.Principal, runID 
 	}
 
 	// If queued or waiting_approval, terminate immediately
-	if run.Status == d.RunStatusQueued || run.Status == d.RunStatusWaitingApproval {
+	if run.Status == d.RunStatusQueued || run.Status == d.RunStatusWaitingApproval || run.Status == d.RunStatusWaitingClarification {
 		terminatedRun, err := s.Terminate(ctx, p.TenantID, runID, run.Revision, d.RunStatusCancelled, "user_requested", "", false, nil)
 		if err != nil {
 			return nil, err
@@ -429,6 +470,9 @@ func (s *RunService) CancelRun(ctx context.Context, p identity.Principal, runID 
 	// If running, move to cancelling first, then terminate
 	if run.Status == d.RunStatusRunning {
 		err = s.manager.Within(ctx, func(tx context.Context) error {
+			if err := s.jobs.LockRunJobCommand(tx, p.TenantID, run.PlatformJobID); err != nil {
+				return err
+			}
 			updated, err := s.repo.UpdateRunStatus(tx, p.TenantID, runID, run.Revision, d.RunStatusCancelling)
 			if err != nil {
 				return err
@@ -467,13 +511,22 @@ func (s *RunService) Terminate(
 
 	var terminatedRun *d.AgentRun
 	err := s.manager.Within(ctx, func(tx context.Context) error {
+		binding, err := s.repo.GetRunOnly(tx, tenantID, runID)
+		if err != nil {
+			return err
+		}
+		if err = s.jobs.LockRunJobCommand(tx, tenantID, binding.PlatformJobID); err != nil {
+			return err
+		}
 		// 1. CAS update run status to terminal
-		var err error
 		terminatedRun, err = s.repo.TerminateRun(tx, tenantID, runID, expectedRev, targetStatus, reason, errorCode, retryable, receiptIDs)
 		if err != nil {
 			return err
 		}
 
+		if err = s.repo.CloseQuestions(tx, tenantID, runID, "cancelled"); err != nil {
+			return err
+		}
 		// 2. Cascade cancel incomplete nodes
 		nodes, err := s.repo.ListNodes(tx, tenantID, runID)
 		if err != nil {
@@ -481,7 +534,9 @@ func (s *RunService) Terminate(
 		}
 		for _, node := range nodes {
 			if !node.Status.IsTerminal() {
-				_ = s.repo.UpdateNodeStatus(tx, tenantID, node.ID, node.Revision, d.NodeStatusCancelled)
+				if err = s.repo.UpdateNodeStatus(tx, tenantID, node.ID, node.Revision, d.NodeStatusCancelled); err != nil {
+					return err
+				}
 			}
 		}
 
@@ -491,7 +546,9 @@ func (s *RunService) Terminate(
 			jobCode = reason
 		}
 		if s.jobs != nil && terminatedRun.PlatformJobID != "" {
-			_ = s.jobs.CancelRunJobCommand(tx, tenantID, terminatedRun.PlatformJobID, jobCode)
+			if err = s.jobs.CancelRunJobCommand(tx, tenantID, terminatedRun.PlatformJobID, jobCode); err != nil {
+				return err
+			}
 		}
 
 		// 4. Allocate next seq and write the unique terminal event
@@ -575,15 +632,18 @@ func (s *RunService) buildRunView(run *d.AgentRun, nodes []d.AgentRunNode) *d.Ru
 	var resRef *d.ResourceRef
 	if run.ResourceID != nil && run.ResourceType != nil && run.SourceRevision != nil {
 		resRef = &d.ResourceRef{
-			ResourceID:     *run.ResourceID,
-			ResourceType:   *run.ResourceType,
-			SourceRevision: *run.SourceRevision,
-			NovelID:        run.NovelID,
-			SourceHash:     run.SourceHash,
+			ResourceID:             *run.ResourceID,
+			ResourceType:           *run.ResourceType,
+			SourceRevision:         *run.SourceRevision,
+			NovelID:                run.NovelID,
+			SourceHash:             run.SourceHash,
+			Selection:              run.Selection,
+			SelectionScopeVerified: run.SelectionScopeVerified,
 		}
 	}
 
 	return &d.RunView{
+		PendingQuestions:    []d.Question{},
 		ID:                  run.ID,
 		Revision:            run.Revision,
 		CreatedAt:           run.CreatedAt,

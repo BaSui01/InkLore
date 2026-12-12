@@ -17,7 +17,6 @@ import {
   LayoutGrid,
   List,
   Sparkles,
-  Layers,
 } from "lucide-react";
 import { Button, Modal, Input, ConfirmDialog, Badge } from "@inklore/ui";
 import { safeErrorText } from "@inklore/transport";
@@ -47,20 +46,9 @@ import {
   resolveModelClassification,
   composeModelCapabilities,
 } from "../utils/modelCapabilities";
+import { ModelTokenFields } from "../components/ModelTokenFields";
 import { navigateAdmin } from "../navigation";
-
-function formatTokensLabel(raw: string | number): string {
-  const num = typeof raw === "string" ? parseInt(raw, 10) : raw;
-  if (!num || isNaN(num)) return "";
-  const formatted = num.toLocaleString();
-  let approx = "";
-  if (num >= 1_000_000) {
-    approx = ` (约 ${(num / 1_000_000).toFixed(num % 1_000_000 === 0 ? 0 : 1)}M)`;
-  } else if (num >= 1_000) {
-    approx = ` (约 ${(num / 1_000).toFixed(num % 1_000 === 0 ? 0 : 1)}K)`;
-  }
-  return `${formatted} Tokens${approx}`;
-}
+import { ModelStatsOverview } from "../components/ModelStatsOverview";
 
 export function ModelConfigRoute() {
   const { t } = useTranslation();
@@ -525,45 +513,7 @@ export function ModelConfigRoute() {
         className="px-6 py-3.5 bg-[var(--bg-surface)] border-b border-[var(--border-decorative)] shrink-0"
       />
 
-      {/* 模型指标统计概览 */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 px-6 py-3 bg-[var(--bg-canvas)]/60 border-b border-[var(--border-decorative)] shrink-0">
-        <div className="flex items-center gap-3 p-2.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-decorative)]/70">
-          <div className="w-8 h-8 rounded-lg bg-[var(--action-primary)]/10 text-[var(--action-primary)] flex items-center justify-center shrink-0">
-            <Cpu className="w-4 h-4" />
-          </div>
-          <div>
-            <span className="text-[11px] text-[var(--text-muted)] block">在册模型</span>
-            <span className="font-semibold text-sm text-[var(--text-primary)] font-mono">{modelStats.total}</span>
-          </div>
-        </div>
-        <div className="flex items-center gap-3 p-2.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-decorative)]/70">
-          <div className="w-8 h-8 rounded-lg bg-blue-500/10 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
-            <Sparkles className="w-4 h-4" />
-          </div>
-          <div>
-            <span className="text-[11px] text-[var(--text-muted)] block">文本/对话模型</span>
-            <span className="font-semibold text-sm text-[var(--text-primary)] font-mono">{modelStats.llmCount}</span>
-          </div>
-        </div>
-        <div className="flex items-center gap-3 p-2.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-decorative)]/70">
-          <div className="w-8 h-8 rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
-            <Eye className="w-4 h-4" />
-          </div>
-          <div>
-            <span className="text-[11px] text-[var(--text-muted)] block">支持视觉识别</span>
-            <span className="font-semibold text-sm text-[var(--text-primary)] font-mono">{modelStats.visionCount}</span>
-          </div>
-        </div>
-        <div className="flex items-center gap-3 p-2.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-decorative)]/70">
-          <div className="w-8 h-8 rounded-lg bg-amber-500/10 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
-            <Layers className="w-4 h-4" />
-          </div>
-          <div>
-            <span className="text-[11px] text-[var(--text-muted)] block">未接入渠道</span>
-            <span className="font-semibold text-sm text-[var(--text-primary)] font-mono">{modelStats.unboundCount}</span>
-          </div>
-        </div>
-      </div>
+      <ModelStatsOverview stats={modelStats} />
 
       {/* Search & Filter Bar */}
       <SearchFilterBar
@@ -1067,76 +1017,12 @@ export function ModelConfigRoute() {
             </div>
           )}
 
-          {/* Context Window & Max Output */}
-          <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-1">
-              <div className="flex items-center justify-between">
-                <label className="font-semibold text-[var(--text-secondary)]">
-                  {t("admin.models.modal_context_window")}
-                </label>
-                {formModelContextWindow && (
-                  <span className="text-[10px] font-mono text-[var(--action-primary)] font-medium">
-                    {formatTokensLabel(formModelContextWindow)}
-                  </span>
-                )}
-              </div>
-              <Input
-                type="number"
-                value={formModelContextWindow}
-                onChange={(e) => setFormModelContextWindow(e.target.value)}
-              />
-              <div className="flex items-center gap-1.5 pt-0.5">
-                {["128000", "200000", "1000000", "2000000"].map((val) => (
-                  <button
-                    key={val}
-                    type="button"
-                    onClick={() => setFormModelContextWindow(val)}
-                    className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--bg-canvas)] hover:bg-[var(--bg-subtle)] border border-[var(--border-decorative)] text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
-                  >
-                    {val === "1000000" ? "1M" : val === "2000000" ? "2M" : `${parseInt(val, 10) / 1000}K`}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <div className="space-y-1">
-              <div className="flex items-center justify-between">
-                <label className="font-semibold text-[var(--text-secondary)]">
-                  {t("admin.models.modal_max_output")}
-                  <span className="text-[10px] font-normal text-[var(--text-muted)] ml-1">(上限 16K)</span>
-                </label>
-                {formModelMaxOutput && (
-                  <span
-                    className={`text-[10px] font-mono font-medium ${
-                      parseInt(formModelMaxOutput, 10) > 16384
-                        ? "text-[var(--status-danger)]"
-                        : "text-[var(--action-primary)]"
-                    }`}
-                  >
-                    {parseInt(formModelMaxOutput, 10) > 16384
-                      ? "超过上限 16,384"
-                      : formatTokensLabel(formModelMaxOutput)}
-                  </span>
-                )}
-              </div>
-              <Input
-                type="number"
-                value={formModelMaxOutput}
-                onChange={(e) => setFormModelMaxOutput(e.target.value)}
-              />
-              <div className="flex items-center gap-1.5 pt-0.5">
-                {["2048", "4096", "8192", "16384"].map((val) => (
-                  <button
-                    key={val}
-                    type="button"
-                    onClick={() => setFormModelMaxOutput(val)}
-                    className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--bg-canvas)] hover:bg-[var(--bg-subtle)] border border-[var(--border-decorative)] text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
-                  >
-                    {val === "16384" ? "16K (最大)" : `${parseInt(val, 10) / 1024}K`}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
+          <ModelTokenFields
+            formModelContextWindow={formModelContextWindow}
+            formModelMaxOutput={formModelMaxOutput}
+            setFormModelContextWindow={setFormModelContextWindow}
+            setFormModelMaxOutput={setFormModelMaxOutput}
+          />
 
           {/* Enabled Checkbox */}
           <div className="flex items-center gap-2 pt-2">

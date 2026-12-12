@@ -32,8 +32,9 @@ type ProviderRouter struct {
 	usageRecorder domain.UsageRecorder
 	// metricsRecorder 为可选的进程内指标消费者（INK-056）；未注入时不记录。
 	// 与审计解耦：没有数据库时指标依然可用。
-	metricsRecorder domain.MetricsRecorder
-	dbResolver      UpstreamDBResolver
+	metricsRecorder        domain.MetricsRecorder
+	tenantResolver         TenantChannelResolver
+	tenantDispatchResolver func(context.Context, domain.TextGenerationRequest) (TenantChannelTarget, error)
 }
 
 func NewProviderRouter() *ProviderRouter {
@@ -56,7 +57,8 @@ func NewProviderRouter() *ProviderRouter {
 
 	return &ProviderRouter{
 		client: &http.Client{
-			Timeout: 90 * time.Second,
+			Timeout:       90 * time.Second,
+			CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse },
 		},
 		apiKey:    apiKey,
 		baseURL:   strings.TrimRight(baseURL, "/"),
@@ -238,18 +240,11 @@ func (r *ProviderRouter) GenerateChatStream(ctx context.Context, req domain.Text
 		return domain.ErrProviderNotConfigured
 	}
 
-	target, targetErr := r.resolveUpstream(ctx)
+	target, model, targetErr := r.resolveChatTarget(ctx, req)
 	if targetErr != nil {
 		return targetErr
 	}
-	model := req.Model
-	if model == "" || strings.HasPrefix(model, "novel-") {
-		model = r.config.ActiveModel
-	}
-	if model == "" {
-		model = defaultModelForProtocol(r.protocol, true)
-	}
-	if nativeProtocol(r.protocol) {
+	if nativeProtocol(target.protocol) {
 		return r.generateNativeChatStream(ctx, target, req, model)
 	}
 
@@ -276,11 +271,9 @@ func (r *ProviderRouter) GenerateChatStream(ctx context.Context, req domain.Text
 
 	reasoning := isReasoningModel(model)
 	temp := req.Temperature
-	maxTokens := req.MaxTokens
-	maxCompletionTokens := req.MaxTokens
+	maxTokens, maxCompletionTokens := chatTokenLimits(target.protocol, model, req.MaxTokens)
 	if reasoning {
 		temp = 0
-		maxTokens = 0
 	}
 
 	payload := openAIToolChatRequest{
@@ -459,7 +452,11 @@ func (r *ProviderRouter) generateUpstream(ctx context.Context, req domain.Genera
 // 是 ClassifyExecutionError 能把 5xx 归类为"可重试/上游不可用"的前提，
 // 也是密钥级熔断能够累加计数的前提。
 func newUpstreamStatusError(status int, reason string) error {
-	return &upstreamStatusError{status: status, reason: strings.TrimSpace(reason)}
+	reason = logger.SanitizeTransportErrorMessage(reason)
+	if reason == "" {
+		reason = http.StatusText(status)
+	}
+	return &upstreamStatusError{status: status, reason: reason}
 }
 
 type upstreamStatusError struct {
@@ -490,13 +487,8 @@ type upstreamTarget struct {
 	protocol  string
 }
 
-// resolveUpstream 选择本次调用使用的渠道与密钥。
-//
-// 优先使用管理员在数据库中配置的渠道解析器（SetDBResolver）；
-// 其次若注入了多渠道选路池则走 routing.Pool（候选集一次获取、平滑加权轮询、限流与熔断）；
-// 兜底退化为单一环境变量直连，未配置任何渠道时明确失败。
-// UpstreamDBResolver 提供从数据库持久化渠道与密钥直接解析运行时目标的能力。
-type UpstreamDBResolver func(ctx context.Context, modelOrProtocol string) (baseURL string, apiKey string, channelID int64, protocol string, err error)
+// resolveUpstream is the legacy unscoped pool/environment route. Tenant-bound
+// requests use resolveChatTarget and must never reach this fallback.
 
 // SetPool 注入可选的多渠道选路池。
 func (r *ProviderRouter) SetPool(pool *routing.Pool) {
@@ -511,17 +503,57 @@ func (r *ProviderRouter) SetPool(pool *routing.Pool) {
 	}
 }
 
-// SetDBResolver 注入数据库渠道与密钥解析器（管理员在数据库配置的模型渠道）。
-func (r *ProviderRouter) SetDBResolver(resolver UpstreamDBResolver) {
+// SetTenantResolver selects a channel using an authenticated tenant and exact model ID.
+func (r *ProviderRouter) SetTenantResolver(resolver TenantChannelResolver) {
 	if r == nil {
 		return
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.dbResolver = resolver
+	r.tenantResolver = resolver
 	if resolver != nil {
 		r.isLiveAPI = true
 	}
+}
+
+// resolveChatTarget never falls back to global credentials for tenant-bound work.
+func (r *ProviderRouter) resolveChatTarget(ctx context.Context, req domain.TextGenerationRequest) (upstreamTarget, string, error) {
+	if req.TenantID != "" || req.ModelID != "" || req.PolicyVersionID != "" {
+		if r.tenantDispatchResolver != nil {
+			resolved, err := r.tenantDispatchResolver(ctx, req)
+			if err != nil {
+				return upstreamTarget{}, "", err
+			}
+			return upstreamTarget{baseURL: resolved.BaseURL, apiKey: resolved.APIKey, protocol: resolved.Protocol, leaseID: -1}, resolved.UpstreamModel, nil
+		}
+		if strings.TrimSpace(req.TenantID) == "" || strings.TrimSpace(req.ModelID) == "" ||
+			strings.TrimSpace(req.PolicyVersionID) == "" || r.tenantResolver == nil {
+			return upstreamTarget{}, "", fmt.Errorf("tenant model route requires tenant, model and frozen policy")
+		}
+		resolved, err := r.tenantResolver(ctx, req.TenantID, req.ModelID)
+		if err != nil {
+			return upstreamTarget{}, "", err
+		}
+		if resolved.BaseURL == "" || resolved.APIKey == "" || resolved.UpstreamModel == "" || resolved.Protocol == "" {
+			return upstreamTarget{}, "", fmt.Errorf("tenant model route unavailable")
+		}
+		return upstreamTarget{
+			baseURL: resolved.BaseURL, apiKey: resolved.APIKey,
+			protocol: resolved.Protocol, leaseID: -1,
+		}, resolved.UpstreamModel, nil
+	}
+	target, err := r.resolveUpstream(ctx, req.Model)
+	if err != nil {
+		return upstreamTarget{}, "", err
+	}
+	model := req.Model
+	if model == "" || strings.HasPrefix(model, "novel-") {
+		model = r.config.ActiveModel
+	}
+	if model == "" {
+		model = defaultModelForProtocol(target.protocol, true)
+	}
+	return target, model, nil
 }
 
 func (r *ProviderRouter) resolveUpstream(ctx context.Context, requestedModel ...string) (upstreamTarget, error) {
@@ -538,19 +570,7 @@ func (r *ProviderRouter) resolveUpstream(ctx context.Context, requestedModel ...
 		}
 		r.mu.RUnlock()
 	}
-	// 1. 优先使用管理员配置的数据库渠道解析器
-	if r.dbResolver != nil {
-		if bURL, key, chID, proto, err := r.dbResolver(ctx, selector); err == nil && strings.TrimSpace(key) != "" {
-			return upstreamTarget{
-				baseURL:   strings.TrimRight(strings.TrimSpace(bURL), "/"),
-				apiKey:    strings.TrimSpace(key),
-				channelID: chID,
-				leaseID:   -1,
-				protocol:  proto,
-			}, nil
-		}
-	}
-	// 2. 若配置了多渠道池
+	// 非租户请求只能使用明确配置的进程级渠道池或环境变量。
 	if r.pool != nil {
 		channel, decryptedKey, leaseID, err := r.pool.GetChannelKeyContext(ctx, selector)
 		if err == nil {
@@ -585,6 +605,14 @@ func (r *ProviderRouter) resolveUpstream(ctx context.Context, requestedModel ...
 		return upstreamTarget{baseURL: r.baseURL, apiKey: r.apiKey, leaseID: -1, protocol: r.protocol}, nil
 	}
 	return upstreamTarget{}, domain.ErrProviderNotConfigured
+}
+
+// SetTenantDispatchResolver installs the selected, PG-verified tenant route.
+func (r *ProviderRouter) SetTenantDispatchResolver(resolver func(context.Context, domain.TextGenerationRequest) (TenantChannelTarget, error)) {
+	r.tenantDispatchResolver = resolver
+	if resolver != nil {
+		r.isLiveAPI = true
+	}
 }
 
 // recordUpstream 回报调用结果；未走选路的直连目标无需回报。
