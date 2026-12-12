@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -159,11 +160,7 @@ func (s *Service) Get(ctx context.Context, p identity.Principal, id string) (Des
 	}
 	return r.Descriptor, e
 }
-func (s *Service) Open(ctx context.Context, p identity.Principal, id string) (Opened, error) {
-	r, e := s.load(ctx, p, id, false, true, false)
-	if e != nil {
-		return Opened{}, e
-	}
+func (s *Service) openRowBody(ctx context.Context, r row) (Opened, error) {
 	if r.ObjectKey != "" && s.s3 != nil {
 		resp, err := s.s3.GetObject(ctx, r.ObjectKey, "")
 		if err != nil {
@@ -183,6 +180,39 @@ func (s *Service) Open(ctx context.Context, p identity.Principal, id string) (Op
 		return Opened{r.Descriptor, bytes.NewReader(data)}, nil
 	}
 	return Opened{r.Descriptor, bytes.NewReader(r.Payload)}, nil
+}
+
+func (s *Service) Open(ctx context.Context, p identity.Principal, id string) (Opened, error) {
+	r, e := s.load(ctx, p, id, false, true, false)
+	if e != nil {
+		return Opened{}, e
+	}
+	return s.openRowBody(ctx, r)
+}
+
+// OpenOwnedPurpose reads an active non-expired file strictly scoped to tenant_id, owner_id and purpose for trusted background workers without an HTTP session.
+func (s *Service) OpenOwnedPurpose(ctx context.Context, tenantID, ownerID, purpose, id string) (Opened, error) {
+	trimmedPurpose := strings.TrimSpace(purpose)
+	if !scope.ValidID(tenantID) || !scope.ValidID(ownerID) || !scope.ValidID(id) || trimmedPurpose == "" {
+		return Opened{}, invalid()
+	}
+	db, err := s.manager.DB(ctx)
+	if err != nil {
+		return Opened{}, err
+	}
+	var out row
+	cols := columns + ",payload"
+	q := db.Raw(
+		"SELECT "+cols+" FROM platform_files WHERE id=? AND tenant_id=? AND owner_id=? AND purpose=? AND deleted_at IS NULL AND (expires_at IS NULL OR expires_at>clock_timestamp())",
+		id, tenantID, ownerID, trimmedPurpose,
+	).Scan(&out)
+	if q.Error != nil {
+		return Opened{}, q.Error
+	}
+	if q.RowsAffected != 1 {
+		return Opened{}, missing()
+	}
+	return s.openRowBody(ctx, out)
 }
 
 // AuthorizeDelete also allows a deleted tombstone for an authorized idempotency replay.
