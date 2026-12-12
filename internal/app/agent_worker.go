@@ -145,7 +145,7 @@ func (a *App) recoverLLMReservations(ctx context.Context) {
 		_, err := a.domains.Budget.RecoverReservations(cycle, 100)
 		cancel()
 		if err != nil && ctx.Err() == nil {
-			log.Printf("llm reservation recovery failed: %T", err)
+			log.Printf("llm reservation recovery failed: %s", describeWorkerError(err))
 		}
 		select {
 		case <-ctx.Done():
@@ -167,7 +167,7 @@ func (a *App) recoverAgentUsageReceipts(ctx context.Context) {
 		cancel()
 		if err != nil {
 			if ctx.Err() == nil {
-				log.Printf("agent receipt recovery failed: %T", err)
+				log.Printf("agent receipt recovery failed: %s", describeWorkerError(err))
 			}
 		} else {
 			cursor = next
@@ -188,7 +188,7 @@ func (a *App) processInspirationAnalyses(ctx context.Context) {
 		processed, err := a.domains.Inspiration.ProcessPendingAnalyses(cycle, 5)
 		cancel()
 		if err != nil && ctx.Err() == nil {
-			log.Printf("inspiration analysis worker cycle failed: %T", err)
+			log.Printf("inspiration analysis worker cycle failed: %s", describeWorkerError(err))
 		}
 		if processed > 0 && ctx.Err() == nil {
 			continue

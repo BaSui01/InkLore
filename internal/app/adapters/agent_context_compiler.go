@@ -95,13 +95,17 @@ func (c *AgentContextCompiler) CompileRunContext(ctx context.Context, input agen
 	var sections []string
 	var metas []compiledLayerMeta
 	remaining := budget
+	// No single layer may take more than ~30% of the budget, so the layers
+	// compiled last (knowledge docs, author style) are not starved by a long
+	// outline or worldview section.
+	layerCap := max(1200, budget*3/10)
 
 	appendLayer := func(name, tag, text string, itemCount int) {
 		trimmed := strings.TrimSpace(text)
 		if trimmed == "" || remaining <= 120 {
 			return
 		}
-		limit := remaining
+		limit := min(remaining, layerCap)
 		truncated := false
 		if utf8.RuneCountInString(trimmed) > limit {
 			trimmed = truncateRunes(trimmed, limit-32) + "\n...[truncated by budget]"

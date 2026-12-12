@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 	"sort"
-	"strconv"
 	"strings"
+	"time"
 
 	"InkLore/internal/platform/scope"
 
@@ -118,9 +118,13 @@ func (g *AgentTaskModelGateway) Generate(ctx context.Context, input agentdomain.
 	if uid := strings.TrimSpace(input.OwnerUserID); uid != "" {
 		ctx = llmdomain.WithGatewayActorUserID(ctx, uid)
 	}
+	startedAt := time.Now()
 	if err = g.llm.GenerateChatStream(ctx, request); err != nil {
 		// fall through with finalReceipt/usage handling below
 	}
+	defer func() {
+		logAgentModelCall(ctx, input, request, startedAt, finalUsage, finalReceipt, len(collectedCalls), err)
+	}()
 	effectiveCtxWindow := resolveEffectiveContextWindow(policy, override)
 	result := &agentdomain.ModelGenerateOutput{
 		InputTokens:   int64(tokenInput(finalUsage)),
@@ -246,23 +250,23 @@ func (g *AgentTaskModelGateway) ListSettledAgentUsage(ctx context.Context, after
 	}
 	out := make([]agentdomain.ModelSettledUsage, 0, len(rows))
 	for _, row := range rows {
-		key, ok := strings.CutPrefix(row.OperationKey, "agent/")
-		if !ok {
-			return nil, errors.New("unexpected agent usage operation")
+		// Only the leading node ID identifies the receipt owner. The suffix
+		// varies by call kind (iteration, compact/N_M, rsi_c_N_M, N/rK,
+		// synth/N) and has no bound on iteration count for long-running runs.
+		// Unparseable rows are returned without a node so the sweep advances
+		// its cursor instead of stalling on the same page forever.
+		node := ""
+		if key, ok := strings.CutPrefix(row.OperationKey, "agent/"); ok {
+			if head, _, _ := strings.Cut(key, "/"); scope.ValidID(head) {
+				node = head
+			}
 		}
-		node, index, ok := strings.Cut(key, "/")
-		if !ok || !scope.ValidID(node) {
-			return nil, errors.New("invalid agent usage node")
+		item := agentdomain.ModelSettledUsage{Cursor: row.Cursor, TenantID: row.TenantID, NodeID: node}
+		if node != "" {
+			usage := row.Usage
+			item.Output = agentReceiptOutput(&usage)
 		}
-		iteration, err := strconv.Atoi(index)
-		if err != nil || iteration < 0 || iteration > 64 {
-			return nil, errors.New("invalid agent usage iteration")
-		}
-		usage := row.Usage
-		out = append(out, agentdomain.ModelSettledUsage{
-			Cursor: row.Cursor, TenantID: row.TenantID, NodeID: node,
-			Output: agentReceiptOutput(&usage),
-		})
+		out = append(out, item)
 	}
 	return out, nil
 }
@@ -431,6 +435,11 @@ func buildAgentToolDescription(tool agentdomain.ToolView) string {
 	case "list_subagents":
 		return title + `：列出当前可委派的专家子代理及其能力说明（可选按 role_filter 筛选）。仅当系统提示中未提供足够子代理信息或需按角色筛选时调用。`
 	default:
+		// Remote MCP tools carry their own advertised description; without it
+		// the model would have to guess usage from the title alone.
+		if desc := strings.TrimSpace(tool.Description); desc != "" {
+			return title + "：" + desc
+		}
 		return title
 	}
 }
