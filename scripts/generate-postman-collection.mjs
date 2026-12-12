@@ -429,6 +429,7 @@ function collectOperations() {
       body: { sha256: '' },
     },
     { folder: '02-Platform', method: 'DELETE', path: '/v1/platform/files/uploads/:upload_id', name: 'platformAbortMultipartUpload', auth: 'inherit' },
+    { folder: '02-Platform', method: 'DELETE', path: '/v1/platform/members/:member_id', name: 'platformDeleteMember', auth: 'admin' },
     { folder: '03-Content', method: 'GET', path: '/v1/content/novels/:novel_id/media', name: 'content_listNovelMedia', auth: 'inherit' },
     { folder: '03-Content', method: 'DELETE', path: '/v1/content/novels/:novel_id/media/:asset_id', name: 'content_deleteNovelMedia', auth: 'inherit' },
     { folder: '03-Content', method: 'GET', path: '/v1/content/novels/:novel_id/knowledge', name: 'content_listNovelKnowledge', auth: 'inherit' },

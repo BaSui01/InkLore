@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     InkLore 统一校验脚本（Windows / PowerShell 版），等价于 make lint。
 
@@ -12,14 +12,18 @@
 .PARAMETER IncludeFrontend
     额外执行前端类型检查与构建（pnpm run build）。
 
+.PARAMETER IncludeGuardrails
+    额外执行核心平台/域/OpsMCP 护栏单测与 100% 路由覆盖率门禁。
+
 .EXAMPLE
     pwsh scripts/check.ps1
-    pwsh scripts/check.ps1 -Reachability -IncludeFrontend
+    pwsh scripts/check.ps1 -Reachability -IncludeFrontend -IncludeGuardrails
 #>
 [CmdletBinding()]
 param(
     [switch]$Reachability,
-    [switch]$IncludeFrontend
+    [switch]$IncludeFrontend,
+    [switch]$IncludeGuardrails
 )
 
 $ErrorActionPreference = 'Stop'
@@ -76,6 +80,14 @@ if ($IncludeFrontend) {
     Test-Step '前端类型检查与构建' {
         Push-Location (Join-Path $root 'frontend')
         try { pnpm run build } finally { Pop-Location }
+    }
+}
+
+if ($IncludeGuardrails) {
+    Test-Step '核心测试护栏与 100% 路由覆盖门禁' {
+        go test -count=1 ./cmd/archguard ./internal/platform/auth ./internal/platform/identity ./internal/platform/idempotency ./internal/platform/cursor ./internal/platform/strictjson ./internal/platform/timeutil ./internal/platform/uow ./internal/platform/files ./internal/platform/jobs ./internal/platform/outbox ./internal/platform/scope ./internal/compliance/domain ./internal/compliance/infrastructure ./internal/outline/domain ./internal/worldview/infrastructure ./internal/inspiration/application ./internal/inspiration/infrastructure ./internal/agent/... ./internal/llm/infrastructure ./internal/opsmcp
+        if ($LASTEXITCODE -ne 0) { return }
+        node scripts/check-postman-coverage.mjs --min-coverage 100
     }
 }
 

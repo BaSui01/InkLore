@@ -95,13 +95,39 @@ contracts-check: ## 检查 OpenAPI、DDL Owner 和错误目录一致性
 	$(NODE) docs/system-design/tools/check-design.cjs
 	$(NODE) scripts/check-platform-contracts.mjs
 
-.PHONY: postman-generate postman-test
+.PHONY: postman-generate postman-coverage postman-test postman-test-live-llm core-business-e2e domain-workflows-e2e mcp-auth-e2e pg-integration-test frontend-e2e test-guardrails
 postman-generate: ## 从 OpenAPI 与运行时路由重新生成 Postman 集合
 	$(NODE) scripts/generate-postman-collection.mjs
 	$(NODE) scripts/generate-postman-automation.mjs
 
-postman-test: ## 运行 Postman API 自动化套件与并发竞态校验（需先启动后端）
-	pwsh -NoProfile -File scripts/run-postman-tests.ps1 -BaseUrl "$(or $(BASE_URL),http://127.0.0.1:29080)" -WithConcurrency $(if $(REPORT_DIR),-ReportDir "$(REPORT_DIR)",)
+postman-coverage: ## 统计自动化测试路由覆盖率并校验门禁
+	$(NODE) scripts/check-postman-coverage.mjs --min-coverage 100
+
+postman-test: ## 运行全套 Postman E2E、并发竞态、WS/N+1/限流与本地 LLM Stub（需先启动后端）
+	$(NODE) scripts/run-postman-tests.mjs --base-url "$(or $(BASE_URL),http://127.0.0.1:29080)" --all $(if $(REPORT_DIR),--report-dir "$(REPORT_DIR)",)
+
+postman-test-live-llm: ## 可选：运行真实 LLM 端到端校验（默认 gpt-6-luna，会消耗模型额度）
+	$(NODE) scripts/verify-live-llm-e2e.mjs --base-url "$(or $(BASE_URL),http://127.0.0.1:29080)" $(if $(LIVE_TENANT_ID),--tenant-id "$(LIVE_TENANT_ID)",) $(if $(LIVE_MODEL),--model "$(LIVE_MODEL)",)
+
+core-business-e2e: ## 运行零花费深度核心业务 E2E（故障转移/生图/RAG/澄清/审批/小说向导/灵感Worker）
+	$(NODE) scripts/verify-core-business-e2e.mjs --base-url "$(or $(BASE_URL),http://127.0.0.1:29080)"
+
+domain-workflows-e2e: ## 运行零花费深度领域闭环与安全边界 E2E（拆书证据/合规导出/正文世界观/大纲线索/审批安全/后台Worker零错误）
+	$(NODE) scripts/verify-domain-workflows-e2e.mjs --base-url "$(or $(BASE_URL),http://127.0.0.1:29080)"
+
+mcp-auth-e2e: ## 运行真实 /v1/mcp Streamable HTTP 与多租户切换 POST /v1/auth/switch-tenant E2E
+	$(NODE) scripts/verify-mcp-and-auth-e2e.mjs --base-url "$(or $(BASE_URL),http://127.0.0.1:29080)"
+
+pg-integration-test: ## 基于临时库 inklore_ci 运行 Go PostgreSQL / Redis / TLS 全量集成测试
+	$(NODE) scripts/run-pg-integration-tests.mjs
+
+frontend-e2e: ## 运行 Creator 与 Admin 真实浏览器 Playwright E2E（独立端口 29088/29100/29101）
+	$(NODE) scripts/run-frontend-e2e.mjs
+
+test-guardrails: ## 运行架构红线、核心平台/域/OpsMCP 护栏单测与 100% 路由覆盖门禁
+	$(GO) run -buildvcs=$(BUILDVCS) ./cmd/archguard
+	$(GO) test -buildvcs=$(BUILDVCS) -count=1 ./cmd/archguard ./internal/platform/auth ./internal/platform/identity ./internal/platform/idempotency ./internal/platform/cursor ./internal/platform/strictjson ./internal/platform/timeutil ./internal/platform/uow ./internal/platform/files ./internal/platform/jobs ./internal/platform/outbox ./internal/platform/scope ./internal/compliance/domain ./internal/compliance/infrastructure ./internal/outline/domain ./internal/worldview/infrastructure ./internal/inspiration/application ./internal/inspiration/infrastructure ./internal/agent/... ./internal/llm/infrastructure ./internal/opsmcp
+	$(NODE) scripts/check-postman-coverage.mjs --min-coverage 100
 
 .PHONY: ci
 ci: ## dot / 本地完整构建门禁（需 NOTES_BASE，不部署、不调用付费模型）
@@ -111,6 +137,7 @@ ci: ## dot / 本地完整构建门禁（需 NOTES_BASE，不部署、不调用�
 	$(MAKE) build-check
 	$(MAKE) vet
 	$(MAKE) guard-report
+	$(MAKE) test-guardrails
 	$(MAKE) i18n-check
 	$(MAKE) frontend-install
 	$(MAKE) frontend-build

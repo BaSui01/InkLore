@@ -156,8 +156,11 @@ jobs:
           export PGHOST=127.0.0.1 PGPORT=5432 PGUSER=inklore_ci PGDATABASE=inklore_ci PGPASSWORD=ci-only-not-production
           psql -v ON_ERROR_STOP=1 -c "BEGIN; INSERT INTO platform_tenants(name) VALUES ('ci-rollback-guard'); ROLLBACK;"
           psql -v ON_ERROR_STOP=1 -Atc "SELECT COUNT(*) FROM platform_tenants WHERE name='ci-rollback-guard'" | grep -qx 0
-      - name: Run adapter and content application unit tests
-        run: go test ./internal/app/adapters ./internal/content/application
+      - name: Run architecture guardrails, core security & domain unit tests (-race)
+        run: |
+          go run ./cmd/archguard
+          go test -race -count=1 ./cmd/archguard ./internal/platform/auth ./internal/platform/identity ./internal/platform/idempotency ./internal/platform/cursor ./internal/platform/strictjson ./internal/platform/timeutil ./internal/platform/uow ./internal/platform/files ./internal/platform/jobs ./internal/platform/outbox ./internal/platform/scope ./internal/compliance/... ./internal/outline/... ./internal/worldview/... ./internal/inspiration/... ./internal/opsmcp
+          go test ./internal/app/adapters ./internal/content/application
       - name: Start actual API and check health, readiness and public access boundaries
         shell: bash
         env:
@@ -372,3 +375,80 @@ jobs:
           MAIL_AUTH_PG_TEST=1 go test -race ./internal/platform/mail -run TestEmailPostgres -count=1 -v
           MAIL_AUTH_PG_TEST=1 go test ./internal/app -run TestMailAuthHTTPPostgres -count=1 -v
           go test -race ./internal/platform/mail -run 'TestSMTP|TestMailSSRF|TestUnsupportedMailProvider' -count=1
+
+  api-postman-e2e:
+    name: Postman API 自动化、并发竞态与协议集成验收
+    needs: postgres-redis
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: pgvector/pgvector:pg18
+        env:
+          POSTGRES_DB: inklore_ci
+          POSTGRES_USER: inklore_ci
+          POSTGRES_PASSWORD: ci-only-not-production
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U inklore_ci -d inklore_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 24
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 24
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install Postman CLI
+        run: |
+          npm install -g postman-cli
+          postman --version
+      - name: Apply repository migrations to ephemeral PostgreSQL
+        run: go run ./cmd/migrate -cmd up -timeout 180s
+      - name: Build and run full Postman E2E + companion checks
+        env:
+          APP_PORT: '29088'
+          HTTP_ADDR: 127.0.0.1:29088
+          CREATOR_ORIGIN: http://127.0.0.1:29000
+          ADMIN_ORIGIN: http://127.0.0.1:29001
+          ALLOWED_ORIGINS: http://127.0.0.1:29000,http://127.0.0.1:29001
+          ENCRYPTION_KEY: ci-only-test-encryption-key-32ch
+          JWT_SECRET: ci-only-test-jwt-secret-key-32ch
+          LLM_SECRET_PEPPER: ci-only-test-llm-pepper-32chars!
+          BCRYPT_COST: '10'
+          ALLOW_MEMORY_STORE: 'false'
+        run: |
+          set -euo pipefail
+          go build -o bin/inklore-ci-server ./cmd/server
+          ./bin/inklore-ci-server > tmp-ci-server.log 2>&1 &
+          SERVER_PID=$!
+          trap 'kill $SERVER_PID 2>/dev/null || true' EXIT
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:29088/healthz >/dev/null 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:29088/healthz >/dev/null
+          node scripts/run-postman-tests.mjs --base-url http://127.0.0.1:29088 --all --with-deep-e2e --report-dir tmp/postman-reports
+      - name: Upload sanitized API test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: postman-api-reports
+          path: tmp/postman-reports/
+          if-no-files-found: ignore
