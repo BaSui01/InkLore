@@ -409,7 +409,10 @@ func TestSchedulerUpstreamHandoffAndSubagentDelegation(t *testing.T) {
 		t.Fatalf("NewScheduler: %v", err)
 	}
 
-	handoff := sched.buildUpstreamHandoff(context.Background(), tenantID, runID, d.AgentRunNode{DependsOn: []string{"seed_plan"}})
+	handoff, handoffErr := sched.buildUpstreamHandoff(context.Background(), tenantID, runID, d.AgentRunNode{DependsOn: []string{"seed_plan"}})
+	if handoffErr != nil {
+		t.Fatalf("buildUpstreamHandoff: %v", handoffErr)
+	}
 	if !strings.Contains(handoff, "主角身负隐疾") || !strings.Contains(handoff, `<upstream_handoff node_key="seed_plan"`) {
 		t.Fatalf("expected upstream handoff XML with artifact text, got %q", handoff)
 	}
@@ -429,7 +432,7 @@ func TestSchedulerUpstreamHandoffAndSubagentDelegation(t *testing.T) {
 		ToolKey:     d.SubagentDelegationToolKey,
 		ToolVersion: delVerID,
 		Arguments:   args,
-	})
+	}, nil)
 	if err != nil {
 		t.Fatalf("executeSubagentDelegation: %v", err)
 	}
@@ -447,7 +450,7 @@ func TestSchedulerUpstreamHandoffAndSubagentDelegation(t *testing.T) {
 	selfOut, err := sched.executeSubagentDelegation(context.Background(), lease, run, runRepo.nodes[1], nodeCheckpoint{
 		DefinitionID:  leadDefID,
 		DefinitionKey: "novel_architect",
-	}, d.ToolCall{ToolKey: d.SubagentDelegationToolKey, Arguments: selfArgs})
+	}, d.ToolCall{ToolKey: d.SubagentDelegationToolKey, Arguments: selfArgs}, nil)
 	if err != nil || !selfOut.Success || !strings.Contains(selfOut.ResultText, `"ok":false`) {
 		t.Fatalf("expected graceful ok=false self-delegation guard, got %+v err=%v", selfOut, err)
 	}
@@ -743,7 +746,7 @@ func TestSubagentInheritsLeadDefaultModelWhenNoOverride(t *testing.T) {
 	out, err := sched.executeSubagentDelegation(context.Background(), lease, runRepo.run, runRepo.node, cp, d.ToolCall{
 		ToolKey:   d.SubagentDelegationToolKey,
 		Arguments: json.RawMessage(`{"agent_key":"prose_polisher","task_prompt":"润色这段对白"}`),
-	})
+	}, nil)
 	if err != nil {
 		t.Fatalf("executeSubagentDelegation: %v", err)
 	}
@@ -820,7 +823,7 @@ func TestSubagentModelFallsBackToPlatformDefaultWhenParentEmpty(t *testing.T) {
 	out, err := sched.executeSubagentDelegation(context.Background(), lease, runRepo.run, runRepo.node, cp, d.ToolCall{
 		ToolKey:   d.SubagentDelegationToolKey,
 		Arguments: json.RawMessage(`{"agent_key":"prose_polisher","task_prompt":"润色这段对白"}`),
-	})
+	}, nil)
 	if err != nil {
 		t.Fatalf("executeSubagentDelegation: %v", err)
 	}
@@ -924,7 +927,7 @@ func TestSubagentAndLeadRuntimeWebResearchPromptCue(t *testing.T) {
 			}, d.ToolCall{
 				ToolKey:   d.SubagentDelegationToolKey,
 				Arguments: json.RawMessage(`{"agent_key":"worldview_archivist","task_prompt":"查证原著设定并补充角色"}`),
-			})
+			}, nil)
 			if err != nil {
 				t.Fatalf("executeSubagentDelegation: %v", err)
 			}

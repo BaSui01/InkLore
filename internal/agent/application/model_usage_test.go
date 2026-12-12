@@ -116,3 +116,28 @@ func TestReconcileSettledUsageSkipsErrNotFoundAndAdvancesCursor(t *testing.T) {
 		t.Fatalf("unexpected marshal check: %v", mErr)
 	}
 }
+
+func TestReconcileSettledUsageSkipsUnmappedRowsAndAdvancesCursor(t *testing.T) {
+	mgr := newTestUoWManager(t)
+	repo := &usageReconcileRepoStub{
+		missingNodes:  map[string]bool{},
+		nodeToRun:     map[string]string{},
+		receiptsByRun: map[string][]string{},
+	}
+	gw := &usageSweepGatewayStub{rows: []d.ModelSettledUsage{
+		{Cursor: "cur-1", TenantID: "t1"},
+		{Cursor: "cur-2", TenantID: "t1"},
+	}}
+	sched := &Scheduler{repo: repo, gateway: gw, manager: mgr}
+
+	next, done, err := sched.ReconcileSettledUsage(context.Background(), "", 2)
+	if err != nil {
+		t.Fatalf("unmapped receipts must not stall the sweep: %v", err)
+	}
+	if done || next != "cur-2" {
+		t.Fatalf("expected cursor to advance past unmapped rows, got next=%q done=%v", next, done)
+	}
+	if len(repo.appendedEvents) != 0 {
+		t.Fatalf("unmapped rows must not produce usage events, got %v", repo.appendedEvents)
+	}
+}

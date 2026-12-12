@@ -86,6 +86,12 @@ func (s *Scheduler) ReconcileSettledUsage(ctx context.Context, after string, lim
 	}
 	next := after
 	for _, item := range rows {
+		if item.NodeID == "" || item.Output == nil {
+			// Receipts whose operation key does not map to an Agent node are
+			// skipped so one unexpected row never blocks later backfills.
+			next = item.Cursor
+			continue
+		}
 		runID, err := s.repo.FindRunIDByNode(ctx, item.TenantID, item.NodeID)
 		if hiddenResource(err) {
 			next = item.Cursor

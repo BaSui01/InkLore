@@ -1331,3 +1331,88 @@ func TestScheduler_ReadOnlyToolErrorFeedsObservationInsteadOfFailingRun(t *testi
 		t.Fatal("expected tool.completed(success=false, error_code=agent.tool_failed)")
 	}
 }
+
+func TestScheduler_UnknownToolGetsCorrectiveTurnInsteadOfFailing(t *testing.T) {
+	sawNotice := false
+	model := &stubModelGateway{
+		reply: func(call int, in d.ModelGenerateInput) (*d.ModelGenerateOutput, error) {
+			if len(in.StepMessages) == 0 {
+				return &d.ModelGenerateOutput{ToolCalls: []d.ToolCall{
+					{InvocationID: "bad_1", ToolKey: "made_up_tool", Arguments: json.RawMessage(`{}`)},
+				}}, nil
+			}
+			last := in.StepMessages[len(in.StepMessages)-1].Content
+			if strings.Contains(last, `type="unknown_tool"`) && strings.Contains(last, "made_up_tool") {
+				sawNotice = true
+			}
+			txt := "已改用可用工具完成。"
+			return &d.ModelGenerateOutput{FinalText: &txt}, nil
+		},
+	}
+	sched, repo, exec, lease, _, _ := setupApprovalTestScheduler(t, d.ApprovalModeDecisionAuto, model, nil)
+	if err := sched.executeNodeTAO(context.Background(), lease, repo.run, repo.node); err != nil {
+		t.Fatalf("executeNodeTAO failed: %v", err)
+	}
+	if !sawNotice {
+		t.Fatal("expected the model to receive an unknown_tool corrective notice")
+	}
+	if len(exec.executed) != 0 {
+		t.Fatalf("unknown tools must never be dispatched, got %v", exec.executed)
+	}
+	if repo.node.Status != d.NodeStatusSucceeded {
+		t.Fatalf("expected node to recover and succeed, got %s", repo.node.Status)
+	}
+}
+
+func TestScheduler_ContextOverflowForcesCompactionAndRetries(t *testing.T) {
+	var history []d.ModelMessage
+	for step := 1; step <= 3; step++ {
+		history = appendStepMessages(history, step, []string{"novel_chapters"}, []string{strings.Repeat("长篇正文", 3000)})
+	}
+	cpRaw, err := json.Marshal(nodeCheckpoint{StepMessages: history})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	mainCalls := 0
+	var retriedSteps []d.ModelMessage
+	model := &stubModelGateway{
+		reply: func(_ int, in d.ModelGenerateInput) (*d.ModelGenerateOutput, error) {
+			if strings.Contains(in.ExecutionKey, "/compact/") {
+				return nil, errors.New("compaction model unavailable")
+			}
+			mainCalls++
+			if mainCalls == 1 {
+				return nil, errors.New("llm.input_tokens_exceeded")
+			}
+			retriedSteps = in.StepMessages
+			txt := "压缩后继续完成。"
+			return &d.ModelGenerateOutput{FinalText: &txt}, nil
+		},
+	}
+	sched, repo, _, lease, _, _ := setupApprovalTestScheduler(t, d.ApprovalModeDecisionAuto, model, nil)
+	sched.gateway = &recoverableStubGateway{stubModelGateway: model}
+	repo.node.Checkpoint = cpRaw
+	if err := sched.executeNodeTAO(context.Background(), lease, repo.run, repo.node); err != nil {
+		t.Fatalf("executeNodeTAO failed: %v", err)
+	}
+	if mainCalls != 2 {
+		t.Fatalf("expected one overflow and one retried model call, got %d", mainCalls)
+	}
+	if estimateMessagesTokens(retriedSteps) >= estimateMessagesTokens(history) {
+		t.Fatalf("expected retried request to carry compacted history")
+	}
+	if repo.node.Status != d.NodeStatusSucceeded {
+		t.Fatalf("expected node to succeed after compaction retry, got %s", repo.node.Status)
+	}
+}
+
+// recoverableStubGateway reports no settled receipt for rejected requests, as
+// the gateway does when preflight admission refuses a call before dispatch.
+type recoverableStubGateway struct {
+	*stubModelGateway
+}
+
+func (g *recoverableStubGateway) RecoverUsage(context.Context, string, string) (*d.ModelGenerateOutput, error) {
+	return nil, nil
+}

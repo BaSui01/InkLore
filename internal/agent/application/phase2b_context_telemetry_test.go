@@ -148,7 +148,10 @@ func TestSchedulerEvaluatesInputBindings(t *testing.T) {
 		t.Fatalf("NewScheduler: %v", err)
 	}
 
-	handoff := sched.buildUpstreamHandoff(context.Background(), tenantID, runID, repo.nodes[1])
+	handoff, err := sched.buildUpstreamHandoff(context.Background(), tenantID, runID, repo.nodes[1])
+	if err != nil {
+		t.Fatalf("buildUpstreamHandoff: %v", err)
+	}
 	if !strings.Contains(handoff, `<input_binding name="scene_beat" source_node="outline_step"`) {
 		t.Fatalf("expected input_binding tag in handoff, got: %s", handoff)
 	}

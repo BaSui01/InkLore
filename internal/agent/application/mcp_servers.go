@@ -457,6 +457,7 @@ func (s *GovernanceService) SyncMCPServerToolsWithDiscovery(ctx context.Context,
 			}
 			srvID := srv.ID
 			remoteName := rt.Name
+			description := truncateUTF8ByRunes(strings.TrimSpace(rt.Description), 4000)
 			if err := d.ValidateTool(toolKey, title, inSchema, outSchema, sideEffect, approvalRequired, timeout, &srvID, &remoteName); err != nil {
 				return err
 			}
@@ -481,6 +482,7 @@ func (s *GovernanceService) SyncMCPServerToolsWithDiscovery(ctx context.Context,
 					TimeoutSeconds:   timeout,
 					MCPServerID:      &srvID,
 					RemoteToolName:   &remoteName,
+					Description:      description,
 				}
 				existingTool.Title = title
 				existingTool.Enabled = input.Enabled
@@ -538,6 +540,7 @@ func (s *GovernanceService) SyncMCPServerToolsWithDiscovery(ctx context.Context,
 				TimeoutSeconds:   timeout,
 				MCPServerID:      &srvID,
 				RemoteToolName:   &remoteName,
+				Description:      description,
 			}
 			if err := s.repo.CreateTool(txctx, p.TenantID, tool, ver); err != nil {
 				return err
@@ -604,6 +607,15 @@ func buildSyncedToolKey(prefix, remoteName string) string {
 		key = key[:64]
 	}
 	return key
+}
+
+// truncateUTF8ByRunes keeps at most maxRunes characters.
+func truncateUTF8ByRunes(s string, maxRunes int) string {
+	runes := []rune(s)
+	if maxRunes <= 0 || len(runes) <= maxRunes {
+		return s
+	}
+	return string(runes[:maxRunes])
 }
 
 func truncateUTF8ByBytes(s string, maxBytes int) string {

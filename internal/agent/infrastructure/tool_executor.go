@@ -13,6 +13,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	d "InkLore/internal/agent/domain"
@@ -57,7 +58,14 @@ const (
 	NovelGenerateImageInputSchema  = `{"type":"object","additionalProperties":false,"properties":{"kind":{"type":"string","enum":["cover","illustration","character_portrait","scene_art"]},"prompt":{"type":"string","minLength":1,"maxLength":4000},"negative_prompt":{"type":"string","maxLength":2000},"aspect_ratio":{"type":"string","maxLength":20},"style":{"type":"string","maxLength":120},"entity_id":{"type":"string","maxLength":64},"entity_name":{"type":"string","maxLength":120},"chapter_id":{"type":"string","maxLength":64}},"required":["kind","prompt"]}`
 	NovelGenerateImageOutputSchema = `{"type":"object","additionalProperties":false,"properties":{"ok":{"type":"boolean"},"kind":{"type":"string"},"novel_id":{"type":"string"},"asset_id":{"type":"string"},"file_id":{"type":"string"},"url":{"type":"string"},"model_used":{"type":"string"},"prompt":{"type":"string"},"message":{"type":"string"}}}`
 
+	// maxToolPayload bounds remote MCP results before they are wrapped.
 	maxToolPayload = 32 * 1024
+	// Builtin input schemas allow up to 200000 characters (UTF-8 CJK is three
+	// bytes each), so argument documents need room beyond the MCP result cap.
+	maxToolInputPayload = 1 << 20
+	// Builtin outputs carry chapter or knowledge text up to 20000 characters;
+	// the scheduler separately caps what enters the model context.
+	maxToolOutputPayload = 512 * 1024
 )
 
 // ToolExecutor dispatches explicitly registered builtin capabilities and
@@ -428,22 +436,43 @@ func sameSchema(raw json.RawMessage, expected string) bool {
 	return json.Unmarshal(raw, &got) == nil && json.Unmarshal([]byte(expected), &want) == nil && reflect.DeepEqual(got, want)
 }
 
-func validateToolDocument(schema json.RawMessage, payload []byte) error {
-	if len(schema) == 0 || len(schema) > d.MaxSchemaBytes || len(payload) == 0 || len(payload) > maxToolPayload {
-		return errors.New("tool schema or payload size invalid")
+// compiledToolSchemas caches compiled JSON Schemas by their exact source text;
+// frozen tool versions reuse the same documents on every call.
+var compiledToolSchemas sync.Map
+
+func compileToolSchema(schema json.RawMessage) (*jsonschema.Schema, error) {
+	key := string(schema)
+	if cached, ok := compiledToolSchemas.Load(key); ok {
+		return cached.(*jsonschema.Schema), nil
 	}
 	compiler := jsonschema.NewCompiler()
 	compiler.DefaultDraft(jsonschema.Draft2020)
 	compiler.AssertFormat()
 	var definition any
 	if err := json.Unmarshal(schema, &definition); err != nil {
-		return err
+		return nil, err
 	}
 	const uri = "https://schemas.inklore.invalid/agent-execution.json"
 	if err := compiler.AddResource(uri, definition); err != nil {
-		return err
+		return nil, err
 	}
 	compiled, err := compiler.Compile(uri)
+	if err != nil {
+		return nil, err
+	}
+	compiledToolSchemas.Store(key, compiled)
+	return compiled, nil
+}
+
+func validateToolDocument(schema json.RawMessage, payload []byte) error {
+	return validateToolDocumentWithin(schema, payload, maxToolInputPayload)
+}
+
+func validateToolDocumentWithin(schema json.RawMessage, payload []byte, maxPayload int) error {
+	if len(schema) == 0 || len(schema) > d.MaxSchemaBytes || len(payload) == 0 || len(payload) > maxPayload {
+		return errors.New("tool schema or payload size invalid")
+	}
+	compiled, err := compileToolSchema(schema)
 	if err != nil {
 		return err
 	}
@@ -483,7 +512,7 @@ func (e *ToolExecutor) ExecuteTool(ctx context.Context, input d.ToolCallInput) (
 	if e.ToolExecutionStatus(ctx, input.TenantID, view) != d.ToolExecutionAvailable {
 		return nil, errors.New("agent tool executor: no compatible registered handler")
 	}
-	if err := validateToolDocument(version.InputSchema, input.Arguments); err != nil {
+	if err := validateToolDocumentWithin(version.InputSchema, input.Arguments, maxToolInputPayload); err != nil {
 		return nil, fmt.Errorf("%w: %v", d.ErrToolArgumentsInvalid, err)
 	}
 	if input.ToolKey == d.ClarificationToolKey {
@@ -512,7 +541,7 @@ func (e *ToolExecutor) ExecuteTool(ctx context.Context, input d.ToolCallInput) (
 			return nil, err
 		}
 	}
-	if err := validateToolDocument(version.OutputSchema, encoded); err != nil {
+	if err := validateToolDocumentWithin(version.OutputSchema, encoded, maxToolOutputPayload); err != nil {
 		return nil, errors.New("agent tool executor: handler output violates frozen schema")
 	}
 	digest := sha256.Sum256(encoded)

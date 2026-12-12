@@ -18,8 +18,8 @@ const (
 	autoCompactMinStepPairs         = 3
 	autoCompactKeepTailPairs        = 2
 	autoCompactCooldownIters        = 2
-	autoCompactTranscriptRatio      = 0.65
-	minAutoCompactTranscriptRunes   = 60000
+	autoCompactTranscriptRatio      = 0.4
+	minAutoCompactTranscriptRunes   = 12000
 	compactedWorkingMemoryOpen      = "<compacted_working_memory>"
 	compactedWorkingMemoryClose     = "</compacted_working_memory>"
 )
@@ -45,6 +45,9 @@ type autoCompactParams struct {
 	Iteration         int
 	AddedRunes        int
 	StepMessages      []d.ModelMessage
+	// Force bypasses the threshold and cooldown; used after the gateway
+	// rejected a request for exceeding the model input window.
+	Force bool
 }
 
 func computeAutoCompactThreshold(contextWindow int64) (triggerTokens int64, criticalTokens int64) {
@@ -57,6 +60,9 @@ func computeAutoCompactThreshold(contextWindow int64) (triggerTokens int64, crit
 	return triggerTokens, criticalTokens
 }
 
+// computeAutoCompactTranscriptMaxRunes keeps the compaction request itself
+// inside the window: CJK text costs ~1.5 tokens per rune at the gateway
+// preflight, so 0.4 runes per window token leaves room for instructions.
 func computeAutoCompactTranscriptMaxRunes(contextWindow int64) int {
 	win := contextWindow
 	if win <= 0 {
@@ -65,11 +71,23 @@ func computeAutoCompactTranscriptMaxRunes(contextWindow int64) int {
 	return max(minAutoCompactTranscriptRunes, int(float64(win)*autoCompactTranscriptRatio))
 }
 
+// estimateTokensFromRunes is used when only a rune count is known. It uses the
+// gateway's CJK weight (the worst case for novel text) so compaction triggers
+// before the gateway preflight rejects the request.
 func estimateTokensFromRunes(runes int) int64 {
 	if runes <= 0 {
 		return 0
 	}
-	return int64(runes)*7/10 + 1
+	return int64(runes)*3/2 + 1
+}
+
+// estimateMessagesTokens applies the gateway's text estimator to message bodies.
+func estimateMessagesTokens(msgs []d.ModelMessage) int64 {
+	var total int64
+	for _, m := range msgs {
+		total += 4 + int64(d.EstimateTokenCount(m.Content))
+	}
+	return total
 }
 
 func shouldTriggerAutoCompact(
@@ -84,7 +102,7 @@ func shouldTriggerAutoCompact(
 		return false
 	}
 	triggerTokens, criticalTokens := computeAutoCompactThreshold(contextWindow)
-	estimatedTokens := estimateTokensFromRunes(totalModelMessageRunes(stepMessages))
+	estimatedTokens := estimateMessagesTokens(stepMessages)
 	if lastInputTokens > 0 {
 		estimatedTokens = lastInputTokens + estimateTokensFromRunes(addedRunes)
 	}
@@ -138,7 +156,7 @@ func buildCompactionTranscript(older []d.ModelMessage, maxRunes int) string {
 }
 
 func (s *Scheduler) maybeAutoCompactStepMessages(ctx context.Context, p autoCompactParams) []d.ModelMessage {
-	if len(p.StepMessages) < autoCompactMinStepPairs*2 {
+	if !p.Force && len(p.StepMessages) < autoCompactMinStepPairs*2 {
 		return p.StepMessages
 	}
 	var lastIn int64
@@ -149,17 +167,21 @@ func (s *Scheduler) maybeAutoCompactStepMessages(ctx context.Context, p autoComp
 	if p.LastCompactedIter != nil {
 		lastCompIter = *p.LastCompactedIter
 	}
-	if !shouldTriggerAutoCompact(p.StepMessages, lastIn, p.LastContextWindow, p.AddedRunes, p.Iteration, lastCompIter) {
+	if !p.Force && !shouldTriggerAutoCompact(p.StepMessages, lastIn, p.LastContextWindow, p.AddedRunes, p.Iteration, lastCompIter) {
 		return p.StepMessages
 	}
 
 	keepTailMsgs := autoCompactKeepTailPairs * 2
+	if p.Force {
+		// An overflow retry keeps only the latest pair verbatim to free room.
+		keepTailMsgs = 2
+	}
 	if len(p.StepMessages) <= keepTailMsgs {
 		return p.StepMessages
 	}
 	older := p.StepMessages[:len(p.StepMessages)-keepTailMsgs]
 	tail := p.StepMessages[len(p.StepMessages)-keepTailMsgs:]
-	olderRunesBefore := totalModelMessageRunes(older)
+	olderTokensBefore := estimateMessagesTokens(older)
 
 	var compactedPrefix []d.ModelMessage
 	canCallLLM := s != nil &&
@@ -242,12 +264,11 @@ func (s *Scheduler) maybeAutoCompactStepMessages(ctx context.Context, p autoComp
 		*p.LastCompactedIter = p.Iteration
 	}
 	if p.LastInputTokens != nil {
-		prefixRunesAfter := totalModelMessageRunes(compactedPrefix)
-		savedTokens := estimateTokensFromRunes(max(0, olderRunesBefore-prefixRunesAfter))
+		savedTokens := max(0, olderTokensBefore-estimateMessagesTokens(compactedPrefix))
 		if *p.LastInputTokens > savedTokens {
 			*p.LastInputTokens = *p.LastInputTokens - savedTokens + estimateTokensFromRunes(p.AddedRunes)
 		} else {
-			*p.LastInputTokens = estimateTokensFromRunes(totalModelMessageRunes(compacted))
+			*p.LastInputTokens = estimateMessagesTokens(compacted)
 		}
 	}
 	if s != nil {

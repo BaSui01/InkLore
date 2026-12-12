@@ -203,6 +203,9 @@ type ToolVersion struct {
 	TimeoutSeconds   int             `json:"timeout_seconds"`
 	MCPServerID      *string         `json:"mcp_server_id,omitempty"`
 	RemoteToolName   *string         `json:"remote_tool_name,omitempty"`
+	// Description is model-facing guidance (e.g. a remote MCP tool's own
+	// description); it is frozen with the version and not part of the API.
+	Description string `json:"-"`
 }
 
 // ToolView represents the public view conforming to API Tool schema.
@@ -226,6 +229,8 @@ type ToolView struct {
 	// "not_bound" means no executable worker/handler is attached to this tool.
 	ExecutionStatus  string `json:"execution_status"`
 	ApprovalRequired bool   `json:"approval_required"`
+	// Description carries the frozen version's model-facing guidance.
+	Description string `json:"-"`
 }
 
 // ToolExecutionNotBound denotes absence of a compatible, live worker capability.

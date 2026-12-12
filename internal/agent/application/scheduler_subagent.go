@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -50,17 +51,26 @@ func isTransientSubagentError(ctx context.Context, err error, failCode string) b
 	}
 }
 
-func (s *Scheduler) buildUpstreamHandoff(ctx context.Context, tenantID, runID string, node d.AgentRunNode) string {
+// buildUpstreamHandoff renders succeeded upstream outputs for a dependent node.
+// Read failures are returned: running a dependent node without the outputs it
+// depends on would produce plausible but wrong content.
+func (s *Scheduler) buildUpstreamHandoff(ctx context.Context, tenantID, runID string, node d.AgentRunNode) (string, error) {
 	if s == nil || s.repo == nil || (len(node.DependsOn) == 0 && len(node.InputBindings) == 0) {
-		return ""
+		return "", nil
 	}
 	nodes, err := s.repo.ListNodes(ctx, tenantID, runID)
-	if err != nil || len(nodes) == 0 {
-		return ""
+	if err != nil {
+		return "", err
+	}
+	if len(nodes) == 0 {
+		return "", nil
 	}
 	artifacts, _, _, err := s.repo.ListArtifacts(ctx, tenantID, runID, d.ListQuery{Limit: 100})
-	if err != nil || len(artifacts) == 0 {
-		return ""
+	if err != nil {
+		return "", err
+	}
+	if len(artifacts) == 0 {
+		return "", nil
 	}
 
 	latestByNodeID := make(map[string]d.ArtifactView)
@@ -142,7 +152,7 @@ func (s *Scheduler) buildUpstreamHandoff(ctx context.Context, tenantID, runID st
 		appendSegment(fmt.Sprintf("<upstream_handoff node_key=%q role=%q>", n.NodeKey, string(n.Role)), *art.TextContent)
 		sb.WriteString("</upstream_handoff>\n")
 	}
-	return strings.TrimSpace(sb.String())
+	return strings.TrimSpace(sb.String()), nil
 }
 
 func extractJSONPath(raw string, path string) (string, bool) {
@@ -345,6 +355,7 @@ func (s *Scheduler) executeSubagentDelegation(
 	parentNode d.AgentRunNode,
 	parentCP nodeCheckpoint,
 	tc d.ToolCall,
+	spend *atomic.Int64,
 ) (*d.ToolCallOutput, error) {
 	var args subagentDelegateArgs
 	if err := json.Unmarshal(tc.Arguments, &args); err != nil {
@@ -408,6 +419,7 @@ func (s *Scheduler) executeSubagentDelegation(
 			SideEffect: version.SideEffect, ApprovalRequired: version.ApprovalRequired,
 			MCPServerID: version.MCPServerID, RemoteToolName: version.RemoteToolName,
 			TimeoutSeconds: version.TimeoutSeconds,
+			Description:    version.Description,
 		}
 		if tool.ToolKey == "web_research" && !run.WebSearchEnabled {
 			continue
@@ -525,6 +537,9 @@ func (s *Scheduler) executeSubagentDelegation(
 			return nil, insertErr
 		}
 		subPersisted = true
+		// Long subagents must keep their own lease alive; FinishNode rejects
+		// expired leases and would otherwise leave the node running forever.
+		defer registerActiveNode(ctx, subNode.ID)()
 		emitSubNodeState(d.NodeStatusRunning, d.NodePhaseThink, taskPrompt, "", "", "")
 	}
 
@@ -621,7 +636,12 @@ func (s *Scheduler) executeSubagentDelegation(
 		})
 	}
 
-	subSpentMicros := parentCP.SpentCostMicros
+	// spend is shared with the parent node and sibling subagents so the Run
+	// budget is enforced on the combined cost and the parent checkpoint sees it.
+	if spend == nil {
+		spend = &atomic.Int64{}
+		spend.Store(parentCP.SpentCostMicros)
+	}
 	for subIter := 0; ; subIter++ {
 		if subIter > 0 {
 			emitSubNodeState(d.NodeStatusRunning, d.NodePhaseThink, "", "", "", "")
@@ -643,7 +663,7 @@ func (s *Scheduler) executeSubagentDelegation(
 				"summary":     "subagent stopped: run deadline exceeded",
 			}), nil
 		}
-		if run.MaxBudgetMicros != nil && *run.MaxBudgetMicros > 0 && subSpentMicros >= *run.MaxBudgetMicros {
+		if run.MaxBudgetMicros != nil && *run.MaxBudgetMicros > 0 && spend.Load() >= *run.MaxBudgetMicros {
 			code := "agent.budget_exceeded"
 			finishSubNode(d.NodeStatusFailed, &code, "", "已达到单次运行预算上限")
 			return subagentResultJSON(map[string]any{
@@ -694,7 +714,7 @@ func (s *Scheduler) executeSubagentDelegation(
 				return nil, errors.Join(gErr, usageErr)
 			}
 			if genOut != nil && genOut.CostMicros > 0 {
-				subSpentMicros += genOut.CostMicros
+				spend.Add(genOut.CostMicros)
 			}
 			if genOut != nil {
 				if genOut.InputTokens > 0 {
@@ -733,6 +753,40 @@ func (s *Scheduler) executeSubagentDelegation(
 				}
 			}
 			break
+		}
+		if isContextOverflowError(gErr) && ctx.Err() == nil {
+			// Same recovery as the lead node: force one compaction and retry.
+			beforeTokens := estimateMessagesTokens(subStepMessages)
+			compactSpent := spend.Load()
+			compactSpentBefore := compactSpent
+			subStepMessages = s.maybeAutoCompactStepMessages(ctx, autoCompactParams{
+				TenantID:          lease.TenantID,
+				OwnerUserID:       run.OwnerUserID,
+				RunID:             run.ID,
+				NodeID:            subNodeID,
+				ParentNodeID:      parentNode.ID,
+				NodeKey:           subNode.NodeKey,
+				TaskKey:           run.TaskKey,
+				PolicyVersionID:   run.PolicyVersionID,
+				Model:             subCP.UserModel,
+				UserInstruction:   staticUserPrompt,
+				DeadlineAt:        run.DeadlineAt,
+				MaxBudgetMicros:   run.MaxBudgetMicros,
+				SpentCostMicros:   &compactSpent,
+				LastInputTokens:   &subLastInputTokens,
+				LastContextWindow: subLastContextWindow,
+				CompactionCount:   &subCompactionCount,
+				LastCompactedIter: &subLastCompactedIter,
+				Iteration:         subIter + 1,
+				StepMessages:      subStepMessages,
+				Force:             true,
+			})
+			if delta := compactSpent - compactSpentBefore; delta > 0 {
+				spend.Add(delta)
+			}
+			if estimateMessagesTokens(subStepMessages) < beforeTokens {
+				continue
+			}
 		}
 		if gErr != nil || genOut == nil {
 			code := "agent.execution_outcome_unknown"
@@ -933,7 +987,7 @@ func (s *Scheduler) executeSubagentDelegation(
 				continue
 			}
 			s.emitWorkspaceChangedAfterTool(ctx, lease.TenantID, run.ID, subNodeID, subTC.ToolKey, novelID, subTC.Arguments, subOut)
-			subStepObs = append(subStepObs, "<tool_result tool=\""+subTC.ToolKey+"\" trust=\"untrusted_data\">\n"+capToolObservationRunes(subOut.ResultText, maxSingleToolObservationRunes)+"\n</tool_result>")
+			subStepObs = append(subStepObs, "<tool_result tool=\""+subTC.ToolKey+"\" trust=\"untrusted_data\">\n"+capToolObservationRunes(subOut.ResultText, observationCapPerCall(len(genOut.ToolCalls)))+"\n</tool_result>")
 		}
 		if subLoopEval.WarningNotice != "" {
 			subStepObs = append(subStepObs, subLoopEval.WarningNotice)
@@ -941,6 +995,8 @@ func (s *Scheduler) executeSubagentDelegation(
 		if len(subStepObs) > 0 {
 			addedRunes := totalStringsRunes(subStepObs)
 			subStepMessages = appendStepMessages(subStepMessages, subIter+1, subStepKeys, subStepObs)
+			compactSpent := spend.Load()
+			compactSpentBefore := compactSpent
 			subStepMessages = s.maybeAutoCompactStepMessages(ctx, autoCompactParams{
 				TenantID:          lease.TenantID,
 				OwnerUserID:       run.OwnerUserID,
@@ -954,7 +1010,7 @@ func (s *Scheduler) executeSubagentDelegation(
 				UserInstruction:   staticUserPrompt,
 				DeadlineAt:        run.DeadlineAt,
 				MaxBudgetMicros:   run.MaxBudgetMicros,
-				SpentCostMicros:   &subSpentMicros,
+				SpentCostMicros:   &compactSpent,
 				LastInputTokens:   &subLastInputTokens,
 				LastContextWindow: subLastContextWindow,
 				CompactionCount:   &subCompactionCount,
@@ -963,6 +1019,9 @@ func (s *Scheduler) executeSubagentDelegation(
 				AddedRunes:        addedRunes,
 				StepMessages:      subStepMessages,
 			})
+			if delta := compactSpent - compactSpentBefore; delta > 0 {
+				spend.Add(delta)
+			}
 		}
 	}
 }

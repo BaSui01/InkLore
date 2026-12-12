@@ -157,3 +157,21 @@ func defaultAgentFailureMessage(code string) string {
 		return ""
 	}
 }
+
+// buildUnknownToolFeedback tells the model which requested tools do not exist
+// in its frozen executable set and lists the tools it may actually call.
+func buildUnknownToolFeedback(unknown []string, available []d.ToolView) string {
+	names := make([]string, 0, len(available))
+	for _, tool := range available {
+		names = append(names, tool.ToolKey)
+	}
+	sort.Strings(names)
+	listed := "none"
+	if len(names) > 0 {
+		listed = strings.Join(names, ", ")
+	}
+	return fmt.Sprintf(
+		"<system_notice type=\"unknown_tool\">\n[System tool correction] The tool(s) %s are not available in this run and were NOT executed. Only call tools from this exact list: %s. If none fits, continue with the available tools or reply to the author directly.\n</system_notice>",
+		strings.Join(unknown, ", "), listed,
+	)
+}

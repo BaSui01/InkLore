@@ -207,6 +207,11 @@ func (m seedManifest) validate() error {
 			expectedSideEffect = string(agentdomain.SideEffectTransactional)
 		case agentdomain.ClarificationToolKey:
 			inputSchema, outputSchema = agentdomain.ClarificationInputSchema, agentdomain.ClarificationOutputSchema
+			// The executor accepts both the current and legacy clarification
+			// input contracts; seeds that still ship the legacy one stay valid.
+			if seedSchemaMatches(tool.InputSchema, agentdomain.ClarificationLegacyInputSchema) {
+				inputSchema = agentdomain.ClarificationLegacyInputSchema
+			}
 			expectedSideEffect = string(agentdomain.SideEffectReadOnly)
 			mustDisallowApproval = true
 		case agentdomain.SubagentDelegationToolKey:

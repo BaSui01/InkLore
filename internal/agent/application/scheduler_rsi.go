@@ -166,37 +166,55 @@ func (s *Scheduler) runCreativeQualityRSI(
 			break
 		}
 		critiqueUserPrompt := buildRSICritiqueUserPrompt(compiledContext, current)
-		critiqueCtx, cancelCritique := context.WithDeadline(ctx, run.DeadlineAt)
-		critOut, cErr := s.gateway.Generate(critiqueCtx, d.ModelGenerateInput{
-			ExecutionKey:        fmt.Sprintf("%s/rsi_c_%d_%d", node.ID, node.Iteration, round),
-			TenantID:            lease.TenantID,
-			OwnerUserID:         run.OwnerUserID,
-			RunID:               run.ID,
-			NodeKey:             node.NodeKey,
-			TaskKey:             run.TaskKey,
-			PolicyVersionID:     run.PolicyVersionID,
-			Model:               criticModel,
-			ExplicitTemperature: &criticTemp,
-			SystemInstruction:   rsiCritiqueSystemPrompt(),
-			UserInstruction:     critiqueUserPrompt,
-		})
-		cancelCritique()
-		if critOut != nil {
-			if uErr := s.recordModelUsage(ctx, lease.TenantID, run.ID, node.ID, node.NodeKey, critOut); uErr != nil {
-				slog.ErrorContext(ctx, "rsi critique usage recording failed", "run_id", run.ID, "node_id", node.ID, "round", round, "error", uErr)
+		var parsed rsiCritiqueJSON
+		parsedOK := false
+		critiqueFailed := false
+		// One corrective retry when the critic returns malformed JSON, so the
+		// quality loop is not silently skipped on a formatting slip.
+		for attempt := 0; attempt < 2 && !parsedOK; attempt++ {
+			execKey := fmt.Sprintf("%s/rsi_c_%d_%d", node.ID, node.Iteration, round)
+			userPrompt := critiqueUserPrompt
+			if attempt > 0 {
+				if !budgetRemaining() {
+					break
+				}
+				execKey += "_fix"
+				userPrompt += "\n\n<format_correction>上一次输出不是合法的单个 JSON 对象。请只输出 {\"score\":0-100,\"passed\":true|false,\"issues\":[\"...\"],\"suggestion\":\"...\"}，禁止 Markdown 围栏或任何额外文本。</format_correction>"
 			}
-			if critOut.CostMicros > 0 {
-				cp.SpentCostMicros += critOut.CostMicros
+			critiqueCtx, cancelCritique := context.WithDeadline(ctx, run.DeadlineAt)
+			critOut, cErr := s.gateway.Generate(critiqueCtx, d.ModelGenerateInput{
+				ExecutionKey:        execKey,
+				TenantID:            lease.TenantID,
+				OwnerUserID:         run.OwnerUserID,
+				RunID:               run.ID,
+				NodeKey:             node.NodeKey,
+				TaskKey:             run.TaskKey,
+				PolicyVersionID:     run.PolicyVersionID,
+				Model:               criticModel,
+				ExplicitTemperature: &criticTemp,
+				SystemInstruction:   rsiCritiqueSystemPrompt(),
+				UserInstruction:     userPrompt,
+			})
+			cancelCritique()
+			if critOut != nil {
+				if uErr := s.recordModelUsage(ctx, lease.TenantID, run.ID, node.ID, node.NodeKey, critOut); uErr != nil {
+					slog.ErrorContext(ctx, "rsi critique usage recording failed", "run_id", run.ID, "node_id", node.ID, "round", round, "error", uErr)
+				}
+				if critOut.CostMicros > 0 {
+					cp.SpentCostMicros += critOut.CostMicros
+				}
+			}
+			if cErr != nil || critOut == nil || critOut.FinalText == nil {
+				slog.WarnContext(ctx, "rsi critique model call did not produce output", "run_id", run.ID, "node_id", node.ID, "round", round, "error", cErr)
+				critiqueFailed = true
+				break
+			}
+			parsed, parsedOK = parseRSICritiqueJSON(*critOut.FinalText)
+			if !parsedOK {
+				slog.WarnContext(ctx, "rsi critique response was not valid json", "run_id", run.ID, "node_id", node.ID, "round", round, "attempt", attempt+1)
 			}
 		}
-		if cErr != nil || critOut == nil || critOut.FinalText == nil {
-			slog.WarnContext(ctx, "rsi critique model call did not produce output", "run_id", run.ID, "node_id", node.ID, "round", round, "error", cErr)
-			break
-		}
-
-		parsed, ok := parseRSICritiqueJSON(*critOut.FinalText)
-		if !ok {
-			slog.WarnContext(ctx, "rsi critique response was not valid json", "run_id", run.ID, "node_id", node.ID, "round", round)
+		if critiqueFailed || !parsedOK {
 			break
 		}
 		passed := parsed.Passed || parsed.Score >= creativeRSIPassThreshold
@@ -299,6 +317,15 @@ func parseRSICritiqueJSON(raw string) (rsiCritiqueJSON, bool) {
 	}
 	var parsed rsiCritiqueJSON
 	if err := json.Unmarshal([]byte(trimmed), &parsed); err != nil {
+		return rsiCritiqueJSON{}, false
+	}
+	// A verdict without a score is not a usable critique; treating it as 0
+	// would trigger a rewrite with no issues to act on.
+	var keys map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(trimmed), &keys); err != nil {
+		return rsiCritiqueJSON{}, false
+	}
+	if _, ok := keys["score"]; !ok {
 		return rsiCritiqueJSON{}, false
 	}
 	if parsed.Score < 0 {

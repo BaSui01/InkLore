@@ -34,13 +34,13 @@ func TestComputeAutoCompactThreshold(t *testing.T) {
 		t.Fatalf("expected 1M model critical to scale purely dynamically to 920000, got %d", c1M)
 	}
 
-	if got := computeAutoCompactTranscriptMaxRunes(128000); got != 83200 {
-		t.Fatalf("expected 128k transcript cap 83200, got %d", got)
+	if got := computeAutoCompactTranscriptMaxRunes(128000); got != 51200 {
+		t.Fatalf("expected 128k transcript cap 51200, got %d", got)
 	}
-	if got := computeAutoCompactTranscriptMaxRunes(1000000); got != 650000 {
-		t.Fatalf("expected 1M transcript cap 650000, got %d", got)
+	if got := computeAutoCompactTranscriptMaxRunes(1000000); got != 400000 {
+		t.Fatalf("expected 1M transcript cap 400000, got %d", got)
 	}
-	if got := computeAutoCompactTranscriptMaxRunes(32000); got != minAutoCompactTranscriptRunes {
+	if got := computeAutoCompactTranscriptMaxRunes(16000); got != minAutoCompactTranscriptRunes {
 		t.Fatalf("expected small window transcript floor %d, got %d", minAutoCompactTranscriptRunes, got)
 	}
 

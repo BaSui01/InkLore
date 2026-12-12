@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -297,8 +298,10 @@ func TestScheduler_DynamicUnboundedLoopAutoCompactAndHardBounds(t *testing.T) {
 		sched, repo, lease, vID := setupWebResearchSchedulerTest(t, model)
 		webVerID = vID
 		repo.run.PolicyVersionID = uuid.NewString()
-		// Pre-seed a 32k context window (78% trigger = 24,960 est tokens ~= 35.6k runes); 4 turns of 10k-rune observations cross ~40k runes -> triggers auto-compact mid-loop cleanly.
-		repo.node.Checkpoint = json.RawMessage(`{"last_context_window":32000}`)
+		// Pre-seed a 64k context window (78% trigger = 49,920 est tokens). CJK runes
+		// cost ~1.5 tokens at the gateway preflight, so 4 turns of 10k-rune
+		// observations (~60k tokens) trigger exactly one mid-loop auto-compact.
+		repo.node.Checkpoint = json.RawMessage(`{"last_context_window":64000}`)
 		largePayload := strings.Repeat("史", 10000)
 		sched.tools = &stubToolExecutor{
 			repo: repo.memRunRepo,
@@ -525,6 +528,7 @@ func TestScheduler_SubagentDynamicLoopAndHardBounds(t *testing.T) {
 		node2,
 		nodeCheckpoint{DefinitionKey: "orchestrator", SpentCostMicros: 1000},
 		d.ToolCall{InvocationID: "del_budget", ToolKey: d.SubagentDelegationToolKey, ToolVersion: delVerID, Arguments: delArgs},
+		nil,
 	)
 	if err != nil {
 		t.Fatalf("executeSubagentDelegation returned error: %v", err)
@@ -540,6 +544,53 @@ func TestScheduler_SubagentDynamicLoopAndHardBounds(t *testing.T) {
 	if failSubNode == nil || failSubNode.ErrorCode == nil || *failSubNode.ErrorCode != "agent.budget_exceeded" {
 		t.Fatalf("expected sub_node ErrorCode=agent.budget_exceeded, got %+v", failSubNode)
 	}
+
+	// 3. Subagent spend accumulates into the shared parent counter (no per-delegation reset).
+	sched3, repo3, lease3, node3, delVerID3, _ := setupSubagentEnv(t, nil, 0, time.Now().UTC().Add(10*time.Minute), 2, "子代理完成。")
+	sched3.gateway = &costChargingGateway{ModelGatewayPort: sched3.gateway, cost: 50}
+	sched3.repo = &schedulerRunRepository{RunRepository: &usageAwareSubagentRepo{subagentAwareRunRepo: repo3}, manager: sched3.manager}
+	spend := &atomic.Int64{}
+	spend.Store(100)
+	delArgs3, _ := json.Marshal(map[string]any{"agent_key": "worldbuilder", "task_prompt": "累计花费校验"})
+	okOut, err := sched3.executeSubagentDelegation(context.Background(), lease3, repo3.run, node3,
+		nodeCheckpoint{DefinitionKey: "orchestrator", SpentCostMicros: 100},
+		d.ToolCall{InvocationID: "del_spend", ToolKey: d.SubagentDelegationToolKey, ToolVersion: delVerID3, Arguments: delArgs3},
+		spend)
+	if err != nil || okOut == nil || !okOut.Success {
+		t.Fatalf("expected successful delegation, got out=%+v err=%v", okOut, err)
+	}
+	if got, want := spend.Load(), int64(100+3*50); got != want {
+		t.Fatalf("expected subagent cost to accumulate into shared spend: got %d want %d", got, want)
+	}
+}
+
+// usageAwareSubagentRepo accepts settled receipts so cost accounting runs.
+type usageAwareSubagentRepo struct {
+	*subagentAwareRunRepo
+}
+
+func (r *usageAwareSubagentRepo) LockRun(_ context.Context, _, runID string) (*d.AgentRun, error) {
+	return &d.AgentRun{ID: runID, Revision: 1}, nil
+}
+
+func (r *usageAwareSubagentRepo) AppendUsageReceipt(context.Context, string, string, int64, string) error {
+	return nil
+}
+
+// costChargingGateway attaches a settled receipt and cost to every model call.
+type costChargingGateway struct {
+	d.ModelGatewayPort
+	cost int64
+}
+
+func (g *costChargingGateway) Generate(ctx context.Context, in d.ModelGenerateInput) (*d.ModelGenerateOutput, error) {
+	out, err := g.ModelGatewayPort.Generate(ctx, in)
+	if out != nil {
+		receipt := uuid.NewString()
+		out.CostMicros = g.cost
+		out.UsageReceiptID = &receipt
+	}
+	return out, err
 }
 
 func TestCompactStepMessagesLocalDigest_PreservesMultiWaveQueries(t *testing.T) {

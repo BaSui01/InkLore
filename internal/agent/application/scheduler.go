@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -246,8 +247,8 @@ func (s *Scheduler) ClaimAndExecute(ctx context.Context, workerID string) (proce
 		<-heartbeatDone
 	}()
 
-	var activeNodeIDs []string
-	var activeMu sync.Mutex
+	activeNodes := &activeNodeSet{}
+	ctx = withActiveNodeSet(ctx, activeNodes)
 
 	go func() {
 		defer close(heartbeatDone)
@@ -265,9 +266,7 @@ func (s *Scheduler) ClaimAndExecute(ctx context.Context, workerID string) (proce
 					return
 				}
 
-				activeMu.Lock()
-				nids := append([]string(nil), activeNodeIDs...)
-				activeMu.Unlock()
+				nids := activeNodes.snapshot()
 
 				if len(nids) > 0 {
 					if err := s.repo.HeartbeatNodes(ctx, tenantID, nids, workerID, time.Now().UTC().Add(30*time.Second)); err != nil {
@@ -363,21 +362,8 @@ func (s *Scheduler) ClaimAndExecute(ctx context.Context, workerID string) (proce
 		go func(idx int, n d.AgentRunNode) {
 			defer wg.Done()
 
-			activeMu.Lock()
-			activeNodeIDs = append(activeNodeIDs, n.ID)
-			activeMu.Unlock()
-
-			defer func() {
-				activeMu.Lock()
-				filtered := make([]string, 0, len(activeNodeIDs))
-				for _, id := range activeNodeIDs {
-					if id != n.ID {
-						filtered = append(filtered, id)
-					}
-				}
-				activeNodeIDs = filtered
-				activeMu.Unlock()
-			}()
+			unregister := registerActiveNode(ctx, n.ID)
+			defer unregister()
 
 			err := s.executeNodeTAO(ctx, lease, run, n)
 			nodeErrors[idx] = err
@@ -505,7 +491,11 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 	messages := checkpoint.Messages
 	stepMessages := checkpoint.StepMessages
 
-	upstreamHandoff := s.buildUpstreamHandoff(ctx, tenantID, runID, node)
+	upstreamHandoff, err := s.buildUpstreamHandoff(ctx, tenantID, runID, node)
+	if err != nil {
+		// Never run a downstream node without the upstream outputs it depends on.
+		return fmt.Errorf("agent upstream handoff unavailable: %w", err)
+	}
 	compiledContext := checkpoint.CompiledContext
 	if compiledContext == "" && s.contextCompiler != nil && runNovelID(run) != "" {
 		compileRes, cErr := s.contextCompiler.CompileRunContext(ctx, d.ContextCompileInput{
@@ -541,6 +531,28 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 	syntheticEchoNudged := false
 	webResearchDate := resolveBeijingDateForPrompt(node.CreatedAt, run.CreatedAt)
 
+	// advanceThink persists the loop state and advances to the next Think
+	// iteration so a crash resumes from the latest observation.
+	advanceThink := func(obs string) error {
+		checkpoint.UserModel = userModel
+		checkpoint.Observation = obs
+		checkpoint.StepMessages = stepMessages
+		checkpoint.CallHistory = callHistory
+		checkpoint.ConsecutiveToolStreaks = loopState.ConsecutiveToolStreaks
+		checkpoint.RecentBatchSignatures = loopState.RecentBatchSignatures
+		encoded, encErr := json.Marshal(checkpoint)
+		if encErr != nil {
+			return encErr
+		}
+		nextIteration := node.Iteration + 1
+		if saveErr := s.repo.SaveNodeCheckpoint(ctx, tenantID, node.ID, node.Revision, lease.LeaseEpoch, node.FencingToken, d.NodePhaseThink, nextIteration, d.NodeStatusRunning, encoded, nil); saveErr != nil {
+			return saveErr
+		}
+		node.Iteration = nextIteration
+		node.Revision++
+		node.Checkpoint = encoded
+		return nil
+	}
 	// Dynamic TAO Iterations (governed by natural completion, loop detection, dynamic time/cost budgets, and cancellation)
 	for {
 		select {
@@ -618,6 +630,7 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 				SideEffect: version.SideEffect, ApprovalRequired: version.ApprovalRequired,
 				MCPServerID: version.MCPServerID, RemoteToolName: version.RemoteToolName,
 				TimeoutSeconds: version.TimeoutSeconds,
+				Description:    version.Description,
 			}
 			if tool.ToolKey == "web_research" && !run.WebSearchEnabled {
 				continue
@@ -736,6 +749,41 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 						return errors.Join(err, usageErr)
 					}
 				}
+				if isContextOverflowError(err) && ctx.Err() == nil {
+					// The request no longer fits the model window: compact the step
+					// history once more (bypassing thresholds) and retry instead of
+					// failing a long-running node.
+					beforeTokens := estimateMessagesTokens(stepMessages)
+					stepMessages = s.maybeAutoCompactStepMessages(ctx, autoCompactParams{
+						TenantID:          tenantID,
+						OwnerUserID:       run.OwnerUserID,
+						RunID:             runID,
+						NodeID:            node.ID,
+						NodeKey:           node.NodeKey,
+						TaskKey:           run.TaskKey,
+						PolicyVersionID:   run.PolicyVersionID,
+						Model:             userModel,
+						UserInstruction:   userInstruction,
+						DeadlineAt:        run.DeadlineAt,
+						MaxBudgetMicros:   run.MaxBudgetMicros,
+						SpentCostMicros:   &checkpoint.SpentCostMicros,
+						LastInputTokens:   &checkpoint.LastInputTokens,
+						LastContextWindow: checkpoint.LastContextWindow,
+						CompactionCount:   &checkpoint.CompactionCount,
+						LastCompactedIter: &checkpoint.LastCompactedIter,
+						Iteration:         node.Iteration + 1,
+						StepMessages:      stepMessages,
+						Force:             true,
+					})
+					if estimateMessagesTokens(stepMessages) < beforeTokens {
+						if saveErr := advanceThink(observation); saveErr != nil {
+							return saveErr
+						}
+						continue
+					}
+					return s.failNodeWithReason(ctx, tenantID, runID, node, lease.LeaseEpoch, "agent.context_budget_exceeded",
+						"当前上下文已超出模型窗口且无法继续压缩，请缩小单次任务范围或切换更大上下文窗口的模型后重试。")
+				}
 				failCode := extractGatewayFailCode(err)
 				finishErr := s.repo.FinishNode(ctx, tenantID, node.ID, node.Revision, lease.LeaseEpoch, node.FencingToken, d.NodeStatusFailed, &failCode)
 				if finishErr != nil {
@@ -769,16 +817,29 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 		}
 
 		// Reject any model-invented or disabled tool before emitting a tool event,
-		// creating an approval, or dispatching a side effect.
+		// creating an approval, or dispatching a side effect. The model gets a
+		// bounded corrective turn listing the executable tools instead of the
+		// whole node failing on a single hallucinated name.
+		var unknownTools []string
 		for _, tc := range genOutput.ToolCalls {
 			tool, ok := allowedTools[tc.ToolVersion]
 			if tc.ToolVersion == "" || !ok || tool.ToolKey != tc.ToolKey {
-				failCode := "agent.invalid_configuration"
-				if err := s.repo.FinishNode(ctx, tenantID, node.ID, node.Revision, lease.LeaseEpoch, node.FencingToken, d.NodeStatusFailed, &failCode); err != nil {
-					return err
-				}
-				return errors.New("model requested a tool outside the frozen executable set")
+				unknownTools = append(unknownTools, tc.ToolKey)
 			}
+		}
+		if len(unknownTools) > 0 {
+			slog.WarnContext(ctx, "agent model requested a tool outside the frozen executable set",
+				"run_id", runID, "node_id", node.ID, "tools", unknownTools)
+			if checkpoint.RecoverableRetryCount >= maxRecoverableToolRetry {
+				return s.failNodeWithReason(ctx, tenantID, runID, node, lease.LeaseEpoch, "agent.invalid_configuration",
+					"智能体多次调用未授权或不存在的工具（"+strings.Join(unknownTools, ", ")+"），已中止该步骤。")
+			}
+			checkpoint.RecoverableRetryCount++
+			stepMessages = appendStepMessages(stepMessages, node.Iteration+1, unknownTools, []string{buildUnknownToolFeedback(unknownTools, genInput.Tools)})
+			if err := advanceThink(""); err != nil {
+				return err
+			}
+			continue
 		}
 
 		// The scheduler handles clarification as durable control flow, never as an
@@ -800,23 +861,9 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 					checkpoint.RecoverableRetryCount++
 					feedback := buildClarificationRetryFeedback(len(genOutput.ToolCalls), questionErr)
 					stepMessages = appendStepMessages(stepMessages, node.Iteration+1, []string{d.ClarificationToolKey}, []string{feedback})
-					checkpoint.UserModel = userModel
-					checkpoint.Observation = ""
-					checkpoint.StepMessages = stepMessages
-					checkpoint.CallHistory = callHistory
-					checkpoint.ConsecutiveToolStreaks = loopState.ConsecutiveToolStreaks
-					checkpoint.RecentBatchSignatures = loopState.RecentBatchSignatures
-					encodedCheckpoint, encErr := json.Marshal(checkpoint)
-					if encErr != nil {
-						return encErr
+					if err := advanceThink(""); err != nil {
+						return err
 					}
-					nextIteration := node.Iteration + 1
-					if saveErr := s.repo.SaveNodeCheckpoint(ctx, tenantID, node.ID, node.Revision, lease.LeaseEpoch, node.FencingToken, d.NodePhaseThink, nextIteration, d.NodeStatusRunning, encodedCheckpoint, nil); saveErr != nil {
-						return saveErr
-					}
-					node.Iteration = nextIteration
-					node.Revision++
-					node.Checkpoint = encodedCheckpoint
 					clarificationRetry = true
 					break
 				}
@@ -851,23 +898,9 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 					syntheticEchoNudged = true
 					feedback := "System correction: Do NOT output literal `[Step N] Invoking tools:` or `<tool_turn />` status lines as prose. Either call a real function tool using structured tool calling, or write your genuine Chinese reply/report for the author."
 					stepMessages = appendStepMessages(stepMessages, node.Iteration+1, nil, []string{feedback})
-					checkpoint.UserModel = userModel
-					checkpoint.Observation = ""
-					checkpoint.StepMessages = stepMessages
-					checkpoint.CallHistory = callHistory
-					checkpoint.ConsecutiveToolStreaks = loopState.ConsecutiveToolStreaks
-					checkpoint.RecentBatchSignatures = loopState.RecentBatchSignatures
-					encodedCheckpoint, encErr := json.Marshal(checkpoint)
-					if encErr != nil {
-						return encErr
+					if err := advanceThink(""); err != nil {
+						return err
 					}
-					nextIteration := node.Iteration + 1
-					if saveErr := s.repo.SaveNodeCheckpoint(ctx, tenantID, node.ID, node.Revision, lease.LeaseEpoch, node.FencingToken, d.NodePhaseThink, nextIteration, d.NodeStatusRunning, encodedCheckpoint, nil); saveErr != nil {
-						return saveErr
-					}
-					node.Iteration = nextIteration
-					node.Revision++
-					node.Checkpoint = encodedCheckpoint
 					continue
 				}
 				if cleaned := stripSyntheticToolStepLines(text); cleaned != "" {
@@ -924,23 +957,9 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 			if rejected {
 				rejectMsg := "Tool call (" + tc.ToolKey + ") rejected by decision guard: " + guardReason
 				stepMessages = appendStepMessages(stepMessages, node.Iteration+1, []string{tc.ToolKey}, []string{rejectMsg})
-				checkpoint.UserModel = userModel
-				checkpoint.Observation = ""
-				checkpoint.StepMessages = stepMessages
-				checkpoint.CallHistory = callHistory
-				checkpoint.ConsecutiveToolStreaks = loopState.ConsecutiveToolStreaks
-				checkpoint.RecentBatchSignatures = loopState.RecentBatchSignatures
-				encodedCheckpoint, encErr := json.Marshal(checkpoint)
-				if encErr != nil {
-					return encErr
+				if err := advanceThink(""); err != nil {
+					return err
 				}
-				nextIteration := node.Iteration + 1
-				if saveErr := s.repo.SaveNodeCheckpoint(ctx, tenantID, node.ID, node.Revision, lease.LeaseEpoch, node.FencingToken, d.NodePhaseThink, nextIteration, d.NodeStatusRunning, encodedCheckpoint, nil); saveErr != nil {
-					return saveErr
-				}
-				node.Iteration = nextIteration
-				node.Revision++
-				node.Checkpoint = encodedCheckpoint
 				rejectedByGuard = true
 				break
 			}
@@ -1049,7 +1068,25 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 		novelID := runNovelID(run)
 		batchObservations := make([]string, 0, len(genOutput.ToolCalls))
 		batchToolKeys := make([]string, 0, len(genOutput.ToolCalls))
-		for _, tc := range genOutput.ToolCalls {
+		invocationIDs := make([]string, len(genOutput.ToolCalls))
+		for idx, tc := range genOutput.ToolCalls {
+			invID := strings.TrimSpace(tc.InvocationID)
+			if invID == "" {
+				invID = uuid.NewString()
+			} else {
+				invID = fmt.Sprintf("iter%d_%s", node.Iteration, invID)
+			}
+			invocationIDs[idx] = invID
+		}
+		// Shared with subagents so their cost lands in this checkpoint and the
+		// Run budget is enforced on the combined spend.
+		batchSpend := &atomic.Int64{}
+		batchSpend.Store(checkpoint.SpentCostMicros)
+		delegated, err := s.runBatchDelegations(ctx, lease, run, node, checkpoint, genOutput.ToolCalls, invocationIDs, allowedTools, batchSpend)
+		if err != nil {
+			return err
+		}
+		for idx, tc := range genOutput.ToolCalls {
 			batchToolKeys = append(batchToolKeys, tc.ToolKey)
 			if novelID == "" {
 				if refreshed, refErr := s.repo.GetRunOnly(ctx, tenantID, runID); refErr == nil && refreshed != nil {
@@ -1057,37 +1094,30 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 					novelID = runNovelID(refreshed)
 				}
 			}
-			invID := strings.TrimSpace(tc.InvocationID)
-			if invID == "" {
-				invID = uuid.NewString()
-			} else {
-				invID = fmt.Sprintf("iter%d_%s", node.Iteration, invID)
-			}
-
+			invID := invocationIDs[idx]
 			toolTitle := allowedTools[tc.ToolVersion].Title
-			argsSummary, argsPreview := buildToolArgsPreview(tc.ToolKey, tc.Arguments)
 			toolStartedAt := time.Now()
-
-			// Persist the start event before dispatching the registered handler.
-			startedPayload, err := json.Marshal(d.ToolStartedPayload{
-				NodeID:           node.ID,
-				ToolID:           tc.ToolVersion,
-				ToolKey:          tc.ToolKey,
-				ToolTitle:        toolTitle,
-				InvocationID:     invID,
-				ArgumentsSummary: argsSummary,
-				ArgumentsPreview: argsPreview,
-			})
-			if err != nil {
-				return err
-			}
-			if err := s.appendWorkerEvent(ctx, tenantID, runID, "tool.started", startedPayload); err != nil {
-				return err
-			}
 
 			var toolOutput *d.ToolCallOutput
 			var toolErr error
-			if tc.ToolKey == d.SubagentDelegationToolKey {
+			if pre, ok := delegated[idx]; ok {
+				toolStartedAt = pre.startedAt
+				toolOutput, toolErr = pre.out, pre.err
+				if agentKey, fp := parseSubagentDelegationFingerprint(tc.Arguments); toolErr == nil && toolOutput != nil && toolOutput.Success && agentKey != "" && fp != "" {
+					if checkpoint.SucceededSubagents == nil {
+						checkpoint.SucceededSubagents = make(map[string]string)
+					}
+					checkpoint.SucceededSubagents[agentKey] = fp
+				}
+			} else {
+				// Persist the start event before dispatching the registered handler.
+				if err := s.emitToolStarted(ctx, tenantID, runID, node.ID, tc, toolTitle, invID); err != nil {
+					return err
+				}
+			}
+			if _, preRan := delegated[idx]; preRan {
+				// Result already computed concurrently above.
+			} else if tc.ToolKey == d.SubagentDelegationToolKey {
 				agentKey, fp := parseSubagentDelegationFingerprint(tc.Arguments)
 				if agentKey != "" && fp != "" && checkpoint.SucceededSubagents != nil && checkpoint.SucceededSubagents[agentKey] == fp {
 					toolOutput = &d.ToolCallOutput{
@@ -1095,7 +1125,7 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 						ResultText: fmt.Sprintf(`{"skipped_duplicate":true,"agent_key":%q,"message":"Subagent %s already succeeded on this identical task in the current turn. Reuse its earlier result instead of delegating again."}`, agentKey, agentKey),
 					}
 				} else {
-					toolOutput, toolErr = s.executeSubagentDelegation(ctx, lease, run, node, checkpoint, tc)
+					toolOutput, toolErr = s.executeSubagentDelegation(ctx, lease, run, node, checkpoint, tc, batchSpend)
 					if toolErr == nil && toolOutput != nil && toolOutput.Success && agentKey != "" && fp != "" {
 						if checkpoint.SucceededSubagents == nil {
 							checkpoint.SucceededSubagents = make(map[string]string)
@@ -1201,7 +1231,7 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 			}
 			// Treat tool output as untrusted data; preserve it for the next Think and
 			// crash recovery without placing its contents in SSE events.
-			batchObservations = append(batchObservations, "<tool_result tool=\""+tc.ToolKey+"\" trust=\"untrusted_data\">\n"+capToolObservationRunes(toolOutput.ResultText, maxSingleToolObservationRunes)+"\n</tool_result>")
+			batchObservations = append(batchObservations, "<tool_result tool=\""+tc.ToolKey+"\" trust=\"untrusted_data\">\n"+capToolObservationRunes(toolOutput.ResultText, observationCapPerCall(len(genOutput.ToolCalls)))+"\n</tool_result>")
 			if tc.ToolKey == "novel_project" {
 				if refreshed, refErr := s.repo.GetRunOnly(ctx, tenantID, runID); refErr == nil && refreshed != nil {
 					run = refreshed
@@ -1210,6 +1240,7 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 			}
 			s.emitWorkspaceChangedAfterTool(ctx, tenantID, runID, node.ID, tc.ToolKey, novelID, tc.Arguments, toolOutput)
 		}
+		checkpoint.SpentCostMicros = batchSpend.Load()
 		if loopEval.WarningNotice != "" {
 			batchObservations = append(batchObservations, loopEval.WarningNotice)
 		}
@@ -1241,23 +1272,9 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 		}
 
 		// Advance iteration and persist the Observe checkpoint before another model call.
-		checkpoint.UserModel = userModel
-		checkpoint.Observation = observation
-		checkpoint.StepMessages = stepMessages
-		checkpoint.CallHistory = callHistory
-		checkpoint.ConsecutiveToolStreaks = loopState.ConsecutiveToolStreaks
-		checkpoint.RecentBatchSignatures = loopState.RecentBatchSignatures
-		encodedCheckpoint, err := json.Marshal(checkpoint)
-		if err != nil {
+		if err := advanceThink(observation); err != nil {
 			return err
 		}
-		nextIteration := node.Iteration + 1
-		if err := s.repo.SaveNodeCheckpoint(ctx, tenantID, node.ID, node.Revision, lease.LeaseEpoch, node.FencingToken, d.NodePhaseThink, nextIteration, d.NodeStatusRunning, encodedCheckpoint, nil); err != nil {
-			return err
-		}
-		node.Iteration = nextIteration
-		node.Revision++
-		node.Checkpoint = encodedCheckpoint
 	}
 }
 
@@ -1395,6 +1412,12 @@ func (s *Scheduler) evaluateToolApproval(
 ) (needHuman bool, rejected bool, rejectReason string, err error) {
 	switch mode {
 	case d.ApprovalModeYOLO:
+		// YOLO auto-approves workspace writes because the version chain can roll
+		// them back. External side effects (remote MCP calls) cannot be undone
+		// by that chain, so they still require a human decision.
+		if tool.SideEffect == string(d.SideEffectExternal) {
+			return true, false, "", nil
+		}
 		return false, false, "", nil
 	case d.ApprovalModeReviewAll:
 		return true, false, "", nil
@@ -2070,13 +2093,43 @@ func resolveBeijingDateForPrompt(primary, fallback time.Time) string {
 }
 
 const (
-	maxAccumulatedObservationRunes = 24000
+	// maxBatchObservationRunes bounds the tool output a single model turn can
+	// add to the context; parallel calls share it instead of each adding 12k.
+	maxBatchObservationRunes       = 36000
+	minPerCallObservationRunes     = 3000
 	maxSingleToolObservationRunes  = 12000
 	maxCompactedHistoryDigestRunes = 3200
 	compactedHistoryAssistantTag   = "<compacted_step_history />"
 	compactedHistorySummaryOpen    = "<compacted_step_history_summary>"
 	compactedHistorySummaryClose   = "</compacted_step_history_summary>"
 )
+
+// observationCapPerCall splits the batch observation budget across the tool
+// calls of one turn, never below a readable floor or above the single cap.
+func observationCapPerCall(calls int) int {
+	if calls <= 1 {
+		return maxSingleToolObservationRunes
+	}
+	return min(maxSingleToolObservationRunes, max(minPerCallObservationRunes, maxBatchObservationRunes/calls))
+}
+
+// isContextOverflowError reports a request rejected for exceeding the model
+// input window, either by the gateway preflight or by the upstream provider.
+func isContextOverflowError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if extractGatewayFailCode(err) == "llm.input_tokens_exceeded" {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	for _, marker := range []string{"llm.input_tokens_exceeded", "context_length_exceeded", "maximum context length", "prompt is too long", "input token count"} {
+		if strings.Contains(msg, marker) {
+			return true
+		}
+	}
+	return false
+}
 
 func capToolObservationRunes(text string, maxRunes int) string {
 	total := utf8.RuneCountInString(text)
@@ -2229,25 +2282,4 @@ func totalModelMessageRunes(msgs []d.ModelMessage) int {
 		total += utf8.RuneCountInString(m.Content)
 	}
 	return total
-}
-
-func appendObservation(prev, next string) string {
-	next = strings.TrimSpace(next)
-	if next == "" {
-		return prev
-	}
-	combined := next
-	if strings.TrimSpace(prev) != "" {
-		combined = prev + "\n\n" + next
-	}
-	if utf8.RuneCountInString(combined) <= maxAccumulatedObservationRunes {
-		return combined
-	}
-	const prefix = "...[earlier observations truncated]\n"
-	runes := []rune(combined)
-	keep := maxAccumulatedObservationRunes - utf8.RuneCountInString(prefix)
-	if keep < 0 {
-		keep = 0
-	}
-	return prefix + string(runes[len(runes)-keep:])
 }
