@@ -96,7 +96,7 @@ async function widthFits(page, selector = '[role="dialog"]') {
     await page.getByText("网络离线；当前运行继续在服务端执行，重新连接后可恢复查看。", { exact: true }).waitFor();
     assert.ok(await page.getByRole("button", { name: "提交回答并继续", exact: true }).isDisabled());
     await creator.context.setOffline(false);
-    await waitFor(async () => !(await page.getByRole("button", { name: "提交回答并继续", exact: true }).isDisabled()), "Question did not recover after offline");
+    await waitFor(async () => !(await page.getByRole("textbox", { name: "你的回答", exact: true }).isDisabled()), "Question did not recover after offline");
     const textbox = page.getByRole("textbox", { name: "你的回答", exact: true });
     await textbox.dispatchEvent("compositionstart");
     await textbox.fill("中文输入用于作者澄清");

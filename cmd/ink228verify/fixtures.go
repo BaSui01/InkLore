@@ -90,8 +90,8 @@ func seedFixture(db *gorm.DB, tag string) (fixture, error) {
 		return f, err
 	}
 	if err := execute(`INSERT INTO llm_models(
-		id,tenant_id,provider_id,upstream_name,title,capabilities,context_window,max_output_tokens,enabled
-	) VALUES (?::uuid,?::uuid,?::uuid,'same-upstream-name','CI Model',
+		id,tenant_id,provider_id,vendor,model_type,upstream_name,title,capabilities,context_window,max_output_tokens,enabled
+	) VALUES (?::uuid,?::uuid,?::uuid,'openai','llm','same-upstream-name','CI Model',
 		ARRAY['text']::text[],4096,512,TRUE)`, f.model, f.tenant, f.provider); err != nil {
 		return f, err
 	}
