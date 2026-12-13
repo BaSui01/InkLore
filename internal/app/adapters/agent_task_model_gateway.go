@@ -26,6 +26,54 @@ func NewAgentTaskModelGateway(llm *llmapp.GatewayService, catalog *llmapp.Catalo
 	return &AgentTaskModelGateway{llm: llm, catalog: catalog}
 }
 
+func (g *AgentTaskModelGateway) frozenSelection(ctx context.Context, tenantID, versionID, selectedModel string) (llmdomain.FrozenPolicy, *llmdomain.EnabledModel, error) {
+	policy, err := g.catalog.ReadFrozenPolicy(ctx, tenantID, versionID)
+	if err != nil {
+		return policy, nil, err
+	}
+
+	// A saved novel guide repeats the frozen model name. Keep its exact model
+	// ID instead of re-resolving a provider-ambiguous upstream name.
+	var override *llmdomain.EnabledModel
+	if selected := strings.TrimSpace(selectedModel); selected != "" &&
+		selected != policy.ModelName && selected != policy.ModelID {
+		model, resolveErr := g.catalog.ResolveEnabledModel(ctx, tenantID, selected)
+		if resolveErr != nil {
+			return policy, nil, resolveErr
+		}
+
+		override = &model
+	}
+
+	return policy, override, nil
+}
+
+func (g *AgentTaskModelGateway) InputBudget(ctx context.Context, tenantID, versionID, model string) (int, error) {
+	policy, override, err := g.frozenSelection(ctx, tenantID, versionID, model)
+	if err != nil {
+		return 0, err
+	}
+	window, maxInput, output := policy.ContextWindow, policy.MaxInputTokens, int64(policy.MaxOutputTokens)
+	if override != nil {
+		window, maxInput = override.ContextWindow, override.MaxInputTokens
+		if override.MaxOutputTokens > 0 {
+			output = min(output, override.MaxOutputTokens)
+		}
+	}
+	if window > 0 {
+		window -= output
+		if maxInput > 0 {
+			window = min(window, maxInput)
+		}
+	} else {
+		window = maxInput
+	}
+	if window <= 0 {
+		return 0, agentdomain.ErrContextBudgetExceeded(nil)
+	}
+	return int(window), nil
+}
+
 func (g *AgentTaskModelGateway) Generate(ctx context.Context, input agentdomain.ModelGenerateInput) (*agentdomain.ModelGenerateOutput, error) {
 	if g == nil || g.llm == nil || g.catalog == nil {
 		return nil, errors.New("agent model gateway is not configured")
@@ -36,26 +84,16 @@ func (g *AgentTaskModelGateway) Generate(ctx context.Context, input agentdomain.
 	if strings.TrimSpace(input.ExecutionKey) == "" {
 		return nil, errors.New("persisted model execution key is required")
 	}
-	policy, err := g.catalog.ReadFrozenPolicy(ctx, input.TenantID, input.PolicyVersionID)
+	policy, override, err := g.frozenSelection(ctx, input.TenantID, input.PolicyVersionID, input.Model)
 	if err != nil {
 		return nil, err
 	}
 	if policy.TaskKey != input.TaskKey {
 		return nil, errors.New("frozen model policy does not match the run task")
 	}
-
 	modelID, modelToUse := policy.ModelID, policy.ModelName
-	// A saved novel guide repeats the frozen model name. Keep its exact model
-	// ID instead of re-resolving a provider-ambiguous upstream name.
-	var override *llmdomain.EnabledModel
-	if selected := strings.TrimSpace(input.Model); selected != "" &&
-		selected != policy.ModelName && selected != policy.ModelID {
-		model, resolveErr := g.catalog.ResolveEnabledModel(ctx, input.TenantID, selected)
-		if resolveErr != nil {
-			return nil, resolveErr
-		}
-		modelID, modelToUse = model.ID, model.Name
-		override = &model
+	if override != nil {
+		modelID, modelToUse = override.ID, override.Name
 	}
 	maxTokens := policy.MaxOutputTokens
 	if input.MaxOutputTokens > 0 {
@@ -92,17 +130,16 @@ func (g *AgentTaskModelGateway) Generate(ctx context.Context, input agentdomain.
 	)
 	request.ExplicitTemperature = input.ExplicitTemperature
 
-	var textBuf, thinkBuf strings.Builder
+	var textBuf strings.Builder
 	var collectedCalls []llmdomain.ToolCall
 	var finalUsage *llmdomain.TokenUsage
 	var finalReceipt *llmdomain.Usage
 
 	request.OnTextChunk = func(chunk string) error {
 		textBuf.WriteString(chunk)
-		return nil
-	}
-	request.OnReasoningChunk = func(chunk string) error {
-		thinkBuf.WriteString(chunk)
+		if input.OnTextChunk != nil && chunk != "" {
+			return input.OnTextChunk(chunk)
+		}
 		return nil
 	}
 	request.OnToolCalls = func(calls []llmdomain.ToolCall) {
@@ -142,9 +179,6 @@ func (g *AgentTaskModelGateway) Generate(ctx context.Context, input agentdomain.
 	}
 	if err != nil {
 		return result, err
-	}
-	if thinking := thinkBuf.String(); thinking != "" {
-		result.ReasoningSummary = &thinking
 	}
 	if content := textBuf.String(); content != "" {
 		result.FinalText = &content
@@ -250,23 +284,13 @@ func (g *AgentTaskModelGateway) ListSettledAgentUsage(ctx context.Context, after
 	}
 	out := make([]agentdomain.ModelSettledUsage, 0, len(rows))
 	for _, row := range rows {
-		// Only the leading node ID identifies the receipt owner. The suffix
-		// varies by call kind (iteration, compact/N_M, rsi_c_N_M, N/rK,
-		// synth/N) and has no bound on iteration count for long-running runs.
-		// Unparseable rows are returned without a node so the sweep advances
-		// its cursor instead of stalling on the same page forever.
-		node := ""
-		if key, ok := strings.CutPrefix(row.OperationKey, "agent/"); ok {
-			if head, _, _ := strings.Cut(key, "/"); scope.ValidID(head) {
-				node = head
-			}
+		if !scope.ValidID(row.NodeID) {
+			return nil, llmdomain.ErrBudgetState
 		}
-		item := agentdomain.ModelSettledUsage{Cursor: row.Cursor, TenantID: row.TenantID, NodeID: node}
-		if node != "" {
-			usage := row.Usage
-			item.Output = agentReceiptOutput(&usage)
-		}
-		out = append(out, item)
+		out = append(out, agentdomain.ModelSettledUsage{
+			Cursor: row.Cursor, TenantID: row.TenantID, NodeID: row.NodeID,
+			Output: agentReceiptOutput(&row.Usage),
+		})
 	}
 	return out, nil
 }

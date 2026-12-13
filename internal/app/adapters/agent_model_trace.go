@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"sort"
@@ -16,14 +17,18 @@ import (
 )
 
 // promptFingerprint hashes the model-facing static prompt (system instruction
-// plus tool names and descriptions). Runs whose behaviour changed after a
+// plus tool definitions and schemas). Runs whose behaviour changed after a
 // deploy can be correlated with prompt changes without logging any content.
 func promptFingerprint(request llmdomain.TextGenerationRequest) string {
 	h := sha256.New()
 	h.Write([]byte(request.SystemPrompt))
 	names := make([]string, 0, len(request.Tools))
 	for _, tool := range request.Tools {
-		names = append(names, tool.Function.Name+"\x00"+tool.Function.Description)
+		definition, err := json.Marshal(tool.Function)
+		if err != nil {
+			return "invalid_schema"
+		}
+		names = append(names, string(definition))
 	}
 	sort.Strings(names)
 	for _, n := range names {
@@ -51,13 +56,23 @@ func logAgentModelCall(
 		"node_key", input.NodeKey,
 		"execution_key", input.ExecutionKey,
 		"model", request.Model,
+		"policy_version_id", input.PolicyVersionID,
 		"duration_ms", time.Since(startedAt).Milliseconds(),
 		"prompt_fingerprint", promptFingerprint(request),
 		"messages", len(request.Messages),
 		"tools", len(request.Tools),
 		"tool_calls", toolCalls,
 	}
+	if messages, err := json.Marshal(request.Messages); err == nil {
+		digest := sha256.Sum256(messages)
+		attrs = append(attrs, "messages_hash", hex.EncodeToString(digest[:]))
+	}
 	if receipt != nil {
+		attrs = append(attrs, "receipt_id", receipt.ID, "invocation_id", receipt.InvocationID,
+			"attempt", receipt.Attempt, "selected_model_id", receipt.ModelID)
+		if receipt.ChannelID != nil {
+			attrs = append(attrs, "channel_id", *receipt.ChannelID)
+		}
 		attrs = append(attrs, "input_tokens", receipt.InputTokens, "output_tokens", receipt.OutputTokens,
 			"cached_tokens", receipt.CachedInputTokens, "cost_micros", receipt.CostMicros)
 	} else if usage != nil {

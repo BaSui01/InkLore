@@ -89,7 +89,23 @@ func unboundNovelResult(action string, extra ...map[string]any) map[string]any {
 	return out
 }
 
-func newContentCommand(ctx context.Context, ip identity.Principal) contentapp.Command {
+// Mutations bind to evidence seen by this node before generation. Re-reading
+// an object may detect a conflict but must never advance the expected version.
+func seenWorkspaceSource(sc agentdomain.NovelToolScope, domain, kind, id string, revision int64, hash string) (agentdomain.AgentContextSource, error) {
+	for i := len(sc.SourceBindings) - 1; i >= 0; i-- {
+		source := sc.SourceBindings[i]
+		if source.SourceDomain != domain || source.SourceType != kind || source.SourceID != id || source.Disposition == agentdomain.DispositionDropped {
+			continue
+		}
+		if source.SourceRevision != revision || (hash != "" && source.ContentHash != hash) {
+			return agentdomain.AgentContextSource{}, agentdomain.ErrVersionConflict(map[string]any{"current_revision": revision})
+		}
+		return source, nil
+	}
+	return agentdomain.AgentContextSource{}, errToolArg("read the target %s before requesting changes", kind)
+}
+
+func newContentCommand(ctx context.Context, ip identity.Principal, sc agentdomain.NovelToolScope) contentapp.Command {
 	requestID, _ := ctx.Value(logger.RequestIDKey).(string)
 	if !scope.ValidID(requestID) {
 		requestID = uuid.NewString()
@@ -103,7 +119,7 @@ func newContentCommand(ctx context.Context, ip identity.Principal) contentapp.Co
 		Request: idempotency.Request{
 			TenantID:  ip.TenantID,
 			ActorID:   ip.UserID,
-			Key:       uuid.NewString(),
+			Key:       sc.ExecutionKey,
 			RequestID: requestID,
 			TraceID:   traceID,
 		},
@@ -261,7 +277,7 @@ func (w AgentNovelWorkspace) novelProjectCreate(ctx context.Context, sc agentdom
 	if args.Tags != nil {
 		req.Tags = *args.Tags
 	}
-	res, err := w.Content.CreateNovel(ctx, newContentCommand(ctx, ip), req)
+	res, err := w.Content.CreateNovel(ctx, newContentCommand(ctx, ip, sc), req)
 	novel, err := decodeContentResult[contentdomain.Novel](res, err)
 	if err != nil {
 		return nil, err
@@ -305,8 +321,12 @@ func (w AgentNovelWorkspace) novelProjectUpdateMeta(ctx context.Context, sc agen
 	if td := nonEmptyStringPtr(args.TargetCompletionDate); td != nil {
 		targetDate = td
 	}
+	source, err := seenWorkspaceSource(sc, "content", "novel", cur.ID, cur.Revision, "")
+	if err != nil {
+		return nil, err
+	}
 	req := contentdomain.UpdateNovel{
-		ExpectedRevision:     cur.Revision,
+		ExpectedRevision:     source.SourceRevision,
 		Title:                firstNonEmpty(args.Title, cur.Title),
 		Summary:              summary,
 		Category:             firstNonEmpty(args.Category, args.Genre, cur.Category),
@@ -320,7 +340,7 @@ func (w AgentNovelWorkspace) novelProjectUpdateMeta(ctx context.Context, sc agen
 		CoverFileID:          nonEmptyStringPtr(args.CoverFileID),
 		CoverPrompt:          nonEmptyStringPtr(args.CoverPrompt),
 	}
-	res, err := w.Content.UpdateNovel(ctx, newContentCommand(ctx, ip), sc.NovelID, req)
+	res, err := w.Content.UpdateNovel(ctx, newContentCommand(ctx, ip, sc), sc.NovelID, req)
 	updated, err := decodeContentResult[contentdomain.Novel](res, err)
 	if err != nil {
 		return nil, err
@@ -330,13 +350,13 @@ func (w AgentNovelWorkspace) novelProjectUpdateMeta(ctx context.Context, sc agen
 		revCmd := contentdomain.RevisionCommand{ExpectedRevision: updated.Revision}
 		switch {
 		case desiredStatus == "archived" && updated.Status == "active":
-			res, err = w.Content.ArchiveNovel(ctx, newContentCommand(ctx, ip), sc.NovelID, revCmd)
+			res, err = w.Content.ArchiveNovel(ctx, newContentCommand(ctx, ip, sc), sc.NovelID, revCmd)
 			updated, err = decodeContentResult[contentdomain.Novel](res, err)
 			if err != nil {
 				return nil, err
 			}
 		case desiredStatus == "active" && updated.Status == "archived":
-			res, err = w.Content.RestoreNovel(ctx, newContentCommand(ctx, ip), sc.NovelID, revCmd)
+			res, err = w.Content.RestoreNovel(ctx, newContentCommand(ctx, ip, sc), sc.NovelID, revCmd)
 			updated, err = decodeContentResult[contentdomain.Novel](res, err)
 			if err != nil {
 				return nil, err
@@ -375,8 +395,12 @@ func (w AgentNovelWorkspace) novelProjectUpsertVolume(ctx context.Context, sc ag
 		if summaryPtr != nil {
 			summary = *summaryPtr
 		}
-		res, err := w.Content.UpdateVolume(ctx, newContentCommand(ctx, ip), vid, contentdomain.UpdateVolume{
-			ExpectedRevision: cur.Revision,
+		source, err := seenWorkspaceSource(sc, "content", "volume", cur.ID, cur.Revision, "")
+		if err != nil {
+			return nil, err
+		}
+		res, err := w.Content.UpdateVolume(ctx, newContentCommand(ctx, ip, sc), vid, contentdomain.UpdateVolume{
+			ExpectedRevision: source.SourceRevision,
 			Title:            firstNonEmpty(title, cur.Title),
 			Summary:          summary,
 		})
@@ -394,7 +418,7 @@ func (w AgentNovelWorkspace) novelProjectUpsertVolume(ctx context.Context, sc ag
 	if title == "" {
 		return nil, errToolArg("title or volume_title is required to create a volume")
 	}
-	res, err := w.Content.CreateVolume(ctx, newContentCommand(ctx, ip), sc.NovelID, contentdomain.CreateVolume{
+	res, err := w.Content.CreateVolume(ctx, newContentCommand(ctx, ip, sc), sc.NovelID, contentdomain.CreateVolume{
 		Title:   title,
 		Summary: derefOptionalString(summaryPtr, ""),
 	})
@@ -596,6 +620,7 @@ func (w AgentNovelWorkspace) novelChaptersRead(ctx context.Context, sc agentdoma
 		"status":             body.Chapter.Status,
 		"revision":           body.Chapter.Revision,
 		"current_version_id": body.Chapter.CurrentVersionID,
+		"content_hash":       body.Chapter.ContentHash,
 		"outline_summary":    body.Chapter.OutlineSummary,
 		"chapter_summary":    body.Chapter.ChapterSummary,
 		"story_time":         body.Chapter.StoryTime,
@@ -614,33 +639,6 @@ func (w AgentNovelWorkspace) novelChaptersRead(ctx context.Context, sc agentdoma
 	}, nil
 }
 
-func (w AgentNovelWorkspace) resolveDefaultVolumeID(ctx context.Context, ip identity.Principal, novelID, requested string) (string, error) {
-	if vid := strings.TrimSpace(requested); vid != "" {
-		return vid, nil
-	}
-	vols, err := w.Content.ListVolumes(ctx, ip, novelID, contentapp.ListQuery{Limit: 100})
-	if err != nil {
-		return "", err
-	}
-	if len(vols.Items) > 0 {
-		chosen := vols.Items[0]
-		for _, v := range vols.Items[1:] {
-			if v.Position < chosen.Position {
-				chosen = v
-			}
-		}
-		return chosen.ID, nil
-	}
-	res, err := w.Content.CreateVolume(ctx, newContentCommand(ctx, ip), novelID, contentdomain.CreateVolume{
-		Title: "第一卷",
-	})
-	vol, err := decodeContentResult[contentdomain.Volume](res, err)
-	if err != nil {
-		return "", err
-	}
-	return vol.ID, nil
-}
-
 func (w AgentNovelWorkspace) novelChaptersCreate(ctx context.Context, sc agentdomain.NovelToolScope, args novelChaptersArgs) (map[string]any, error) {
 	ip, _, err := validateNovelToolScope(sc)
 	if err != nil {
@@ -654,28 +652,16 @@ func (w AgentNovelWorkspace) novelChaptersCreate(ctx context.Context, sc agentdo
 	if err != nil {
 		return nil, err
 	}
-	volumeID, err := w.resolveDefaultVolumeID(ctx, ip, sc.NovelID, args.VolumeID)
-	if err != nil {
-		return nil, err
-	}
-	res, err := w.Content.CreateChapter(ctx, newContentCommand(ctx, ip), sc.NovelID, contentdomain.CreateChapter{
-		VolumeID:       volumeID,
+	res, err := w.Content.CreateAgentChapter(ctx, newContentCommand(ctx, ip, sc), sc.NovelID, contentdomain.CreateChapter{
+		VolumeID:       strings.TrimSpace(args.VolumeID),
 		Title:          title,
 		OutlineSummary: derefOptionalString(args.OutlineSummary, ""),
 		ChapterSummary: derefOptionalString(args.ChapterSummary, ""),
 		StoryTime:      derefOptionalString(args.StoryTime, ""),
-	})
+	}, derefOptionalString(args.Content, ""))
 	ch, err := decodeContentResult[contentdomain.Chapter](res, err)
 	if err != nil {
 		return nil, err
-	}
-	if args.Content != nil && strings.TrimSpace(*args.Content) != "" {
-		draftRes, dErr := w.Content.SaveAgentDraft(ctx, newContentCommand(ctx, ip), ch.ID, ch.Revision, *args.Content, args.ChapterSummary, args.OutlineSummary, args.StoryTime)
-		body, dErr := decodeContentResult[contentdomain.Body](draftRes, dErr)
-		if dErr != nil {
-			return nil, dErr
-		}
-		ch = body.Chapter
 	}
 	chSummary := chapterSummaryMap(ch)
 	chSummary["word_limits"] = wordLimitsSummary(ch.WordCount, minW, targetW, maxW)
@@ -707,38 +693,28 @@ func (w AgentNovelWorkspace) novelChaptersWriteDraft(ctx context.Context, sc age
 	if err != nil || cur.NovelID != sc.NovelID {
 		return nil, errToolArg("chapter not found in current novel")
 	}
+	source, err := seenWorkspaceSource(sc, "content", "chapter", cid, cur.Revision, cur.ContentHash)
+	if err != nil {
+		return nil, err
+	}
+	meta := contentdomain.UpdateChapter{
+		ExpectedRevision: source.SourceRevision,
+		Title:            firstNonEmpty(args.Title, cur.Title),
+		OutlineSummary:   args.OutlineSummary, ChapterSummary: args.ChapterSummary, StoryTime: args.StoryTime,
+	}
 	if args.Content != nil {
-		draftRes, err := w.Content.SaveAgentDraft(ctx, newContentCommand(ctx, ip), cur.ID, cur.Revision, *args.Content, args.ChapterSummary, args.OutlineSummary, args.StoryTime)
+		draftRes, err := w.Content.SaveAgentDraft(ctx, newContentCommand(ctx, ip, sc), cid, meta, source.ContentHash, *args.Content)
 		body, err := decodeContentResult[contentdomain.Body](draftRes, err)
 		if err != nil {
 			return nil, err
 		}
 		cur = body.Chapter
-		if title := strings.TrimSpace(args.Title); title != "" && title != cur.Title {
-			metaRes, mErr := w.Content.UpdateChapter(ctx, newContentCommand(ctx, ip), cur.ID, contentdomain.UpdateChapter{
-				ExpectedRevision: cur.Revision,
-				Title:            title,
-			})
-			updated, mErr := decodeContentResult[contentdomain.Chapter](metaRes, mErr)
-			if mErr != nil {
-				return nil, mErr
-			}
-			cur = updated
-		}
 	} else {
-		title := firstNonEmpty(args.Title, cur.Title)
-		metaRes, err := w.Content.UpdateChapter(ctx, newContentCommand(ctx, ip), cur.ID, contentdomain.UpdateChapter{
-			ExpectedRevision: cur.Revision,
-			Title:            title,
-			OutlineSummary:   args.OutlineSummary,
-			ChapterSummary:   args.ChapterSummary,
-			StoryTime:        args.StoryTime,
-		})
-		updated, err := decodeContentResult[contentdomain.Chapter](metaRes, err)
+		metaRes, err := w.Content.UpdateChapter(ctx, newContentCommand(ctx, ip, sc), cid, meta)
+		cur, err = decodeContentResult[contentdomain.Chapter](metaRes, err)
 		if err != nil {
 			return nil, err
 		}
-		cur = updated
 	}
 	chSummary := chapterSummaryMap(cur)
 	chSummary["word_limits"] = wordLimitsSummary(cur.WordCount, minW, targetW, maxW)
@@ -770,8 +746,12 @@ func (w AgentNovelWorkspace) NovelChapterDelete(ctx context.Context, sc agentdom
 	if err != nil || body.Chapter.NovelID != sc.NovelID {
 		return nil, errToolArg("chapter not found in current novel")
 	}
-	res, err := w.Content.DeleteChapter(ctx, newContentCommand(ctx, ip), cid, contentdomain.RevisionCommand{
-		ExpectedRevision: body.Chapter.Revision,
+	source, err := seenWorkspaceSource(sc, "content", "chapter", cid, body.Chapter.Revision, body.Chapter.ContentHash)
+	if err != nil {
+		return nil, err
+	}
+	res, err := w.Content.DeleteChapter(ctx, newContentCommand(ctx, ip, sc), cid, contentdomain.RevisionCommand{
+		ExpectedRevision: source.SourceRevision,
 	})
 	deleted, err := decodeContentResult[contentdomain.Chapter](res, err)
 	if err != nil {
@@ -843,6 +823,7 @@ func chapterSummaryMap(ch contentdomain.Chapter) map[string]any {
 		"status":             ch.Status,
 		"revision":           ch.Revision,
 		"current_version_id": ch.CurrentVersionID,
+		"content_hash":       ch.ContentHash,
 		"outline_summary":    ch.OutlineSummary,
 		"chapter_summary":    ch.ChapterSummary,
 		"story_time":         ch.StoryTime,

@@ -42,6 +42,7 @@ func TestContextCompilerAssemblesBudgetedLayers(t *testing.T) {
 				ID:             novelID,
 				TenantID:       tenantID,
 				OwnerID:        userID,
+				Revision:       4,
 				Title:          "星穹孤灯",
 				Category:       "科幻悬疑",
 				Status:         "active",
@@ -53,7 +54,8 @@ func TestContextCompilerAssemblesBudgetedLayers(t *testing.T) {
 			},
 			body: contentdomain.ChapterRecord{
 				Chapter: contentdomain.Chapter{
-					ID:        chapterID,
+					ID:       chapterID,
+					Revision: 3, ContentHash: strings.Repeat("a", 64),
 					NovelID:   novelID,
 					Title:     "第二章 潮汐回响",
 					Status:    "draft",
@@ -63,7 +65,7 @@ func TestContextCompilerAssemblesBudgetedLayers(t *testing.T) {
 			},
 			org: contentdomain.Organization{
 				Chapters: []contentdomain.Chapter{
-					{ID: prevChapterID, Title: "第一章 寒潮", Status: "confirmed", WordCount: 2400, ChapterSummary: "林默抵达北境观测站。"},
+					{ID: prevChapterID, Revision: 1, Title: "第一章 寒潮", Status: "confirmed", WordCount: 2400, ChapterSummary: "林默抵达北境观测站。"},
 					{ID: chapterID, Title: "第二章 潮汐回响", Status: "draft", WordCount: 120},
 				},
 			},
@@ -82,13 +84,14 @@ func TestContextCompilerAssemblesBudgetedLayers(t *testing.T) {
 
 	compiler := adapters.NewAgentContextCompiler(svc, nil, nil, nil, nil)
 	res, err := compiler.CompileRunContext(context.Background(), agentdomain.ContextCompileInput{
-		TenantID:    tenantID,
-		OwnerUserID: userID,
-		RunID:       "66666666-6666-4666-8666-666666666666",
-		NovelID:     novelID,
-		ChapterID:   chapterID,
-		Selection:   &agentdomain.Selection{StartOffset: 7, EndOffset: 17},
-		MaxChars:    4000,
+		TenantID:       tenantID,
+		OwnerUserID:    userID,
+		RunID:          "66666666-6666-4666-8666-666666666666",
+		NovelID:        novelID,
+		ChapterID:      chapterID,
+		SourceRevision: 3, SourceHash: strings.Repeat("a", 64),
+		Selection: &agentdomain.Selection{StartOffset: 7, EndOffset: 17, SourceHash: strings.Repeat("a", 64)},
+		MaxChars:  4000,
 	})
 	if err != nil {
 		t.Fatalf("CompileRunContext: %v", err)

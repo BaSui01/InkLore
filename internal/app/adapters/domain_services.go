@@ -103,6 +103,9 @@ func (a AgentTaskResources) PrepareExecution(ctx context.Context, p identity.Pri
 	if err != nil {
 		return 0, "", err
 	}
+	if res.ResourceType == "chapter" && res.SourceRevision > 0 && res.SourceRevision != value.revision {
+		return 0, "", agentdomain.ErrVersionConflict(map[string]any{"reason": "chapter source revision changed"})
+	}
 	if res.ResourceType == "chapter" && res.SourceHash != nil && *res.SourceHash != value.hash {
 		return 0, "", agentdomain.ErrVersionConflict(map[string]any{"reason": "chapter source hash changed"})
 	}

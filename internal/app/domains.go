@@ -272,7 +272,10 @@ func (a *App) registerDomainRoutes(engine *gin.Engine) error {
 	if err != nil {
 		return err
 	}
-	agentAllowlist := agentinfra.NewDeploymentAllowlist(agentinfra.DeploymentAllowlistOptions{})
+	agentAllowlist, err := agentinfra.NewDeploymentAllowlist(a.config)
+	if err != nil {
+		return err
+	}
 	agentGovService, err := agentapp.NewGovernanceService(agentRepo, agentAllowlist, p.UoW)
 	if err != nil {
 		return err
@@ -401,6 +404,11 @@ func (a *App) registerDomainRoutes(engine *gin.Engine) error {
 	contextCompiler.SetWorkspacePrefsRepo(agentRepo)
 	agentScheduler.SetContextCompiler(contextCompiler)
 	a.agentScheduler = agentScheduler
+	if a.config != nil && a.config.Database.DSN != "" {
+		a.listenAgentCancellations = func(ctx context.Context) {
+			agentJobs.ListenForCancellations(ctx, a.config.Database.DSN)
+		}
+	}
 	a.activateAgentTools = func() { agentGovService.SetToolExecutionStatus(agentToolExecutor.ToolExecutionStatus) }
 	a.deactivateAgentTools = func() { agentGovService.SetToolExecutionStatus(nil) }
 	agentApprovalService, err := agentapp.NewApprovalService(agentRunRepo, agentRunService, agentJobs, resources, p.UoW)

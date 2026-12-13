@@ -35,7 +35,7 @@ func main() {
 	apiURL := flag.String("api-url", defaultAPIURL, "InkLore API base URL (overrides INKLORE_API_URL)")
 	repoRoot := flag.String("repo-root", defaultRepoRoot, "InkLore repository root for local log discovery")
 	allowedOrigins := flag.String("allowed-origins", defaultAllowedOrigins, "Comma-separated Origin allowlist for Streamable HTTP")
-	readOnly := flag.Bool("read-only", defaultReadOnly, "Forbid mutating admin_crud/admin_action/ops_login calls")
+	readOnly := flag.Bool("read-only", defaultReadOnly, "Forbid mutating operations. agent_run_inspect remains available with paginated, redacted audit data")
 	routingHeaders := flag.Bool("routing-headers", defaultRoutingHeaders, "Include MCP 2026-07-28 opt-in x-mcp-header parameter annotations")
 	showVersion := flag.Bool("version", false, "Print server name, version, and supported MCP protocol versions")
 	flag.Parse()

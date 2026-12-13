@@ -31,6 +31,11 @@ func (a *App) startAgentWorker() {
 			defer func() { cancel(); <-recovered }()
 		}
 		if a.agentScheduler != nil {
+			if a.listenAgentCancellations != nil {
+				listenerDone := make(chan struct{})
+				go func() { defer close(listenerDone); a.listenAgentCancellations(ctx) }()
+				defer func() { cancel(); <-listenerDone }()
+			}
 			recoveredUsage := make(chan struct{})
 			go func() { defer close(recoveredUsage); a.recoverAgentUsageReceipts(ctx) }()
 			defer func() { cancel(); <-recoveredUsage }()

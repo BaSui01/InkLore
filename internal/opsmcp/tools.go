@@ -207,7 +207,7 @@ func toolDefinitionsForConfig(proto string, routingHeaders bool) []map[string]an
 					"section":    map[string]any{"type": "string", "enum": []string{"all", "platform", "llm", "agents"}, "description": "Section filter for ops_config_snapshot."},
 					"method":     map[string]any{"type": "string"},
 					"path":       map[string]any{"type": "string"},
-					"query":      map[string]any{"type": "object"},
+					"query":      map[string]any{"type": "object", "description": "For agent_run_inspect use limit (1..100) and cursor from detail.body.data.next_cursor. Detail includes redacted execution hashes, approval decisions and artifact quality."},
 					"body":       map[string]any{"type": "object"},
 					"idempotent": map[string]any{"type": "boolean"},
 					"compact":    map[string]any{"type": "boolean", "description": "Compact summary mode to save context."},
@@ -668,15 +668,15 @@ func (s *Server) toolAdminAction(ctx context.Context, args map[string]any) (stri
 			return "id (run_id) required for agent_run_inspect", nil, true
 		}
 		runBody, runErr := s.doAPI(ctx, http.MethodGet, "/v1/agents/audit/runs/"+url.PathEscape(id), nil, nil, false)
-		detailBody, detailErr := s.doAPI(ctx, http.MethodGet, "/v1/agents/audit/runs/"+url.PathEscape(id)+"/detail", nil, nil, false)
-		artBody, artErr := s.doAPI(ctx, http.MethodGet, "/v1/agents/runs/"+url.PathEscape(id)+"/artifacts", nil, nil, false)
+		detailBody, detailErr := s.doAPI(ctx, http.MethodGet, "/v1/agents/audit/runs/"+url.PathEscape(id)+"/detail", mapQuery(mapArg(args, "query")), nil, false)
 		out := map[string]any{
-			"run":       map[string]any{"error": runErr, "body": tryJSON(runBody)},
-			"detail":    map[string]any{"error": detailErr, "body": tryJSON(detailBody)},
-			"artifacts": map[string]any{"error": artErr, "body": tryJSON(artBody)},
+			"run":    map[string]any{"error": runErr, "body": tryJSON(runBody)},
+			"detail": map[string]any{"error": detailErr, "body": tryJSON(detailBody)},
 		}
-		text, shaped := shapeValue(out, parseCompactOptions(args, true))
-		return text, shaped, runErr
+		// A compacted response would replace the inner page with a count or
+		// truncate its signed cursor. Keep the redacted detail payload intact.
+		text, shaped := shapeValue(out, parseCompactOptions(args, false))
+		return text, shaped, runErr || detailErr
 	case "agent_run_force_cancel":
 		if id == "" {
 			return "id (run_id) required for agent_run_force_cancel", nil, true

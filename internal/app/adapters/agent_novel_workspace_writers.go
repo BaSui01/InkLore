@@ -274,8 +274,12 @@ func (w AgentNovelWorkspace) outlineUpsertNode(ctx context.Context, sc agentdoma
 		} else if args.Description != nil {
 			summary = *args.Description
 		}
+		source, err := seenWorkspaceSource(sc, "outline", "node", cur.ID, cur.Revision, "")
+		if err != nil {
+			return nil, err
+		}
 		updated, err := w.Outline.UpdateNode(ctx, sp, nid, outlinedomain.UpdateNode{
-			ExpectedRevision: cur.Revision,
+			ExpectedRevision: source.SourceRevision,
 			Title:            firstNonEmpty(args.Title, cur.Title),
 			Summary:          summary,
 			Status:           firstNonEmpty(args.Status, cur.Status),
@@ -358,8 +362,12 @@ func (w AgentNovelWorkspace) outlineUpsertBeat(ctx context.Context, sc agentdoma
 		if args.ExpectedWords != nil {
 			expectedWords = *args.ExpectedWords
 		}
+		source, err := seenWorkspaceSource(sc, "outline", "beat", cur.ID, cur.Revision, "")
+		if err != nil {
+			return nil, err
+		}
 		updated, err := w.Outline.UpdateBeat(ctx, sp, bid, outlinedomain.UpdateBeat{
-			ExpectedRevision: cur.Revision,
+			ExpectedRevision: source.SourceRevision,
 			NodeID:           firstNonEmpty(args.NodeID, cur.NodeID),
 			Title:            firstNonEmpty(args.Title, cur.Title),
 			Description:      desc,
@@ -437,8 +445,12 @@ func (w AgentNovelWorkspace) outlineUpsertScene(ctx context.Context, sc agentdom
 		if locID == nil {
 			locID = cur.LocationEntityID
 		}
+		source, err := seenWorkspaceSource(sc, "outline", "scene", cur.ID, cur.Revision, "")
+		if err != nil {
+			return nil, err
+		}
 		updated, err := w.Outline.UpdateScene(ctx, sp, sid, outlinedomain.UpdateScene{
-			ExpectedRevision: cur.Revision,
+			ExpectedRevision: source.SourceRevision,
 			NodeID:           firstNonEmpty(args.NodeID, cur.NodeID),
 			Title:            firstNonEmpty(args.Title, cur.Title),
 			Summary:          summary,
@@ -584,6 +596,10 @@ func (w AgentNovelWorkspace) outlineUpsertClue(ctx context.Context, sc agentdoma
 		if err != nil || cur.NovelID != sc.NovelID {
 			return nil, errToolArg("outline clue not found in current novel")
 		}
+		source, err := seenWorkspaceSource(sc, "outline", "clue", cur.ID, cur.Revision, "")
+		if err != nil {
+			return nil, err
+		}
 		clue = cur
 		hasMetaPatch := strings.TrimSpace(args.Title) != "" || args.Description != nil || args.Summary != nil || revealUpdated
 		if hasMetaPatch {
@@ -598,7 +614,7 @@ func (w AgentNovelWorkspace) outlineUpsertClue(ctx context.Context, sc agentdoma
 				reveal = resolvedRevealPtr
 			}
 			clue, err = w.Outline.UpdateClue(ctx, sp, cid, outlinedomain.UpdateClue{
-				ExpectedRevision:    cur.Revision,
+				ExpectedRevision:    source.SourceRevision,
 				Title:               firstNonEmpty(args.Title, cur.Title),
 				Description:         desc,
 				PlannedRevealNodeID: reveal,
@@ -835,6 +851,7 @@ func (w AgentNovelWorkspace) worldviewQuery(ctx context.Context, sc agentdomain.
 			"subject_id":   h.SubjectID,
 			"subject_name": entityNames[h.SubjectID],
 			"fact_key":     h.FactKey,
+			"revision":     h.Revision,
 			"predicate":    h.Predicate,
 			"value":        val,
 		})
@@ -886,8 +903,12 @@ func (w AgentNovelWorkspace) worldviewUpsertCharacter(ctx context.Context, sc ag
 		if portrait == nil {
 			portrait = cur.PortraitFileID
 		}
+		source, err := seenWorkspaceSource(sc, "worldview", "entity", cur.ID, cur.Revision, "")
+		if err != nil {
+			return nil, err
+		}
 		updated, err := w.Worldview.UpdateCharacter(ctx, sp, targetID, worlddomain.UpdateCharacter{
-			ExpectedRevision: cur.Revision,
+			ExpectedRevision: source.SourceRevision,
 			Name:             firstNonEmpty(name, cur.Name),
 			Description:      derefOptionalString(args.Description, cur.Description),
 			Aliases:          aliases,
@@ -957,8 +978,12 @@ func (w AgentNovelWorkspace) worldviewUpsertLore(ctx context.Context, sc agentdo
 		if portrait == nil {
 			portrait = cur.PortraitFileID
 		}
+		source, err := seenWorkspaceSource(sc, "worldview", "entity", cur.ID, cur.Revision, "")
+		if err != nil {
+			return nil, err
+		}
 		updated, err := w.Worldview.UpdateLore(ctx, sp, targetID, worlddomain.UpdateLore{
-			ExpectedRevision: cur.Revision,
+			ExpectedRevision: source.SourceRevision,
 			Title:            firstNonEmpty(title, cur.Name),
 			Description:      derefOptionalString(args.Description, cur.Description),
 			Category:         firstNonEmpty(args.Category, cur.Category),
@@ -1000,7 +1025,7 @@ func (w AgentNovelWorkspace) worldviewUpsertLore(ctx context.Context, sc agentdo
 func (w AgentNovelWorkspace) upsertSingleRelation(
 	ctx context.Context,
 	sp scope.Principal,
-	novelID string,
+	sc agentdomain.NovelToolScope,
 	entities []worlddomain.Entity,
 	relations *[]worlddomain.Relation,
 	item novelWorldviewRelationArg,
@@ -1041,8 +1066,12 @@ func (w AgentNovelWorkspace) upsertSingleRelation(
 		if item.Weight != nil {
 			weight = *item.Weight
 		}
+		source, err := seenWorkspaceSource(sc, "worldview", "relation", existing.ID, existing.Revision, "")
+		if err != nil {
+			return nil, "", err
+		}
 		updated, err := w.Worldview.UpdateRelation(ctx, sp, existing.ID, worlddomain.UpdateRelation{
-			ExpectedRevision: existing.Revision,
+			ExpectedRevision: source.SourceRevision,
 			SubjectID:        subject.ID,
 			Predicate:        predicate,
 			ObjectID:         object.ID,
@@ -1074,7 +1103,7 @@ func (w AgentNovelWorkspace) upsertSingleRelation(
 	if item.Weight != nil {
 		weight = *item.Weight
 	}
-	created, err := w.Worldview.CreateRelation(ctx, sp, novelID, worlddomain.CreateRelation{
+	created, err := w.Worldview.CreateRelation(ctx, sp, sc.NovelID, worlddomain.CreateRelation{
 		SubjectID:   subject.ID,
 		Predicate:   predicate,
 		ObjectID:    object.ID,
@@ -1113,7 +1142,7 @@ func (w AgentNovelWorkspace) worldviewUpsertRelation(ctx context.Context, sc age
 		return nil, err
 	}
 	rels := append([]worlddomain.Relation(nil), res.Relations...)
-	relMap, op, err := w.upsertSingleRelation(ctx, sp, sc.NovelID, res.Entities, &rels, novelWorldviewRelationArg{
+	relMap, op, err := w.upsertSingleRelation(ctx, sp, sc, res.Entities, &rels, novelWorldviewRelationArg{
 		RelationID:   args.RelationID,
 		SubjectID:    args.SubjectID,
 		SubjectName:  args.SubjectName,
@@ -1158,7 +1187,7 @@ func (w AgentNovelWorkspace) worldviewBatchUpsertRelations(ctx context.Context, 
 	rels := append([]worlddomain.Relation(nil), res.Relations...)
 	savedItems := make([]map[string]any, 0, len(args.Relations))
 	for _, item := range args.Relations {
-		relMap, _, err := w.upsertSingleRelation(ctx, sp, sc.NovelID, res.Entities, &rels, item)
+		relMap, _, err := w.upsertSingleRelation(ctx, sp, sc, res.Entities, &rels, item)
 		if err != nil {
 			return nil, err
 		}
@@ -1220,7 +1249,11 @@ func (w AgentNovelWorkspace) worldviewDeleteRelation(ctx context.Context, sc age
 	if target == nil {
 		return nil, errToolArg("relation not found in current novel")
 	}
-	deletedRel, err := w.Worldview.DeleteRelation(ctx, sp, target.ID, target.Revision)
+	source, err := seenWorkspaceSource(sc, "worldview", "relation", target.ID, target.Revision, "")
+	if err != nil {
+		return nil, err
+	}
+	deletedRel, err := w.Worldview.DeleteRelation(ctx, sp, target.ID, source.SourceRevision)
 	if err != nil {
 		return nil, err
 	}
@@ -1309,20 +1342,22 @@ func (w AgentNovelWorkspace) worldviewCheckFacts(ctx context.Context, sc agentdo
 }
 
 type novelKnowledgeArgs struct {
-	Action     string    `json:"action"`
-	Scope      string    `json:"scope"`
-	DocID      string    `json:"doc_id"`
-	Query      string    `json:"query"`
-	Keyword    string    `json:"keyword"`
-	Category   string    `json:"category"`
-	PinnedOnly *bool     `json:"pinned_only"`
-	Pinned     *bool     `json:"pinned"`
-	Title      string    `json:"title"`
-	Content    *string   `json:"content"`
-	SourceURL  *string   `json:"source_url"`
-	Tags       *[]string `json:"tags"`
-	Limit      int       `json:"limit"`
-	MaxChars   int       `json:"max_chars"`
+	Offset           int       `json:"offset"`
+	ExpectedRevision int64     `json:"expected_revision"`
+	Action           string    `json:"action"`
+	Scope            string    `json:"scope"`
+	DocID            string    `json:"doc_id"`
+	Query            string    `json:"query"`
+	Keyword          string    `json:"keyword"`
+	Category         string    `json:"category"`
+	PinnedOnly       *bool     `json:"pinned_only"`
+	Pinned           *bool     `json:"pinned"`
+	Title            string    `json:"title"`
+	Content          *string   `json:"content"`
+	SourceURL        *string   `json:"source_url"`
+	Tags             *[]string `json:"tags"`
+	Limit            int       `json:"limit"`
+	MaxChars         int       `json:"max_chars"`
 }
 
 // NovelKnowledge searches, lists, reads, and saves notes in the novel/global knowledge base.
@@ -1428,6 +1463,7 @@ func (w AgentNovelWorkspace) knowledgeSearch(ctx context.Context, sc agentdomain
 	}
 	res, err := w.KnowledgeMedia.SearchKnowledge(ctx, ip, contentdomain.KnowledgeSearchRequest{
 		NovelID:    novelPtr,
+		OnlyNovel:  onlyNovel,
 		Query:      query,
 		Category:   NormalizeKnowledgeCategory(args.Category, ""),
 		PinnedOnly: pinnedOnly,
@@ -1438,11 +1474,9 @@ func (w AgentNovelWorkspace) knowledgeSearch(ctx context.Context, sc agentdomain
 	}
 	hits := make([]map[string]any, 0, len(res.Hits))
 	for _, h := range res.Hits {
-		if onlyNovel && (h.NovelID == nil || *h.NovelID != sc.NovelID) {
-			continue
-		}
 		hits = append(hits, map[string]any{
 			"doc_id":      h.DocID,
+			"revision":    h.Revision,
 			"novel_id":    h.NovelID,
 			"category":    h.Category,
 			"title":       h.Title,
@@ -1528,27 +1562,49 @@ func (w AgentNovelWorkspace) knowledgeRead(ctx context.Context, sc agentdomain.N
 	if !scope.ValidID(docID) {
 		return nil, errToolArg("valid doc_id is required")
 	}
-	doc, err := w.KnowledgeMedia.GetKnowledgeDoc(ctx, ip, docID)
+	novel, onlyNovel, err := resolveKnowledgeScopeNovelID(sc, args.Scope)
 	if err != nil {
 		return nil, err
 	}
-	maxChars := clampLimitAdapter(args.MaxChars, 12000, 30000)
-	content, truncated := truncateRunesAdapter(doc.Content, maxChars)
+	doc, err := w.KnowledgeMedia.GetKnowledgeDoc(ctx, ip, docID, &contentdomain.KnowledgeScope{NovelID: novel, OnlyNovel: onlyNovel})
+	if err != nil {
+		return nil, err
+	}
+	if args.Offset < 0 || (args.Offset > 0 && args.ExpectedRevision == 0) {
+		return nil, errToolArg("set expected_revision from the first knowledge page before continuing")
+	}
+	if args.ExpectedRevision != 0 && args.ExpectedRevision != doc.Revision {
+		return nil, agentdomain.ErrVersionConflict(map[string]any{"current_revision": doc.Revision})
+	}
+	runes := []rune(doc.Content)
+	if args.Offset > len(runes) {
+		return nil, errToolArg("knowledge offset exceeds content length")
+	}
+	end := min(len(runes), args.Offset+clampLimitAdapter(args.MaxChars, 2000, 8000))
+	content := string(runes[args.Offset:end])
+	var nextOffset *int
+	if end < len(runes) {
+		nextOffset = &end
+	}
 	out := map[string]any{
 		"ok":     true,
 		"action": "read",
 		"doc_id": doc.ID,
 		"doc": map[string]any{
-			"id":         doc.ID,
-			"novel_id":   doc.NovelID,
-			"category":   doc.Category,
-			"title":      doc.Title,
-			"content":    content,
-			"truncated":  truncated,
-			"source_url": doc.SourceURL,
-			"tags":       doc.Tags,
-			"pinned":     doc.Pinned,
-			"revision":   doc.Revision,
+			"id":           doc.ID,
+			"novel_id":     doc.NovelID,
+			"category":     doc.Category,
+			"title":        doc.Title,
+			"content":      content,
+			"truncated":    nextOffset != nil,
+			"offset":       args.Offset,
+			"next_offset":  nextOffset,
+			"total_chars":  len(runes),
+			"content_hash": agentdomain.ContentDigest(doc.Content),
+			"source_url":   doc.SourceURL,
+			"tags":         doc.Tags,
+			"pinned":       doc.Pinned,
+			"revision":     doc.Revision,
 		},
 	}
 	if doc.NovelID != nil {
@@ -1562,10 +1618,22 @@ func (w AgentNovelWorkspace) knowledgeSaveNote(ctx context.Context, sc agentdoma
 	if err != nil {
 		return nil, err
 	}
+	novelPtr, onlyNovel, err := resolveKnowledgeScopeNovelID(sc, args.Scope)
+	if err != nil {
+		return nil, err
+	}
 	if docID := strings.TrimSpace(args.DocID); docID != "" {
-		cur, err := w.KnowledgeMedia.GetKnowledgeDoc(ctx, ip, docID)
+		access := &contentdomain.KnowledgeScope{NovelID: novelPtr, OnlyNovel: onlyNovel}
+		cur, err := w.KnowledgeMedia.GetKnowledgeDoc(ctx, ip, docID, access)
 		if err != nil {
 			return nil, err
+		}
+		source, err := seenWorkspaceSource(sc, "content", "knowledge_doc", docID, cur.Revision, agentdomain.ContentDigest(cur.Content))
+		if err != nil {
+			return nil, err
+		}
+		if args.ExpectedRevision != 0 && args.ExpectedRevision != source.SourceRevision {
+			return nil, agentdomain.ErrVersionConflict(map[string]any{"current_revision": cur.Revision})
 		}
 		tags := cur.Tags
 		if args.Tags != nil {
@@ -1584,14 +1652,14 @@ func (w AgentNovelWorkspace) knowledgeSaveNote(ctx context.Context, sc agentdoma
 			sourceURL = *args.SourceURL
 		}
 		updated, err := w.KnowledgeMedia.UpdateKnowledgeDoc(ctx, ip, docID, contentdomain.UpdateKnowledgeDoc{
-			ExpectedRevision: cur.Revision,
+			ExpectedRevision: source.SourceRevision,
 			Category:         NormalizeKnowledgeCategory(args.Category, cur.Category),
 			Title:            firstNonEmpty(args.Title, cur.Title),
 			Content:          content,
 			SourceURL:        sourceURL,
 			Tags:             tags,
 			Pinned:           pinned,
-		})
+		}, access)
 		if err != nil {
 			return nil, err
 		}
@@ -1600,12 +1668,13 @@ func (w AgentNovelWorkspace) knowledgeSaveNote(ctx context.Context, sc agentdoma
 			"action": "save_note",
 			"doc_id": updated.ID,
 			"doc": map[string]any{
-				"id":       updated.ID,
-				"novel_id": updated.NovelID,
-				"category": updated.Category,
-				"title":    updated.Title,
-				"pinned":   updated.Pinned,
-				"revision": updated.Revision,
+				"id":           updated.ID,
+				"novel_id":     updated.NovelID,
+				"category":     updated.Category,
+				"title":        updated.Title,
+				"pinned":       updated.Pinned,
+				"revision":     updated.Revision,
+				"content_hash": agentdomain.ContentDigest(updated.Content),
 			},
 		}
 		if updated.NovelID != nil {
@@ -1615,11 +1684,6 @@ func (w AgentNovelWorkspace) knowledgeSaveNote(ctx context.Context, sc agentdoma
 			out["scope"] = "global"
 		}
 		return out, nil
-	}
-	var novelPtr *string
-	if strings.TrimSpace(args.Scope) != "global" && scope.ValidID(sc.NovelID) {
-		nid := sc.NovelID
-		novelPtr = &nid
 	}
 	var tags []string
 	if args.Tags != nil {
@@ -1646,12 +1710,13 @@ func (w AgentNovelWorkspace) knowledgeSaveNote(ctx context.Context, sc agentdoma
 		"action": "save_note",
 		"doc_id": created.ID,
 		"doc": map[string]any{
-			"id":       created.ID,
-			"novel_id": created.NovelID,
-			"category": created.Category,
-			"title":    created.Title,
-			"pinned":   created.Pinned,
-			"revision": created.Revision,
+			"id":           created.ID,
+			"novel_id":     created.NovelID,
+			"category":     created.Category,
+			"title":        created.Title,
+			"pinned":       created.Pinned,
+			"revision":     created.Revision,
+			"content_hash": agentdomain.ContentDigest(created.Content),
 		},
 	}
 	if created.NovelID != nil {
@@ -1733,7 +1798,7 @@ func (w AgentNovelWorkspace) NovelGenerateImage(ctx context.Context, sc agentdom
 	}
 	callCtx := ctx
 	if uid := strings.TrimSpace(sc.OwnerUserID); uid != "" {
-		callCtx = llmdomain.WithGatewayActorUserID(ctx, uid)
+		callCtx = llmdomain.WithGatewayActorUserID(callCtx, uid)
 	}
 	imgKey := fmt.Sprintf("novel-img/%s", uuid.NewSHA1(uuid.NameSpaceOID, append([]byte(sc.RunID+"|"+kind+"|"), rawArgs...)).String())
 	resp, err := w.LLM.GenerateImage(callCtx, llmdomain.ImageGenerationRequest{
@@ -1782,7 +1847,7 @@ func (w AgentNovelWorkspace) NovelGenerateImage(ctx context.Context, sc agentdom
 	portraitUpdated := false
 	if kind == contentdomain.MediaKindCover && w.Content != nil {
 		coverPrompt, _ := truncateRunesAdapter(prompt, 2000)
-		if _, err := w.Content.SetNovelCover(ctx, newContentCommand(ctx, ip), sc.NovelID, fileID, coverPrompt); err != nil {
+		if _, err := w.Content.SetNovelCover(ctx, newContentCommand(ctx, ip, sc), sc.NovelID, fileID, coverPrompt); err != nil {
 			return nil, err
 		}
 		coverUpdated = true

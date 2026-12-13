@@ -499,7 +499,7 @@ func TestContextSavingAndCompositeOpsTools(t *testing.T) {
 	// 5. Composite diagnostics: llm_channel_diagnose, agent_run_inspect, wallet_overview, service_diagnose, trace_diagnose, agent_stalled_inspect
 	for _, payload := range []string{
 		`{"jsonrpc":"2.0","id":"d1","method":"tools/call","params":{"name":"admin_action","arguments":{"operation":"llm_channel_diagnose","id":"ch-1","body":{"channel_id":"ch-1"}},` + modernMetaJSON("") + `}}`,
-		`{"jsonrpc":"2.0","id":"d2","method":"tools/call","params":{"name":"admin_action","arguments":{"operation":"agent_run_inspect","id":"run-1"},` + modernMetaJSON("") + `}}`,
+		`{"jsonrpc":"2.0","id":"d2","method":"tools/call","params":{"name":"admin_action","arguments":{"operation":"agent_run_inspect","id":"run-1","query":{"limit":10,"cursor":"cur-2"}},` + modernMetaJSON("") + `}}`,
 		`{"jsonrpc":"2.0","id":"d3","method":"tools/call","params":{"name":"admin_action","arguments":{"operation":"wallet_overview","id":"usr-1"},` + modernMetaJSON("") + `}}`,
 		`{"jsonrpc":"2.0","id":"d4","method":"tools/call","params":{"name":"admin_action","arguments":{"operation":"service_diagnose"},` + modernMetaJSON("") + `}}`,
 		`{"jsonrpc":"2.0","id":"d5","method":"tools/call","params":{"name":"admin_action","arguments":{"operation":"trace_diagnose","trace_id":"0123456789abcdef0123456789abcdef"},` + modernMetaJSON("") + `}}`,
@@ -526,12 +526,15 @@ func TestContextSavingAndCompositeOpsTools(t *testing.T) {
 		"GET /v1/llm/channels/ch-1",
 		"POST /v1/llm/channels/test",
 		"GET /v1/agents/audit/runs/run-1",
-		"GET /v1/agents/runs/run-1/artifacts",
+		"GET /v1/agents/audit/runs/run-1/detail?cursor=cur-2&limit=10",
 		"GET /v1/llm/wallets/usr-1/transactions?limit=10",
 	} {
 		if !strings.Contains(joinedQ, want) {
 			t.Fatalf("expected query %q in:\n%s", want, joinedQ)
 		}
+	}
+	if strings.Contains(joinedQ, "/v1/agents/runs/run-1/artifacts") {
+		t.Fatal("admin inspection must not request creator artifact content")
 	}
 	if strings.Contains(joinedQ, "&path=") || strings.Contains(joinedQ, "?path=") {
 		t.Fatalf("ops_logs must never send invalid 'path' query param: %s", joinedQ)
