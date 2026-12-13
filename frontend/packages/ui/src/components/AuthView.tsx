@@ -639,7 +639,7 @@ export function AuthView({
                 >
                   {t("auth.password")}
                 </label>
-                {allowForgotPassword && (
+                {allowForgotPassword && canUseEmailCodes && (
                   <button
                     type="button"
                     onClick={() => changeMode("forgot-password")}
@@ -691,7 +691,7 @@ export function AuthView({
                 >
                   {t("auth.verify_code")}
                 </label>
-                {allowForgotPassword && (
+                {allowForgotPassword && canUseEmailCodes && (
                   <button
                     type="button"
                     onClick={() => changeMode("forgot-password")}

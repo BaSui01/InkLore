@@ -237,6 +237,10 @@ async function widthFits(page, selector = '[role="dialog"]') {
     await page.getByRole("button", { name: "打开任务工作台", exact: true }).click();
     await page.getByLabel("创作指令", { exact: true }).waitFor();
     await page.getByLabel("创作指令", { exact: true }).fill("Network fault before the real server receives this request");
+    if (await page.getByRole("button", { name: "创建运行", exact: true }).isDisabled()) {
+      await page.locator('button[aria-haspopup="listbox"]').first().click();
+      await page.getByRole("option").first().click();
+    }
     // Abort before forwarding: the real history must remain empty. No fake API
     // success is supplied and no replacement CreateRun is sent on restoration.
     await page.route("**/v1/agents/runs", route => route.request().method() === "POST" ? route.abort("connectionreset") : route.continue());
