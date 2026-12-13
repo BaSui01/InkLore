@@ -236,9 +236,6 @@ async function widthFits(page, selector = '[role="dialog"]') {
     await page.goto(emptyURL, { waitUntil: "domcontentloaded" });
     await page.getByRole("button", { name: "打开任务工作台", exact: true }).click();
     await page.getByLabel("创作指令", { exact: true }).waitFor();
-    const policyOption = page.getByRole("option", { name: /^UI Task Policy · v3$/ });
-    await page.getByLabel("任务策略版本", { exact: true }).selectOption(await policyOption.getAttribute("value"));
-    await page.getByLabel("任务类型", { exact: true }).selectOption("chapter_draft");
     await page.getByLabel("创作指令", { exact: true }).fill("Network fault before the real server receives this request");
     // Abort before forwarding: the real history must remain empty. No fake API
     // success is supplied and no replacement CreateRun is sent on restoration.

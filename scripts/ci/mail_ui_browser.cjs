@@ -83,7 +83,7 @@ async function disabledLogin(browser, audience) {
   await codeTab.waitFor();
   await codeTab.click();
   await page.getByText("邮箱验证码服务尚未启用，请先使用密码登录", { exact: true }).waitFor();
-  assert.ok(await page.getByRole("button", { name: "发送验证码", exact: true }).isDisabled());
+  assert.ok(await page.getByRole("button", { name: "获取验证码", exact: true }).isDisabled());
   const pwdTab = page.getByRole("button", { name: "密码登录", exact: true });
   assert.ok(await pwdTab.isEnabled());
   await pwdTab.click();

@@ -474,6 +474,7 @@ export function AgentWorkbenchComposer({
           <textarea
             ref={textareaRef}
             id='agent-wb-instruction'
+            aria-label={t('agentWorkbench.instruction')}
             rows={1}
             maxLength={16000}
             disabled={creating || uncertain || isRunActive}
@@ -752,7 +753,7 @@ export function AgentWorkbenchComposer({
                         ? Boolean(novelId) && novelRevision === null
                         : !chapterId || chapterRevision === null)))
                 }
-                aria-label={t('agentWorkbench.createRun')}
+                aria-label={uncertain ? t('agentQuestion.retryCreate') : t('agentWorkbench.createRun')}
                 className='grid h-7 w-7 place-items-center rounded-lg bg-[var(--action-primary)] text-[var(--action-on-primary)] hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40'
               >
                 <ArrowUp size={13} />
