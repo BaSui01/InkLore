@@ -451,7 +451,10 @@ jobs:
             tail -n 50 tmp-ci-server.log || true
             exit 1
           fi
-          node scripts/run-postman-tests.mjs --base-url http://127.0.0.1:29088 --all --with-deep-e2e --report-dir tmp/postman-reports
+          if ! node scripts/run-postman-tests.mjs --base-url http://127.0.0.1:29088 --all --with-deep-e2e --report-dir tmp/postman-reports; then
+            tail -n 100 tmp-ci-server.log || true
+            exit 1
+          fi
       - name: Upload sanitized API test reports
         if: always()
         uses: actions/upload-artifact@v4

@@ -170,8 +170,10 @@ def main():
     stale_selection = {**partial_request, "resource": {**partial_request["resource"],
         "selection": {**selection, "end_offset": len(original) + 1}}}
     request("/v1/agents/runs", 409, "POST", stale_selection, creator, uid())
-    request("/v1/agents/runs/" + partial_run["id"] + "/cancel", method="POST",
-            body={"expected_revision": partial_restored["revision"]}, session=creator, key=uid())
+    partial_fresh = request("/v1/agents/runs/" + partial_run["id"], session=creator)
+    if partial_fresh["status"] not in ("succeeded", "failed", "cancelled"):
+        request("/v1/agents/runs/" + partial_run["id"] + "/cancel", (200, 409), "POST",
+                body={"expected_revision": partial_fresh["revision"]}, session=creator, key=uid())
     verified("Persisted Run scope distinguishes a complete chapter from selected text and rejects out-of-range slices")
     next_policy = request(f"/v1/llm/task-policies/{policy['id']}", method="PUT", body={**policy_body, "expected_revision": policy["revision"], "max_output_tokens": 768}, session=admin, key=uid())
     check(next_policy["version"] == policy["version"] + 1 and next_policy["current_version_id"] != policy["current_version_id"], "Policy publish did not create immutable version")
