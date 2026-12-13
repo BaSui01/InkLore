@@ -22,6 +22,7 @@ import {
   Link2,
   ShieldAlert,
   Plug,
+  Activity,
 } from "lucide-react";
 import {
   AgentAvatarIcon,
@@ -43,6 +44,7 @@ import { StatusBadge } from "../components/StatusBadge";
 import { useTranslation } from "@inklore/i18n";
 import { useAdminSession } from "../context/AdminSessionContext";
 import { AgentInspectModal, AgentEditModal, STANDARD_TASK_KINDS } from "./AgentGovernanceModals";
+import { AgentRunAudit } from "./AgentRunAudit";
 import { WorkflowCard } from "./AgentWorkflowCard";
 import { AgentToolAvailability } from "./AgentToolAvailability";
 import { AgentTaskPolicies } from "./AgentTaskPolicies";
@@ -65,7 +67,7 @@ import {
   deleteAgentWorkflow,
 } from "../api/adminApi";
 
-type ActiveTab = "definitions" | "workflows" | "tools" | "policies" | "mcp";
+type ActiveTab = "definitions" | "workflows" | "tools" | "policies" | "mcp" | "audit";
 
 function generateGovernanceKey(prefix: "agent" | "workflow", title: string): string {
   const slug = title
@@ -610,6 +612,11 @@ export function AgentGovernanceRoute() {
                 icon: <Plug className="w-3.5 h-3.5" />,
                 label: t("admin.agents.tab_mcp"),
               },
+              {
+                value: "audit",
+                icon: <Activity className="w-3.5 h-3.5" />,
+                label: t("agentAudit.title"),
+              },
             ]}
           />
         </div>
@@ -1004,6 +1011,8 @@ export function AgentGovernanceRoute() {
           />
         </div>
       )}
+
+      {activeTab === "audit" && <AgentRunAudit />}
 
       {/* Detail Contract Inspector Modal */}
       <AgentInspectModal

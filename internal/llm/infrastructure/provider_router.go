@@ -602,7 +602,7 @@ func (r *ProviderRouter) resolveChatTarget(ctx context.Context, req domain.TextG
 			}
 			return target, strings.TrimSpace(resolved.UpstreamModel), nil
 		}
-		if strings.TrimSpace(req.TenantID) == "" || strings.TrimSpace(req.ModelID) == "" || tenantResolver == nil {
+		if strings.TrimSpace(req.TenantID) == "" || strings.TrimSpace(req.ModelID) == "" || strings.TrimSpace(req.PolicyVersionID) == "" || tenantResolver == nil {
 			return upstreamTarget{}, "", domain.ErrChannelUnavailable
 		}
 		resolved, err := tenantResolver(ctx, req.TenantID, req.ModelID)
