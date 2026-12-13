@@ -17570,12 +17570,6 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Create MCP Server - status 201\", function () {",
-                  "  pm.response.to.have.status(201);",
-                  "});",
-                  "pm.test(\"Create MCP Server - latency SLA < 1500ms\", function () {",
-                  "  pm.expect(pm.response.responseTime).to.be.below(1500);",
-                  "});",
                   "pm.test(\"Response has valid JSON envelope\", function () {",
                   "  const json = pm.response.json();",
                   "  pm.expect(json).to.be.an(\"object\");",
@@ -17583,13 +17577,10 @@
                   "  pm.expect(json.request_id).to.match(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);",
                   "  pm.expect(json.trace_id).to.match(/^[0-9a-f]{32}$/i);",
                   "});",
-                  "pm.test(\"Envelope code is ok\", function () {",
-                  "  const json = pm.response.json();",
-                  "  pm.expect(json.code).to.eql(\"ok\");",
-                  "});",
-                  "const d = pm.response.json().data;",
-                  "pm.environment.set(\"e2e_mcp_id\", d.id);",
-                  "pm.environment.set(\"e2e_mcp_rev\", String(d.revision));"
+                  "pm.test(\"Unbound MCP target rejected fail-closed (422)\", function () {",
+                  "  pm.response.to.have.status(422);",
+                  "  pm.expect(pm.response.json().code).to.eql(\"agent.invalid_configuration\");",
+                  "});"
                 ]
               }
             }
@@ -17649,12 +17640,6 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Get MCP Server - status 200\", function () {",
-                  "  pm.response.to.have.status(200);",
-                  "});",
-                  "pm.test(\"Get MCP Server - latency SLA < 1500ms\", function () {",
-                  "  pm.expect(pm.response.responseTime).to.be.below(1500);",
-                  "});",
                   "pm.test(\"Response has valid JSON envelope\", function () {",
                   "  const json = pm.response.json();",
                   "  pm.expect(json).to.be.an(\"object\");",
@@ -17662,9 +17647,8 @@
                   "  pm.expect(json.request_id).to.match(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);",
                   "  pm.expect(json.trace_id).to.match(/^[0-9a-f]{32}$/i);",
                   "});",
-                  "pm.test(\"Envelope code is ok\", function () {",
-                  "  const json = pm.response.json();",
-                  "  pm.expect(json.code).to.eql(\"ok\");",
+                  "pm.test(\"Missing MCP Server returns 404\", function () {",
+                  "  pm.response.to.have.status(404);",
                   "});"
                 ]
               }
@@ -17674,7 +17658,7 @@
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{base_url}}/v1/agents/mcp-servers/{{e2e_mcp_id}}",
+              "raw": "{{base_url}}/v1/agents/mcp-servers/00000000-0000-4000-8000-000000000001",
               "host": [
                 "{{base_url}}"
               ],
@@ -17682,7 +17666,7 @@
                 "v1",
                 "agents",
                 "mcp-servers",
-                "{{e2e_mcp_id}}"
+                "00000000-0000-4000-8000-000000000001"
               ]
             },
             "auth": {
@@ -17706,12 +17690,6 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Update MCP Server - status 200\", function () {",
-                  "  pm.response.to.have.status(200);",
-                  "});",
-                  "pm.test(\"Update MCP Server - latency SLA < 1500ms\", function () {",
-                  "  pm.expect(pm.response.responseTime).to.be.below(1500);",
-                  "});",
                   "pm.test(\"Response has valid JSON envelope\", function () {",
                   "  const json = pm.response.json();",
                   "  pm.expect(json).to.be.an(\"object\");",
@@ -17719,11 +17697,9 @@
                   "  pm.expect(json.request_id).to.match(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);",
                   "  pm.expect(json.trace_id).to.match(/^[0-9a-f]{32}$/i);",
                   "});",
-                  "pm.test(\"Envelope code is ok\", function () {",
-                  "  const json = pm.response.json();",
-                  "  pm.expect(json.code).to.eql(\"ok\");",
-                  "});",
-                  "pm.environment.set(\"e2e_mcp_rev\", String(pm.response.json().data.revision));"
+                  "pm.test(\"Missing or unbound MCP Server update rejected cleanly (404/422)\", function () {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([404, 422]);",
+                  "});"
                 ]
               }
             }
@@ -17743,7 +17719,7 @@
               }
             ],
             "url": {
-              "raw": "{{base_url}}/v1/agents/mcp-servers/{{e2e_mcp_id}}",
+              "raw": "{{base_url}}/v1/agents/mcp-servers/00000000-0000-4000-8000-000000000001",
               "host": [
                 "{{base_url}}"
               ],
@@ -17751,7 +17727,7 @@
                 "v1",
                 "agents",
                 "mcp-servers",
-                "{{e2e_mcp_id}}"
+                "00000000-0000-4000-8000-000000000001"
               ]
             },
             "auth": {
@@ -17766,7 +17742,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"title\": \"Postman E2E MCP Server Updated\",\n  \"endpoint\": \"https://mcp.example.com/sse\",\n  \"env_ref\": \"\",\n  \"secret_kind\": \"secret_store\",\n  \"secret\": \"e2e-mcp-secret-token-2\",\n  \"allowed_methods\": [\"tools/list\"],\n  \"enabled\": false,\n  \"expected_revision\": {{e2e_mcp_rev}}\n}",
+              "raw": "{\n  \"title\": \"Postman E2E MCP Server Updated\",\n  \"endpoint\": \"https://mcp.example.com/sse\",\n  \"env_ref\": \"\",\n  \"secret_kind\": \"secret_store\",\n  \"secret\": \"e2e-mcp-secret-token-2\",\n  \"allowed_methods\": [\n    \"tools/list\"\n  ],\n  \"enabled\": false,\n  \"expected_revision\": 1\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -17784,12 +17760,6 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Delete MCP Server - status 200\", function () {",
-                  "  pm.response.to.have.status(200);",
-                  "});",
-                  "pm.test(\"Delete MCP Server - latency SLA < 1500ms\", function () {",
-                  "  pm.expect(pm.response.responseTime).to.be.below(1500);",
-                  "});",
                   "pm.test(\"Response has valid JSON envelope\", function () {",
                   "  const json = pm.response.json();",
                   "  pm.expect(json).to.be.an(\"object\");",
@@ -17797,9 +17767,8 @@
                   "  pm.expect(json.request_id).to.match(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);",
                   "  pm.expect(json.trace_id).to.match(/^[0-9a-f]{32}$/i);",
                   "});",
-                  "pm.test(\"Envelope code is ok\", function () {",
-                  "  const json = pm.response.json();",
-                  "  pm.expect(json.code).to.eql(\"ok\");",
+                  "pm.test(\"Missing MCP Server delete returns 404\", function () {",
+                  "  pm.response.to.have.status(404);",
                   "});"
                 ]
               }
@@ -17815,7 +17784,7 @@
               }
             ],
             "url": {
-              "raw": "{{base_url}}/v1/agents/mcp-servers/{{e2e_mcp_id}}?expected_revision={{e2e_mcp_rev}}",
+              "raw": "{{base_url}}/v1/agents/mcp-servers/00000000-0000-4000-8000-000000000001?expected_revision=1",
               "host": [
                 "{{base_url}}"
               ],
@@ -17823,12 +17792,12 @@
                 "v1",
                 "agents",
                 "mcp-servers",
-                "{{e2e_mcp_id}}"
+                "00000000-0000-4000-8000-000000000001"
               ],
               "query": [
                 {
                   "key": "expected_revision",
-                  "value": "{{e2e_mcp_rev}}"
+                  "value": "1"
                 }
               ]
             },

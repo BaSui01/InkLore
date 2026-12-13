@@ -9331,6 +9331,57 @@
           "response": []
         },
         {
+          "name": "agent_get_audit_run_detail (GET /v1/agents/audit/runs/:run_id/detail)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/v1/agents/audit/runs/:run_id/detail",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "agents",
+                "audit",
+                "runs",
+                ":run_id",
+                "detail"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "20",
+                  "disabled": true
+                },
+                {
+                  "key": "cursor",
+                  "value": "example",
+                  "disabled": true
+                }
+              ],
+              "variable": [
+                {
+                  "key": "run_id",
+                  "value": "00000000-0000-4000-8000-000000000001"
+                }
+              ]
+            },
+            "description": "按事件序号分页读取脱敏运行诊断、决策与产物校验信息",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{admin_token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
           "name": "agent_get_definition (GET /v1/agents/definitions/:definition_id)",
           "request": {
             "method": "GET",
@@ -10402,44 +10453,6 @@
                   "language": "json"
                 }
               }
-            }
-          },
-          "response": []
-        },
-        {
-          "name": "agents_getAuditRunDetail (GET /v1/agents/audit/runs/:run_id/detail)",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{base_url}}/v1/agents/audit/runs/:run_id/detail",
-              "host": [
-                "{{base_url}}"
-              ],
-              "path": [
-                "v1",
-                "agents",
-                "audit",
-                "runs",
-                ":run_id",
-                "detail"
-              ],
-              "variable": [
-                {
-                  "key": "run_id",
-                  "value": "00000000-0000-4000-8000-000000000001"
-                }
-              ]
-            },
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{admin_token}}",
-                  "type": "string"
-                }
-              ]
             }
           },
           "response": []
