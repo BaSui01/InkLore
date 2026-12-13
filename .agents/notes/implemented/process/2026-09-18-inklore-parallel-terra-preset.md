@@ -25,4 +25,4 @@ Scope: DSH开发工具配置，不包含R1业务实现
 
 ## Verification
 
-node .dsh/verify-preset.mjs退出0：DSH原生scanRoot发现且无broken，Config验证13个唯一工具，Terra/high已登记，项目与安装文件一致，review白名单正确。只验证配置与登记，未发送计费模型请求。使用与边界见[子代理规范](../../../../.dsh/SUBAGENTS.md)。
+node .dsh/verify-preset.mjs退出0：DSH原生scanRoot发现且无broken，Config验证13个唯一工具，Terra/high已登记，项目与安装文件一致，review白名单正确。只验证配置与登记，未发送计费模型请求。使用与边界见原 `.dsh/SUBAGENTS.md`（已在清理历史 `.dsh` 产物时移除）。
