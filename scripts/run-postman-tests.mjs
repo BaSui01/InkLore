@@ -281,9 +281,19 @@ async function main() {
     }
   }
 
+  const failures = [];
   if (postmanStatus !== 0) {
-    process.exit(postmanStatus);
+    failures.push(`postman collection (exit ${postmanStatus})`);
   }
+
+  const runSuite = (label, scriptPath, args, extraEnv) => {
+    try {
+      runNodeScript(scriptPath, args, extraEnv);
+    } catch (err) {
+      console.error(`[InkLore Runner] Suite failed (${label}):`, err?.message || err);
+      failures.push(`${label} (${scriptPath})`);
+    }
+  };
 
   const verifyEnv = {
     INKLORE_VERIFY_ADMIN_EMAIL: adminEmail,
@@ -294,26 +304,26 @@ async function main() {
 
   if (opts.withConcurrency) {
     console.log(`[InkLore] Running concurrency race & DB health verification against ${opts.baseUrl} ...`);
-    runNodeScript('scripts/verify-api-concurrency.mjs', ['--base-url', opts.baseUrl], verifyEnv);
+    runSuite('concurrency', 'scripts/verify-api-concurrency.mjs', ['--base-url', opts.baseUrl], verifyEnv);
   }
 
   if (opts.withProtocols) {
     console.log(`[InkLore] Running WebSocket, N+1 SQL, burst perf & rate-limit checks against ${opts.baseUrl} ...`);
-    runNodeScript('scripts/verify-api-protocols-and-perf.mjs', ['--base-url', opts.baseUrl, '--creator-origin', creatorOrigin], verifyEnv);
+    runSuite('protocols-and-perf', 'scripts/verify-api-protocols-and-perf.mjs', ['--base-url', opts.baseUrl, '--creator-origin', creatorOrigin], verifyEnv);
   }
 
   if (opts.withLLMStub) {
     console.log(`[InkLore] Running zero-cost local LLM HTTP Stub E2E against ${opts.baseUrl} ...`);
-    runNodeScript('scripts/verify-llm-stub-flow.mjs', ['--base-url', opts.baseUrl], verifyEnv);
+    runSuite('llm-stub', 'scripts/verify-llm-stub-flow.mjs', ['--base-url', opts.baseUrl], verifyEnv);
   }
 
   if (opts.withDeepE2E) {
     console.log(`[InkLore] Running deep core business E2E (7 flows) against ${opts.baseUrl} ...`);
-    runNodeScript('scripts/verify-core-business-e2e.mjs', ['--base-url', opts.baseUrl], dotEnv);
+    runSuite('core-business-e2e', 'scripts/verify-core-business-e2e.mjs', ['--base-url', opts.baseUrl], dotEnv);
     console.log(`[InkLore] Running deep domain workflows E2E (6 flows) against ${opts.baseUrl} ...`);
-    runNodeScript('scripts/verify-domain-workflows-e2e.mjs', ['--base-url', opts.baseUrl], dotEnv);
+    runSuite('domain-workflows-e2e', 'scripts/verify-domain-workflows-e2e.mjs', ['--base-url', opts.baseUrl], dotEnv);
     console.log(`[InkLore] Running MCP Streamable HTTP & multi-tenant switch E2E against ${opts.baseUrl} ...`);
-    runNodeScript('scripts/verify-mcp-and-auth-e2e.mjs', ['--base-url', opts.baseUrl], dotEnv);
+    runSuite('mcp-and-auth-e2e', 'scripts/verify-mcp-and-auth-e2e.mjs', ['--base-url', opts.baseUrl], dotEnv);
   }
 
   if (opts.withLiveLLM) {
@@ -321,7 +331,12 @@ async function main() {
     const liveArgs = ['--base-url', opts.baseUrl];
     if (opts.liveTenantId) liveArgs.push('--tenant-id', opts.liveTenantId);
     if (opts.liveModel) liveArgs.push('--model', opts.liveModel);
-    runNodeScript('scripts/verify-live-llm-e2e.mjs', liveArgs, { ...dotEnv, ...verifyEnv });
+    runSuite('live-llm-e2e', 'scripts/verify-live-llm-e2e.mjs', liveArgs, { ...dotEnv, ...verifyEnv });
+  }
+
+  if (failures.length > 0) {
+    console.error(`\n[InkLore Runner] ${failures.length} suite(s) failed:\n - ${failures.join('\n - ')}`);
+    process.exit(1);
   }
 }
 

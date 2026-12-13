@@ -378,7 +378,6 @@ jobs:
 
   api-postman-e2e:
     name: Postman API 自动化、并发竞态与协议集成验收
-    needs: postgres-redis
     runs-on: ubuntu-latest
     timeout-minutes: 20
     services:
