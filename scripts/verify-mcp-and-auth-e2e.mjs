@@ -30,6 +30,7 @@ function parseArgs(argv) {
 }
 
 function findPostgresContainer() {
+  if (process.env.DATABASE_DSN) return '__dsn__';
   const out = execSync('docker ps --format "{{.Names}}"', { encoding: 'utf8' });
   const name = out.split(/\r?\n/).map((s) => s.trim()).find((s) => s.includes('postgres'));
   if (!name) throw new Error('No running postgres docker container found');
@@ -37,6 +38,14 @@ function findPostgresContainer() {
 }
 
 function execSQL(container, sql) {
+  if (container === '__dsn__' || process.env.DATABASE_DSN) {
+    execFileSync('psql', [process.env.DATABASE_DSN, '-v', 'ON_ERROR_STOP=1'], {
+      input: sql,
+      encoding: 'utf8',
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    return;
+  }
   execFileSync('docker', [
     'exec', '-i', container,
     'sh', '-c', 'psql -v ON_ERROR_STOP=1 -U "${POSTGRES_USER:-postgres}" -d "${POSTGRES_DB:-inklore}"',

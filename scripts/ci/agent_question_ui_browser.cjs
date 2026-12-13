@@ -202,7 +202,7 @@ async function widthFits(page, selector = '[role="dialog"]') {
     const policy = await get(admin, "/v1/llm/task-policies/" + fixture.policy_id);
     assert.equal(policy.version, 3); assert.equal(policy.max_output_tokens, 896);
     await admin.page.getByRole("tab", { name: "运行诊断", exact: true }).click();
-    await admin.page.getByRole("button", { name: new RegExp(multiple.run_id) }).click();
+    await admin.page.getByRole("row").filter({ hasText: multiple.run_id }).getByRole("button", { name: "下钻审计", exact: true }).click();
     await admin.page.getByText("节点数:", { exact: true }).waitFor();
     await admin.page.getByText("未知：尚无可核验的计费回执", { exact: true }).waitFor();
     const content = await admin.page.locator("#root").innerText();

@@ -79,8 +79,10 @@ async function disabledLogin(browser, audience) {
   const capability = await pending;
   assert.equal(capability.status(), 200);
   assert.equal((await capability.json()).data.enabled, false);
-  await page.getByText("邮箱验证码服务尚未启用，请先使用密码登录", { exact: true }).waitFor();
-  assert.ok(await page.getByRole("button", { name: "验证码登录", exact: true }).isDisabled());
+  const codeTab = page.getByRole("button", { name: "验证码登录", exact: true });
+  await codeTab.waitFor();
+  assert.equal(await codeTab.getAttribute("title"), "邮箱验证码服务尚未启用，请先使用密码登录");
+  assert.ok(await codeTab.isDisabled());
   assert.ok(await page.getByRole("button", { name: "密码登录", exact: true }).isEnabled());
   assert.ok(await page.locator('input[type="password"]').isEnabled());
   assert.equal(await page.getByRole("button", { name: "忘记密码？", exact: true }).count(), 0);
