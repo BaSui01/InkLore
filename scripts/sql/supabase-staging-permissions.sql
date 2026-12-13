@@ -8,8 +8,8 @@ BEGIN
   IF to_regclass('inklore_ci.schema_migrations') IS NULL THEN
     RAISE EXCEPTION 'expected migration metadata in private schema';
   END IF;
-  IF (SELECT count(*) FROM inklore_ci.schema_migrations) <> 17 THEN
-    RAISE EXCEPTION 'expected 17 migrations before staging grants';
+  IF (SELECT count(*) FROM inklore_ci.schema_migrations) <> 21 THEN
+    RAISE EXCEPTION 'expected 21 migrations before staging grants';
   END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='inklore_runtime' AND NOT rolcanlogin) OR
      NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='inklore_retention' AND NOT rolcanlogin) THEN
