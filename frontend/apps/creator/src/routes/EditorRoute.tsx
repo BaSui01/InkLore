@@ -48,6 +48,7 @@ import { EDITOR_FONT_STACKS, useWorkbenchPrefs } from "../features/agent-workben
 import { AgentWorkbench } from "./AgentWorkbench";
 import { EditorSidebar } from "../components/editor/EditorSidebar";
 import { EditorTopBar } from "../components/editor/EditorTopBar";
+import { WritingProgress } from "../components/WritingProgress";
 import { EditorSecondaryModals } from "../components/editor/EditorSecondaryModals";
 import {
   DEFAULT_SIDEBAR_WIDTH,
@@ -2236,6 +2237,11 @@ export function EditorRoute({
             )}
 
             {/* Top Reusable Workspace Document Tabs */}
+            {novel && !accessDenied && !zenMode && (
+              <div className="shrink-0 px-3 sm:px-6 pt-3">
+                <WritingProgress key={novel.id} novel={novel} onChanged={setNovel} />
+              </div>
+            )}
             {!zenMode && effectiveNovelId ? (() => {
               const tabItems: CenterWorkspaceTabMeta[] = [];
               for (const tabSel of centerTabs) {
