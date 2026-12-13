@@ -179,7 +179,7 @@ def main():
     check(replay["id"] == run["id"] and replay["policy_version_id"] == policy["current_version_id"], "Create replay rebound frozen policy")
     request("/v1/agents/runs", 409, "POST", body, creator, uid())
     request("/v1/agents/runs", 400, "POST", {**body, "task_policy_version_id": next_policy["current_version_id"], "task_key": policy["task_key"]}, creator, uid())
-    request("/v1/agents/runs", 400, "POST", {**body, "task_policy_version_id": next_policy["current_version_id"], "model_id": model["id"]}, creator, uid())
+    request("/v1/agents/runs", 400, "POST", {**body, "task_policy_version_id": next_policy["current_version_id"], "model_key": "override-disallowed"}, creator, uid())
     request("/v1/agents/runs/" + run["id"], 404, session=other)
     fresh = request("/v1/agents/runs/" + run["id"], session=creator)
     if fresh["status"] not in ("succeeded", "failed", "cancelled"):
