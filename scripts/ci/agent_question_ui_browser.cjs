@@ -203,8 +203,8 @@ async function widthFits(page, selector = '[role="dialog"]') {
     assert.equal(policy.version, 3); assert.equal(policy.max_output_tokens, 896);
     await admin.page.getByRole("tab", { name: "运行诊断", exact: true }).click();
     await admin.page.getByRole("row").filter({ hasText: multiple.run_id }).getByRole("button", { name: "下钻审计", exact: true }).click();
-    await admin.page.getByText("节点数:", { exact: true }).waitFor();
-    await admin.page.getByText("未知：尚无可核验的计费回执", { exact: true }).waitFor();
+    await admin.page.getByText("节点数", { exact: true }).first().waitFor();
+    await admin.page.getByText("未知：尚无可核验的计费回执", { exact: true }).first().waitFor();
     const content = await admin.page.locator("#root").innerText();
     assert.ok(!content.includes(fixture.source_body) && !content.includes("private fixture instruction") && !content.includes("中文输入用于作者澄清"), "Admin audit leaked owner data");
     assert.equal(await admin.page.getByRole("button", { name: "提交回答并继续" }).count(), 0, "Admin can answer owner question");
