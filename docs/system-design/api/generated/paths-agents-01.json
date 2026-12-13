@@ -657,6 +657,94 @@
     "summary": "读取脱敏运行审计"
    }
   },
+  "/v1/agents/audit/runs/{run_id}/detail": {
+   "parameters": [
+    {
+     "in": "path",
+     "name": "run_id",
+     "required": true,
+     "schema": {
+      "$ref": "../common.json#/components/schemas/UUID"
+     }
+    }
+   ],
+   "get": {
+    "operationId": "agent_get_audit_run_detail",
+    "x-permission": {
+     "audience": "admin",
+     "roles": [
+      "operator",
+      "auditor"
+     ],
+     "scope": "tenant"
+    },
+    "x-use-case": "FR-24 agent.get_audit_run_detail",
+    "x-errors": [],
+    "responses": {
+     "200": {
+      "description": "成功；code=ok，data为领域类型。",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "../common.json#/components/schemas/SuccessMeta"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "../agent-schemas.json#/components/schemas/AuditRunDetail"
+            }
+           },
+           "required": [
+            "data"
+           ]
+          }
+         ]
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "../common.json#/components/responses/BadRequest"
+     },
+     "401": {
+      "$ref": "../common.json#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "../common.json#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "../common.json#/components/responses/NotFound"
+     },
+     "409": {
+      "$ref": "../common.json#/components/responses/Conflict"
+     },
+     "422": {
+      "$ref": "../common.json#/components/responses/ValidationFailed"
+     },
+     "429": {
+      "$ref": "../common.json#/components/responses/TooManyRequests"
+     },
+     "500": {
+      "$ref": "../common.json#/components/responses/InternalError"
+     },
+     "503": {
+      "$ref": "../common.json#/components/responses/Unavailable"
+     }
+    },
+    "summary": "按事件序号分页读取脱敏运行诊断、决策与产物校验信息",
+    "parameters": [
+     {
+      "$ref": "../common.json#/components/parameters/Limit"
+     },
+     {
+      "$ref": "../common.json#/components/parameters/Cursor"
+     }
+    ]
+   }
+  },
   "/v1/agents/builtin-tools": {
    "get": {
     "operationId": "agent_list_builtin_tools",
@@ -1679,270 +1767,6 @@
      }
     },
     "summary": "创建MCP服务"
-   }
-  },
-  "/v1/agents/mcp-servers/{mcp_server_id}": {
-   "parameters": [
-    {
-     "in": "path",
-     "name": "mcp_server_id",
-     "required": true,
-     "schema": {
-      "$ref": "../common.json#/components/schemas/UUID"
-     }
-    }
-   ],
-   "get": {
-    "operationId": "agent_get_mcp_server",
-    "x-permission": {
-     "audience": "admin",
-     "roles": [
-      "operator",
-      "auditor"
-     ],
-     "scope": "tenant"
-    },
-    "x-use-case": "FR-23 agent.get_mcp_server",
-    "x-errors": [],
-    "responses": {
-     "200": {
-      "description": "成功；code=ok，data为领域类型。",
-      "content": {
-       "application/json": {
-        "schema": {
-         "allOf": [
-          {
-           "$ref": "../common.json#/components/schemas/SuccessMeta"
-          },
-          {
-           "type": "object",
-           "properties": {
-            "data": {
-             "$ref": "../agent-schemas.json#/components/schemas/MCPServer"
-            }
-           },
-           "required": [
-            "data"
-           ]
-          }
-         ]
-        }
-       }
-      }
-     },
-     "400": {
-      "$ref": "../common.json#/components/responses/BadRequest"
-     },
-     "401": {
-      "$ref": "../common.json#/components/responses/Unauthorized"
-     },
-     "403": {
-      "$ref": "../common.json#/components/responses/Forbidden"
-     },
-     "404": {
-      "$ref": "../common.json#/components/responses/NotFound"
-     },
-     "409": {
-      "$ref": "../common.json#/components/responses/Conflict"
-     },
-     "422": {
-      "$ref": "../common.json#/components/responses/ValidationFailed"
-     },
-     "429": {
-      "$ref": "../common.json#/components/responses/TooManyRequests"
-     },
-     "500": {
-      "$ref": "../common.json#/components/responses/InternalError"
-     },
-     "503": {
-      "$ref": "../common.json#/components/responses/Unavailable"
-     }
-    },
-    "summary": "读取MCP服务"
-   },
-   "put": {
-    "operationId": "agent_update_mcp_server",
-    "x-permission": {
-     "audience": "admin",
-     "roles": [
-      "operator"
-     ],
-     "scope": "tenant"
-    },
-    "x-use-case": "FR-23 agent.update_mcp_server",
-    "x-errors": [
-     {
-      "code": "agent.version_conflict",
-      "http_status": 409,
-      "recovery": "refresh_then_merge"
-     },
-     {
-      "code": "agent.invalid_configuration",
-      "http_status": 422,
-      "recovery": "fix_input"
-     }
-    ],
-    "parameters": [
-     {
-      "$ref": "../common.json#/components/parameters/IdempotencyKey"
-     }
-    ],
-    "requestBody": {
-     "required": true,
-     "content": {
-      "application/json": {
-       "schema": {
-        "$ref": "../agent-schemas.json#/components/schemas/MCPServerUpdate"
-       }
-      }
-     }
-    },
-    "responses": {
-     "200": {
-      "description": "成功；code=ok，data为领域类型。",
-      "content": {
-       "application/json": {
-        "schema": {
-         "allOf": [
-          {
-           "$ref": "../common.json#/components/schemas/SuccessMeta"
-          },
-          {
-           "type": "object",
-           "properties": {
-            "data": {
-             "$ref": "../agent-schemas.json#/components/schemas/MCPServer"
-            }
-           },
-           "required": [
-            "data"
-           ]
-          }
-         ]
-        }
-       }
-      }
-     },
-     "400": {
-      "$ref": "../common.json#/components/responses/BadRequest"
-     },
-     "401": {
-      "$ref": "../common.json#/components/responses/Unauthorized"
-     },
-     "403": {
-      "$ref": "../common.json#/components/responses/Forbidden"
-     },
-     "404": {
-      "$ref": "../common.json#/components/responses/NotFound"
-     },
-     "409": {
-      "$ref": "../common.json#/components/responses/Conflict"
-     },
-     "422": {
-      "$ref": "../common.json#/components/responses/ValidationFailed"
-     },
-     "429": {
-      "$ref": "../common.json#/components/responses/TooManyRequests"
-     },
-     "500": {
-      "$ref": "../common.json#/components/responses/InternalError"
-     },
-     "503": {
-      "$ref": "../common.json#/components/responses/Unavailable"
-     }
-    },
-    "summary": "更新MCP服务"
-   },
-   "delete": {
-    "operationId": "agent_delete_mcp_server",
-    "x-permission": {
-     "audience": "admin",
-     "roles": [
-      "operator"
-     ],
-     "scope": "tenant"
-    },
-    "x-use-case": "FR-23 agent.delete_mcp_server",
-    "x-errors": [
-     {
-      "code": "agent.version_conflict",
-      "http_status": 409,
-      "recovery": "refresh_then_merge"
-     },
-     {
-      "code": "agent.resource_in_use",
-      "http_status": 409,
-      "recovery": "fix_input"
-     }
-    ],
-    "responses": {
-     "200": {
-      "description": "成功；code=ok，data为领域类型。",
-      "content": {
-       "application/json": {
-        "schema": {
-         "allOf": [
-          {
-           "$ref": "../common.json#/components/schemas/SuccessMeta"
-          },
-          {
-           "type": "object",
-           "properties": {
-            "data": {
-             "$ref": "../agent-schemas.json#/components/schemas/Deleted"
-            }
-           },
-           "required": [
-            "data"
-           ]
-          }
-         ]
-        }
-       }
-      }
-     },
-     "400": {
-      "$ref": "../common.json#/components/responses/BadRequest"
-     },
-     "401": {
-      "$ref": "../common.json#/components/responses/Unauthorized"
-     },
-     "403": {
-      "$ref": "../common.json#/components/responses/Forbidden"
-     },
-     "404": {
-      "$ref": "../common.json#/components/responses/NotFound"
-     },
-     "409": {
-      "$ref": "../common.json#/components/responses/Conflict"
-     },
-     "422": {
-      "$ref": "../common.json#/components/responses/ValidationFailed"
-     },
-     "429": {
-      "$ref": "../common.json#/components/responses/TooManyRequests"
-     },
-     "500": {
-      "$ref": "../common.json#/components/responses/InternalError"
-     },
-     "503": {
-      "$ref": "../common.json#/components/responses/Unavailable"
-     }
-    },
-    "parameters": [
-     {
-      "$ref": "../common.json#/components/parameters/IdempotencyKey"
-     },
-     {
-      "in": "query",
-      "name": "expected_revision",
-      "required": true,
-      "schema": {
-       "$ref": "../common.json#/components/schemas/Revision"
-      }
-     }
-    ],
-    "summary": "删除MCP服务"
    }
   }
  }

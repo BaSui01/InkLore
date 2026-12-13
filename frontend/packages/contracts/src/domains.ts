@@ -895,6 +895,11 @@ export interface AgentAuditRunNode {
 }
 
 export interface AgentAuditRunEvent {
+  node_id?: string;
+  approval_id?: string;
+  decided_by?: string;
+  decision?: string;
+  confidence?: number;
   seq: number;
   event_name: string;
   occurred_at: string;
@@ -912,7 +917,36 @@ export interface AgentAuditRunEvent {
   error_code?: string;
 }
 
+export interface AgentAuditArtifact {
+  id: string;
+  node_id: string;
+  content_hash: string;
+  source_count: number;
+  quality_status?: "passed" | "needs_review";
+  quality_hash?: string;
+}
+
+export interface AgentAuditExecution {
+  id: string;
+  node_id: string;
+  tool_key: string;
+  tool_version_id: string;
+  iteration: number;
+  call_index: number;
+  arguments_hash: string;
+  result_hash?: string;
+  status: string;
+  approval_id?: string;
+  decided_by?: string;
+  decided_at?: string;
+  decision?: string;
+}
+
 export interface AgentAuditRunDetail {
+  artifacts: AgentAuditArtifact[];
+  executions: AgentAuditExecution[];
+  has_more: boolean;
+  next_cursor: string | null;
   run: AgentAuditRun;
   context_assembly?: {
     novel_id?: string;
@@ -1005,7 +1039,25 @@ export interface CreatorPreferencesBundle {
   effective_workspace?: CreatorWorkspacePreferences;
 }
 
+export interface AgentArtifactSource {
+  id: string;
+  source_domain: string;
+  source_type: string;
+  source_id: string;
+  source_revision: number;
+  content_hash: string;
+  node_id: string;
+  invocation_key: string;
+  chunk_index?: number;
+  token_count: number;
+  disposition: "included" | "compressed" | "dropped";
+  memory_kind: string;
+}
+
 export interface ArtifactView {
+  sources?: AgentArtifactSource[];
+  quality_status?: "passed" | "needs_review";
+  quality_hash?: string;
   id: string;
   run_id: string;
   node_id: string;

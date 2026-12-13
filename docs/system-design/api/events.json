@@ -121,8 +121,13 @@
        },
        "delta": {
         "type": "string",
-        "minLength": 1,
-        "maxLength": 4096
+        "maxLength": 200000
+       },
+       "node_id": {
+        "$ref": "./common.json#/components/schemas/UUID"
+       },
+       "parent_node_id": {
+        "$ref": "./common.json#/components/schemas/UUID"
        }
       },
       "required": [
@@ -595,6 +600,24 @@
      },
      {
       "$ref": "#/components/schemas/QuestionAnswered"
+     },
+     {
+      "$ref": "#/components/schemas/DraftDelta"
+     },
+     {
+      "$ref": "#/components/schemas/DraftClosed"
+     },
+     {
+      "$ref": "#/components/schemas/ApprovalDecided"
+     },
+     {
+      "$ref": "#/components/schemas/ToolGuardDecided"
+     },
+     {
+      "$ref": "#/components/schemas/WorkspaceChanged"
+     },
+     {
+      "$ref": "#/components/schemas/RSIEvaluated"
      }
     ]
    },
@@ -766,6 +789,307 @@
      "payload"
     ],
     "x-sse-event-name": "question.answered"
+   },
+   "DraftDelta": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "run_id": {
+      "$ref": "./common.json#/components/schemas/UUID"
+     },
+     "seq": {
+      "$ref": "./common.json#/components/schemas/Revision"
+     },
+     "occurred_at": {
+      "$ref": "./common.json#/components/schemas/Timestamp"
+     },
+     "payload": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "node_id": {
+        "$ref": "./common.json#/components/schemas/UUID"
+       },
+       "parent_node_id": {
+        "$ref": "./common.json#/components/schemas/UUID"
+       },
+       "draft_id": {
+        "type": "string"
+       },
+       "delta": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "node_id",
+       "draft_id",
+       "delta"
+      ]
+     }
+    },
+    "required": [
+     "run_id",
+     "seq",
+     "occurred_at",
+     "payload"
+    ],
+    "x-sse-event-name": "draft.delta"
+   },
+   "DraftClosed": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "run_id": {
+      "$ref": "./common.json#/components/schemas/UUID"
+     },
+     "seq": {
+      "$ref": "./common.json#/components/schemas/Revision"
+     },
+     "occurred_at": {
+      "$ref": "./common.json#/components/schemas/Timestamp"
+     },
+     "payload": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "node_id": {
+        "$ref": "./common.json#/components/schemas/UUID"
+       },
+       "parent_node_id": {
+        "$ref": "./common.json#/components/schemas/UUID"
+       },
+       "draft_id": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "node_id",
+       "draft_id"
+      ]
+     }
+    },
+    "required": [
+     "run_id",
+     "seq",
+     "occurred_at",
+     "payload"
+    ],
+    "x-sse-event-name": "draft.closed"
+   },
+   "ApprovalDecided": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "run_id": {
+      "$ref": "./common.json#/components/schemas/UUID"
+     },
+     "seq": {
+      "$ref": "./common.json#/components/schemas/Revision"
+     },
+     "occurred_at": {
+      "$ref": "./common.json#/components/schemas/Timestamp"
+     },
+     "payload": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "node_id": {
+        "$ref": "./common.json#/components/schemas/UUID"
+       },
+       "approval_id": {
+        "$ref": "./common.json#/components/schemas/UUID"
+       },
+       "status": {
+        "type": "string",
+        "enum": [
+         "consumed",
+         "rejected",
+         "expired",
+         "cancelled"
+        ]
+       },
+       "decided_by": {
+        "$ref": "./common.json#/components/schemas/UUID"
+       },
+       "decided_at": {
+        "$ref": "./common.json#/components/schemas/Timestamp"
+       }
+      },
+      "required": [
+       "node_id",
+       "approval_id",
+       "status",
+       "decided_at"
+      ]
+     }
+    },
+    "required": [
+     "run_id",
+     "seq",
+     "occurred_at",
+     "payload"
+    ],
+    "x-sse-event-name": "approval.decided"
+   },
+   "ToolGuardDecided": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "run_id": {
+      "$ref": "./common.json#/components/schemas/UUID"
+     },
+     "seq": {
+      "$ref": "./common.json#/components/schemas/Revision"
+     },
+     "occurred_at": {
+      "$ref": "./common.json#/components/schemas/Timestamp"
+     },
+     "payload": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "node_id": {
+        "$ref": "./common.json#/components/schemas/UUID"
+       },
+       "tool_key": {
+        "type": "string"
+       },
+       "verdict": {
+        "type": "string"
+       },
+       "confidence": {
+        "type": "number"
+       },
+       "reason": {
+        "type": "string"
+       },
+       "source": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "node_id",
+       "tool_key",
+       "verdict",
+       "confidence"
+      ]
+     }
+    },
+    "required": [
+     "run_id",
+     "seq",
+     "occurred_at",
+     "payload"
+    ],
+    "x-sse-event-name": "tool.guard_decided"
+   },
+   "WorkspaceChanged": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "run_id": {
+      "$ref": "./common.json#/components/schemas/UUID"
+     },
+     "seq": {
+      "$ref": "./common.json#/components/schemas/Revision"
+     },
+     "occurred_at": {
+      "$ref": "./common.json#/components/schemas/Timestamp"
+     },
+     "payload": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "node_id": {
+        "$ref": "./common.json#/components/schemas/UUID"
+       },
+       "novel_id": {
+        "$ref": "./common.json#/components/schemas/UUID"
+       },
+       "resource_id": {
+        "$ref": "./common.json#/components/schemas/UUID"
+       },
+       "resource_type": {
+        "type": "string"
+       },
+       "action": {
+        "type": "string"
+       },
+       "title": {
+        "type": "string"
+       },
+       "summary": {
+        "type": "string"
+       },
+       "tool_key": {
+        "type": "string"
+       },
+       "revision": {
+        "type": "integer"
+       }
+      },
+      "required": [
+       "resource_type",
+       "action"
+      ]
+     }
+    },
+    "required": [
+     "run_id",
+     "seq",
+     "occurred_at",
+     "payload"
+    ],
+    "x-sse-event-name": "workspace.changed"
+   },
+   "RSIEvaluated": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "run_id": {
+      "$ref": "./common.json#/components/schemas/UUID"
+     },
+     "seq": {
+      "$ref": "./common.json#/components/schemas/Revision"
+     },
+     "occurred_at": {
+      "$ref": "./common.json#/components/schemas/Timestamp"
+     },
+     "payload": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "node_id": {
+        "$ref": "./common.json#/components/schemas/UUID"
+       },
+       "round": {
+        "type": "integer"
+       },
+       "score": {
+        "type": "integer"
+       },
+       "passed": {
+        "type": "boolean"
+       },
+       "refined": {
+        "type": "boolean"
+       }
+      },
+      "required": [
+       "node_id",
+       "round",
+       "score",
+       "passed"
+      ]
+     }
+    },
+    "required": [
+     "run_id",
+     "seq",
+     "occurred_at",
+     "payload"
+    ],
+    "x-sse-event-name": "rsi.evaluated"
    }
   }
  }

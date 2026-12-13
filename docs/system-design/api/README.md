@@ -4,7 +4,7 @@
 
 | 分组 | 操作数 | 明细 |
 | --- | ---: | --- |
-| agents | 41 | [agents](catalog/agents.md) |
+| agents | 42 | [agents](catalog/agents.md) |
 | auth | 16 | [auth](catalog/auth.md) |
 | compliance | 21 | [compliance](catalog/compliance.md) |
 | content | 38 | [content](catalog/content.md) |

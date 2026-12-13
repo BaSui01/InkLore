@@ -37,6 +37,9 @@
   "/v1/agents/audit/runs/{run_id}": {
    "$ref": "./generated/paths-agents-01.json#/paths/~1v1~1agents~1audit~1runs~1{run_id}"
   },
+  "/v1/agents/audit/runs/{run_id}/detail": {
+   "$ref": "./generated/paths-agents-01.json#/paths/~1v1~1agents~1audit~1runs~1{run_id}~1detail"
+  },
   "/v1/agents/builtin-tools": {
    "$ref": "./generated/paths-agents-01.json#/paths/~1v1~1agents~1builtin-tools"
   },
@@ -65,7 +68,7 @@
    "$ref": "./generated/paths-agents-01.json#/paths/~1v1~1agents~1mcp-servers"
   },
   "/v1/agents/mcp-servers/{mcp_server_id}": {
-   "$ref": "./generated/paths-agents-01.json#/paths/~1v1~1agents~1mcp-servers~1{mcp_server_id}"
+   "$ref": "./generated/paths-agents-02.json#/paths/~1v1~1agents~1mcp-servers~1{mcp_server_id}"
   },
   "/v1/agents/novel-guide": {
    "$ref": "./generated/paths-agents-02.json#/paths/~1v1~1agents~1novel-guide"

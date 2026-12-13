@@ -38,6 +38,34 @@ ALLOW_MEMORY_STORE=false
 
 若密码包含特殊字符，需要在 PostgreSQL URI 中正确进行 URL 编码。生产环境必须配置独立密钥及安全连接参数；以上 `sslmode=disable` 仅供隔离的本地调试。
 
+### 外部 MCP 服务
+
+API 和 Worker 从 `configs/config.yaml` 读取同一份部署名单。`mcp_server.allowed_targets` 缺省或为空时，系统拒绝外部 MCP 发现和调用。以下示例使用保留的测试域名，部署时替换为实际租户 UUID、完整 HTTPS 地址及远端工具名。
+
+```yaml
+mcp_server:
+  allowed_targets:
+    - tenant_id: "11111111-1111-4111-8111-111111111111"
+      endpoint: "https://mcp.example.invalid/agent"
+      tools:
+        lookup_fact:
+          side_effect: read_only
+          max_concurrent: 2
+          per_minute: 30
+        publish_note:
+          side_effect: external
+          max_concurrent: 1
+          per_minute: 5
+```
+
+1. 地址须精确匹配，包含路径和端口，不能包含凭证、查询参数或片段。客户端拒绝重定向。每个工具声明 `read_only` 或 `external`，远端写操作使用 `external` 并要求审批。并发数和滚动一分钟内的准入次数均为正整数，前者不能超过后者。同一租户、目标地址和远程工具名下的别名、版本和 Worker 共享额度。
+2. 示例省略了 `env_ref`，需在管理端用 Secret Store 登记该服务专用的最小权限凭证，并通过部署密钥管理注入至少 32 字节的 `INKLORE_MCP_SECRET_PEPPER`。使用部署绑定时，在目标的 `endpoint` 同级填写专用环境变量名，例如 `env_ref: INKLORE_MCP_LORE_READER`，在管理端选择同一引用，实际值通过受控部署注入。一个变量只允许绑定一个目标。
+3. 应用扩展迁移 `000043_mcp_target_binding` 后，原有服务将停用，旧工具版本不能调用。配置名单并重启 API 和 Worker，然后在管理端重新绑定凭证、启用服务、同步工具，并重新发布引用新工具版本的 Agent 定义。更新服务后修订号会改变，旧工具版本和旧审批不会自动指向新目标。
+
+### Agent 取消通知
+
+每个 Worker 为 PostgreSQL 的 `LISTEN inklore_agent_cancel` 保留一个会话。直连数据库或采用会话池时可及时收到已提交的取消通知。Worker 按租户和任务 ID 核验持久状态，并在活动执行期间每秒检查一次，以处理通知丢失。关闭 SSE 订阅只会断开事件流。取消持久任务需要调用运行页面的取消操作。
+
 ## 4. DBX 等数据库客户端
 
 需要使用 DBX、psql 或 Redis CLI 时，先在本机客户端或密钥管理器中配置连接。客户端私有数据库、连接 ID、加密凭据文件与真实主机映射不得进入 Git。

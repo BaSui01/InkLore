@@ -10,6 +10,9 @@ import { Seq } from "./types";
 /** 智能体生成流事件类型联合 */
 export type RunEventType =
   | "run.started"
+  | "draft.delta"
+  | "draft.closed"
+  | "approval.decided"
   | "text.delta"
   | "reasoning.summary"
   | "tool.started"
@@ -170,6 +173,9 @@ export interface RunCancelledPayload {
 /** 事件载荷判别映射表 */
 export interface RunEventPayloadMap {
   "run.started": RunStartedPayload;
+  "draft.delta": { draft_id: string; node_id: string; parent_node_id?: string; delta: string };
+  "draft.closed": { draft_id: string; node_id: string; parent_node_id?: string };
+  "approval.decided": { approval_id: string; node_id: string; status: string; decided_by?: string; decided_at: string };
   "text.delta": TextDeltaPayload;
   "reasoning.summary": ReasoningSummaryPayload;
   "tool.started": ToolStartedPayload;

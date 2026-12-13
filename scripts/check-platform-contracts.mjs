@@ -31,11 +31,13 @@ const authI18n = splitZhEnFile('frontend/packages/i18n/src/locales/auth.ts', 'ex
 const errorsI18n = splitZhEnFile('frontend/packages/i18n/src/locales/errors.ts', 'export const errorsZhCN', 'export const errorsEnUS');
 const zhErrorKeys = new Set([
   ...extractI18nErrorKeys('frontend/packages/i18n/src/locales/core-zh-CN.ts'),
+  ...extractI18nErrorKeys('frontend/packages/i18n/src/locales/zh-CN.ts'),
   ...authI18n.zh,
   ...errorsI18n.zh,
 ]);
 const enErrorKeys = new Set([
   ...extractI18nErrorKeys('frontend/packages/i18n/src/locales/core-en-US.ts'),
+  ...extractI18nErrorKeys('frontend/packages/i18n/src/locales/en-US.ts'),
   ...authI18n.en,
   ...errorsI18n.en,
 ]);
