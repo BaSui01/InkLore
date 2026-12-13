@@ -196,6 +196,7 @@ export const ModelCapabilityCascade: React.FC<ModelCapabilityCascadeProps> = ({
         ref={triggerRef}
         type="button"
         disabled={disabled}
+        aria-haspopup="listbox"
         aria-expanded={open}
         aria-invalid={selectionInvalid || undefined}
         title={
