@@ -14,6 +14,63 @@ import (
 	openapi_types "github.com/oapi-codegen/runtime/types"
 )
 
+// Defines values for AgentArtifactSourceDisposition.
+const (
+	Compressed AgentArtifactSourceDisposition = "compressed"
+	Dropped    AgentArtifactSourceDisposition = "dropped"
+	Included   AgentArtifactSourceDisposition = "included"
+)
+
+// Valid indicates whether the value is a known member of the AgentArtifactSourceDisposition enum.
+func (e AgentArtifactSourceDisposition) Valid() bool {
+	switch e {
+	case Compressed:
+		return true
+	case Dropped:
+		return true
+	case Included:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AnsweredQuestionStatus.
+const (
+	AnsweredQuestionStatusAnswered AnsweredQuestionStatus = "answered"
+)
+
+// Valid indicates whether the value is a known member of the AnsweredQuestionStatus enum.
+func (e AnsweredQuestionStatus) Valid() bool {
+	switch e {
+	case AnsweredQuestionStatusAnswered:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ApprovalSideEffect.
+const (
+	ApprovalSideEffectExternal      ApprovalSideEffect = "external"
+	ApprovalSideEffectReadOnly      ApprovalSideEffect = "read_only"
+	ApprovalSideEffectTransactional ApprovalSideEffect = "transactional"
+)
+
+// Valid indicates whether the value is a known member of the ApprovalSideEffect enum.
+func (e ApprovalSideEffect) Valid() bool {
+	switch e {
+	case ApprovalSideEffectExternal:
+		return true
+	case ApprovalSideEffectReadOnly:
+		return true
+	case ApprovalSideEffectTransactional:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ApprovalStatus.
 const (
 	ApprovalStatusCancelled ApprovalStatus = "cancelled"
@@ -65,6 +122,42 @@ func (e ArtifactKind) Valid() bool {
 	case ArtifactKindRewriteSuggestion:
 		return true
 	case ArtifactKindWorldviewSuggestion:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ArtifactQualityStatus.
+const (
+	ArtifactQualityStatusNeedsReview ArtifactQualityStatus = "needs_review"
+	ArtifactQualityStatusPassed      ArtifactQualityStatus = "passed"
+)
+
+// Valid indicates whether the value is a known member of the ArtifactQualityStatus enum.
+func (e ArtifactQualityStatus) Valid() bool {
+	switch e {
+	case ArtifactQualityStatusNeedsReview:
+		return true
+	case ArtifactQualityStatusPassed:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AuditArtifactQualityStatus.
+const (
+	AuditArtifactQualityStatusNeedsReview AuditArtifactQualityStatus = "needs_review"
+	AuditArtifactQualityStatusPassed      AuditArtifactQualityStatus = "passed"
+)
+
+// Valid indicates whether the value is a known member of the AuditArtifactQualityStatus enum.
+func (e AuditArtifactQualityStatus) Valid() bool {
+	switch e {
+	case AuditArtifactQualityStatusNeedsReview:
+		return true
+	case AuditArtifactQualityStatusPassed:
 		return true
 	default:
 		return false
@@ -848,6 +941,21 @@ func (e AgentGetAuditRun200JSONResponseBodyCode) Valid() bool {
 	}
 }
 
+// Defines values for AgentGetAuditRunDetail200JSONResponseBodyCode.
+const (
+	AgentGetAuditRunDetail200JSONResponseBodyCodeOk AgentGetAuditRunDetail200JSONResponseBodyCode = "ok"
+)
+
+// Valid indicates whether the value is a known member of the AgentGetAuditRunDetail200JSONResponseBodyCode enum.
+func (e AgentGetAuditRunDetail200JSONResponseBodyCode) Valid() bool {
+	switch e {
+	case AgentGetAuditRunDetail200JSONResponseBodyCodeOk:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for AgentListBuiltinTools200JSONResponseBodyCode.
 const (
 	AgentListBuiltinTools200JSONResponseBodyCodeOk AgentListBuiltinTools200JSONResponseBodyCode = "ok"
@@ -1298,26 +1406,100 @@ func (e AgentUpdateWorkflow200JSONResponseBodyCode) Valid() bool {
 	}
 }
 
+// AgentArtifactSource defines model for AgentArtifactSource.
+type AgentArtifactSource struct {
+	ChunkIndex      *int                           `json:"chunk_index,omitempty"`
+	ContentHash     string                         `json:"content_hash"`
+	CreatedAt       *Timestamp                     `json:"created_at,omitempty"`
+	Disposition     AgentArtifactSourceDisposition `json:"disposition"`
+	Estimated       bool                           `json:"estimated"`
+	Id              UUID                           `json:"id"`
+	InvocationKey   string                         `json:"invocation_key"`
+	MemoryKind      string                         `json:"memory_kind"`
+	MemoryParentIds *[]UUID                        `json:"memory_parent_ids,omitempty"`
+	NodeId          UUID                           `json:"node_id"`
+	RunId           UUID                           `json:"run_id"`
+	SourceDomain    string                         `json:"source_domain"`
+	SourceId        UUID                           `json:"source_id"`
+	SourceRevision  int                            `json:"source_revision"`
+	SourceType      string                         `json:"source_type"`
+	TenantId        UUID                           `json:"tenant_id"`
+	TokenCount      int                            `json:"token_count"`
+	UpdatedAt       *Timestamp                     `json:"updated_at,omitempty"`
+}
+
+// AgentArtifactSourceDisposition defines model for AgentArtifactSource.Disposition.
+type AgentArtifactSourceDisposition string
+
+// AnsweredQuestion defines model for AnsweredQuestion.
+type AnsweredQuestion struct {
+	Answer         AnsweredQuestion_Answer `json:"answer"`
+	AnsweredAt     *time.Time              `json:"answered_at"`
+	ContextSummary string                  `json:"context_summary"`
+	HelpKey        string                  `json:"help_key"`
+	Id             UUID                    `json:"id"`
+	NodeId         UUID                    `json:"node_id"`
+	Options        []QuestionOption        `json:"options"`
+	ResponseSchema map[string]interface{}  `json:"response_schema"`
+	RunId          UUID                    `json:"run_id"`
+	Status         AnsweredQuestionStatus  `json:"status"`
+	TitleKey       string                  `json:"title_key"`
+}
+
+// AnsweredQuestionAnswer0 defines model for AnsweredQuestion.Answer.0.
+type AnsweredQuestionAnswer0 = string
+
+// AnsweredQuestionAnswer1 defines model for AnsweredQuestion.Answer.1.
+type AnsweredQuestionAnswer1 = []string
+
+// AnsweredQuestionAnswer2 defines model for AnsweredQuestion.Answer.2.
+type AnsweredQuestionAnswer2 map[string]AnsweredQuestion_Answer_2_AdditionalProperties
+
+// AnsweredQuestionAnswer20 defines model for AnsweredQuestion.Answer.2.0.
+type AnsweredQuestionAnswer20 = string
+
+// AnsweredQuestionAnswer21 defines model for AnsweredQuestion.Answer.2.1.
+type AnsweredQuestionAnswer21 = []string
+
+// AnsweredQuestion_Answer_2_AdditionalProperties defines model for AnsweredQuestion.Answer.2.AdditionalProperties.
+type AnsweredQuestion_Answer_2_AdditionalProperties struct {
+	union json.RawMessage
+}
+
+// AnsweredQuestion_Answer defines model for AnsweredQuestion.Answer.
+type AnsweredQuestion_Answer struct {
+	union json.RawMessage
+}
+
+// AnsweredQuestionStatus defines model for AnsweredQuestion.Status.
+type AnsweredQuestionStatus string
+
 // Approval defines model for Approval.
 type Approval struct {
 	ArgumentsHash string `json:"arguments_hash"`
 
 	// ArgumentsJson 冻结工具参数的规范JSON文本，仅本人可读，依据注册Schema解释。
-	ArgumentsJson  string         `json:"arguments_json"`
-	CreatedAt      Timestamp      `json:"created_at"`
-	DecidedAt      Timestamp      `json:"decided_at"`
-	DecisionReason string         `json:"decision_reason"`
-	ExpiresAt      Timestamp      `json:"expires_at"`
-	Id             UUID           `json:"id"`
-	NodeId         UUID           `json:"node_id"`
-	OwnerUserId    UUID           `json:"owner_user_id"`
-	Revision       Revision       `json:"revision"`
-	RunId          UUID           `json:"run_id"`
-	SourceRevision Revision       `json:"source_revision"`
-	Status         ApprovalStatus `json:"status"`
-	ToolVersionId  UUID           `json:"tool_version_id"`
-	UpdatedAt      Timestamp      `json:"updated_at"`
+	ArgumentsJson  string             `json:"arguments_json"`
+	CreatedAt      Timestamp          `json:"created_at"`
+	DecidedAt      Timestamp          `json:"decided_at"`
+	DecisionReason string             `json:"decision_reason"`
+	ExpiresAt      Timestamp          `json:"expires_at"`
+	Id             UUID               `json:"id"`
+	NodeId         UUID               `json:"node_id"`
+	OwnerUserId    UUID               `json:"owner_user_id"`
+	Revision       Revision           `json:"revision"`
+	RunId          UUID               `json:"run_id"`
+	SideEffect     ApprovalSideEffect `json:"side_effect"`
+	SourceRevision Revision           `json:"source_revision"`
+	Status         ApprovalStatus     `json:"status"`
+	ToolKey        string             `json:"tool_key"`
+	ToolTitle      string             `json:"tool_title"`
+	ToolVersionId  UUID               `json:"tool_version_id"`
+	UpdatedAt      Timestamp          `json:"updated_at"`
 }
+
+// ApprovalSideEffect defines model for Approval.SideEffect.
+type ApprovalSideEffect string
 
 // ApprovalStatus defines model for Approval.Status.
 type ApprovalStatus string
@@ -1339,28 +1521,115 @@ type ApprovalPage struct {
 
 // Artifact defines model for Artifact.
 type Artifact struct {
-	ContentHash      string       `json:"content_hash"`
-	CreatedAt        Timestamp    `json:"created_at"`
-	FileId           UUID         `json:"file_id"`
-	Id               UUID         `json:"id"`
-	IsPartial        bool         `json:"is_partial"`
-	Kind             ArtifactKind `json:"kind"`
-	NodeId           UUID         `json:"node_id"`
-	RunId            UUID         `json:"run_id"`
-	SourceRevision   Revision     `json:"source_revision"`
-	TargetResourceId UUID         `json:"target_resource_id"`
-	TextContent      string       `json:"text_content"`
-	UpdatedAt        Timestamp    `json:"updated_at"`
+	ContentHash      string                 `json:"content_hash"`
+	CreatedAt        Timestamp              `json:"created_at"`
+	FileId           UUID                   `json:"file_id"`
+	Id               UUID                   `json:"id"`
+	IsPartial        bool                   `json:"is_partial"`
+	Kind             ArtifactKind           `json:"kind"`
+	NodeId           UUID                   `json:"node_id"`
+	QualityHash      *string                `json:"quality_hash,omitempty"`
+	QualityStatus    *ArtifactQualityStatus `json:"quality_status,omitempty"`
+	RunId            UUID                   `json:"run_id"`
+	SourceRevision   Revision               `json:"source_revision"`
+	Sources          *[]AgentArtifactSource `json:"sources,omitempty"`
+	TargetResourceId UUID                   `json:"target_resource_id"`
+	TextContent      string                 `json:"text_content"`
+	UpdatedAt        Timestamp              `json:"updated_at"`
 }
 
 // ArtifactKind defines model for Artifact.Kind.
 type ArtifactKind string
+
+// ArtifactQualityStatus defines model for Artifact.QualityStatus.
+type ArtifactQualityStatus string
 
 // ArtifactPage defines model for ArtifactPage.
 type ArtifactPage struct {
 	HasMore    bool       `json:"has_more"`
 	Items      []Artifact `json:"items"`
 	NextCursor string     `json:"next_cursor"`
+}
+
+// AuditArtifact defines model for AuditArtifact.
+type AuditArtifact struct {
+	ContentHash   string                      `json:"content_hash"`
+	Id            UUID                        `json:"id"`
+	NodeId        UUID                        `json:"node_id"`
+	QualityHash   *string                     `json:"quality_hash,omitempty"`
+	QualityStatus *AuditArtifactQualityStatus `json:"quality_status,omitempty"`
+	SourceCount   int                         `json:"source_count"`
+}
+
+// AuditArtifactQualityStatus defines model for AuditArtifact.QualityStatus.
+type AuditArtifactQualityStatus string
+
+// AuditEvent defines model for AuditEvent.
+type AuditEvent struct {
+	Action       *string   `json:"action,omitempty"`
+	ApprovalId   *UUID     `json:"approval_id,omitempty"`
+	Confidence   *float32  `json:"confidence,omitempty"`
+	CostMicros   *int      `json:"cost_micros,omitempty"`
+	DecidedBy    *UUID     `json:"decided_by,omitempty"`
+	Decision     *string   `json:"decision,omitempty"`
+	DurationMs   *int      `json:"duration_ms,omitempty"`
+	ErrorCode    *string   `json:"error_code,omitempty"`
+	EventName    string    `json:"event_name"`
+	InputTokens  *int      `json:"input_tokens,omitempty"`
+	ModelUsed    *string   `json:"model_used,omitempty"`
+	NodeId       *UUID     `json:"node_id,omitempty"`
+	OccurredAt   Timestamp `json:"occurred_at"`
+	OutputTokens *int      `json:"output_tokens,omitempty"`
+	ResourceType *string   `json:"resource_type,omitempty"`
+	RsiRound     *int      `json:"rsi_round,omitempty"`
+	RsiScore     *int      `json:"rsi_score,omitempty"`
+	Seq          int       `json:"seq"`
+	Success      *bool     `json:"success,omitempty"`
+	ToolKey      *string   `json:"tool_key,omitempty"`
+}
+
+// AuditExecution defines model for AuditExecution.
+type AuditExecution struct {
+	ApprovalId    *UUID      `json:"approval_id,omitempty"`
+	ArgumentsHash string     `json:"arguments_hash"`
+	CallIndex     int        `json:"call_index"`
+	DecidedAt     *Timestamp `json:"decided_at,omitempty"`
+	DecidedBy     *UUID      `json:"decided_by,omitempty"`
+	Decision      *string    `json:"decision,omitempty"`
+	Id            UUID       `json:"id"`
+	Iteration     int        `json:"iteration"`
+	NodeId        UUID       `json:"node_id"`
+	ResultHash    *string    `json:"result_hash,omitempty"`
+	Status        string     `json:"status"`
+	ToolKey       string     `json:"tool_key"`
+	ToolVersionId UUID       `json:"tool_version_id"`
+}
+
+// AuditNode defines model for AuditNode.
+type AuditNode struct {
+	Attempt      int        `json:"attempt"`
+	CostMicros   int        `json:"cost_micros"`
+	ErrorCode    *string    `json:"error_code,omitempty"`
+	FinishedAt   *Timestamp `json:"finished_at,omitempty"`
+	Id           UUID       `json:"id"`
+	InputTokens  int        `json:"input_tokens"`
+	Iteration    int        `json:"iteration"`
+	ModelId      *string    `json:"model_id,omitempty"`
+	ModelUsed    *string    `json:"model_used,omitempty"`
+	NodeKey      string     `json:"node_key"`
+	OutputTokens int        `json:"output_tokens"`
+	ParentNodeId *UUID      `json:"parent_node_id,omitempty"`
+	Phase        string     `json:"phase"`
+	Role         string     `json:"role"`
+	RsiRounds    int        `json:"rsi_rounds"`
+	RsiScores    *[]struct {
+		Passed  bool  `json:"passed"`
+		Refined *bool `json:"refined,omitempty"`
+		Round   int   `json:"round"`
+		Score   int   `json:"score"`
+	} `json:"rsi_scores,omitempty"`
+	StartedAt *Timestamp `json:"started_at,omitempty"`
+	Status    string     `json:"status"`
 }
 
 // AuditRun defines model for AuditRun.
@@ -1381,6 +1650,19 @@ type AuditRun struct {
 
 // AuditRunKind defines model for AuditRun.Kind.
 type AuditRunKind string
+
+// AuditRunDetail defines model for AuditRunDetail.
+type AuditRunDetail struct {
+	Artifacts       []AuditArtifact         `json:"artifacts"`
+	ContextAssembly *map[string]interface{} `json:"context_assembly,omitempty"`
+	Events          []AuditEvent            `json:"events"`
+	Executions      []AuditExecution        `json:"executions"`
+	HasMore         bool                    `json:"has_more"`
+	NextCursor      *string                 `json:"next_cursor"`
+	Nodes           []AuditNode             `json:"nodes"`
+	ReceiptCount    int                     `json:"receipt_count"`
+	Run             AuditRun                `json:"run"`
+}
 
 // AuditRunPage defines model for AuditRunPage.
 type AuditRunPage struct {
@@ -1749,6 +2031,20 @@ type QuestionAnswerAnswer0 = string
 // QuestionAnswerAnswer1 defines model for QuestionAnswer.Answer.1.
 type QuestionAnswerAnswer1 = []string
 
+// QuestionAnswerAnswer2 defines model for QuestionAnswer.Answer.2.
+type QuestionAnswerAnswer2 map[string]QuestionAnswer_Answer_2_AdditionalProperties
+
+// QuestionAnswerAnswer20 defines model for QuestionAnswer.Answer.2.0.
+type QuestionAnswerAnswer20 = string
+
+// QuestionAnswerAnswer21 defines model for QuestionAnswer.Answer.2.1.
+type QuestionAnswerAnswer21 = []string
+
+// QuestionAnswer_Answer_2_AdditionalProperties defines model for QuestionAnswer.Answer.2.AdditionalProperties.
+type QuestionAnswer_Answer_2_AdditionalProperties struct {
+	union json.RawMessage
+}
+
 // QuestionAnswer_Answer defines model for QuestionAnswer.Answer.
 type QuestionAnswer_Answer struct {
 	union json.RawMessage
@@ -1820,8 +2116,10 @@ type Resource struct {
 		SourceHash  string `json:"source_hash"`
 		StartOffset int    `json:"start_offset"`
 	} `json:"selection,omitempty"`
-	SourceHash             *string  `json:"source_hash,omitempty"`
+
+	// SelectionScopeVerified True only when original Run scope was persisted, including explicit whole-chapter scope.
 	SelectionScopeVerified *bool    `json:"selection_scope_verified,omitempty"`
+	SourceHash             *string  `json:"source_hash,omitempty"`
 	SourceRevision         Revision `json:"source_revision"`
 }
 
@@ -1833,19 +2131,20 @@ type Revision = int64
 
 // Run 运行由唯一run级platform job调度；所有终态经同一Terminate CAS。实际审批来源变化的409也可伴随已提交failed状态，应重新GET。
 type Run struct {
-	CreatedAt           Timestamp  `json:"created_at"`
-	DeadlineAt          Timestamp  `json:"deadline_at"`
-	DefinitionVersionId UUID       `json:"definition_version_id"`
-	ErrorCode           string     `json:"error_code"`
-	FinishedAt          Timestamp  `json:"finished_at"`
-	Id                  UUID       `json:"id"`
-	Instruction         string     `json:"instruction"`
-	Kind                RunKind    `json:"kind"`
-	Nodes               []Node     `json:"nodes"`
-	OwnerUserId         UUID       `json:"owner_user_id"`
-	PendingQuestions    []Question `json:"pending_questions"`
-	PolicyVersionId     UUID       `json:"policy_version_id"`
-	Resource            Resource   `json:"resource"`
+	AnsweredQuestions   *[]AnsweredQuestion `json:"answered_questions,omitempty"`
+	CreatedAt           Timestamp           `json:"created_at"`
+	DeadlineAt          Timestamp           `json:"deadline_at"`
+	DefinitionVersionId UUID                `json:"definition_version_id"`
+	ErrorCode           string              `json:"error_code"`
+	FinishedAt          Timestamp           `json:"finished_at"`
+	Id                  UUID                `json:"id"`
+	Instruction         string              `json:"instruction"`
+	Kind                RunKind             `json:"kind"`
+	Nodes               []Node              `json:"nodes"`
+	OwnerUserId         UUID                `json:"owner_user_id"`
+	PendingQuestions    []Question          `json:"pending_questions"`
+	PolicyVersionId     UUID                `json:"policy_version_id"`
+	Resource            Resource            `json:"resource"`
 
 	// Retryable 仅提示人工新请求的可能性；未知模型/工具结果固定false，绝不表示可自动重发原run。
 	Retryable bool      `json:"retryable"`
@@ -2093,6 +2392,15 @@ type AgentListAuditRuns200JSONResponseBodyCode string
 
 // AgentGetAuditRun200JSONResponseBodyCode defines parameters for AgentGetAuditRun.
 type AgentGetAuditRun200JSONResponseBodyCode string
+
+// AgentGetAuditRunDetailParams defines parameters for AgentGetAuditRunDetail.
+type AgentGetAuditRunDetailParams struct {
+	Limit  *Limit  `form:"limit,omitempty" json:"limit,omitempty"`
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+}
+
+// AgentGetAuditRunDetail200JSONResponseBodyCode defines parameters for AgentGetAuditRunDetail.
+type AgentGetAuditRunDetail200JSONResponseBodyCode string
 
 // AgentListBuiltinToolsParams defines parameters for AgentListBuiltinTools.
 type AgentListBuiltinToolsParams struct {
@@ -2399,6 +2707,156 @@ type AgentCreateWorkflowJSONRequestBody = WorkflowInput
 // AgentUpdateWorkflowJSONRequestBody defines body for AgentUpdateWorkflow for application/json ContentType.
 type AgentUpdateWorkflowJSONRequestBody = WorkflowUpdate
 
+// AsAnsweredQuestionAnswer20 returns the union data inside the AnsweredQuestion_Answer_2_AdditionalProperties as a AnsweredQuestionAnswer20
+func (t AnsweredQuestion_Answer_2_AdditionalProperties) AsAnsweredQuestionAnswer20() (AnsweredQuestionAnswer20, error) {
+	var body AnsweredQuestionAnswer20
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromAnsweredQuestionAnswer20 overwrites any union data inside the AnsweredQuestion_Answer_2_AdditionalProperties as the provided AnsweredQuestionAnswer20
+func (t *AnsweredQuestion_Answer_2_AdditionalProperties) FromAnsweredQuestionAnswer20(v AnsweredQuestionAnswer20) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeAnsweredQuestionAnswer20 performs a merge with any union data inside the AnsweredQuestion_Answer_2_AdditionalProperties, using the provided AnsweredQuestionAnswer20
+func (t *AnsweredQuestion_Answer_2_AdditionalProperties) MergeAnsweredQuestionAnswer20(v AnsweredQuestionAnswer20) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsAnsweredQuestionAnswer21 returns the union data inside the AnsweredQuestion_Answer_2_AdditionalProperties as a AnsweredQuestionAnswer21
+func (t AnsweredQuestion_Answer_2_AdditionalProperties) AsAnsweredQuestionAnswer21() (AnsweredQuestionAnswer21, error) {
+	var body AnsweredQuestionAnswer21
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromAnsweredQuestionAnswer21 overwrites any union data inside the AnsweredQuestion_Answer_2_AdditionalProperties as the provided AnsweredQuestionAnswer21
+func (t *AnsweredQuestion_Answer_2_AdditionalProperties) FromAnsweredQuestionAnswer21(v AnsweredQuestionAnswer21) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeAnsweredQuestionAnswer21 performs a merge with any union data inside the AnsweredQuestion_Answer_2_AdditionalProperties, using the provided AnsweredQuestionAnswer21
+func (t *AnsweredQuestion_Answer_2_AdditionalProperties) MergeAnsweredQuestionAnswer21(v AnsweredQuestionAnswer21) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+func (t AnsweredQuestion_Answer_2_AdditionalProperties) MarshalJSON() ([]byte, error) {
+	b, err := t.union.MarshalJSON()
+	return b, err
+}
+
+func (t *AnsweredQuestion_Answer_2_AdditionalProperties) UnmarshalJSON(b []byte) error {
+	err := t.union.UnmarshalJSON(b)
+	return err
+}
+
+// AsAnsweredQuestionAnswer0 returns the union data inside the AnsweredQuestion_Answer as a AnsweredQuestionAnswer0
+func (t AnsweredQuestion_Answer) AsAnsweredQuestionAnswer0() (AnsweredQuestionAnswer0, error) {
+	var body AnsweredQuestionAnswer0
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromAnsweredQuestionAnswer0 overwrites any union data inside the AnsweredQuestion_Answer as the provided AnsweredQuestionAnswer0
+func (t *AnsweredQuestion_Answer) FromAnsweredQuestionAnswer0(v AnsweredQuestionAnswer0) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeAnsweredQuestionAnswer0 performs a merge with any union data inside the AnsweredQuestion_Answer, using the provided AnsweredQuestionAnswer0
+func (t *AnsweredQuestion_Answer) MergeAnsweredQuestionAnswer0(v AnsweredQuestionAnswer0) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsAnsweredQuestionAnswer1 returns the union data inside the AnsweredQuestion_Answer as a AnsweredQuestionAnswer1
+func (t AnsweredQuestion_Answer) AsAnsweredQuestionAnswer1() (AnsweredQuestionAnswer1, error) {
+	var body AnsweredQuestionAnswer1
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromAnsweredQuestionAnswer1 overwrites any union data inside the AnsweredQuestion_Answer as the provided AnsweredQuestionAnswer1
+func (t *AnsweredQuestion_Answer) FromAnsweredQuestionAnswer1(v AnsweredQuestionAnswer1) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeAnsweredQuestionAnswer1 performs a merge with any union data inside the AnsweredQuestion_Answer, using the provided AnsweredQuestionAnswer1
+func (t *AnsweredQuestion_Answer) MergeAnsweredQuestionAnswer1(v AnsweredQuestionAnswer1) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsAnsweredQuestionAnswer2 returns the union data inside the AnsweredQuestion_Answer as a AnsweredQuestionAnswer2
+func (t AnsweredQuestion_Answer) AsAnsweredQuestionAnswer2() (AnsweredQuestionAnswer2, error) {
+	var body AnsweredQuestionAnswer2
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromAnsweredQuestionAnswer2 overwrites any union data inside the AnsweredQuestion_Answer as the provided AnsweredQuestionAnswer2
+func (t *AnsweredQuestion_Answer) FromAnsweredQuestionAnswer2(v AnsweredQuestionAnswer2) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeAnsweredQuestionAnswer2 performs a merge with any union data inside the AnsweredQuestion_Answer, using the provided AnsweredQuestionAnswer2
+func (t *AnsweredQuestion_Answer) MergeAnsweredQuestionAnswer2(v AnsweredQuestionAnswer2) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+func (t AnsweredQuestion_Answer) MarshalJSON() ([]byte, error) {
+	b, err := t.union.MarshalJSON()
+	return b, err
+}
+
+func (t *AnsweredQuestion_Answer) UnmarshalJSON(b []byte) error {
+	err := t.union.UnmarshalJSON(b)
+	return err
+}
+
 // AsQuestionAnswer0 returns the union data inside the Question_Answer as a QuestionAnswer0
 func (t Question_Answer) AsQuestionAnswer0() (QuestionAnswer0, error) {
 	var body QuestionAnswer0
@@ -2461,6 +2919,68 @@ func (t *Question_Answer) UnmarshalJSON(b []byte) error {
 	return err
 }
 
+// AsQuestionAnswerAnswer20 returns the union data inside the QuestionAnswer_Answer_2_AdditionalProperties as a QuestionAnswerAnswer20
+func (t QuestionAnswer_Answer_2_AdditionalProperties) AsQuestionAnswerAnswer20() (QuestionAnswerAnswer20, error) {
+	var body QuestionAnswerAnswer20
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromQuestionAnswerAnswer20 overwrites any union data inside the QuestionAnswer_Answer_2_AdditionalProperties as the provided QuestionAnswerAnswer20
+func (t *QuestionAnswer_Answer_2_AdditionalProperties) FromQuestionAnswerAnswer20(v QuestionAnswerAnswer20) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeQuestionAnswerAnswer20 performs a merge with any union data inside the QuestionAnswer_Answer_2_AdditionalProperties, using the provided QuestionAnswerAnswer20
+func (t *QuestionAnswer_Answer_2_AdditionalProperties) MergeQuestionAnswerAnswer20(v QuestionAnswerAnswer20) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsQuestionAnswerAnswer21 returns the union data inside the QuestionAnswer_Answer_2_AdditionalProperties as a QuestionAnswerAnswer21
+func (t QuestionAnswer_Answer_2_AdditionalProperties) AsQuestionAnswerAnswer21() (QuestionAnswerAnswer21, error) {
+	var body QuestionAnswerAnswer21
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromQuestionAnswerAnswer21 overwrites any union data inside the QuestionAnswer_Answer_2_AdditionalProperties as the provided QuestionAnswerAnswer21
+func (t *QuestionAnswer_Answer_2_AdditionalProperties) FromQuestionAnswerAnswer21(v QuestionAnswerAnswer21) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeQuestionAnswerAnswer21 performs a merge with any union data inside the QuestionAnswer_Answer_2_AdditionalProperties, using the provided QuestionAnswerAnswer21
+func (t *QuestionAnswer_Answer_2_AdditionalProperties) MergeQuestionAnswerAnswer21(v QuestionAnswerAnswer21) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+func (t QuestionAnswer_Answer_2_AdditionalProperties) MarshalJSON() ([]byte, error) {
+	b, err := t.union.MarshalJSON()
+	return b, err
+}
+
+func (t *QuestionAnswer_Answer_2_AdditionalProperties) UnmarshalJSON(b []byte) error {
+	err := t.union.UnmarshalJSON(b)
+	return err
+}
+
 // AsQuestionAnswerAnswer0 returns the union data inside the QuestionAnswer_Answer as a QuestionAnswerAnswer0
 func (t QuestionAnswer_Answer) AsQuestionAnswerAnswer0() (QuestionAnswerAnswer0, error) {
 	var body QuestionAnswerAnswer0
@@ -2503,6 +3023,32 @@ func (t *QuestionAnswer_Answer) FromQuestionAnswerAnswer1(v QuestionAnswerAnswer
 
 // MergeQuestionAnswerAnswer1 performs a merge with any union data inside the QuestionAnswer_Answer, using the provided QuestionAnswerAnswer1
 func (t *QuestionAnswer_Answer) MergeQuestionAnswerAnswer1(v QuestionAnswerAnswer1) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsQuestionAnswerAnswer2 returns the union data inside the QuestionAnswer_Answer as a QuestionAnswerAnswer2
+func (t QuestionAnswer_Answer) AsQuestionAnswerAnswer2() (QuestionAnswerAnswer2, error) {
+	var body QuestionAnswerAnswer2
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromQuestionAnswerAnswer2 overwrites any union data inside the QuestionAnswer_Answer as the provided QuestionAnswerAnswer2
+func (t *QuestionAnswer_Answer) FromQuestionAnswerAnswer2(v QuestionAnswerAnswer2) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeQuestionAnswerAnswer2 performs a merge with any union data inside the QuestionAnswer_Answer, using the provided QuestionAnswerAnswer2
+func (t *QuestionAnswer_Answer) MergeQuestionAnswerAnswer2(v QuestionAnswerAnswer2) error {
 	b, err := json.Marshal(v)
 	if err != nil {
 		return err
@@ -2634,6 +3180,9 @@ type ServerInterface interface {
 	// AgentGetAuditRun 读取脱敏运行审计
 	// (GET /v1/agents/audit/runs/{run_id})
 	AgentGetAuditRun(c *gin.Context, runId UUID)
+	// AgentGetAuditRunDetail 按事件序号分页读取脱敏运行诊断、决策与产物校验信息
+	// (GET /v1/agents/audit/runs/{run_id}/detail)
+	AgentGetAuditRunDetail(c *gin.Context, runId UUID, params AgentGetAuditRunDetailParams)
 	// AgentListBuiltinTools 分页查看已装配的代码内置 Agent 工具（不读取租户配置，不返回版本 ID）
 	// (GET /v1/agents/builtin-tools)
 	AgentListBuiltinTools(c *gin.Context, params AgentListBuiltinToolsParams)
@@ -3002,6 +3551,50 @@ func (siw *ServerInterfaceWrapper) AgentGetAuditRun(c *gin.Context) {
 	}
 
 	siw.Handler.AgentGetAuditRun(c, runId)
+}
+
+// AgentGetAuditRunDetail operation middleware
+func (siw *ServerInterfaceWrapper) AgentGetAuditRunDetail(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "run_id" -------------
+	var runId UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "run_id", c.Param("run_id"), &runId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter run_id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params AgentGetAuditRunDetailParams
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", c.Request.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter limit: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", c.Request.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter cursor: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.AgentGetAuditRunDetail(c, runId, params)
 }
 
 // AgentListBuiltinTools operation middleware
@@ -4422,6 +5015,7 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	router.GET(options.BaseURL+"/v1/agents/artifacts/:artifact_id", wrapper.AgentGetArtifact)
 	router.GET(options.BaseURL+"/v1/agents/audit/runs", wrapper.AgentListAuditRuns)
 	router.GET(options.BaseURL+"/v1/agents/audit/runs/:run_id", wrapper.AgentGetAuditRun)
+	router.GET(options.BaseURL+"/v1/agents/audit/runs/:run_id/detail", wrapper.AgentGetAuditRunDetail)
 	router.GET(options.BaseURL+"/v1/agents/builtin-tools", wrapper.AgentListBuiltinTools)
 	router.GET(options.BaseURL+"/v1/agents/catalog/definitions", wrapper.AgentCatalogDefinitions)
 	router.GET(options.BaseURL+"/v1/agents/catalog/task-policies", wrapper.AgentCatalogTaskPolicies)

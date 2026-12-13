@@ -10,9 +10,9 @@
 
 ### 1.1 InkLore 公开边界
 
-当前 Provider 公开枚举为 `openai`、`deepseek`、`anthropic`、`gemini` 与 `ollama`。管理 API、数据库约束与策略能力需一起核对；本文提及供应商不等于已接入，也不自动扩展公开枚举。
+当前 Provider 公开枚举为 `openai`、`anthropic` 与 `gemini`。所有 LLM 供应商、模型、渠道、端点白名单、嵌入配置与任务模型策略均由管理员在管理端数据库维护，禁止通过环境变量配置任何 LLM 模型或渠道。管理 API、数据库约束与策略能力需一起核对；本文提及供应商不等于已接入，也不自动扩展公开枚举。
 
-`openai_responses`、`gemini_interactions` 与 `gemini_openai` 是基础设施中可识别的内部传输模式，不是新的公开 Provider 值。OpenAI Responses 通过 `LLM_OPENAI_API=responses` 作为 `openai` 的内部选择。若要扩展管理端枚举，应按实际需求评估 API、数据与客户端兼容性，在授权范围内同步契约、实现及验证；不受历史阶段或一律先写 ADR 的要求限制。
+`responses` 与 `interactions` 是基础设施中可识别的内部传输模式，不是新的公开 Provider 值（已移除 `ollama`、`deepseek` 协议、`gemini_openai` 及旧名 `openai_responses`、`gemini_interactions`）。若要扩展管理端枚举，应按实际需求评估 API、数据与客户端兼容性，在授权范围内同步契约、实现及验证；不受历史阶段或一律先写 ADR 的要求限制。
 
 GLM/Z.AI 与 Kimi/Moonshot 的接口在第 10 节保留为此前核验的候选兼容协议。当前枚举没有 `glm` 或 `kimi`，不能据此宣称项目已经有相应的原生 Provider 接入或完成生产验收。
 
@@ -38,13 +38,11 @@ GLM/Z.AI 与 Kimi/Moonshot 的接口在第 10 节保留为此前核验的候选�
 
 | InkLore 路径 | 上游方法 | 鉴权 | 流式载体 | 不能混用的要点 |
 | --- | --- | --- | --- | --- |
-| `openai` | `POST /v1/chat/completions` | `Authorization: Bearer` | SSE，`chat.completion.chunk` | `messages`/`tool_calls` 模型，不是 Responses 的 `input`/`output` |
-| `deepseek` | `POST https://api.deepseek.com/chat/completions` | `Authorization: Bearer` | OpenAI 兼容 SSE | `reasoning_content` 是独立字段，不能伪造成 XML 标签 |
+| OpenAI Chat Completions | `POST /v1/chat/completions` | `Authorization: Bearer` | SSE，`chat.completion.chunk` | `messages`/`tool_calls` 模型，不是 Responses 的 `input`/`output` |
 | `anthropic` | `POST /v1/messages` | `x-api-key` 加 `anthropic-version` | 命名 SSE 事件 | 工具结果是 `user` content block，不是 OpenAI 的 `role: tool` |
 | `gemini` | `POST /v1beta/models/{model}:generateContent` | `x-goog-api-key` 或 API key 查询参数 | `streamGenerateContent?alt=sse` | 仍受支持但已是 legacy；`contents.parts` / `functionCall`，字段采用 camelCase |
-| `ollama` | `{base}/v1/chat/completions` | 本地服务通常可忽略 Bearer 值 | OpenAI 兼容流 | 兼容并不等于支持 OpenAI 全部字段 |
-| OpenAI 内部模式 | `POST /v1/responses` | `Authorization: Bearer` | Responses HTTP SSE | 非公开 Provider 值；不要写成 `/v1/responses` WebSocket |
-| Gemini 内部模式 | `POST /{api_version}/interactions` | `x-goog-api-key` | Interaction SSE | GA 推荐；渠道固定 API version 后使用其当前 schema，`input` / `previous_interaction_id` 与 generateContent 不兼容 |
+| OpenAI 内部模式 (`responses`) | `POST /v1/responses` | `Authorization: Bearer` | Responses HTTP SSE | 非公开 Provider 值；不要写成 `/v1/responses` WebSocket |
+| Gemini 内部模式 (`interactions`) | `POST /{api_version}/interactions` | `x-goog-api-key` | Interaction SSE | GA 推荐；渠道固定 API version 后使用其当前 schema，`input` / `previous_interaction_id` 与 generateContent 不兼容 |
 
 所有上游 URL 均须从受控 Channel 的 endpoint/base URL 解析，并经 SecretRef、TLS 与 SSRF allowlist 校验。本文的官方 URL 不能成为允许任意转发的理由。
 

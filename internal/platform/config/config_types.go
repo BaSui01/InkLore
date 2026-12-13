@@ -15,7 +15,6 @@ type Config struct {
 	StyleLibrary   StyleLibraryConfig   `yaml:"style_library"`
 	SoftDelete     SoftDeleteConfig     `yaml:"soft_delete"`
 	Callback       CallbackConfig       `yaml:"callback"`
-	AgentAuxiliary AgentAuxiliaryConfig `yaml:"agent_auxiliary"`
 	Database       DatabaseConfig       `yaml:"database"`
 	Redis          RedisConfig          `yaml:"redis"`
 	RateLimit      RateLimitConfig      `yaml:"rate_limit"`
@@ -24,10 +23,6 @@ type Config struct {
 	WebSocket      WebSocketConfig      `yaml:"websocket"`
 	Queue          QueueConfig          `yaml:"queue"`
 	ModelRuntime   ModelRuntimeConfig   `yaml:"model_runtime"`
-	// Cutout 抠图与图像分割外部服务配置
-	Cutout CutoutConfig `yaml:"cutout"`
-	// FeishuSync 飞书表格款式数据同步配置
-	FeishuSync FeishuSyncConfig `yaml:"feishu_sync"`
 	// MCPServer 内部 MCP 基础安全配置
 	MCPServer MCPServerConfig `yaml:"mcp_server"`
 	// WebSearch 外部网络检索（Firecrawl / Tavily / Searxng）配置
@@ -67,8 +62,6 @@ type AppConfig struct {
 	HTTPWriteTimeoutSeconds int    `yaml:"http_write_timeout_seconds"`
 	HTTPIdleTimeoutSeconds  int    `yaml:"http_idle_timeout_seconds"`
 	Debug                   bool   `yaml:"debug"`
-	// AllowStressBypass 仅保留旧配置结构兼容；认证中间件不再读取或允许该旁路。
-	AllowStressBypass bool `yaml:"allow_stress_bypass"`
 }
 
 // DatabaseConfig 数据库配置
@@ -250,34 +243,38 @@ type RateLimitConfig struct {
 	AIPerMinute       int      `yaml:"ai_per_minute"`
 }
 
-// CutoutConfig 抠图与图像分割外部服务配置
-type CutoutConfig struct {
-	Enabled        bool   `yaml:"enabled"`
-	WorkerURL      string `yaml:"worker_url"`
-	Model          string `yaml:"model"`
-	AuthToken      string `yaml:"auth_token"`
-	TimeoutSeconds int    `yaml:"timeout_seconds"`
-}
-
-// FeishuSyncConfig 飞书表格款式数据同步配置
-type FeishuSyncConfig struct {
-	AppID     string `yaml:"app_id"`
-	AppSecret string `yaml:"app_secret"`
-	SheetURL  string `yaml:"sheet_url"`
-	SheetName string `yaml:"sheet_name"`
-	SheetKind string `yaml:"sheet_kind"`
-}
-
 // MCPServerConfig 内部 MCP 基础安全与鉴权配置
 type MCPServerConfig struct {
 	SecretKey string `yaml:"secret_key"`
+	// Each external destination is scoped to one tenant. An empty list disables outbound MCP.
+	AllowedTargets []MCPDeploymentTarget `yaml:"allowed_targets"`
 }
 
-// WebSearchConfig 外部网络搜索（Firecrawl / Tavily / Searxng）强类型配置
+type MCPDeploymentTarget struct {
+	TenantID string `yaml:"tenant_id"`
+	Endpoint string `yaml:"endpoint"`
+	// Empty selects Secret Store. A deployment credential cannot be shared across targets.
+	EnvRef string                   `yaml:"env_ref"`
+	Tools  map[string]MCPToolPolicy `yaml:"tools"`
+}
+
+type MCPToolPolicy struct {
+	SideEffect    string `yaml:"side_effect"`
+	MaxConcurrent int    `yaml:"max_concurrent"`
+	PerMinute     int    `yaml:"per_minute"`
+}
+
+// WebSearchConfig 外部网络搜索（Exa / AnySearch / Tavily / Jina / Bocha / Firecrawl 等）强类型配置
 type WebSearchConfig struct {
+	BochaAPIKeys     string `yaml:"bocha_api_keys"`
 	FirecrawlAPIKeys string `yaml:"firecrawl_api_keys"`
 	FirecrawlBaseURL string `yaml:"firecrawl_base_url"`
 	TavilyAPIKeys    string `yaml:"tavily_api_keys"`
+	ExaAPIKeys       string `yaml:"exa_api_keys"`
+	AnySearchAPIKeys string `yaml:"anysearch_api_keys"`
+	JinaAPIKeys      string `yaml:"jina_api_keys"`
+	SerperAPIKeys    string `yaml:"serper_api_keys"`
+	BraveAPIKeys     string `yaml:"brave_api_keys"`
 	SearxngURLs      string `yaml:"searxng_urls"`
 }
 
@@ -296,16 +293,3 @@ type LoggingConfig struct {
 // 模型只按 model_key 声明：运行时到 Provider 注册表（llm_models / llm_providers）
 // 解析出模型 ID 与供应商，保证「配置里写的模型一定是管理端真实存在且启用的模型」，
 // 而不是在上下文压缩运行到一半才发现模型不存在。
-type AuxiliaryTaskConfig struct {
-	Enabled      bool    `yaml:"enabled"`
-	ModelKey     string  `yaml:"model_key"`
-	SystemPrompt string  `yaml:"system_prompt"`
-	UserPrompt   string  `yaml:"user_prompt"`
-	MaxTokens    int     `yaml:"max_tokens"`
-	Temperature  float64 `yaml:"temperature"`
-}
-
-// AgentAuxiliaryConfig 汇总各辅助任务的绑定；目前只有上下文压缩在用。
-type AgentAuxiliaryConfig struct {
-	Compression AuxiliaryTaskConfig `yaml:"compression"`
-}

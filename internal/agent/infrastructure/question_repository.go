@@ -69,16 +69,37 @@ func (r *RunRepositoryPostgres) DatabaseTime(ctx context.Context) (time.Time, er
 	err = db.Raw(`SELECT clock_timestamp()`).Scan(&now).Error
 	return now, err
 }
+func marshalQuestionSchema(schema d.QuestionResponseSchema) ([]byte, error) {
+	if len(schema.Questions) > 0 {
+		copied := make([]d.SubQuestionSpec, len(schema.Questions))
+		copy(copied, schema.Questions)
+		for i := range copied {
+			if copied[i].Options == nil {
+				copied[i].Options = []d.QuestionOption{}
+			}
+		}
+		schema.Questions = copied
+	}
+	return json.Marshal(schema)
+}
+
+func marshalQuestionOptions(options []d.QuestionOption) ([]byte, error) {
+	if options == nil {
+		options = []d.QuestionOption{}
+	}
+	return json.Marshal(options)
+}
+
 func (r *RunRepositoryPostgres) CreateQuestion(ctx context.Context, q *d.Question) error {
 	db, err := r.db(ctx, true)
 	if err != nil {
 		return err
 	}
-	schema, err := json.Marshal(q.ResponseSchema)
+	schema, err := marshalQuestionSchema(q.ResponseSchema)
 	if err != nil {
 		return err
 	}
-	options, err := json.Marshal(q.Options)
+	options, err := marshalQuestionOptions(q.Options)
 	if err != nil {
 		return err
 	}
@@ -115,6 +136,39 @@ func (r *RunRepositoryPostgres) ListOpenQuestions(ctx context.Context, tenantID,
 			return nil, err
 		}
 		result = append(result, *q)
+	}
+	return result, nil
+}
+
+// ListAnsweredQuestions returns resolved clarification questions with submitted answers ordered chronologically.
+func (r *RunRepositoryPostgres) ListAnsweredQuestions(ctx context.Context, tenantID, runID string) ([]d.AnsweredQuestionView, error) {
+	db, err := r.db(ctx, false)
+	if err != nil {
+		return nil, err
+	}
+	var rows []questionRow
+	if err = db.Raw(`SELECT * FROM agent_run_questions WHERE tenant_id=? AND run_id=? AND status='answered' ORDER BY COALESCE(answered_at, created_at),created_at,id`, tenantID, runID).Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	result := make([]d.AnsweredQuestionView, 0, len(rows))
+	for _, row := range rows {
+		q, err := row.domain()
+		if err != nil {
+			return nil, err
+		}
+		ans := q.Answer
+		if len(ans) == 0 {
+			ans = json.RawMessage("null")
+		}
+		result = append(result, d.AnsweredQuestionView{
+			ID:               q.ID,
+			RunID:            q.RunID,
+			NodeID:           q.NodeID,
+			Status:           q.Status,
+			AskQuestionInput: q.AskQuestionInput,
+			AnsweredAt:       q.AnsweredAt,
+			Answer:           ans,
+		})
 	}
 	return result, nil
 }

@@ -9,6 +9,7 @@
 | GET /v1/agents/approvals/{approval_id} | agent_get_approval | FR-17 agent.get_approval | [agent-runs.json](../agent-runs.json) |
 | GET /v1/agents/approvals | agent_list_approvals | FR-17 agent.list_approvals | [agent-runs.json](../agent-runs.json) |
 | GET /v1/agents/artifacts/{artifact_id} | agent_get_artifact | FR-12 agent.get_artifact | [agent-runs.json](../agent-runs.json) |
+| GET /v1/agents/audit/runs/{run_id}/detail | agent_get_audit_run_detail | FR-24 agent.get_audit_run_detail | [agent-admin.json](../agent-admin.json) |
 | GET /v1/agents/audit/runs/{run_id} | agent_get_audit_run | FR-24 agent.get_audit_run | [agent-admin.json](../agent-admin.json) |
 | GET /v1/agents/audit/runs | agent_list_audit_runs | FR-24 agent.list_audit_runs | [agent-admin.json](../agent-admin.json) |
 | GET /v1/agents/builtin-tools | agent_list_builtin_tools | FR-23 agent.list_builtin_tools | [agent-admin.json](../agent-admin.json) |

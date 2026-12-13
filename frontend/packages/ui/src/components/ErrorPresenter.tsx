@@ -18,7 +18,14 @@ import {
   isNetworkError,
   ConflictDetail,
 } from "@inklore/contracts";
-import { useTranslation, StatusDangerIcon, StatusWarningIcon, ActionRefreshIcon, ActionCopyIcon } from "@inklore/i18n";
+import {
+  useTranslation,
+  StatusDangerIcon,
+  StatusWarningIcon,
+  ActionRefreshIcon,
+} from "@inklore/i18n";
+import { cn } from "../utils/cn";
+import { Button, CopyButton } from "./Button";
 
 export interface ErrorPresenterContext {
   operationLabel?: string;
@@ -45,7 +52,6 @@ export function ErrorPresenter({
 }: ErrorPresenterProps) {
   const { t } = useTranslation();
   const [showDiagnostic, setShowDiagnostic] = useState(false);
-  const [copiedDiagnostic, setCopiedDiagnostic] = useState(false);
 
   if (!error) return null;
 
@@ -87,57 +93,61 @@ export function ErrorPresenter({
     return JSON.stringify(diagnostic, null, 2);
   };
 
-  const handleCopyDiagnostic = () => {
-    navigator.clipboard.writeText(getSafeDiagnosticText()).then(() => {
-      setCopiedDiagnostic(true);
-      setTimeout(() => setCopiedDiagnostic(false), 2000);
-    });
+  const variantClasses = {
+    inline: "my-2 p-3 sm:p-3.5 rounded-lg",
+    banner: "my-3 p-4 rounded-xl",
+    dialog: "p-4 rounded-xl",
   };
 
   return (
     <div
       role="alert"
       aria-live="assertive"
-      className={`error-presenter error-presenter-${variant} ${isConflict ? "is-conflict" : ""}`}
-      style={{
-        border: "1px solid var(--status-danger)",
-        backgroundColor: "var(--bg-surface)",
-        borderRadius: "8px",
-        padding: "16px",
-        margin: "12px 0",
-        color: "var(--text-primary)",
-      }}
+      className={cn(
+        "error-presenter border bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs",
+        `error-presenter-${variant}`,
+        variantClasses[variant],
+        isConflict
+          ? "is-conflict border-[var(--status-warning)]/65"
+          : "border-[var(--status-danger)]/65"
+      )}
     >
-      <div style={{ display: "flex", alignItems: "flex-start", gap: "12px" }}>
-        <div style={{ color: "var(--status-danger)", marginTop: "2px" }}>
+      <div className="flex items-start gap-3">
+        <div
+          className={cn(
+            "mt-0.5 shrink-0",
+            isConflict ? "text-[var(--status-warning)]" : "text-[var(--status-danger)]"
+          )}
+        >
           {isConflict ? <StatusWarningIcon size={20} /> : <StatusDangerIcon size={20} />}
         </div>
 
-        <div style={{ flex: 1 }}>
-          <div style={{ fontWeight: 600, fontSize: "15px", marginBottom: "4px" }}>
-            {context?.operationLabel ? `${context.operationLabel}: ${title}` : title}
+        <div className="flex-1 min-w-0">
+          <div className="flex flex-wrap items-center gap-2 mb-1">
+            <span className="font-semibold text-sm sm:text-[15px] leading-snug text-[var(--text-primary)]">
+              {context?.operationLabel ? `${context.operationLabel}: ${title}` : title}
+            </span>
+            {httpStatus > 0 && (
+              <span className="tabular-nums font-mono text-[11px] font-medium px-1.5 py-0.5 rounded bg-[var(--bg-subtle)] text-[var(--text-muted)] border border-[var(--border-subtle)]">
+                {httpStatus}
+              </span>
+            )}
           </div>
 
-          <div style={{ fontSize: "14px", color: "var(--text-secondary)", marginBottom: "8px" }}>
+          <div className="text-sm text-[var(--text-secondary)] leading-relaxed">
             {description}
           </div>
 
           {/* 422 字段级错误摘要 */}
           {fieldErrors.length > 0 && (
-            <div
-              style={{
-                backgroundColor: "var(--bg-subtle)",
-                borderRadius: "6px",
-                padding: "8px 12px",
-                margin: "8px 0",
-                fontSize: "13px",
-              }}
-            >
-              <div style={{ fontWeight: 500, marginBottom: "4px" }}>{t("common.details")}:</div>
-              <ul style={{ margin: 0, paddingLeft: "20px" }}>
+            <div className="mt-2.5 rounded-lg bg-[var(--bg-subtle)] border border-[var(--border-subtle)] px-3 py-2 text-xs sm:text-[13px]">
+              <div className="font-medium text-[var(--text-primary)] mb-1">
+                {t("common.details")}:
+              </div>
+              <ul className="m-0 pl-5 list-disc space-y-0.5 text-[var(--text-secondary)]">
                 {fieldErrors.map((f, idx) => (
                   <li key={idx}>
-                    <strong>{f.field}</strong>: {f.reason}
+                    <strong className="text-[var(--text-primary)]">{f.field}</strong>: {f.reason}
                   </li>
                 ))}
               </ul>
@@ -146,86 +156,51 @@ export function ErrorPresenter({
 
           {/* 409 冲突指引 */}
           {isConflict && (
-            <div style={{ margin: "8px 0", fontSize: "13px", color: "var(--text-muted)" }}>
+            <div className="mt-2 text-xs sm:text-[13px] text-[var(--status-warning)] leading-relaxed">
               {t("errors.content.version_conflict")}
             </div>
           )}
 
           {/* 动作区 */}
-          <div style={{ display: "flex", alignItems: "center", gap: "10px", marginTop: "12px" }}>
+          <div className="flex flex-wrap items-center gap-2 mt-3">
             {isConflict && onResolveConflict && (
-              <button
+              <Button
                 type="button"
-                className="btn btn-primary"
+                variant="primary"
+                size="sm"
                 onClick={() => onResolveConflict(conflicts)}
-                style={{
-                  backgroundColor: "var(--action-primary)",
-                  color: "var(--action-on-primary)",
-                  border: "none",
-                  padding: "6px 14px",
-                  borderRadius: "6px",
-                  cursor: "pointer",
-                  fontSize: "13px",
-                }}
               >
                 {t("diff.title")}
-              </button>
+              </Button>
             )}
 
             {httpStatus === 401 && onLogin && (
-              <button
+              <Button
                 type="button"
-                className="btn btn-primary"
+                variant="primary"
+                size="sm"
                 onClick={onLogin}
-                style={{
-                  backgroundColor: "var(--action-primary)",
-                  color: "var(--action-on-primary)",
-                  border: "none",
-                  padding: "6px 14px",
-                  borderRadius: "6px",
-                  cursor: "pointer",
-                  fontSize: "13px",
-                }}
               >
                 {t("auth.login")}
-              </button>
+              </Button>
             )}
 
             {onRetry && httpStatus !== 401 && httpStatus !== 403 && (
-              <button
+              <Button
                 type="button"
-                className="btn btn-secondary"
+                variant="outline"
+                size="sm"
+                icon={<ActionRefreshIcon size={14} />}
                 onClick={onRetry}
-                style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: "6px",
-                  backgroundColor: "var(--bg-subtle)",
-                  color: "var(--text-primary)",
-                  border: "1px solid var(--border-control)",
-                  padding: "6px 12px",
-                  borderRadius: "6px",
-                  cursor: "pointer",
-                  fontSize: "13px",
-                }}
               >
-                <ActionRefreshIcon size={14} />
                 {t("common.retry")}
-              </button>
+              </Button>
             )}
 
             <button
               type="button"
-              onClick={() => setShowDiagnostic(!showDiagnostic)}
-              style={{
-                background: "none",
-                border: "none",
-                color: "var(--text-muted)",
-                fontSize: "12px",
-                textDecoration: "underline",
-                cursor: "pointer",
-                padding: 0,
-              }}
+              onClick={() => setShowDiagnostic((prev) => !prev)}
+              className="text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)] underline underline-offset-2 cursor-pointer px-1.5 py-1 rounded transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
             >
               {showDiagnostic ? t("common.close") : t("common.details")}
             </button>
@@ -233,37 +208,19 @@ export function ErrorPresenter({
 
           {/* 安全脱敏诊断区 */}
           {showDiagnostic && (
-            <div
-              style={{
-                marginTop: "10px",
-                padding: "10px",
-                backgroundColor: "var(--bg-subtle)",
-                borderRadius: "6px",
-                fontSize: "12px",
-                fontFamily: "monospace",
-              }}
-            >
-              <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "6px" }}>
-                <span style={{ fontWeight: 600 }}>Diagnostic Packet</span>
-                <button
-                  type="button"
-                  onClick={handleCopyDiagnostic}
-                  style={{
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: "4px",
-                    border: "none",
-                    background: "none",
-                    cursor: "pointer",
-                    color: "var(--action-primary)",
-                    fontSize: "12px",
-                  }}
-                >
-                  <ActionCopyIcon size={12} />
-                  {copiedDiagnostic ? t("common.copied") : t("common.copy")}
-                </button>
+            <div className="mt-3 rounded-lg border border-[var(--border-decorative)] bg-[var(--bg-subtle)] p-3 text-xs font-mono">
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <span className="font-semibold text-[var(--text-primary)]">Diagnostic Packet</span>
+                <CopyButton
+                  text={getSafeDiagnosticText()}
+                  size="sm"
+                  variant="ghost"
+                  className="h-7 px-2 text-xs text-[var(--action-primary)]"
+                />
               </div>
-              <pre style={{ margin: 0, whiteSpace: "pre-wrap" }}>{getSafeDiagnosticText()}</pre>
+              <pre className="m-0 whitespace-pre-wrap break-all tabular-nums text-[var(--text-secondary)] leading-relaxed">
+                {getSafeDiagnosticText()}
+              </pre>
             </div>
           )}
         </div>

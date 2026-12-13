@@ -15,7 +15,13 @@ permissions:
   packages: write
 
 jobs:
+  agent-eval:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/agent-eval.yml
+
   image:
+    needs: agent-eval
     name: 构建并推送发布镜像
     runs-on: ubuntu-latest
     steps:

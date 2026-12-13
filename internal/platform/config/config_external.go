@@ -1,50 +1,8 @@
 package config
 
-import (
-	"encoding/json"
-	"fmt"
-	"strings"
-)
-
 // GatewayConfig API gateway external endpoint configuration.
 type GatewayConfig struct {
-	VideoURLPolicies         []GatewayVideoURLPolicyConfig `yaml:"video_url_policies"`
-	AllowedVideoExtensions   []string                      `yaml:"allowed_video_extensions"`
-	AllowedVideoMIMETypes    []string                      `yaml:"allowed_video_mime_types"`
-	AllowedAPIKeys           []string                      `yaml:"allowed_api_keys"`
-	DefaultVideoURLPolicyID  string                        `yaml:"default_video_url_policy_id"`
-	VideoUploadMaxBytes      int64                         `yaml:"video_upload_max_bytes"`
-	VideoDownloadMaxBytes    int64                         `yaml:"video_download_max_bytes"`
-	VideoDownloadTimeoutSecs int                           `yaml:"video_download_timeout_seconds"`
-}
-
-type GatewayVideoURLPolicyConfig struct {
-	AllowedCIDRs        []string `json:"allowed_cidrs" yaml:"allowed_cidrs"`
-	AllowedHosts        []string `json:"allowed_hosts" yaml:"allowed_hosts"`
-	AllowedSchemes      []string `json:"allowed_schemes" yaml:"allowed_schemes"`
-	ID                  string   `json:"id" yaml:"id"`
-	DownloadTimeoutSecs int      `json:"download_timeout_seconds" yaml:"download_timeout_seconds"`
-	MaxSizeBytes        int64    `json:"max_size_bytes" yaml:"max_size_bytes"`
-	AllowLinkLocal      bool     `json:"allow_link_local" yaml:"allow_link_local"`
-	AllowLoopback       bool     `json:"allow_loopback" yaml:"allow_loopback"`
-	AllowPrivateIPs     bool     `json:"allow_private_ips" yaml:"allow_private_ips"`
-	AllowPublicIPs      bool     `json:"allow_public_ips" yaml:"allow_public_ips"`
-}
-
-func parseGatewayVideoURLPolicies(raw string) ([]GatewayVideoURLPolicyConfig, error) {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return nil, nil
-	}
-
-	var policies []GatewayVideoURLPolicyConfig
-	if err := json.Unmarshal([]byte(raw), &policies); err != nil {
-		return nil, fmt.Errorf("parse gateway video url policies: %w", err)
-	}
-	for i := range policies {
-		policies[i].ID = strings.TrimSpace(policies[i].ID)
-	}
-	return policies, nil
+	AllowedAPIKeys []string `yaml:"allowed_api_keys"`
 }
 
 // CDNConfig CDN 配置
@@ -80,18 +38,6 @@ type CallbackConfig struct {
 type BackgroundTaskConfig struct {
 	// 同步图片生成任务默认总截止时间（秒），默认 600
 	ImageGenerationTimeoutSeconds int `yaml:"image_generation_timeout_seconds"`
-	// 异步视频后台轮询是否启用，默认启用
-	VideoPollingEnabled *bool `yaml:"video_polling_enabled"`
-	// 异步视频轮询扫描间隔（秒），默认 3
-	VideoPollingIntervalSeconds int `yaml:"video_polling_interval_seconds"`
-	// 单轮领取任务数，默认 50
-	VideoPollingBatchSize int `yaml:"video_polling_batch_size"`
-	// 异步视频默认总截止时间（秒），默认 1800
-	VideoGenerationTimeoutSeconds int `yaml:"video_generation_timeout_seconds"`
-	// 假完成任务恢复回看窗口（小时），默认 24
-	VideoRecoveryLookbackHours int `yaml:"video_recovery_lookback_hours"`
-	// 多实例轮询租约时长（秒），默认 60
-	VideoPollingLeaseSeconds int `yaml:"video_polling_lease_seconds"`
 	// 统计日报聚合扫描间隔（分钟），默认 15
 	StatsAggregationIntervalMinutes int `yaml:"stats_aggregation_interval_minutes"`
 	// 统计日报回看窗口（天），每次重算最近 N 天，默认 7

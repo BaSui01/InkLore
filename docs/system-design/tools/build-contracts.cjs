@@ -63,6 +63,9 @@ for(const [group,routes] of Object.entries(groups)) {
 }
 write(path.join(api,'openapi.json'),json(entry));
 const common=[
+ ['llm.channel_unavailable',503,'retry_later'],['llm.input_tokens_exceeded',422,'fix_input'],
+ ['llm.output_tokens_exceeded',422,'fix_input'],['llm.vision_not_supported',422,'fix_input'],
+ ['llm.usage_missing',502,'read_status'],
  ['platform.validation_failed',400,'fix_input'],['auth.unauthenticated',401,'reauthenticate'],['auth.forbidden',403,'none'],['platform.resource_not_found',404,'none'],['platform.method_not_allowed',405,'fix_input'],['platform.idempotency_conflict',409,'fix_input'],['platform.operation_in_progress',409,'read_status'],['platform.cursor_invalid',400,'fix_input'],['platform.request_too_large',413,'fix_input'],['platform.internal_error',500,'read_status'],['platform.dependency_unavailable',503,'retry_later'],['agent.event_cursor_expired',410,'read_status'],['agent.event_cursor_invalid',400,'fix_input'],['agent.execution_outcome_unknown',409,'read_status'],['platform.range_invalid',416,'fix_input']
 ].map(([code,http_status,recovery])=>({code,http_status,recovery,message_key:'errors.'+code,operations:['global']}));
 const byCode=new Map(common.map(e=>[e.code,e]));

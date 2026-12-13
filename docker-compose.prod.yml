@@ -3,7 +3,7 @@
 # 数据卷一律带 -prod 后缀（inklore_ai-novel-postgres18-prod / inklore_ai-novel-redis-prod）：
 # 与同目录的 docker-compose.dev.yml 共用 Compose 项目名 inklore，同名卷会让两个编排挂到同一个卷。
 # Redis 旧卷同样保留在磁盘；切换到新卷后限流窗口与并发租约等协调状态重置（Redis 不承载业务数据）。
-# InkLore 生产编排：PostgreSQL 18 (pgvector) + Redis 7 + 应用
+# InkLore 生产编排：PostgreSQL 18 (pgvector) + Redis 8 + 应用
 #
 # 使用：
 #   export POSTGRES_PASSWORD='强密码'

@@ -21,6 +21,7 @@ import (
 	"InkLore/internal/platform/logger"
 	"InkLore/internal/platform/mail"
 	"InkLore/internal/platform/membership"
+	"InkLore/internal/platform/metrics"
 	"InkLore/internal/platform/middleware"
 	"InkLore/internal/platform/notifications"
 	"InkLore/internal/platform/observability"
@@ -49,6 +50,7 @@ type Platform struct {
 	Members                    *membership.Service
 	Audit                      *audit.Store
 	ProjectLogs                *logger.ProjectLogStore
+	Metrics                    *metrics.Registry
 	Cursor                     *cursor.Codec
 	Redis                      *redis.Client
 	CreatorOrigin, AdminOrigin string
@@ -101,20 +103,23 @@ func NewWithConfig(cfg *config.Config) (*App, error) {
 		return nil, err
 	}
 	var limiter identity.LoginLimiter
+	var authCache redis.UniversalClient
 	redisAddress := os.Getenv("REDIS_ADDR")
 	if redisAddress == "" && cfg.Redis.Enabled {
 		redisAddress = cfg.Redis.GetRedisAddr()
 	}
 	if redisAddress != "" {
 		platform.Redis = redis.NewClient(&redis.Options{Addr: redisAddress, Password: os.Getenv("REDIS_PASSWORD"), DB: cfg.Redis.DB, DialTimeout: 500 * time.Millisecond, ReadTimeout: 500 * time.Millisecond, WriteTimeout: 500 * time.Millisecond, MaxRetries: -1})
+		platform.Captcha = captcha.NewServiceWithRedis(platform.Redis)
 		limiter = identity.NewRedisLoginLimiter(platform.Redis)
+		authCache = platform.Redis
 		defer func() {
 			if !success {
 				_ = platform.Redis.Close()
 			}
 		}()
 	}
-	platform.Identity, err = identity.New(manager, identity.Options{JWTKey: []byte(os.Getenv("JWT_SIGNING_KEY")), CSRFKey: []byte(os.Getenv("CSRF_KEY")), Limiter: limiter, OnEvent: identityAudit(platform.Audit)})
+	platform.Identity, err = identity.New(manager, identity.Options{JWTKey: []byte(os.Getenv("JWT_SIGNING_KEY")), CSRFKey: []byte(os.Getenv("CSRF_KEY")), Limiter: limiter, Cache: authCache, OnEvent: identityAudit(platform.Audit)})
 	if err != nil {
 		return nil, err
 	}
@@ -139,7 +144,8 @@ func NewWithConfig(cfg *config.Config) (*App, error) {
 	if err := engine.SetTrustedProxies(cfg.RateLimit.TrustedProxyCIDRs); err != nil {
 		return nil, fmt.Errorf("invalid API trusted proxy CIDRs: %w", err)
 	}
-	engine.Use(middleware.Contract(), middleware.Logger(), middleware.Recovery(), middleware.ContractCORS(origins))
+	application := &App{config: cfg, db: db, router: engine, platform: platform}
+	engine.Use(middleware.Contract(), middleware.Logger(), middleware.Recovery(), middleware.ContractCORSWithOriginCheck(origins, application.isMCPOriginAllowedForCORS))
 	engine.NoRoute(func(c *gin.Context) { response.Fail(c, platformerr.Contract(404, "platform.resource_not_found", nil)) })
 	engine.NoMethod(func(c *gin.Context) {
 		middleware.CompleteAllow(c)
@@ -163,18 +169,19 @@ func NewWithConfig(cfg *config.Config) (*App, error) {
 		}
 		response.OK(c, http.StatusOK, gin.H{"state": state, "database": "ok"})
 	})
-	application := &App{config: cfg, db: db, router: engine, platform: platform}
 	application.registerIdentityRoutes(engine)
+	application.registerProfileRoutes(engine)
 	application.registerMailRoutes(engine)
 	application.registerPasswordRoute(engine)
 	application.registerMembershipRoutes(engine)
-	application.registerAuditRoutes(engine)
-	application.registerProjectLogRoutes(engine)
-	application.registerAuditExportRoute(engine)
+	application.registerUnifiedLogRoutes(engine)
 	if err = application.registerDomainRoutes(engine); err != nil {
 		return nil, err
 	}
 	if err = application.registerPlatformServices(engine); err != nil {
+		return nil, err
+	}
+	if err = application.registerMCPRoutes(engine); err != nil {
 		return nil, err
 	}
 	routes := make([]requestschema.Route, 0, len(engine.Routes()))

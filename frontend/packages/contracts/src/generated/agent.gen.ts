@@ -249,6 +249,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/agents/audit/runs/{run_id}/detail": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: components["schemas"]["UUID"];
+            };
+            cookie?: never;
+        };
+        /** 按事件序号分页读取脱敏运行诊断、决策与产物校验信息 */
+        get: operations["agent_get_audit_run_detail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/agents/novel-guide": {
         parameters: {
             query?: never;
@@ -653,7 +672,7 @@ export interface components {
             resource_type: "chapter" | "novel" | "analysis" | "report" | "rewrite";
             source_revision: components["schemas"]["Revision"];
             source_hash?: string;
-            /** @description True only when a Run's full or selected scope was durably persisted. */
+            /** @description True only when original Run scope was persisted, including explicit whole-chapter scope. */
             selection_scope_verified?: boolean;
             /** @description Unicode码点半开选区；start<end且≤源正文长度，绑定source_revision/hash；省略表示全章。 */
             selection?: {
@@ -841,6 +860,7 @@ export interface components {
             /** @description 仅提示人工新请求的可能性；未知模型/工具结果固定false，绝不表示可自动重发原run。 */
             retryable: boolean;
             pending_questions: components["schemas"]["Question"][];
+            answered_questions?: components["schemas"]["AnsweredQuestion"][];
         };
         RunSummary: {
             id: components["schemas"]["UUID"];
@@ -879,6 +899,10 @@ export interface components {
             node_id: components["schemas"]["UUID"];
             owner_user_id: components["schemas"]["UUID"];
             tool_version_id: components["schemas"]["UUID"];
+            tool_key: string;
+            tool_title: string;
+            /** @enum {string} */
+            side_effect: "read_only" | "transactional" | "external";
             arguments_hash: string;
             /** @description 冻结工具参数的规范JSON文本，仅本人可读，依据注册Schema解释。 */
             arguments_json: string;
@@ -909,6 +933,10 @@ export interface components {
             text_content: string | null;
             file_id: components["schemas"]["UUID"] | null;
             is_partial: boolean;
+            /** @enum {string} */
+            quality_status?: "passed" | "needs_review";
+            quality_hash?: string;
+            sources?: components["schemas"]["AgentArtifactSource"][];
         };
         Deleted: {
             id: components["schemas"]["UUID"];
@@ -951,6 +979,109 @@ export interface components {
             items: components["schemas"]["Artifact"][];
             next_cursor: string | null;
             has_more: boolean;
+        };
+        AgentArtifactSource: {
+            id: components["schemas"]["UUID"];
+            tenant_id: components["schemas"]["UUID"];
+            run_id: components["schemas"]["UUID"];
+            node_id: components["schemas"]["UUID"];
+            source_id: components["schemas"]["UUID"];
+            created_at?: components["schemas"]["Timestamp"];
+            updated_at?: components["schemas"]["Timestamp"];
+            source_domain: string;
+            source_type: string;
+            memory_kind: string;
+            invocation_key: string;
+            source_revision: number;
+            chunk_index?: number;
+            token_count: number;
+            estimated: boolean;
+            content_hash: string;
+            memory_parent_ids?: components["schemas"]["UUID"][];
+            /** @enum {string} */
+            disposition: "included" | "compressed" | "dropped";
+        };
+        AuditArtifact: {
+            id: components["schemas"]["UUID"];
+            node_id: components["schemas"]["UUID"];
+            content_hash: string;
+            source_count: number;
+            /** @enum {string} */
+            quality_status?: "passed" | "needs_review";
+            quality_hash?: string;
+        };
+        AuditExecution: {
+            id: components["schemas"]["UUID"];
+            node_id: components["schemas"]["UUID"];
+            tool_version_id: components["schemas"]["UUID"];
+            approval_id?: components["schemas"]["UUID"];
+            decided_by?: components["schemas"]["UUID"];
+            tool_key: string;
+            status: string;
+            decision?: string;
+            arguments_hash: string;
+            result_hash?: string;
+            decided_at?: components["schemas"]["Timestamp"];
+            iteration: number;
+            call_index: number;
+        };
+        AuditEvent: {
+            seq: number;
+            duration_ms?: number;
+            input_tokens?: number;
+            output_tokens?: number;
+            cost_micros?: number;
+            rsi_round?: number;
+            rsi_score?: number;
+            node_id?: components["schemas"]["UUID"];
+            approval_id?: components["schemas"]["UUID"];
+            decided_by?: components["schemas"]["UUID"];
+            decision?: string;
+            tool_key?: string;
+            event_name: string;
+            resource_type?: string;
+            action?: string;
+            model_used?: string;
+            error_code?: string;
+            occurred_at: components["schemas"]["Timestamp"];
+            success?: boolean;
+            confidence?: number;
+        };
+        AuditNode: {
+            id: components["schemas"]["UUID"];
+            parent_node_id?: components["schemas"]["UUID"];
+            node_key: string;
+            role: string;
+            status: string;
+            phase: string;
+            model_id?: string;
+            model_used?: string;
+            error_code?: string;
+            input_tokens: number;
+            output_tokens: number;
+            cost_micros: number;
+            rsi_rounds: number;
+            iteration: number;
+            attempt: number;
+            started_at?: components["schemas"]["Timestamp"];
+            finished_at?: components["schemas"]["Timestamp"];
+            rsi_scores?: {
+                round: number;
+                score: number;
+                passed: boolean;
+                refined?: boolean;
+            }[];
+        };
+        AuditRunDetail: {
+            run: components["schemas"]["AuditRun"];
+            context_assembly?: Record<string, never>;
+            receipt_count: number;
+            nodes: components["schemas"]["AuditNode"][];
+            events: components["schemas"]["AuditEvent"][];
+            artifacts: components["schemas"]["AuditArtifact"][];
+            executions: components["schemas"]["AuditExecution"][];
+            has_more: boolean;
+            next_cursor: string | null;
         };
         CatalogDefinition: {
             id: components["schemas"]["UUID"];
@@ -1217,7 +1348,9 @@ export interface components {
             expected_revision: components["schemas"]["Revision"];
             /** @enum {number} */
             question_version: 1;
-            answer: string | string[];
+            answer: string | string[] | {
+                [key: string]: string | string[];
+            };
         };
         /** @description 仅白名单标量/有界enum字段；服务端投影去除内部字段，不含远程引用/default/条件/组合schema。 */
         SafeInputSchema: {
@@ -1266,6 +1399,23 @@ export interface components {
             value: string;
             label_key: string;
         };
+        AnsweredQuestion: {
+            id: components["schemas"]["UUID"];
+            run_id: components["schemas"]["UUID"];
+            node_id: components["schemas"]["UUID"];
+            /** @enum {string} */
+            status: "answered";
+            title_key: string;
+            help_key: string;
+            context_summary: string;
+            response_schema: Record<string, never>;
+            options: components["schemas"]["QuestionOption"][];
+            /** Format: date-time */
+            answered_at: string | null;
+            answer: string | string[] | {
+                [key: string]: string | string[];
+            } | null;
+        };
         RunStarted: {
             run_id: components["schemas"]["UUID"];
             seq: components["schemas"]["Revision"];
@@ -1282,6 +1432,8 @@ export interface components {
             payload: {
                 artifact_id: components["schemas"]["UUID"];
                 delta: string;
+                node_id?: components["schemas"]["UUID"];
+                parent_node_id?: components["schemas"]["UUID"];
             };
         };
         ReasoningSummary: {
@@ -1376,7 +1528,7 @@ export interface components {
                 revision: components["schemas"]["Revision"];
             };
         };
-        RunEvent: components["schemas"]["RunStarted"] | components["schemas"]["TextDelta"] | components["schemas"]["ReasoningSummary"] | components["schemas"]["ToolStarted"] | components["schemas"]["ToolCompleted"] | components["schemas"]["ApprovalRequired"] | components["schemas"]["NodeUpdated"] | components["schemas"]["UsageUpdated"] | components["schemas"]["RunSucceeded"] | components["schemas"]["RunFailed"] | components["schemas"]["RunCancelled"] | components["schemas"]["QuestionRequired"] | components["schemas"]["QuestionAnswered"];
+        RunEvent: components["schemas"]["RunStarted"] | components["schemas"]["TextDelta"] | components["schemas"]["ReasoningSummary"] | components["schemas"]["ToolStarted"] | components["schemas"]["ToolCompleted"] | components["schemas"]["ApprovalRequired"] | components["schemas"]["NodeUpdated"] | components["schemas"]["UsageUpdated"] | components["schemas"]["RunSucceeded"] | components["schemas"]["RunFailed"] | components["schemas"]["RunCancelled"] | components["schemas"]["QuestionRequired"] | components["schemas"]["QuestionAnswered"] | components["schemas"]["DraftDelta"] | components["schemas"]["DraftClosed"] | components["schemas"]["ApprovalDecided"] | components["schemas"]["ToolGuardDecided"] | components["schemas"]["WorkspaceChanged"] | components["schemas"]["RSIEvaluated"];
         Notification: {
             event_id: components["schemas"]["UUID"];
             /** @enum {unknown} */
@@ -1415,6 +1567,81 @@ export interface components {
                 answer_hash: string;
                 actor_id: components["schemas"]["UUID"];
                 answered_at: components["schemas"]["Timestamp"];
+            };
+        };
+        DraftDelta: {
+            run_id: components["schemas"]["UUID"];
+            seq: components["schemas"]["Revision"];
+            occurred_at: components["schemas"]["Timestamp"];
+            payload: {
+                node_id: components["schemas"]["UUID"];
+                parent_node_id?: components["schemas"]["UUID"];
+                draft_id: string;
+                delta: string;
+            };
+        };
+        DraftClosed: {
+            run_id: components["schemas"]["UUID"];
+            seq: components["schemas"]["Revision"];
+            occurred_at: components["schemas"]["Timestamp"];
+            payload: {
+                node_id: components["schemas"]["UUID"];
+                parent_node_id?: components["schemas"]["UUID"];
+                draft_id: string;
+            };
+        };
+        ApprovalDecided: {
+            run_id: components["schemas"]["UUID"];
+            seq: components["schemas"]["Revision"];
+            occurred_at: components["schemas"]["Timestamp"];
+            payload: {
+                node_id: components["schemas"]["UUID"];
+                approval_id: components["schemas"]["UUID"];
+                /** @enum {string} */
+                status: "consumed" | "rejected" | "expired" | "cancelled";
+                decided_by?: components["schemas"]["UUID"];
+                decided_at: components["schemas"]["Timestamp"];
+            };
+        };
+        ToolGuardDecided: {
+            run_id: components["schemas"]["UUID"];
+            seq: components["schemas"]["Revision"];
+            occurred_at: components["schemas"]["Timestamp"];
+            payload: {
+                node_id: components["schemas"]["UUID"];
+                tool_key: string;
+                verdict: string;
+                confidence: number;
+                reason?: string;
+                source?: string;
+            };
+        };
+        WorkspaceChanged: {
+            run_id: components["schemas"]["UUID"];
+            seq: components["schemas"]["Revision"];
+            occurred_at: components["schemas"]["Timestamp"];
+            payload: {
+                node_id?: components["schemas"]["UUID"];
+                novel_id?: components["schemas"]["UUID"];
+                resource_id?: components["schemas"]["UUID"];
+                resource_type: string;
+                action: string;
+                title?: string;
+                summary?: string;
+                tool_key?: string;
+                revision?: number;
+            };
+        };
+        RSIEvaluated: {
+            run_id: components["schemas"]["UUID"];
+            seq: components["schemas"]["Revision"];
+            occurred_at: components["schemas"]["Timestamp"];
+            payload: {
+                node_id: components["schemas"]["UUID"];
+                round: number;
+                score: number;
+                passed: boolean;
+                refined?: boolean;
             };
         };
     };
@@ -2328,6 +2555,42 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["SuccessMeta"] & {
                         data: components["schemas"]["AuditRun"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationFailed"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    agent_get_audit_run_detail: {
+        parameters: {
+            query?: {
+                limit?: components["parameters"]["Limit"];
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: never;
+            path: {
+                run_id: components["schemas"]["UUID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功；code=ok，data为领域类型。 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuccessMeta"] & {
+                        data: components["schemas"]["AuditRunDetail"];
                     };
                 };
             };

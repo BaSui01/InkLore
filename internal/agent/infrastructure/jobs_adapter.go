@@ -15,10 +15,11 @@ import (
 
 // JobsAdapter bridges the platform jobs service to the agent domain JobsPort.
 type JobsAdapter struct {
-	jobsService *jobs.Service
-	manager     *uow.Manager
-	mu          sync.RWMutex
-	leases      map[string]jobs.Lease // jobID -> platform Lease
+	jobsService   *jobs.Service
+	manager       *uow.Manager
+	mu            sync.RWMutex
+	cancellations sync.Map
+	leases        map[string]jobs.Lease // jobID -> platform Lease
 }
 
 // NewJobsAdapter constructs a JobsAdapter.
@@ -295,12 +296,18 @@ func (a *JobsAdapter) CancelRunJobCommand(ctx context.Context, tenantID, jobID s
 	if err != nil {
 		return err
 	}
+	// PostgreSQL delivers the notification only if the cancellation
+	// transaction (including any outer command transaction) commits.
 	return db.Exec(`
-		UPDATE platform_jobs
-		SET state = 'cancelled', last_error_code = NULLIF(?, ''),
-		    lease_owner = NULL, lease_until = NULL, cancel_requested_at = COALESCE(cancel_requested_at, clock_timestamp()),
-		    revision = revision + 1, updated_at = clock_timestamp()
-		WHERE tenant_id = ? AND id = ? AND state NOT IN ('succeeded', 'failed', 'cancelled')
+		WITH cancelled AS (
+			UPDATE platform_jobs
+			SET state = 'cancelled', last_error_code = NULLIF(?, ''),
+			    lease_owner = NULL, lease_until = NULL, cancel_requested_at = COALESCE(cancel_requested_at, clock_timestamp()),
+			    revision = revision + 1, updated_at = clock_timestamp()
+			WHERE tenant_id = ? AND id = ? AND domain='agent' AND job_kind='run' AND state NOT IN ('succeeded', 'failed', 'cancelled')
+			RETURNING tenant_id,id
+		)
+		SELECT pg_notify('inklore_agent_cancel',tenant_id::text || ':' || id::text) FROM cancelled
 	`, code, tenantID, jobID).Error
 }
 

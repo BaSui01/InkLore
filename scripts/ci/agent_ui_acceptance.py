@@ -119,7 +119,7 @@ def main():
     admin = request("/v1/auth/login", method="POST", body=admin_login, cookies=admin_cookies)
     other_admin = request("/v1/auth/login", method="POST", body={**admin_login, "tenant_id": other["principal"]["tenant_id"]})
     provider = request("/v1/llm/providers", 201, "POST", {"code": "ui_" + suffix, "title": "UI acceptance", "protocol": "openai", "enabled": True}, admin, uid())
-    model = request("/v1/llm/models", 201, "POST", {"provider_id": provider["id"], "upstream_name": "fixture-no-dispatch", "title": "UI acceptance model", "capabilities": ["text", "tools"], "context_window": 8192, "max_output_tokens": 4096, "embedding_dimensions": None, "enabled": True}, admin, uid())
+    model = request("/v1/llm/models", 201, "POST", {"provider_id": provider["id"], "vendor": "openai", "model_type": "llm", "upstream_name": "fixture-no-dispatch", "title": "UI acceptance model", "capabilities": ["text", "tools"], "supported_thinking_efforts": ["off"], "default_thinking_effort": "off", "supported_service_tiers": ["standard"], "default_service_tier": "standard", "context_window": 8192, "max_output_tokens": 4096, "embedding_dimensions": None, "enabled": True}, admin, uid())
     policy_body = {"task_key": "ui_" + suffix, "task_kinds": ["chapter_draft", "chapter_rewrite"], "title": "UI Task Policy", "enabled": True, "primary_model_id": model["id"], "fallback_model_ids": [], "max_output_tokens": 512, "temperature": 0.2, "timeout_seconds": 30, "max_retries": 0, "required_capabilities": ["text", "tools"], "output_mode": "text"}
     policy = request("/v1/llm/task-policies", 201, "POST", policy_body, admin, uid())
     definition = request("/v1/agents/definitions", 201, "POST", {"definition_key": "ui_" + suffix, "title": "UI Author Agent", "enabled": True, "system_instruction": "private fixture system prompt", "tool_version_ids": [], "task_kinds": ["chapter_draft", "chapter_rewrite"]}, admin, uid())
@@ -170,8 +170,10 @@ def main():
     stale_selection = {**partial_request, "resource": {**partial_request["resource"],
         "selection": {**selection, "end_offset": len(original) + 1}}}
     request("/v1/agents/runs", 409, "POST", stale_selection, creator, uid())
-    request("/v1/agents/runs/" + partial_run["id"] + "/cancel", method="POST",
-            body={"expected_revision": partial_restored["revision"]}, session=creator, key=uid())
+    partial_fresh = request("/v1/agents/runs/" + partial_run["id"], session=creator)
+    if partial_fresh["status"] not in ("succeeded", "failed", "cancelled"):
+        request("/v1/agents/runs/" + partial_run["id"] + "/cancel", (200, 409), "POST",
+                body={"expected_revision": partial_fresh["revision"]}, session=creator, key=uid())
     verified("Persisted Run scope distinguishes a complete chapter from selected text and rejects out-of-range slices")
     next_policy = request(f"/v1/llm/task-policies/{policy['id']}", method="PUT", body={**policy_body, "expected_revision": policy["revision"], "max_output_tokens": 768}, session=admin, key=uid())
     check(next_policy["version"] == policy["version"] + 1 and next_policy["current_version_id"] != policy["current_version_id"], "Policy publish did not create immutable version")
@@ -179,7 +181,7 @@ def main():
     check(replay["id"] == run["id"] and replay["policy_version_id"] == policy["current_version_id"], "Create replay rebound frozen policy")
     request("/v1/agents/runs", 409, "POST", body, creator, uid())
     request("/v1/agents/runs", 400, "POST", {**body, "task_policy_version_id": next_policy["current_version_id"], "task_key": policy["task_key"]}, creator, uid())
-    request("/v1/agents/runs", 400, "POST", {**body, "task_policy_version_id": next_policy["current_version_id"], "model_id": model["id"]}, creator, uid())
+    request("/v1/agents/runs", 400, "POST", {**body, "task_policy_version_id": next_policy["current_version_id"], "model_key": "override-disallowed"}, creator, uid())
     request("/v1/agents/runs/" + run["id"], 404, session=other)
     fresh = request("/v1/agents/runs/" + run["id"], session=creator)
     if fresh["status"] not in ("succeeded", "failed", "cancelled"):

@@ -90,14 +90,14 @@ func seedFixture(db *gorm.DB, tag string) (fixture, error) {
 		return f, err
 	}
 	if err := execute(`INSERT INTO llm_models(
-		id,tenant_id,provider_id,upstream_name,title,capabilities,context_window,max_output_tokens,enabled
-	) VALUES (?::uuid,?::uuid,?::uuid,'same-upstream-name','CI Model',
+		id,tenant_id,provider_id,vendor,model_type,upstream_name,title,capabilities,context_window,max_output_tokens,enabled
+	) VALUES (?::uuid,?::uuid,?::uuid,'openai','llm','same-upstream-name','CI Model',
 		ARRAY['text']::text[],4096,512,TRUE)`, f.model, f.tenant, f.provider); err != nil {
 		return f, err
 	}
 	if err := execute(`INSERT INTO llm_channels(
-		id,tenant_id,provider_id,model_id,title,base_url,upstream_model,priority,weight,rpm,concurrency,enabled
-	) VALUES (?::uuid,?::uuid,?::uuid,?::uuid,'CI Channel',?, ?, 1,100,100,5,TRUE)`,
+		id,tenant_id,provider_id,model_id,protocol,title,base_url,upstream_model,priority,weight,rpm,concurrency,enabled
+	) VALUES (?::uuid,?::uuid,?::uuid,?::uuid,'openai','CI Channel',?, ?, 1,100,100,5,TRUE)`,
 		f.channel, f.tenant, f.provider, f.model, "https://ci-"+tag+".invalid/v1", f.routeAlias); err != nil {
 		return f, err
 	}
@@ -106,6 +106,10 @@ func seedFixture(db *gorm.DB, tag string) (fixture, error) {
 		fingerprint,weight,rpm,concurrency,enabled
 	) VALUES (?::uuid,?::uuid,?::uuid,'CI Key','env',?,'ci-v1',repeat('a',64),100,100,5,TRUE)`,
 		f.key, f.tenant, f.channel, f.keyEnv); err != nil {
+		return f, err
+	}
+	if err := execute(`INSERT INTO llm_key_protocols(tenant_id,key_id,protocol) VALUES (?::uuid,?::uuid,'openai')`,
+		f.tenant, f.key); err != nil {
 		return f, err
 	}
 	if err := execute(`INSERT INTO llm_channel_models(

@@ -145,37 +145,6 @@ func (c *Config) loadFromEnv() error {
 	if gatewayKeys := os.Getenv("GATEWAY_API_KEYS"); gatewayKeys != "" {
 		c.Gateway.AllowedAPIKeys = splitCSV(gatewayKeys)
 	}
-	if defaultPolicyID := os.Getenv("GATEWAY_DEFAULT_VIDEO_URL_POLICY_ID"); defaultPolicyID != "" {
-		c.Gateway.DefaultVideoURLPolicyID = strings.TrimSpace(defaultPolicyID)
-	}
-	if uploadMaxBytes := os.Getenv("GATEWAY_VIDEO_UPLOAD_MAX_BYTES"); uploadMaxBytes != "" {
-		if value, err := strconv.ParseInt(uploadMaxBytes, 10, 64); err == nil {
-			c.Gateway.VideoUploadMaxBytes = value
-		}
-	}
-	if downloadMaxBytes := os.Getenv("GATEWAY_VIDEO_DOWNLOAD_MAX_BYTES"); downloadMaxBytes != "" {
-		if value, err := strconv.ParseInt(downloadMaxBytes, 10, 64); err == nil {
-			c.Gateway.VideoDownloadMaxBytes = value
-		}
-	}
-	if downloadTimeout := os.Getenv("GATEWAY_VIDEO_DOWNLOAD_TIMEOUT_SECONDS"); downloadTimeout != "" {
-		if value, err := strconv.Atoi(downloadTimeout); err == nil {
-			c.Gateway.VideoDownloadTimeoutSecs = value
-		}
-	}
-	if allowedExts := os.Getenv("GATEWAY_ALLOWED_VIDEO_EXTENSIONS"); allowedExts != "" {
-		c.Gateway.AllowedVideoExtensions = splitCSV(allowedExts)
-	}
-	if allowedMIMETypes := os.Getenv("GATEWAY_ALLOWED_VIDEO_MIME_TYPES"); allowedMIMETypes != "" {
-		c.Gateway.AllowedVideoMIMETypes = splitCSV(allowedMIMETypes)
-	}
-	if rawPolicies := os.Getenv("GATEWAY_VIDEO_URL_POLICIES_JSON"); rawPolicies != "" {
-		policies, err := parseGatewayVideoURLPolicies(rawPolicies)
-		if err != nil {
-			return err
-		}
-		c.Gateway.VideoURLPolicies = policies
-	}
 	if dbDriver := os.Getenv("DATABASE_DRIVER"); dbDriver != "" {
 		c.Database.Driver = dbDriver
 	}
@@ -214,7 +183,6 @@ func (c *Config) loadFromEnv() error {
 			c.BackgroundTask.StatsAggregationIntervalMinutes = v
 		}
 	}
-	c.loadVideoPollingEnv()
 	if value := os.Getenv("GENERATION_TERMINAL_WRITER_ENABLED"); value != "" {
 		c.BackgroundTask.GenerationTerminalWriterEnabled = parseBoolEnv(value)
 	}
@@ -684,43 +652,6 @@ func (c *Config) loadFromEnv() error {
 		}
 	}
 
-	// 设计考量 (Task 1.5 唯一配置源收敛)：
-	// 将原先散落在业务代码各处的 os.Getenv 统一提升至 Config 统一加载，
-	// 确保所有配置项强类型化并在启动期完成校验与默认值应用。
-	if enabled := os.Getenv("CUTOUT_ENABLED"); enabled != "" {
-		c.Cutout.Enabled = strings.EqualFold(strings.TrimSpace(enabled), "true") || strings.TrimSpace(enabled) == "1"
-	}
-	if workerURL := os.Getenv("CUTOUT_WORKER_URL"); workerURL != "" {
-		c.Cutout.WorkerURL = strings.TrimSpace(workerURL)
-	}
-	if model := os.Getenv("CUTOUT_MODEL"); model != "" {
-		c.Cutout.Model = strings.TrimSpace(model)
-	}
-	if token := os.Getenv("CUTOUT_AUTH_TOKEN"); token != "" {
-		c.Cutout.AuthToken = strings.TrimSpace(token)
-	}
-	if timeout := os.Getenv("CUTOUT_TIMEOUT_SECONDS"); timeout != "" {
-		if v, err := strconv.Atoi(timeout); err == nil && v > 0 {
-			c.Cutout.TimeoutSeconds = v
-		}
-	}
-
-	if appID := os.Getenv("FEISHU_APP_ID"); appID != "" {
-		c.FeishuSync.AppID = strings.TrimSpace(appID)
-	}
-	if appSecret := os.Getenv("FEISHU_APP_SECRET"); appSecret != "" {
-		c.FeishuSync.AppSecret = strings.TrimSpace(appSecret)
-	}
-	if sheetURL := os.Getenv("FEISHU_SHEET_URL"); sheetURL != "" {
-		c.FeishuSync.SheetURL = strings.TrimSpace(sheetURL)
-	}
-	if sheetName := os.Getenv("FEISHU_SHEET_NAME"); sheetName != "" {
-		c.FeishuSync.SheetName = strings.TrimSpace(sheetName)
-	}
-	if sheetKind := os.Getenv("FEISHU_SHEET_KIND"); sheetKind != "" {
-		c.FeishuSync.SheetKind = strings.TrimSpace(sheetKind)
-	}
-
 	if raw := os.Getenv("AI_RATE_LIMIT_CAPACITY"); raw != "" {
 		if v, err := strconv.Atoi(raw); err == nil && v > 0 {
 			c.RateLimit.AICapacity = v
@@ -740,16 +671,34 @@ func (c *Config) loadFromEnv() error {
 		c.SSO.AdminTenantID = strings.TrimSpace(v)
 	}
 
+	if v := firstNonEmptyEnv("BOCHA_API_KEYS", "BOCHA_API_KEY"); v != "" {
+		c.WebSearch.BochaAPIKeys = strings.TrimSpace(v)
+	}
 	if v := firstNonEmptyEnv("FIRECRAWL_API_KEYS", "FIRECRAWL_API_KEY"); v != "" {
 		c.WebSearch.FirecrawlAPIKeys = strings.TrimSpace(v)
 	}
 	if v := os.Getenv("FIRECRAWL_BASE_URL"); v != "" {
 		c.WebSearch.FirecrawlBaseURL = strings.TrimSpace(v)
 	}
-	if v := os.Getenv("TAVILY_API_KEYS"); v != "" {
+	if v := firstNonEmptyEnv("TAVILY_API_KEYS", "TAVILY_API_KEY"); v != "" {
 		c.WebSearch.TavilyAPIKeys = strings.TrimSpace(v)
 	}
-	if v := os.Getenv("SEARXNG_URL"); v != "" {
+	if v := firstNonEmptyEnv("EXA_API_KEYS", "EXA_API_KEY"); v != "" {
+		c.WebSearch.ExaAPIKeys = strings.TrimSpace(v)
+	}
+	if v := firstNonEmptyEnv("ANYSEARCH_API_KEYS", "ANYSEARCH_API_KEY"); v != "" {
+		c.WebSearch.AnySearchAPIKeys = strings.TrimSpace(v)
+	}
+	if v := firstNonEmptyEnv("JINA_API_KEYS", "JINA_API_KEY"); v != "" {
+		c.WebSearch.JinaAPIKeys = strings.TrimSpace(v)
+	}
+	if v := firstNonEmptyEnv("SERPER_API_KEYS", "SERPER_API_KEY"); v != "" {
+		c.WebSearch.SerperAPIKeys = strings.TrimSpace(v)
+	}
+	if v := firstNonEmptyEnv("BRAVE_API_KEYS", "BRAVE_API_KEY"); v != "" {
+		c.WebSearch.BraveAPIKeys = strings.TrimSpace(v)
+	}
+	if v := firstNonEmptyEnv("SEARXNG_URLS", "SEARXNG_URL"); v != "" {
 		c.WebSearch.SearxngURLs = strings.TrimSpace(v)
 	}
 	return nil

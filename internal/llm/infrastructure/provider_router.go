@@ -4,18 +4,55 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
-	"os"
+	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	"InkLore/internal/llm/domain"
-	"InkLore/internal/llm/routing"
 	platformerr "InkLore/internal/platform/errors"
 	"InkLore/internal/platform/logger"
 )
+
+const (
+	breakerFailureThreshold = 3
+	breakerCooldownDuration = 60 * time.Second
+)
+
+type scopedBreakerState struct {
+	consecutiveErrors int
+	openUntil         time.Time
+}
+
+type channelBreakerMeta struct {
+	keys       map[string]struct{}
+	baseURL    string
+	tripsTotal int
+}
+
+type breakerChannelKey struct {
+	tenantID  string
+	channelID string
+}
+
+type breakerModelKey struct {
+	modelID string
+	keyID   string
+}
+
+type breakerScopedKey struct {
+	tenantID  string
+	channelID string
+	keyID     string
+}
+
+type breakerBaseURLKey struct {
+	tenantID string
+	baseURL  string
+}
 
 type ProviderRouter struct {
 	mu        sync.RWMutex
@@ -25,9 +62,7 @@ type ProviderRouter struct {
 	provider  string
 	protocol  string
 	isLiveAPI bool
-	// pool 为可选的多渠道选路池。
-	pool   *routing.Pool
-	config domain.RuntimeConfig
+	config    domain.RuntimeConfig
 	// usageRecorder 为可选的调用用量审计落库（INK-018）；未注入时不记录。
 	usageRecorder domain.UsageRecorder
 	// metricsRecorder 为可选的进程内指标消费者（INK-056）；未注入时不记录。
@@ -35,6 +70,11 @@ type ProviderRouter struct {
 	metricsRecorder        domain.MetricsRecorder
 	tenantResolver         TenantChannelResolver
 	tenantDispatchResolver func(context.Context, domain.TextGenerationRequest) (TenantChannelTarget, error)
+	breakerMu              sync.RWMutex
+	breakerChannels        map[breakerChannelKey]*channelBreakerMeta
+	modelKeyBreakers       map[breakerChannelKey]map[breakerModelKey]*scopedBreakerState
+	keyBreakers            map[breakerScopedKey]*scopedBreakerState
+	baseURLBreakers        map[breakerBaseURLKey]*scopedBreakerState
 }
 
 func NewProviderRouter() *ProviderRouter {
@@ -42,14 +82,7 @@ func NewProviderRouter() *ProviderRouter {
 	provider := protocol
 
 	isLive := apiKey != ""
-	initialModel := defaultModelForProtocol(protocol, isLive)
-	if envModel := strings.TrimSpace(os.Getenv("LLM_MODEL")); envModel != "" {
-		initialModel = envModel
-	} else if envModel := strings.TrimSpace(os.Getenv("DEFAULT_MODEL")); envModel != "" {
-		initialModel = envModel
-	} else if envModel := strings.TrimSpace(os.Getenv("WRITING_TOOL_MODEL")); envModel != "" {
-		initialModel = envModel
-	}
+	initialModel := ""
 
 	if !isLive {
 		logger.Info("初始化模型 Provider Router（等待管理员数据库渠道配置注入）")
@@ -57,7 +90,8 @@ func NewProviderRouter() *ProviderRouter {
 
 	return &ProviderRouter{
 		client: &http.Client{
-			Timeout:       90 * time.Second,
+			Timeout:       0,
+			Transport:     idleTimeoutTransport{timeout: upstreamBodyIdleTimeout},
 			CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse },
 		},
 		apiKey:    apiKey,
@@ -103,6 +137,8 @@ func (r *ProviderRouter) UpdateRuntimeConfig(ctx context.Context, cfg domain.Run
 }
 
 func (r *ProviderRouter) GetProviderInfo(ctx context.Context) domain.ProviderInfo {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	if r.isLiveAPI {
 		return domain.ProviderInfo{
 			Name:         r.provider,
@@ -121,39 +157,155 @@ func (r *ProviderRouter) GetProviderInfo(ctx context.Context) domain.ProviderInf
 	}
 }
 
-// SetKeyLimiters 覆盖密钥级 RPM 限流与并发槽实现（组合根调用）。
+// BreakerSnapshot 返回按渠道聚合的分级熔断快照。
 //
-// 默认是进程内实现：单实例正确，多实例部署下每个进程各算一份配额（INK-058）。
-// 因此在 Redis 可用时由组合根注入跨进程实现，让 `channel_keys.rate_limit` 与
-// `concurrency_limit` 成为全局约束；Redis 不可用时保持内存实现，不阻断启动。
-func (r *ProviderRouter) SetKeyLimiters(rateLimiter routing.KeyRateLimiter, concurrencyLimiter routing.KeyConcurrencyLimiter) {
-	if r == nil || r.pool == nil {
-		return
-	}
-	if rateLimiter != nil {
-		r.pool.SetKeyRateLimiter(rateLimiter)
-	}
-	if concurrencyLimiter != nil {
-		r.pool.SetKeyConcurrencyLimiter(concurrencyLimiter)
-	}
-}
-
-// BreakerSnapshot 转发渠道池的密钥级熔断快照；未启用多渠道池时返回 nil。
-//
-// 供 /metrics 的拉取式采集使用（INK-056）：返回的是渠道名与计数，不含密钥内容。
-func (r *ProviderRouter) BreakerSnapshot() []routing.ChannelBreakerSnapshot {
-	if r == nil || r.pool == nil {
+// 默认错误只记入「模型 + 渠道 + 密钥」维度（OpenModels）；
+// 仅在密钥欠费/鉴权拒绝（OpenKeys）或 BaseURL 整站不可达（BaseURLOpen）时扩大熔断范围。
+// 返回渠道名与计数，不含密钥明文。
+func (r *ProviderRouter) BreakerSnapshot() []domain.ChannelBreakerSnapshot {
+	if r == nil {
 		return nil
 	}
-	return r.pool.BreakerSnapshot()
+	now := time.Now()
+	r.breakerMu.RLock()
+	defer r.breakerMu.RUnlock()
+	if len(r.breakerChannels) == 0 {
+		return nil
+	}
+	out := make([]domain.ChannelBreakerSnapshot, 0, len(r.breakerChannels))
+	for ck, meta := range r.breakerChannels {
+		baseOpen := false
+		if meta.baseURL != "" {
+			if bs, ok := r.baseURLBreakers[breakerBaseURLKey{tenantID: ck.tenantID, baseURL: meta.baseURL}]; ok && now.Before(bs.openUntil) {
+				baseOpen = true
+			}
+		}
+		openKeys := 0
+		for keyID := range meta.keys {
+			if ks, ok := r.keyBreakers[breakerScopedKey{tenantID: ck.tenantID, channelID: ck.channelID, keyID: keyID}]; ok && now.Before(ks.openUntil) {
+				openKeys++
+			}
+		}
+		openModels := 0
+		for _, ms := range r.modelKeyBreakers[ck] {
+			if now.Before(ms.openUntil) {
+				openModels++
+			}
+		}
+		scope := "closed"
+		switch {
+		case baseOpen:
+			scope = "base_url"
+		case openKeys > 0 && openModels > 0:
+			scope = "mixed"
+		case openKeys > 0:
+			scope = "key"
+		case openModels > 0:
+			scope = "model_key"
+		}
+		out = append(out, domain.ChannelBreakerSnapshot{
+			TenantID:    ck.tenantID,
+			Channel:     ck.channelID,
+			Keys:        len(meta.keys),
+			OpenKeys:    openKeys,
+			TripsTotal:  uint64(meta.tripsTotal),
+			Scope:       scope,
+			OpenModels:  openModels,
+			BaseURL:     meta.baseURL,
+			BaseURLOpen: baseOpen,
+		})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].TenantID != out[j].TenantID {
+			return out[i].TenantID < out[j].TenantID
+		}
+		return out[i].Channel < out[j].Channel
+	})
+	return out
+}
+
+// IsCandidateBreakerOpen 判断指定的 (modelID/upstreamModel, channelID, keyID, baseURL) 候选路由是否处于熔断期。
+func (r *ProviderRouter) IsCandidateBreakerOpen(modelID, upstreamModel, channelID, keyID, baseURL string) bool {
+	return r.IsCandidateBreakerOpenForTenant("", modelID, upstreamModel, channelID, keyID, baseURL)
+}
+
+// IsCandidateBreakerOpenForTenant 在租户隔离作用域内判断候选路由是否处于熔断期。
+func (r *ProviderRouter) IsCandidateBreakerOpenForTenant(tenantID, modelID, upstreamModel, channelID, keyID, baseURL string) bool {
+	if r == nil {
+		return false
+	}
+	tid := strings.TrimSpace(tenantID)
+	now := time.Now()
+	r.breakerMu.RLock()
+	defer r.breakerMu.RUnlock()
+	if normBase := domain.NormalizeBreakerBaseURL(baseURL); normBase != "" {
+		if bs, ok := r.baseURLBreakers[breakerBaseURLKey{tenantID: tid, baseURL: normBase}]; ok && now.Before(bs.openUntil) {
+			return true
+		}
+	}
+	ch := strings.TrimSpace(channelID)
+	if ch == "" {
+		ch = "direct"
+	}
+	key := strings.TrimSpace(keyID)
+	if key == "" {
+		key = "default"
+	}
+	if ks, ok := r.keyBreakers[breakerScopedKey{tenantID: tid, channelID: ch, keyID: key}]; ok && now.Before(ks.openUntil) {
+		return true
+	}
+	chModels := r.modelKeyBreakers[breakerChannelKey{tenantID: tid, channelID: ch}]
+	if len(chModels) == 0 {
+		return false
+	}
+	for _, candidateModel := range []string{strings.TrimSpace(modelID), strings.TrimSpace(upstreamModel)} {
+		if candidateModel == "" {
+			continue
+		}
+		if ms, ok := chModels[breakerModelKey{modelID: candidateModel, keyID: key}]; ok && now.Before(ms.openUntil) {
+			return true
+		}
+	}
+	return false
 }
 
 func (r *ProviderRouter) Generate(ctx context.Context, req domain.GenerateRequest) (domain.GenerateResult, error) {
-	if !r.isLiveAPI {
+	if r == nil || !r.isLiveAPI {
 		return domain.GenerateResult{}, domain.ErrProviderNotConfigured
 	}
-
-	return r.generateUpstream(ctx, req)
+	chatReq := domain.TextGenerationRequest{
+		Model:        req.Model,
+		SystemPrompt: req.SystemPrompt,
+		Messages:     toChatMessages(req.Messages),
+		Temperature:  req.Temperature,
+		MaxTokens:    req.MaxTokens,
+		RequestID:    req.RequestID,
+		TaskKey:      req.TaskKey,
+	}
+	resp, err := r.GenerateChat(ctx, chatReq)
+	if err != nil {
+		return domain.GenerateResult{}, err
+	}
+	var usage domain.GenerationUsage
+	if resp.Usage != nil {
+		usage = domain.GenerationUsage{
+			InputTokens:  resp.Usage.InputTokens,
+			OutputTokens: resp.Usage.OutputTokens,
+			TotalTokens:  resp.Usage.TotalTokens,
+			CachedTokens: resp.Usage.CachedTokens,
+		}
+		if usage.InputTokens == 0 {
+			usage.InputTokens = resp.Usage.PromptTokens
+		}
+		if usage.OutputTokens == 0 {
+			usage.OutputTokens = resp.Usage.CompletionTokens
+		}
+	}
+	return domain.GenerateResult{
+		Content: resp.Content,
+		Model:   resp.Model,
+		Usage:   usage,
+	}, nil
 }
 
 func (r *ProviderRouter) GenerateStream(ctx context.Context, req domain.GenerateRequest, onChunk domain.StreamChunkHandler) error {
@@ -181,6 +333,8 @@ func (r *ProviderRouter) GenerateEventsStream(ctx context.Context, req domain.Ge
 		})
 	}
 
+	var callbackErr error
+	var finalUsage *domain.GenerationUsage
 	chatReq := domain.TextGenerationRequest{
 		Model:        req.Model,
 		SystemPrompt: req.SystemPrompt,
@@ -203,28 +357,33 @@ func (r *ProviderRouter) GenerateEventsStream(ctx context.Context, req domain.Ge
 		},
 		OnToolCalls: func(calls []domain.ToolCall) {
 			for _, call := range calls {
-				_ = onEvent(domain.StreamEvent{
+				if cErr := onEvent(domain.StreamEvent{
 					Type:       domain.StreamEventToolCall,
 					ToolCallID: call.ID,
 					ToolName:   call.Function.Name,
 					ToolArgs:   call.Function.Arguments,
-				})
+				}); cErr != nil && callbackErr == nil {
+					callbackErr = cErr
+				}
 			}
 		},
 		OnUsage: func(u *domain.TokenUsage) {
 			if u != nil {
-				emitDone(&domain.GenerationUsage{
+				finalUsage = &domain.GenerationUsage{
 					InputTokens:  u.PromptTokens,
 					OutputTokens: u.CompletionTokens,
 					TotalTokens:  u.TotalTokens,
-				})
+					CachedTokens: u.CachedTokens,
+				}
 			}
 		},
 	}
 
 	err := r.GenerateChatStream(ctx, chatReq)
-	emitDone(nil)
-	return err
+	if err == nil && callbackErr == nil {
+		emitDone(finalUsage)
+	}
+	return errors.Join(err, callbackErr)
 }
 
 func toChatMessages(messages []domain.Message) []domain.ChatMessage {
@@ -236,13 +395,16 @@ func toChatMessages(messages []domain.Message) []domain.ChatMessage {
 }
 
 func (r *ProviderRouter) GenerateChatStream(ctx context.Context, req domain.TextGenerationRequest) (err error) {
-	if !r.isLiveAPI {
+	if r == nil || !r.isLiveAPI {
 		return domain.ErrProviderNotConfigured
 	}
 
 	target, model, targetErr := r.resolveChatTarget(ctx, req)
 	if targetErr != nil {
 		return targetErr
+	}
+	if capErr := validateChatTargetCapabilities(target, req); capErr != nil {
+		return capErr
 	}
 	if nativeProtocol(target.protocol) {
 		return r.generateNativeChatStream(ctx, target, req, model)
@@ -260,41 +422,9 @@ func (r *ProviderRouter) GenerateChatStream(ctx context.Context, req domain.Text
 		r.recordUsage(ctx, req.RequestID, req.TaskKey, model, target, startedAt, inputTokens, outputTokens, err)
 	}()
 
-	var thinking any
-	if req.ThinkingEnabled != nil {
-		if *req.ThinkingEnabled {
-			thinking = map[string]string{"type": "enabled"}
-		} else {
-			thinking = map[string]string{"type": "disabled"}
-		}
-	}
-
-	reasoning := isReasoningModel(model)
-	temp := req.Temperature
-	maxTokens, maxCompletionTokens := chatTokenLimits(target.protocol, model, req.MaxTokens)
-	if reasoning {
-		temp = 0
-	}
-
-	payload := openAIToolChatRequest{
-		Model:               model,
-		Messages:            toOpenAIToolMessages(req),
-		Tools:               toOpenAIToolDefinitions(req.Tools),
-		ToolChoice:          req.ToolChoice,
-		ResponseFormat:      req.ResponseFormat,
-		Thinking:            thinking,
-		ReasoningEffort:     req.ReasoningEffort,
-		Temperature:         temp,
-		TopP:                req.TopP,
-		MaxTokens:           maxTokens,
-		MaxCompletionTokens: maxCompletionTokens,
-		Stop:                req.Stop,
-		PresencePenalty:     req.PresencePenalty,
-		FrequencyPenalty:    req.FrequencyPenalty,
-		Seed:                req.Seed,
-		ParallelToolCalls:   req.ParallelToolCalls,
-		Stream:              true,
-		StreamOptions:       &streamOptionsPayload{IncludeUsage: true},
+	payload, buildErr := buildOpenAIChatRequest(target, model, req, true)
+	if buildErr != nil {
+		return buildErr
 	}
 
 	bodyBytes, err := json.Marshal(payload)
@@ -302,7 +432,7 @@ func (r *ProviderRouter) GenerateChatStream(ctx context.Context, req domain.Text
 		return platformerr.Internal("llm_marshal_failed", "llm.generation_failed", err.Error())
 	}
 
-	httpReq, err := http.NewRequestWithContext(ctx, "POST", target.baseURL+"/chat/completions", bytes.NewReader(bodyBytes))
+	httpReq, err := http.NewRequestWithContext(ctx, "POST", openAIAPIEndpoint(target.baseURL, "/chat/completions"), bytes.NewReader(bodyBytes))
 	if err != nil {
 		return platformerr.Internal("llm_request_failed", "llm.generation_failed", err.Error())
 	}
@@ -312,7 +442,7 @@ func (r *ProviderRouter) GenerateChatStream(ctx context.Context, req domain.Text
 
 	resp, err := r.client.Do(httpReq)
 	if err != nil {
-		return platformerr.Internal("llm_call_failed", "llm.generation_failed", err.Error())
+		return wrapUpstreamTransportError(err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -324,142 +454,26 @@ func (r *ProviderRouter) GenerateChatStream(ctx context.Context, req domain.Text
 	return err
 }
 
-// --- Live Upstream (OpenAI / DeepSeek compatible) ---
-
-type openAIMessage struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
-}
-
-type openAIChatRequest struct {
-	Model       string          `json:"model"`
-	Messages    []openAIMessage `json:"messages"`
-	Temperature float64         `json:"temperature,omitempty"`
-	// MaxTokens 来自任务级模型策略（INK-066）：0 时 omitempty 会整段省略，
-	// 上游按自己的默认上限处理。
-	MaxTokens int  `json:"max_tokens,omitempty"`
-	Stream    bool `json:"stream"`
-}
-
-type openAIChatResponse struct {
-	ID      string `json:"id"`
-	Choices []struct {
-		Message struct {
-			Content string `json:"content"`
-		} `json:"message"`
-	} `json:"choices"`
-	Usage struct {
-		PromptTokens     int `json:"prompt_tokens"`
-		CompletionTokens int `json:"completion_tokens"`
-		TotalTokens      int `json:"total_tokens"`
-	} `json:"usage"`
-}
-
-func (r *ProviderRouter) buildMessages(req domain.GenerateRequest) []openAIMessage {
-	messages := make([]openAIMessage, 0, len(req.Messages)+1)
-	if req.SystemPrompt != "" {
-		messages = append(messages, openAIMessage{Role: "system", Content: req.SystemPrompt})
-	}
-	for _, m := range req.Messages {
-		messages = append(messages, openAIMessage{Role: m.Role, Content: m.Content})
-	}
-	return messages
-}
-
-func (r *ProviderRouter) generateUpstream(ctx context.Context, req domain.GenerateRequest) (result domain.GenerateResult, err error) {
-	if nativeProtocol(r.protocol) {
-		return r.generateNative(ctx, req)
-	}
-	target, targetErr := r.resolveUpstream(ctx)
-	if targetErr != nil {
-		return domain.GenerateResult{}, targetErr
-	}
-	model := req.Model
-	if model == "" || strings.HasPrefix(model, "novel-") {
-		model = r.config.ActiveModel
-	}
-	if model == "" {
-		model = defaultModelForProtocol(r.protocol, true)
-	}
-
-	payload := openAIChatRequest{
-		Model:       model,
-		Messages:    r.buildMessages(req),
-		Temperature: req.Temperature,
-		MaxTokens:   req.MaxTokens,
-		Stream:      false,
-	}
-
-	startedAt := time.Now()
-	defer func() {
-		r.recordUpstream(target, err)
-		inputTokens, outputTokens := 0, 0
-		if err == nil {
-			inputTokens = result.Usage.InputTokens
-			outputTokens = result.Usage.OutputTokens
-		}
-		r.recordUsage(ctx, req.RequestID, req.TaskKey, model, target, startedAt, inputTokens, outputTokens, err)
-	}()
-
-	bodyBytes, err := json.Marshal(payload)
-	if err != nil {
-		return domain.GenerateResult{}, platformerr.Internal("llm_marshal_failed", "llm.generation_failed", err.Error())
-	}
-
-	httpReq, err := http.NewRequestWithContext(ctx, "POST", target.baseURL+"/chat/completions", bytes.NewReader(bodyBytes))
-	if err != nil {
-		return domain.GenerateResult{}, platformerr.Internal("llm_request_failed", "llm.generation_failed", err.Error())
-	}
-
-	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set("Authorization", "Bearer "+target.apiKey)
-
-	resp, err := r.client.Do(httpReq)
-	if err != nil {
-		return domain.GenerateResult{}, platformerr.Internal("llm_call_failed", "llm.generation_failed", err.Error())
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	if resp.StatusCode != http.StatusOK {
-		return domain.GenerateResult{}, platformerr.Wrap(parseUpstreamHTTPError(resp), http.StatusInternalServerError, "upstream_error", "llm.generation_failed", resp.StatusCode)
-	}
-
-	var chatResp openAIChatResponse
-	if err := json.NewDecoder(resp.Body).Decode(&chatResp); err != nil {
-		return domain.GenerateResult{}, platformerr.Internal("llm_decode_failed", "llm.generation_failed", err.Error())
-	}
-
-	content := ""
-	if len(chatResp.Choices) > 0 {
-		content = chatResp.Choices[0].Message.Content
-	}
-
-	return domain.GenerateResult{
-		Content:           content,
-		Model:             model,
-		UpstreamRequestID: chatResp.ID,
-		Usage: domain.GenerationUsage{
-			InputTokens:  chatResp.Usage.PromptTokens,
-			OutputTokens: chatResp.Usage.CompletionTokens,
-			TotalTokens:  chatResp.Usage.TotalTokens,
-		},
-	}, nil
-}
-
 // upstreamStatusError 携带上游 HTTP 状态码。
 //
 // 它同时满足 llm/domain/gateway 的 httpStatusCarrier 与 llm/ports.HTTPStatusError，
 // 是 ClassifyExecutionError 能把 5xx 归类为"可重试/上游不可用"的前提，
 // 也是密钥级熔断能够累加计数的前提。
 func newUpstreamStatusError(status int, reason string) error {
+	return newUpstreamDetailedStatusError(status, "", reason)
+}
+
+func newUpstreamDetailedStatusError(status int, errCode, reason string) error {
 	reason = logger.SanitizeTransportErrorMessage(reason)
+	errCode = logger.SanitizeTransportErrorMessage(errCode)
 	if reason == "" {
 		reason = http.StatusText(status)
 	}
-	return &upstreamStatusError{status: status, reason: reason}
+	return &upstreamStatusError{status: status, code: errCode, reason: reason}
 }
 
 type upstreamStatusError struct {
+	code   string
 	reason string
 	status int
 }
@@ -473,34 +487,80 @@ func (e *upstreamStatusError) ProviderHTTPStatus() int {
 	return e.status
 }
 
-// upstreamTarget 描述一次上游调用最终落到的渠道与密钥。
-//
-// managed 表示该目标来自 routing.Pool 的选路结果：只有 managed 目标才需要
-// 在调用结束后回报结果（驱动密钥级熔断与统计），直连模式无需回报。
-type upstreamTarget struct {
-	baseURL   string
-	apiKey    string
-	channel   string
-	channelID int64
-	leaseID   int64
-	managed   bool
-	protocol  string
+// ProviderErrorCode 返回脱敏后的上游结构化错误码或类型。
+func (e *upstreamStatusError) ProviderErrorCode() string {
+	return e.code
 }
 
-// resolveUpstream is the legacy unscoped pool/environment route. Tenant-bound
-// requests use resolveChatTarget and must never reach this fallback.
+// ProviderErrorReason 返回脱敏后的上游错误摘要。
+func (e *upstreamStatusError) ProviderErrorReason() string {
+	return e.reason
+}
 
-// SetPool 注入可选的多渠道选路池。
-func (r *ProviderRouter) SetPool(pool *routing.Pool) {
-	if r == nil {
-		return
+type sanitizedTransportError struct {
+	err     error
+	message string
+}
+
+func (e sanitizedTransportError) Error() string { return e.message }
+func (e sanitizedTransportError) Unwrap() error { return e.err }
+
+func wrapUpstreamTransportError(err error) error {
+	if err == nil {
+		return nil
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.pool = pool
-	if pool != nil {
-		r.isLiveAPI = true
+	msg := logger.SanitizeTransportErrorMessage(err.Error())
+	return platformerr.Wrap(sanitizedTransportError{err: err, message: msg}, http.StatusInternalServerError, "llm_call_failed", "llm.generation_failed", msg)
+}
+
+// upstreamTarget 描述一次上游调用最终落到的渠道、模型与密钥。
+type upstreamTarget struct {
+	tenantID                 string
+	baseURL                  string
+	apiKey                   string
+	channel                  string
+	channelID                int64
+	channelUUID              string
+	keyUUID                  string
+	model                    string
+	leaseID                  int64
+	managed                  bool
+	protocol                 string
+	capabilities             []string
+	modelType                string
+	metadata                 map[string]any
+	embeddingDimensions      *int64
+	supportedThinkingEfforts []string
+}
+
+func upstreamTargetFromTenant(resolved TenantChannelTarget) (upstreamTarget, error) {
+	protocol := normalizeProtocol(resolved.Protocol)
+	baseURL := strings.TrimRight(strings.TrimSpace(resolved.BaseURL), "/")
+	apiKey := strings.TrimSpace(resolved.APIKey)
+	upstreamModel := strings.TrimSpace(resolved.UpstreamModel)
+	if baseURL == "" || apiKey == "" || upstreamModel == "" || protocol == "" {
+		return upstreamTarget{}, domain.ErrChannelUnavailable
 	}
+	modelKey := strings.TrimSpace(resolved.ModelID)
+	if modelKey == "" {
+		modelKey = upstreamModel
+	}
+	return upstreamTarget{
+		tenantID:                 resolved.TenantID,
+		baseURL:                  baseURL,
+		apiKey:                   apiKey,
+		channel:                  resolved.ChannelID,
+		channelUUID:              resolved.ChannelID,
+		keyUUID:                  resolved.KeyID,
+		model:                    modelKey,
+		leaseID:                  -1,
+		protocol:                 protocol,
+		capabilities:             resolved.Capabilities,
+		modelType:                resolved.ModelType,
+		metadata:                 resolved.Metadata,
+		embeddingDimensions:      resolved.EmbeddingDimensions,
+		supportedThinkingEfforts: resolved.SupportedThinkingEfforts,
+	}, nil
 }
 
 // SetTenantResolver selects a channel using an authenticated tenant and exact model ID.
@@ -518,109 +578,220 @@ func (r *ProviderRouter) SetTenantResolver(resolver TenantChannelResolver) {
 
 // resolveChatTarget never falls back to global credentials for tenant-bound work.
 func (r *ProviderRouter) resolveChatTarget(ctx context.Context, req domain.TextGenerationRequest) (upstreamTarget, string, error) {
-	if req.TenantID != "" || req.ModelID != "" || req.PolicyVersionID != "" {
-		if r.tenantDispatchResolver != nil {
-			resolved, err := r.tenantDispatchResolver(ctx, req)
+	if r == nil {
+		return upstreamTarget{}, "", domain.ErrProviderNotConfigured
+	}
+	if req.Dispatch == nil {
+		if dispatch := domain.GatewayDispatchFromContext(ctx); dispatch != nil {
+			req.Dispatch = dispatch
+		}
+	}
+	if req.TenantID != "" || req.ModelID != "" || req.PolicyVersionID != "" || req.Dispatch != nil {
+		r.mu.RLock()
+		dispatchResolver := r.tenantDispatchResolver
+		tenantResolver := r.tenantResolver
+		r.mu.RUnlock()
+		if dispatchResolver != nil {
+			resolved, err := dispatchResolver(ctx, req)
 			if err != nil {
 				return upstreamTarget{}, "", err
 			}
-			return upstreamTarget{baseURL: resolved.BaseURL, apiKey: resolved.APIKey, protocol: resolved.Protocol, leaseID: -1}, resolved.UpstreamModel, nil
+			target, err := upstreamTargetFromTenant(resolved)
+			if err != nil {
+				return upstreamTarget{}, "", err
+			}
+			return target, strings.TrimSpace(resolved.UpstreamModel), nil
 		}
-		if strings.TrimSpace(req.TenantID) == "" || strings.TrimSpace(req.ModelID) == "" ||
-			strings.TrimSpace(req.PolicyVersionID) == "" || r.tenantResolver == nil {
-			return upstreamTarget{}, "", fmt.Errorf("tenant model route requires tenant, model and frozen policy")
+		if strings.TrimSpace(req.TenantID) == "" || strings.TrimSpace(req.ModelID) == "" || strings.TrimSpace(req.PolicyVersionID) == "" || tenantResolver == nil {
+			return upstreamTarget{}, "", domain.ErrChannelUnavailable
 		}
-		resolved, err := r.tenantResolver(ctx, req.TenantID, req.ModelID)
+		resolved, err := tenantResolver(ctx, req.TenantID, req.ModelID)
 		if err != nil {
 			return upstreamTarget{}, "", err
 		}
-		if resolved.BaseURL == "" || resolved.APIKey == "" || resolved.UpstreamModel == "" || resolved.Protocol == "" {
-			return upstreamTarget{}, "", fmt.Errorf("tenant model route unavailable")
+		target, err := upstreamTargetFromTenant(resolved)
+		if err != nil {
+			return upstreamTarget{}, "", err
 		}
-		return upstreamTarget{
-			baseURL: resolved.BaseURL, apiKey: resolved.APIKey,
-			protocol: resolved.Protocol, leaseID: -1,
-		}, resolved.UpstreamModel, nil
+		return target, strings.TrimSpace(resolved.UpstreamModel), nil
+	}
+	r.mu.RLock()
+	hasTenantResolver := r.tenantDispatchResolver != nil || r.tenantResolver != nil
+	r.mu.RUnlock()
+	if hasTenantResolver {
+		return upstreamTarget{}, "", domain.ErrChannelUnavailable
 	}
 	target, err := r.resolveUpstream(ctx, req.Model)
 	if err != nil {
 		return upstreamTarget{}, "", err
 	}
-	model := req.Model
-	if model == "" || strings.HasPrefix(model, "novel-") {
-		model = r.config.ActiveModel
+	if normalizeProtocol(target.protocol) == "" {
+		return upstreamTarget{}, "", domain.ErrPolicy
 	}
+	model := strings.TrimSpace(req.Model)
 	if model == "" {
-		model = defaultModelForProtocol(target.protocol, true)
+		return upstreamTarget{}, "", platformerr.New(http.StatusBadRequest, "llm_model_required", "llm.invalid_request")
 	}
+	target.model = model
 	return target, model, nil
 }
 
-func (r *ProviderRouter) resolveUpstream(ctx context.Context, requestedModel ...string) (upstreamTarget, error) {
+func (r *ProviderRouter) resolveUpstream(ctx context.Context, _ ...string) (upstreamTarget, error) {
 	if r == nil {
-		return upstreamTarget{}, fmt.Errorf("provider router is nil")
+		return upstreamTarget{}, domain.ErrProviderNotConfigured
 	}
-	selector := r.provider
-	if len(requestedModel) > 0 && strings.TrimSpace(requestedModel[0]) != "" {
-		selector = strings.TrimSpace(requestedModel[0])
-	} else {
-		r.mu.RLock()
-		if activeModel := strings.TrimSpace(r.config.ActiveModel); activeModel != "" {
-			selector = activeModel
-		}
-		r.mu.RUnlock()
-	}
-	// 非租户请求只能使用明确配置的进程级渠道池或环境变量。
-	if r.pool != nil {
-		channel, decryptedKey, leaseID, err := r.pool.GetChannelKeyContext(ctx, selector)
-		if err == nil {
-			baseURL := r.baseURL
-			channelName := ""
-			var channelID int64
-			protocol := ""
-			if channel != nil {
-				channelName = channel.Name
-				channelID = channel.ID
-				if trimmed := strings.TrimRight(strings.TrimSpace(channel.BaseURL), "/"); trimmed != "" {
-					baseURL = trimmed
-				}
-				if selectedProtocol := strings.TrimSpace(channel.Protocol); selectedProtocol != "" {
-					protocol = normalizeProtocol(selectedProtocol)
-				} else {
-					protocol = normalizeProtocol(channel.Provider)
-				}
-			}
-			return upstreamTarget{
-				baseURL:   baseURL,
-				apiKey:    decryptedKey,
-				channel:   channelName,
-				channelID: channelID,
-				leaseID:   leaseID,
-				managed:   true,
-				protocol:  protocol,
-			}, nil
-		}
-	}
-	if r.apiKey != "" {
-		return upstreamTarget{baseURL: r.baseURL, apiKey: r.apiKey, leaseID: -1, protocol: r.protocol}, nil
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	// Preserve chat_test.go compatibility ONLY when an explicit test server
+	// is configured on ProviderRouter without tenant resolvers; zero legacy pool/env fallback.
+	if r.isLiveAPI && r.apiKey != "" && r.baseURL != "" && r.tenantDispatchResolver == nil && r.tenantResolver == nil {
+		return upstreamTarget{
+			baseURL:  strings.TrimRight(r.baseURL, "/"),
+			apiKey:   r.apiKey,
+			leaseID:  -1,
+			protocol: normalizeProtocol(r.protocol),
+		}, nil
 	}
 	return upstreamTarget{}, domain.ErrProviderNotConfigured
 }
 
 // SetTenantDispatchResolver installs the selected, PG-verified tenant route.
 func (r *ProviderRouter) SetTenantDispatchResolver(resolver func(context.Context, domain.TextGenerationRequest) (TenantChannelTarget, error)) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.tenantDispatchResolver = resolver
 	if resolver != nil {
 		r.isLiveAPI = true
 	}
 }
 
-// recordUpstream 回报调用结果；未走选路的直连目标无需回报。
+// recordUpstream 回报上游调用结果并按「模型+渠道+密钥 / 整密钥 / 整BaseURL」三级作用域更新熔断状态。
 func (r *ProviderRouter) recordUpstream(target upstreamTarget, err error) {
-	if r == nil || r.pool == nil || !target.managed {
+	if r == nil {
 		return
 	}
-	r.pool.RecordKeyCall(target.leaseID, err == nil, err)
+	tenantID := strings.TrimSpace(target.tenantID)
+	channelID := strings.TrimSpace(target.channelUUID)
+	if channelID == "" {
+		channelID = strings.TrimSpace(target.channel)
+	}
+	if channelID == "" {
+		channelID = "direct"
+	}
+	keyID := strings.TrimSpace(target.keyUUID)
+	if keyID == "" {
+		keyID = "default"
+	}
+	modelID := strings.TrimSpace(target.model)
+	if modelID == "" {
+		modelID = "_default"
+	}
+	baseURL := domain.NormalizeBreakerBaseURL(target.baseURL)
+
+	now := time.Now()
+	r.breakerMu.Lock()
+	defer r.breakerMu.Unlock()
+	if r.breakerChannels == nil {
+		r.breakerChannels = make(map[breakerChannelKey]*channelBreakerMeta)
+	}
+	if r.modelKeyBreakers == nil {
+		r.modelKeyBreakers = make(map[breakerChannelKey]map[breakerModelKey]*scopedBreakerState)
+	}
+	if r.keyBreakers == nil {
+		r.keyBreakers = make(map[breakerScopedKey]*scopedBreakerState)
+	}
+	if r.baseURLBreakers == nil {
+		r.baseURLBreakers = make(map[breakerBaseURLKey]*scopedBreakerState)
+	}
+
+	ck := breakerChannelKey{tenantID: tenantID, channelID: channelID}
+	meta, ok := r.breakerChannels[ck]
+	if !ok {
+		meta = &channelBreakerMeta{keys: make(map[string]struct{})}
+		r.breakerChannels[ck] = meta
+	}
+	meta.keys[keyID] = struct{}{}
+	if baseURL != "" {
+		meta.baseURL = baseURL
+	}
+
+	chModels, ok := r.modelKeyBreakers[ck]
+	if !ok {
+		chModels = make(map[breakerModelKey]*scopedBreakerState)
+		r.modelKeyBreakers[ck] = chModels
+	}
+	mkKey := breakerModelKey{modelID: modelID, keyID: keyID}
+	ms, ok := chModels[mkKey]
+	if !ok {
+		ms = &scopedBreakerState{}
+		chModels[mkKey] = ms
+	}
+	sk := breakerScopedKey{tenantID: tenantID, channelID: channelID, keyID: keyID}
+	ks, ok := r.keyBreakers[sk]
+	if !ok {
+		ks = &scopedBreakerState{}
+		r.keyBreakers[sk] = ks
+	}
+	var bs *scopedBreakerState
+	if baseURL != "" {
+		bk := breakerBaseURLKey{tenantID: tenantID, baseURL: baseURL}
+		bs, ok = r.baseURLBreakers[bk]
+		if !ok {
+			bs = &scopedBreakerState{}
+			r.baseURLBreakers[bk] = bs
+		}
+	}
+
+	if err == nil {
+		ms.consecutiveErrors = 0
+		ms.openUntil = time.Time{}
+		ks.consecutiveErrors = 0
+		ks.openUntil = time.Time{}
+		if bs != nil {
+			bs.consecutiveErrors = 0
+			bs.openUntil = time.Time{}
+		}
+		return
+	}
+
+	decision := domain.ClassifyUpstreamBreakerError(err)
+	switch decision.Scope {
+	case domain.BreakerScopeModelKey:
+		ms.consecutiveErrors++
+		if decision.ImmediateOpen || ms.consecutiveErrors >= breakerFailureThreshold {
+			if !now.Before(ms.openUntil) {
+				meta.tripsTotal++
+			}
+			ms.openUntil = now.Add(breakerCooldownDuration)
+		}
+	case domain.BreakerScopeKey:
+		ks.consecutiveErrors++
+		if decision.ImmediateOpen || ks.consecutiveErrors >= breakerFailureThreshold {
+			if !now.Before(ks.openUntil) {
+				meta.tripsTotal++
+			}
+			ks.openUntil = now.Add(breakerCooldownDuration)
+		}
+	case domain.BreakerScopeBaseURL:
+		targetState := bs
+		if targetState == nil {
+			targetState = ms
+		}
+		targetState.consecutiveErrors++
+		if decision.ImmediateOpen || targetState.consecutiveErrors >= breakerFailureThreshold {
+			if !now.Before(targetState.openUntil) {
+				meta.tripsTotal++
+			}
+			targetState.openUntil = now.Add(breakerCooldownDuration)
+		}
+	}
+}
+
+func isBreakerFailure(err error) bool {
+	return domain.ClassifyUpstreamBreakerError(err).Scope != domain.BreakerScopeNone
 }
 
 // recordUsage 记录一次上游调用的用量（尽力而为）。
@@ -652,9 +823,14 @@ func (r *ProviderRouter) recordUsage(
 		latency = 0
 	}
 	// 进程内指标（INK-056）：与审计落库解耦，无数据库时同样可用。
-	if r.metricsRecorder != nil {
-		r.metricsRecorder.RecordCall(domain.CallMetric{
+	r.mu.RLock()
+	metricsRec := r.metricsRecorder
+	usageRec := r.usageRecorder
+	r.mu.RUnlock()
+	if metricsRec != nil {
+		metricsRec.RecordCall(domain.CallMetric{
 			Model:        strings.TrimSpace(model),
+			ModelType:    target.modelType,
 			Channel:      target.channel,
 			ChannelID:    target.channelID,
 			Status:       status,
@@ -663,10 +839,10 @@ func (r *ProviderRouter) recordUsage(
 			OutputTokens: outputTokens,
 		})
 	}
-	if r.usageRecorder == nil {
+	if usageRec == nil {
 		return
 	}
-	r.usageRecorder.Record(ctx, domain.UsageRecord{
+	usageRec.Record(ctx, domain.UsageRecord{
 		RequestID:    strings.TrimSpace(requestID),
 		TaskKey:      strings.TrimSpace(taskKey),
 		Model:        strings.TrimSpace(model),
@@ -686,7 +862,9 @@ func (r *ProviderRouter) SetMetricsRecorder(recorder domain.MetricsRecorder) {
 	if r == nil {
 		return
 	}
+	r.mu.Lock()
 	r.metricsRecorder = recorder
+	r.mu.Unlock()
 }
 
 // SetUsageRecorder 注入用量记录器（组合根调用）。
@@ -697,105 +875,7 @@ func (r *ProviderRouter) SetUsageRecorder(recorder domain.UsageRecorder) {
 	if r == nil {
 		return
 	}
+	r.mu.Lock()
 	r.usageRecorder = recorder
+	r.mu.Unlock()
 }
-
-// openAIEmbeddingRequest / Response 是 OpenAI 兼容的嵌入协议形状。
-type openAIEmbeddingRequest struct {
-	Model      string   `json:"model"`
-	Input      []string `json:"input"`
-	Dimensions int      `json:"dimensions,omitempty"`
-}
-
-type openAIEmbeddingResponse struct {
-	Model string `json:"model"`
-	Data  []struct {
-		Index     int       `json:"index"`
-		Embedding []float32 `json:"embedding"`
-	} `json:"data"`
-}
-
-// Embeddings 调用 OpenAI 兼容的 /embeddings 端点（INK-017）。
-//
-// 与生成路径共用同一套渠道解析与鉴权：未配置 Provider 时明确报错，绝不返回伪造向量。
-func (r *ProviderRouter) Embeddings(ctx context.Context, req domain.EmbeddingRequest) (domain.EmbeddingResult, error) {
-	if r == nil || !r.isLiveAPI {
-		return domain.EmbeddingResult{}, domain.ErrProviderNotConfigured
-	}
-	inputs := make([]string, 0, len(req.Inputs))
-	for _, input := range req.Inputs {
-		trimmed := strings.TrimSpace(input)
-		if trimmed == "" {
-			continue
-		}
-		inputs = append(inputs, trimmed)
-	}
-	if len(inputs) == 0 {
-		return domain.EmbeddingResult{Model: req.Model}, nil
-	}
-
-	target, targetErr := r.resolveUpstream(ctx)
-	if targetErr != nil {
-		return domain.EmbeddingResult{}, targetErr
-	}
-	model := strings.TrimSpace(req.Model)
-	if model == "" {
-		model = defaultEmbeddingModel
-	}
-
-	bodyBytes, err := json.Marshal(openAIEmbeddingRequest{Model: model, Input: inputs, Dimensions: req.Dimensions})
-	if err != nil {
-		return domain.EmbeddingResult{}, platformerr.Internal("llm_marshal_failed", "llm.generation_failed", err.Error())
-	}
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, target.baseURL+"/embeddings", bytes.NewReader(bodyBytes))
-	if err != nil {
-		return domain.EmbeddingResult{}, platformerr.Internal("llm_request_failed", "llm.generation_failed", err.Error())
-	}
-	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set("Authorization", "Bearer "+target.apiKey)
-
-	resp, err := r.client.Do(httpReq)
-	if err != nil {
-		r.recordUpstream(target, err)
-		return domain.EmbeddingResult{}, platformerr.Internal("llm_call_failed", "llm.generation_failed", err.Error())
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	if resp.StatusCode != http.StatusOK {
-		upstreamErr := newUpstreamStatusError(resp.StatusCode, http.StatusText(resp.StatusCode))
-		r.recordUpstream(target, upstreamErr)
-		return domain.EmbeddingResult{}, platformerr.Wrap(upstreamErr, http.StatusInternalServerError, "upstream_error", "llm.generation_failed", resp.StatusCode)
-	}
-	var decoded openAIEmbeddingResponse
-	if err := json.NewDecoder(resp.Body).Decode(&decoded); err != nil {
-		r.recordUpstream(target, err)
-		return domain.EmbeddingResult{}, platformerr.Internal("llm_decode_failed", "llm.generation_failed", err.Error())
-	}
-	r.recordUpstream(target, nil)
-
-	vectors := make([][]float32, len(inputs))
-	for _, item := range decoded.Data {
-		if item.Index < 0 || item.Index >= len(vectors) {
-			continue
-		}
-		vectors[item.Index] = item.Embedding
-	}
-	for index, vector := range vectors {
-		if len(vector) == 0 {
-			return domain.EmbeddingResult{}, fmt.Errorf("嵌入结果缺少第 %d 条向量", index)
-		}
-		// 维度不符必须显式报错：静默接受会让 pgvector 在写入时抛出难以定位的错误，
-		// 而截断/补零则会产生错误的相似度。
-		if req.Dimensions > 0 && len(vector) != req.Dimensions {
-			return domain.EmbeddingResult{}, fmt.Errorf("嵌入维度不符: 期望 %d，实际 %d（第 %d 条）", req.Dimensions, len(vector), index)
-		}
-	}
-	modelName := strings.TrimSpace(decoded.Model)
-	if modelName == "" {
-		modelName = model
-	}
-	return domain.EmbeddingResult{Model: modelName, Vectors: vectors}, nil
-}
-
-// defaultEmbeddingModel 未显式指定嵌入模型时的默认值。
-const defaultEmbeddingModel = "text-embedding-3-small"

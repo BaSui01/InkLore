@@ -12,6 +12,20 @@ import (
 	"github.com/google/uuid"
 )
 
+// ListAdoptedCards returns only the author's current, unrevoked novel memory.
+func (s *Service) ListAdoptedCards(ctx context.Context, p scope.Principal, novelID string, limit int) ([]d.Card, error) {
+	if !scope.ValidID(novelID) || limit < 1 || limit > 100 {
+		return nil, validationFailed("novel_id")
+	}
+	if s.o.Scope == nil {
+		return nil, missing()
+	}
+	if _, err := s.o.Scope.Assert(ctx, p, scope.Resource{Kind: "novel", ID: novelID}, scope.Read); err != nil {
+		return nil, err
+	}
+	return s.o.Repository.ListAdoptedCards(ctx, p.TenantID, p.ActorID, novelID, limit)
+}
+
 func (s *Service) RecordAdoption(ctx context.Context, p scope.Principal, cardID string, in d.AdoptionCreate) (d.Adoption, error) {
 	var out d.Adoption
 	if !scope.ValidID(cardID) {
@@ -42,9 +56,14 @@ func (s *Service) RecordAdoption(ctx context.Context, p scope.Principal, cardID 
 		return out, err
 	}
 
-	// Verify target revision against platform scope projection
+	// Verify target revision against platform scope projection.
+	// API target_domain ("content"/"outline") maps to the underlying scope resource kinds.
 	if s.o.Scope != nil {
-		_, err := s.o.Scope.AssertResourceRevision(ctx, p, scope.Resource{Kind: in.TargetDomain, ID: in.TargetID}, in.TargetRevision, in.TargetHash)
+		resourceKind := "chapter"
+		if in.TargetDomain == d.AdoptionDomainOutline {
+			resourceKind = "outline_node"
+		}
+		_, err := s.o.Scope.AssertResourceRevision(ctx, p, scope.Resource{Kind: resourceKind, ID: in.TargetID}, in.TargetRevision, in.TargetHash)
 		if err != nil {
 			return out, targetRevisionMismatch()
 		}
@@ -142,9 +161,10 @@ func (s *Service) ListAdoptions(ctx context.Context, p scope.Principal, cardID s
 		last := items[len(items)-1]
 		binding := cursor.Binding{TenantID: p.TenantID, ActorID: p.ActorID, Operation: "inspiration_list_adoptions", Filters: json.RawMessage(`{"card_id":"` + cardID + `"}`)}
 		token, err := s.o.Cursor.Encode(binding, timeCursor{At: last.CreatedAt, ID: last.ID})
-		if err == nil {
-			nextCursor = &token
+		if err != nil {
+			return d.PageResult[d.Adoption]{}, err
 		}
+		nextCursor = &token
 	}
 	return d.PageResult[d.Adoption]{Items: items, NextCursor: nextCursor, HasMore: hasMore}, nil
 }

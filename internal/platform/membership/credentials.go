@@ -57,6 +57,9 @@ func (s *Service) ResetPassword(ctx context.Context, p identity.Principal, id st
 		if r.Error != nil {
 			return r.Error
 		}
+		if err = db.Exec("UPDATE platform_mcp_api_keys SET revoked_at=clock_timestamp(),revoked_by=? WHERE user_id=? AND revoked_at IS NULL", p.UserID, current.UserID).Error; err != nil {
+			return err
+		}
 		out = RevokeSessions{RevokedCount: r.RowsAffected, Revision: current.Revision + 1}
 		return nil
 	})
@@ -94,6 +97,9 @@ func (s *Service) RevokeSessions(ctx context.Context, p identity.Principal, id s
 		r := db.Exec("UPDATE platform_sessions SET revoked_at=clock_timestamp(),revision=revision+1,updated_at=clock_timestamp() WHERE tenant_id=? AND user_id=? AND revoked_at IS NULL", p.TenantID, current.UserID)
 		if r.Error != nil {
 			return r.Error
+		}
+		if err = db.Exec("UPDATE platform_mcp_api_keys SET revoked_at=clock_timestamp(),revoked_by=? WHERE tenant_id=? AND user_id=? AND revoked_at IS NULL", p.UserID, p.TenantID, current.UserID).Error; err != nil {
+			return err
 		}
 		out = RevokeSessions{RevokedCount: r.RowsAffected, Revision: current.Revision + 1}
 		return nil

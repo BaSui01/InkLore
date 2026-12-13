@@ -49,7 +49,7 @@ func checkFrozenRetention(ctx context.Context, db *gorm.DB, manager *uow.Manager
 		return fmt.Errorf("seed duplicate provider: %w", err)
 	}
 	if err := db.WithContext(ctx).Exec(
-		"INSERT INTO llm_models(id,tenant_id,provider_id,upstream_name,title,capabilities,context_window,max_output_tokens,enabled) VALUES (?::uuid,?::uuid,?::uuid,'same-upstream-name','CI Duplicate Model',ARRAY['text']::text[],4096,512,TRUE)",
+		"INSERT INTO llm_models(id,tenant_id,provider_id,vendor,model_type,upstream_name,title,capabilities,context_window,max_output_tokens,enabled) VALUES (?::uuid,?::uuid,?::uuid,'openai','llm','same-upstream-name','CI Duplicate Model',ARRAY['text']::text[],4096,512,TRUE)",
 		modelID, a.tenant, providerID,
 	).Error; err != nil {
 		return fmt.Errorf("seed ambiguous model: %w", err)

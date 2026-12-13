@@ -2,6 +2,7 @@ package domain
 
 import (
 	"context"
+	"encoding/json"
 )
 
 // ListQuery parameters for keyset pagination.
@@ -9,6 +10,11 @@ type ListQuery struct {
 	Limit      int
 	BeforeTime string
 	BeforeID   string
+	Status     string
+	TaskKind   string
+	Keyword    string
+	StartTime  string
+	EndTime    string
 }
 
 // GovernanceRepository persists definitions, workflows, tools, and MCP servers.
@@ -53,10 +59,75 @@ type GovernanceRepository interface {
 	UpdateMCPServer(ctx context.Context, tenantID string, srv *MCPServer, expectedRev int64) error
 	DeleteMCPServer(ctx context.Context, tenantID, id string, expectedRev int64) error
 	IsMCPServerInUse(ctx context.Context, tenantID, id string) (bool, error)
+	AcquireMCPTool(ctx context.Context, server *MCPServer, remoteName string, timeoutSeconds int, limits MCPToolLimits) (string, error)
+	ReleaseMCPTool(ctx context.Context, tenantID, leaseID string) error
 }
 
 // MCPDeploymentAllowlistPort validates external MCP endpoint URLs and environment references against deployment policies.
 type MCPDeploymentAllowlistPort interface {
-	ValidateEndpoint(endpoint string) error
-	ValidateEnvRef(envRef string) error
+	ValidateBinding(server *MCPServer) error
+	ToolLimits(server *MCPServer, remoteName, sideEffect string) (MCPToolLimits, error)
+}
+
+type MCPToolLimits struct {
+	MaxConcurrent int
+	PerMinute     int
+}
+
+// MCPSecretSealerPort seals plaintext MCP credentials into AES-256-GCM ciphertext.
+type MCPSecretSealerPort interface {
+	SealSecret(tenantID, serverID, endpoint, plaintext string) (ciphertext string, fingerprint string, err error)
+}
+
+// RemoteMCPToolSpec describes a tool discovered from an external MCP server.
+type RemoteMCPToolSpec struct {
+	Name         string          `json:"name"`
+	Title        string          `json:"title,omitempty"`
+	Description  string          `json:"description,omitempty"`
+	InputSchema  json.RawMessage `json:"input_schema"`
+	OutputSchema json.RawMessage `json:"output_schema,omitempty"`
+	Annotations  map[string]any  `json:"annotations,omitempty"`
+}
+
+// RemoteMCPResourceSpec describes a resource discovered from an external MCP server.
+type RemoteMCPResourceSpec struct {
+	URI         string `json:"uri"`
+	Name        string `json:"name"`
+	Title       string `json:"title,omitempty"`
+	Description string `json:"description,omitempty"`
+	MimeType    string `json:"mime_type,omitempty"`
+}
+
+// MCPDiscoveryResult captures protocol era, capabilities, and remote tools/resources of an MCP server.
+type MCPDiscoveryResult struct {
+	ProtocolVersion string                  `json:"protocol_version"`
+	Era             string                  `json:"era"`
+	Capabilities    map[string]any          `json:"capabilities,omitempty"`
+	ServerInfo      map[string]any          `json:"server_info,omitempty"`
+	Tools           []RemoteMCPToolSpec     `json:"tools"`
+	Resources       []RemoteMCPResourceSpec `json:"resources,omitempty"`
+}
+
+// MCPServerInspectorPort probes an external MCP server for tools and resources.
+type MCPServerInspectorPort interface {
+	DiscoverServer(ctx context.Context, srv *MCPServer) (*MCPDiscoveryResult, error)
+}
+
+// CreatorPreferenceRepository persists per-creator default model/thinking preferences across agent definitions.
+type CreatorPreferenceRepository interface {
+	ListCreatorAgentPreferences(ctx context.Context, tenantID, ownerUserID string) ([]CreatorAgentPreference, error)
+	ReplaceCreatorAgentPreferences(ctx context.Context, tenantID, ownerUserID string, items []CreatorAgentPreference) error
+}
+
+// CreatorWorkspacePreferenceRepository extends preference persistence with workspace & novel-level inheritance.
+type CreatorWorkspacePreferenceRepository interface {
+	GetCreatorWorkspacePreferences(ctx context.Context, tenantID, ownerUserID, scopeKey string) (*CreatorWorkspacePreferences, error)
+	SaveCreatorWorkspacePreferences(ctx context.Context, tenantID, ownerUserID string, prefs CreatorWorkspacePreferences) error
+	ListCreatorNovelAgentPreferences(ctx context.Context, tenantID, ownerUserID, novelID string) ([]CreatorAgentPreference, error)
+	ReplaceCreatorNovelAgentPreferences(ctx context.Context, tenantID, ownerUserID, novelID string, items []CreatorAgentPreference) error
+}
+
+// ModelPreferenceValidator verifies that user-configured models exist, are enabled, and support saved capabilities.
+type ModelPreferenceValidator interface {
+	ValidateModelPreference(ctx context.Context, tenantID, modelID, expectedModelType, reasoningEffort, serviceTier string) error
 }

@@ -135,7 +135,7 @@ func ParseToken(token string, secret string) (Claims, error) {
 	if err := json.Unmarshal(payloadBytes, &claims); err != nil {
 		return Claims{}, ErrTokenMalformed
 	}
-	if claims.ExpiresAt > 0 && timeutil.Now().Unix() >= claims.ExpiresAt {
+	if claims.ExpiresAt <= 0 || timeutil.Now().Unix() >= claims.ExpiresAt {
 		return Claims{}, ErrTokenExpired
 	}
 	if strings.TrimSpace(claims.Subject) == "" {

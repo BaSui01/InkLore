@@ -30,6 +30,9 @@ type gatedModel struct {
 	release     chan struct{}
 }
 
+func (g *gatedModel) InputBudget(context.Context, string, string, string) (int, error) {
+	return 0, fmt.Errorf("CI admission probe cannot execute a model")
+}
 func (g *gatedModel) Generate(context.Context, agentdomain.ModelGenerateInput) (*agentdomain.ModelGenerateOutput, error) {
 	return nil, fmt.Errorf("CI forbids upstream model calls")
 }

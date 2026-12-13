@@ -17,26 +17,48 @@ import {
   Edit2,
   Trash2,
   Power,
+  Crown,
+  GitBranch,
+  Link2,
+  ShieldAlert,
+  Plug,
+  Activity,
 } from "lucide-react";
-import { Card, Badge, Button, Input, ConfirmDialog } from "@inklore/ui";
+import {
+  AgentAvatarIcon,
+  Card,
+  Badge,
+  Button,
+  Input,
+  ConfirmDialog,
+  SegmentedControl,
+  SkeletonCard,
+  UnifiedPagination,
+  useToast,
+} from "@inklore/ui";
 import { safeErrorText } from "@inklore/transport";
 import { AdminHeader } from "../components/AdminHeader";
-import { AdminPagination } from "../components/AdminPagination";
 import { AdminNotice } from "../components/AdminNotice";
+import { EmptyState } from "../components/EmptyState";
+import { StatusBadge } from "../components/StatusBadge";
 import { useTranslation } from "@inklore/i18n";
 import { useAdminSession } from "../context/AdminSessionContext";
 import { AgentInspectModal, AgentEditModal, STANDARD_TASK_KINDS } from "./AgentGovernanceModals";
-import { WorkflowCard } from "./AgentWorkflowCard";
-import { AgentTaskPolicies } from "./AgentTaskPolicies";
 import { AgentRunAudit } from "./AgentRunAudit";
+import { WorkflowCard } from "./AgentWorkflowCard";
 import { AgentToolAvailability } from "./AgentToolAvailability";
+import { AgentTaskPolicies } from "./AgentTaskPolicies";
+import { AgentMcpServersPanel } from "./AgentMcpServersPanel";
+import { getLocalizedToolName } from "./agentLabels";
 import {
   AgentDefinitionView,
   AgentWorkflowView,
   AgentBuiltinToolView,
+  AgentToolView,
   fetchAgentDefinitions,
   fetchAgentWorkflows,
   fetchAgentBuiltinTools,
+  fetchAgentTools,
   createAgentDefinition,
   updateAgentDefinition,
   deleteAgentDefinition,
@@ -45,10 +67,22 @@ import {
   deleteAgentWorkflow,
 } from "../api/adminApi";
 
-type ActiveTab = "definitions" | "workflows" | "tools" | "audit" | "policies";
+type ActiveTab = "definitions" | "workflows" | "tools" | "policies" | "mcp" | "audit";
+
+function generateGovernanceKey(prefix: "agent" | "workflow", title: string): string {
+  const slug = title
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 32);
+  const rand = Math.random().toString(36).slice(2, 8).replace(/[^a-z0-9]/g, "") || "01";
+  const base = slug ? `${prefix}_${slug}_${rand}` : `${prefix}_${rand}`;
+  return base.slice(0, 64);
+}
 
 export function AgentGovernanceRoute() {
   const { t } = useTranslation();
+  const toast = useToast();
   const { isAuthenticated } = useAdminSession();
 
   const [activeTab, setActiveTab] = useState<ActiveTab>("definitions");
@@ -64,7 +98,10 @@ export function AgentGovernanceRoute() {
   const [definitions, setDefinitions] = useState<AgentDefinitionView[]>([]);
   const [workflows, setWorkflows] = useState<AgentWorkflowView[]>([]);
   const [tools, setTools] = useState<AgentBuiltinToolView[]>([]);
+  const [tenantTools, setTenantTools] = useState<AgentToolView[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
+  const [mcpCreateSignal, setMcpCreateSignal] = useState(0);
+  const [mcpRefreshSignal, setMcpRefreshSignal] = useState(0);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   // Pagination state (reusable for each tab)
@@ -93,8 +130,14 @@ export function AgentGovernanceRoute() {
   const [formEnabled, setFormEnabled] = useState(false);
   const [formInstruction, setFormInstruction] = useState("");
   const [formTaskKinds, setFormTaskKinds] = useState<string[]>([]);
+  const [formNodeRole, setFormNodeRole] = useState("writer");
+  const [formIsOrchestrator, setFormIsOrchestrator] = useState(false);
+  const [formIsDefaultOrchestrator, setFormIsDefaultOrchestrator] = useState(false);
+  const [formDefaultWorkflowId, setFormDefaultWorkflowId] = useState("");
   const [formToolVersionIds, setFormToolVersionIds] = useState<string[]>([]);
   const [formWorkflowManifest, setFormWorkflowManifest] = useState("");
+  const [formWorkflowScene, setFormWorkflowScene] = useState("general");
+  const [formWorkflowIsDefault, setFormWorkflowIsDefault] = useState(false);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -115,14 +158,19 @@ export function AgentGovernanceRoute() {
       })(),
       (async () => {
         try {
-          const builtinTools = await fetchAgentBuiltinTools();
+          const [builtinTools, boundTools] = await Promise.all([
+            fetchAgentBuiltinTools(),
+            fetchAgentTools(),
+          ]);
           setTools(builtinTools);
+          setTenantTools(boundTools);
           setToolLoadedOnce(true);
           setToolLoadError(null);
         } catch (err) {
           setToolLoadError(err);
           setToolLoadedOnce(false);
           setTools([]);
+          setTenantTools([]);
         } finally {
           setToolLoading(false);
         }
@@ -143,6 +191,44 @@ export function AgentGovernanceRoute() {
   };
 
   // Filtered lists
+  const toolByVersionId = useMemo(() => {
+    const map = new Map<string, AgentToolView>();
+    for (const tool of tenantTools) {
+      if (tool.current_version_id) map.set(tool.current_version_id, tool);
+    }
+    return map;
+  }, [tenantTools]);
+
+  const workflowById = useMemo(() => {
+    const map = new Map<string, AgentWorkflowView>();
+    for (const wf of workflows) {
+      map.set(wf.id, wf);
+    }
+    return map;
+  }, [workflows]);
+
+  const workflowsByDefinitionId = useMemo(() => {
+    const defIdByVerId = new Map<string, string>();
+    for (const def of definitions) {
+      if (def.current_version_id) {
+        defIdByVerId.set(def.current_version_id, def.id);
+      }
+    }
+    const map = new Map<string, AgentWorkflowView[]>();
+    for (const wf of workflows) {
+      const seenDef = new Set<string>();
+      for (const node of wf.manifest?.nodes ?? []) {
+        const defId = node.definition_version_id ? defIdByVerId.get(node.definition_version_id) : undefined;
+        if (!defId || seenDef.has(defId)) continue;
+        seenDef.add(defId);
+        const list = map.get(defId) ?? [];
+        list.push(wf);
+        map.set(defId, list);
+      }
+    }
+    return map;
+  }, [definitions, workflows]);
+
   const filteredDefinitions = useMemo(() => {
     if (!searchQuery.trim()) return definitions;
     const q = searchQuery.toLowerCase();
@@ -164,6 +250,20 @@ export function AgentGovernanceRoute() {
     );
   }, [workflows, searchQuery]);
 
+  useEffect(() => {
+    const defTotal = Math.max(1, Math.ceil(filteredDefinitions.length / defPageSize));
+    if (defPage > defTotal) {
+      setDefPage(defTotal);
+    }
+  }, [filteredDefinitions.length, defPageSize, defPage]);
+
+  useEffect(() => {
+    const wfTotal = Math.max(1, Math.ceil(filteredWorkflows.length / wfPageSize));
+    if (wfPage > wfTotal) {
+      setWfPage(wfTotal);
+    }
+  }, [filteredWorkflows.length, wfPageSize, wfPage]);
+
   // Paginated items
   const paginatedDefinitions = useMemo(() => {
     const start = (defPage - 1) * defPageSize;
@@ -178,7 +278,7 @@ export function AgentGovernanceRoute() {
   // --- CRUD Handlers ---
 
   const handleOpenCreateModal = () => {
-    if (activeTab === "tools" || activeTab === "audit" || activeTab === "policies") return;
+    if (activeTab === "tools") return;
     setEditingItem(null);
     setModalFormError(null);
     setFormTitle("");
@@ -187,17 +287,23 @@ export function AgentGovernanceRoute() {
     if (activeTab === "definitions") {
       setFormKey("");
       setFormInstruction("");
-      setFormTaskKinds(["outline_suggest"]);
+      setFormTaskKinds(STANDARD_TASK_KINDS.map((k) => k.value));
+      setFormNodeRole("writer");
+      setFormIsOrchestrator(false);
+      setFormIsDefaultOrchestrator(false);
+      setFormDefaultWorkflowId("");
       setFormToolVersionIds([]);
     } else if (activeTab === "workflows") {
       setFormKey("");
+      setFormWorkflowScene("general");
+      setFormWorkflowIsDefault(false);
       setFormWorkflowManifest(JSON.stringify({ nodes: [] }, null, 2));
     }
     setCreateModalOpen(true);
   };
 
   const handleOpenEditModal = (item: any) => {
-    if (activeTab === "tools" || activeTab === "audit" || activeTab === "policies") return;
+    if (activeTab === "tools") return;
     setEditingItem(item);
     setModalFormError(null);
     setFormTitle(item.title);
@@ -206,10 +312,18 @@ export function AgentGovernanceRoute() {
     if (activeTab === "definitions") {
       setFormKey(item.definition_key);
       setFormInstruction(item.system_instruction || "");
-      setFormTaskKinds(item.task_kinds || []);
+      setFormTaskKinds(
+        item.task_kinds?.length ? item.task_kinds : STANDARD_TASK_KINDS.map((k) => k.value),
+      );
+      setFormNodeRole(item.node_role || (item.is_orchestrator ? "supervisor" : "writer"));
+      setFormIsOrchestrator(Boolean(item.is_orchestrator));
+      setFormIsDefaultOrchestrator(Boolean(item.is_default_orchestrator));
+      setFormDefaultWorkflowId(item.default_workflow_id || "");
       setFormToolVersionIds(item.tool_version_ids || []);
     } else if (activeTab === "workflows") {
       setFormKey(item.workflow_key);
+      setFormWorkflowScene(item.scene || "general");
+      setFormWorkflowIsDefault(Boolean(item.is_default));
       setFormWorkflowManifest(JSON.stringify(item.manifest ?? { nodes: [] }, null, 2));
     }
     setCreateModalOpen(true);
@@ -224,6 +338,10 @@ export function AgentGovernanceRoute() {
           definition_key: item.definition_key,
           title: item.title,
           enabled: !item.enabled,
+          node_role: item.node_role,
+          is_orchestrator: Boolean(item.is_orchestrator),
+          is_default_orchestrator: Boolean(item.is_default_orchestrator),
+          default_workflow_id: item.default_workflow_id || null,
           system_instruction: item.system_instruction,
           tool_version_ids: item.tool_version_ids || [],
           task_kinds: item.task_kinds || [],
@@ -234,12 +352,16 @@ export function AgentGovernanceRoute() {
           workflow_key: item.workflow_key,
           title: item.title,
           enabled: !item.enabled,
+          is_default: Boolean(item.is_default),
+          scene: item.scene || "general",
           manifest: item.manifest,
           expected_revision: item.revision,
         });
       }
       await loadData();
-      setActionSuccess(t("common.success"));
+      const msg = t("common.success");
+      setActionSuccess(msg);
+      toast.success(msg);
     } catch (err: any) {
       setActionError(err);
     }
@@ -274,7 +396,9 @@ export function AgentGovernanceRoute() {
       setItemToDelete(null);
       setDeleteError(null);
       await loadData();
-      setActionSuccess(t("common.success"));
+      const msg = t("common.success");
+      setActionSuccess(msg);
+      toast.success(msg);
     } catch (err: any) {
       setDeleteError(safeErrorText(err, t));
       setActionError(err);
@@ -284,10 +408,14 @@ export function AgentGovernanceRoute() {
   };
 
   const handleSaveModal = async () => {
-    if (!formTitle.trim() || !formKey.trim()) {
+    if (!formTitle.trim()) {
       setModalFormError(t("admin.agents.required_fields"));
       return;
     }
+
+    const effectiveKey = editingItem
+      ? formKey.trim()
+      : generateGovernanceKey(activeTab === "definitions" ? "agent" : "workflow", formTitle.trim());
 
     setSubmitting(true);
     setModalFormError(null);
@@ -296,11 +424,8 @@ export function AgentGovernanceRoute() {
 
     try {
       if (activeTab === "definitions") {
-        const kinds = formTaskKinds.map((k) => k.trim()).filter(Boolean);
-        if (kinds.length === 0) {
-          setModalFormError(t("admin.agents.task_kinds_required"));
-          return;
-        }
+        const mappedKinds = formTaskKinds.map((k) => k.trim()).filter(Boolean);
+        const kinds = mappedKinds.length > 0 ? mappedKinds : STANDARD_TASK_KINDS.map((k) => k.value);
         if (!formInstruction.trim()) {
           setModalFormError(t("admin.agents.instruction_required"));
           return;
@@ -309,15 +434,15 @@ export function AgentGovernanceRoute() {
           setModalFormError(t("admin.agents.instruction_required"));
           return;
         }
-        if (!editingItem && !/^[a-z][a-z0-9_]*$/.test(formKey.trim())) {
-          setModalFormError(t("admin.agents.key_format_invalid"));
-          return;
-        }
         if (editingItem) {
           await updateAgentDefinition(editingItem.id, {
-            definition_key: formKey.trim(),
+            definition_key: effectiveKey,
             title: formTitle.trim(),
             enabled: formEnabled,
+            node_role: formNodeRole,
+            is_orchestrator: formIsOrchestrator || formIsDefaultOrchestrator,
+            is_default_orchestrator: formIsDefaultOrchestrator,
+            default_workflow_id: formDefaultWorkflowId || null,
             system_instruction: formInstruction.trim(),
             tool_version_ids: formToolVersionIds,
             task_kinds: kinds,
@@ -325,9 +450,13 @@ export function AgentGovernanceRoute() {
           });
         } else {
           await createAgentDefinition({
-            definition_key: formKey.trim(),
+            definition_key: effectiveKey,
             title: formTitle.trim(),
             enabled: formEnabled,
+            node_role: formNodeRole,
+            is_orchestrator: formIsOrchestrator || formIsDefaultOrchestrator,
+            is_default_orchestrator: formIsDefaultOrchestrator,
+            default_workflow_id: formDefaultWorkflowId || null,
             system_instruction: formInstruction.trim(),
             tool_version_ids: formToolVersionIds,
             task_kinds: kinds,
@@ -344,9 +473,11 @@ export function AgentGovernanceRoute() {
           throw new Error(t("admin.agents.manifest_nodes_required"));
         }
         const payload = {
-          workflow_key: formKey.trim(),
+          workflow_key: effectiveKey,
           title: formTitle.trim(),
           enabled: formEnabled,
+          is_default: formWorkflowIsDefault,
+          scene: formWorkflowScene || "general",
           manifest,
         };
         if (editingItem) {
@@ -357,7 +488,9 @@ export function AgentGovernanceRoute() {
       }
       setCreateModalOpen(false);
       await loadData();
-      setActionSuccess(t("common.success"));
+      const msg = t("common.success");
+      setActionSuccess(msg);
+      toast.success(msg);
     } catch (err: unknown) {
       const localValidationMessages = [
         t("admin.agents.invalid_manifest_json"),
@@ -375,7 +508,7 @@ export function AgentGovernanceRoute() {
   };
 
   return (
-    <div className="flex-1 flex flex-col h-full min-h-0 w-full overflow-hidden bg-[var(--bg-surface)] text-[var(--text-primary)]">
+    <div className="inklore-glass-canvas flex-1 flex flex-col h-full min-h-0 w-full overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
       <AdminNotice
         error={actionError ?? (activeTab === "tools" ? toolLoadError : loadError)}
         success={actionSuccess}
@@ -390,7 +523,13 @@ export function AgentGovernanceRoute() {
               size="sm"
               variant="outline"
               icon={<RefreshCw className={`w-3.5 h-3.5 ${loading || toolLoading ? "animate-spin" : ""}`} />}
-              onClick={loadData}
+              onClick={() => {
+                if (activeTab === "mcp") {
+                  setMcpRefreshSignal((s) => s + 1);
+                } else {
+                  void loadData();
+                }
+              }}
               title={t("common.refresh")}
             >
               {t("common.refresh")}
@@ -402,179 +541,305 @@ export function AgentGovernanceRoute() {
               disabled={!loadedOnce || loadError != null}
               onClick={handleOpenCreateModal}
             >
-              {t(activeTab === "definitions" ? "admin.agents.new_definition" : "admin.agents.new_workflow")}
+              {t(
+                activeTab === "definitions"
+                  ? "admin.agents.new_definition"
+                  : "admin.agents.new_workflow"
+              )}
             </Button>}
+            {activeTab === "mcp" && (
+              <Button
+                size="sm"
+                variant="primary"
+                icon={<Plus className="w-3.5 h-3.5" />}
+                onClick={() => setMcpCreateSignal((s) => s + 1)}
+              >
+                {t("admin.agents.new_mcp")}
+              </Button>
+            )}
           </div>
         }
-        className="px-6 py-3.5 bg-[var(--bg-surface)] border-b border-[var(--border-decorative)] shrink-0"
       />
 
       {/* Tabs navigation & Search Toolbar */}
-      <div className="shrink-0 px-6 py-2.5 border-b border-[var(--border-decorative)] bg-[var(--bg-subtle)]/40 flex flex-col min-[900px]:flex-row items-start min-[900px]:items-center justify-between gap-3">
-        {/* Tab Buttons */}
-        <div className="flex flex-wrap items-center gap-2 p-1.5 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-decorative)]">
-          <button
-            onClick={() => { setActiveTab("definitions"); setSearchQuery(""); }}
-            className={`flex shrink-0 items-center gap-2.5 px-4 py-2 rounded-lg text-sm font-semibold transition-all cursor-pointer ${
-              activeTab === "definitions"
-                ? "bg-[var(--bg-surface)] text-[var(--action-primary)] shadow-sm"
-                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-            }`}
-          >
-            <Cpu className="w-4 h-4" />
-            <span>{t("admin.agents.tab_definitions")}</span>
-            <span className="ml-1.5 px-2 py-0.5 rounded-full text-xs font-mono font-bold bg-[var(--bg-subtle)] text-[var(--text-primary)] border border-[var(--border-decorative)]">
-              {loadedOnce ? definitions.length : "—"}
-            </span>
-          </button>
-
-          <button
-            onClick={() => { setActiveTab("workflows"); setSearchQuery(""); }}
-            className={`flex shrink-0 items-center gap-2.5 px-4 py-2 rounded-lg text-sm font-semibold transition-all cursor-pointer ${
-              activeTab === "workflows"
-                ? "bg-[var(--bg-surface)] text-[var(--action-primary)] shadow-sm"
-                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-            }`}
-          >
-            <Workflow className="w-4 h-4" />
-            <span>{t("admin.agents.tab_workflows")}</span>
-            <span className="ml-1.5 px-2 py-0.5 rounded-full text-xs font-mono font-bold bg-[var(--bg-subtle)] text-[var(--text-primary)] border border-[var(--border-decorative)]">
-              {loadedOnce ? workflows.length : "—"}
-            </span>
-          </button>
-
-          <button
-            onClick={() => { setActiveTab("tools"); setSearchQuery(""); }}
-            className={`flex shrink-0 items-center gap-2.5 px-4 py-2 rounded-lg text-sm font-semibold transition-all cursor-pointer ${
-              activeTab === "tools"
-                ? "bg-[var(--bg-surface)] text-[var(--action-primary)] shadow-sm"
-                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-            }`}
-          >
-            <Wrench className="w-4 h-4" />
-            <span>{t("admin.agents.tab_tools")}</span>
-          </button>
-          <button onClick={() => { setActiveTab("policies"); setSearchQuery(""); }} className={`px-4 py-2 rounded-lg text-sm font-semibold ${activeTab === "policies" ? "bg-[var(--bg-surface)] text-[var(--action-primary)]" : "text-[var(--text-secondary)]"}`}>{t("agentPolicy.title")}</button>
-          <button onClick={() => { setActiveTab("audit"); setSearchQuery(""); }} className={`px-4 py-2 rounded-lg text-sm font-semibold ${activeTab === "audit" ? "bg-[var(--bg-surface)] text-[var(--action-primary)]" : "text-[var(--text-secondary)]"}`}>{t("agentAudit.title")}</button>
+      <div className="shrink-0 px-5 sm:px-6 py-3 border-b border-[var(--border-subtle)] bg-[var(--glass-header-bg,var(--bg-surface))] backdrop-blur-md flex flex-col min-[960px]:flex-row items-stretch min-[960px]:items-center justify-between gap-3">
+        <div className="overflow-x-auto max-w-full">
+          <SegmentedControl<ActiveTab>
+            size="sm"
+            value={activeTab}
+            ariaLabel={t("admin.sidebar.nav_agents")}
+            onChange={(nextTab) => {
+              setActiveTab(nextTab);
+              setSearchQuery("");
+            }}
+            options={[
+              {
+                value: "definitions",
+                icon: <Cpu className="w-3.5 h-3.5" />,
+                label: (
+                  <span className="inline-flex items-center gap-1.5">
+                    <span>{t("admin.agents.tab_definitions")}</span>
+                    <span className="px-1.5 rounded-full text-[11px] font-mono tabular-nums bg-[var(--bg-subtle)] text-[var(--text-secondary)] border border-[var(--border-decorative)]">
+                      {loadedOnce ? definitions.length : "—"}
+                    </span>
+                  </span>
+                ),
+              },
+              {
+                value: "workflows",
+                icon: <Workflow className="w-3.5 h-3.5" />,
+                label: (
+                  <span className="inline-flex items-center gap-1.5">
+                    <span>{t("admin.agents.tab_workflows")}</span>
+                    <span className="px-1.5 rounded-full text-[11px] font-mono tabular-nums bg-[var(--bg-subtle)] text-[var(--text-secondary)] border border-[var(--border-decorative)]">
+                      {loadedOnce ? workflows.length : "—"}
+                    </span>
+                  </span>
+                ),
+              },
+              {
+                value: "tools",
+                icon: <Wrench className="w-3.5 h-3.5" />,
+                label: t("admin.agents.tab_tools"),
+              },
+              {
+                value: "policies",
+                icon: <ShieldAlert className="w-3.5 h-3.5" />,
+                label: t("admin.agents.tab_policies"),
+              },
+              {
+                value: "mcp",
+                icon: <Plug className="w-3.5 h-3.5" />,
+                label: t("admin.agents.tab_mcp"),
+              },
+              {
+                value: "audit",
+                icon: <Activity className="w-3.5 h-3.5" />,
+                label: t("agentAudit.title"),
+              },
+            ]}
+          />
         </div>
 
         {/* Search Input */}
-        {activeTab !== "audit" && activeTab !== "policies" && <div className="w-full min-[900px]:w-80">
+        <div className="w-full min-[960px]:w-72">
           <Input
             value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
+            onChange={(e) => {
+              setSearchQuery(e.target.value);
+              setDefPage(1);
+              setWfPage(1);
+            }}
             placeholder={t("admin.agents.search_placeholder")}
-            prefixIcon={<Search className="w-4 h-4" />}
+            prefixIcon={<Search className="w-3.5 h-3.5" />}
           />
-        </div>}
+        </div>
       </div>
-
-      {activeTab === "audit" && <AgentRunAudit />}
-      <div className={activeTab === "policies" ? "flex-1 min-h-0 flex flex-col" : "hidden"} aria-hidden={activeTab !== "policies"}><AgentTaskPolicies /></div>
 
       {/* Tab 1: Agent Definitions */}
       {activeTab === "definitions" && (
-        <div className="flex-1 min-h-0 flex flex-col">
-          <div className="flex-1 min-h-0 overflow-auto p-6">
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-            {paginatedDefinitions.length === 0 ? (
-              <div className="col-span-full p-16 text-center bg-[var(--bg-surface)] border border-[var(--border-decorative)] rounded-2xl space-y-4">
-                <div className="w-14 h-14 mx-auto rounded-2xl bg-[var(--bg-subtle)] border border-[var(--border-decorative)] flex items-center justify-center text-[var(--action-primary)]">
-                  <Cpu className="w-7 h-7" />
-                </div>
-                <div className="space-y-1.5">
-                  <h3 className="text-base font-bold text-[var(--text-primary)]">
-{loading ? t("common.loading") : !loadedOnce ? t("admin.agents.load_unavailable") : searchQuery ? t("admin.agents.search_empty") : t("admin.agents.empty_definitions")}
-                  </h3>
-                  <p className="text-sm text-[var(--text-secondary)] max-w-md mx-auto leading-relaxed">
-                    {!loadedOnce ? t("admin.agents.load_retry_hint") : searchQuery ? t("admin.agents.search_hint") : t("admin.agents.empty_definition_hint")}
-                  </p>
-                </div>
-                <div>
-                  {searchQuery ? (
-                    <Button size="md" variant="outline" onClick={() => setSearchQuery("")}>
-                      {t("admin.agents.clear_search")}
-                    </Button>
-                  ) : (
-                    <Button
-                      size="md"
-                      variant="primary"
-                      icon={<Plus className="w-4 h-4" />}
-                      disabled={!loadedOnce || loadError != null}
-                      onClick={handleOpenCreateModal}
-                    >
-                      {t("admin.agents.create_first_definition")}
-                    </Button>
-                  )}
-                </div>
+        <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+          <div className="flex-1 min-h-0 overflow-auto p-5 sm:p-6">
+            {loading && !loadedOnce ? (
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5" role="status" aria-busy="true">
+                {Array.from({ length: 6 }).map((_, idx) => (
+                  <SkeletonCard key={idx} showFooter lines={3} />
+                ))}
+              </div>
+            ) : paginatedDefinitions.length === 0 ? (
+              <div className="py-10">
+                <EmptyState
+                  icon={<Cpu className="w-5 h-5 text-[var(--action-primary)]" />}
+                  title={!loadedOnce ? t("admin.agents.load_unavailable") : searchQuery ? t("admin.agents.search_empty") : t("admin.agents.empty_definitions")}
+                  description={!loadedOnce ? t("admin.agents.load_retry_hint") : searchQuery ? t("admin.agents.search_hint") : t("admin.agents.empty_definition_hint")}
+                  action={
+                    searchQuery ? (
+                      <Button size="sm" variant="outline" onClick={() => setSearchQuery("")}>
+                        {t("admin.agents.clear_search")}
+                      </Button>
+                    ) : (
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        icon={<Plus className="w-3.5 h-3.5" />}
+                        disabled={!loadedOnce || loadError != null}
+                        onClick={handleOpenCreateModal}
+                      >
+                        {t("admin.agents.create_first_definition")}
+                      </Button>
+                    )
+                  }
+                />
               </div>
             ) : (
-              paginatedDefinitions.map((def) => (
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
+                {paginatedDefinitions.map((def) => (
                   <Card
                     key={def.id}
-                    className="p-5 bg-[var(--bg-surface)] border-[var(--border-decorative)] rounded-2xl hover:shadow-md transition-all flex flex-col justify-between gap-4"
+                    className="p-5 rounded-2xl flex flex-col justify-between gap-4 hover:border-[var(--action-primary)]/45"
                   >
                     <div className="space-y-3.5">
                       {/* Header */}
                       <div className="flex items-start gap-3">
-                        <div className="p-2.5 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-decorative)] shrink-0 mt-0.5">
-                          <Cpu className="w-5 h-5 text-[var(--action-primary)]" />
+                        <div className="w-11 h-11 rounded-xl bg-[var(--bg-paper)] border border-[var(--border-decorative)] flex items-center justify-center shrink-0 p-1.5 shadow-sm">
+                          <AgentAvatarIcon
+                            definitionKey={def.definition_key}
+                            taskKinds={def.task_kinds}
+                            className="w-8 h-8"
+                          />
                         </div>
                         <div className="min-w-0 flex-1 space-y-1.5">
-                          <div className="font-bold text-base text-[var(--text-primary)] leading-snug truncate" title={def.title}>
+                          <div className="font-bold text-sm text-[var(--text-primary)] leading-snug truncate" title={def.title}>
                             {def.title}
                           </div>
-                          <div className="flex items-center justify-end gap-1.5 text-xs">
-                            <div className="flex items-center gap-1.5 shrink-0">
-                              <Badge variant={def.publication_status === "published" ? "success" : "secondary"} size="sm">
-                                {def.publication_status === "published"
+                          <div className="flex items-center gap-1.5 text-xs flex-wrap">
+                            <StatusBadge
+                              status={def.publication_status === "published" ? "published" : "draft"}
+                              label={
+                                def.publication_status === "published"
                                   ? t("admin.agents.def_status_published")
-                                  : t("admin.agents.def_status_draft")}
+                                  : t("admin.agents.def_status_draft")
+                              }
+                            />
+                            <Badge variant="default" size="sm" className="font-mono tabular-nums">
+                              {t("admin.agents.version_label", def.version)}
+                            </Badge>
+                            {def.is_default_orchestrator ? (
+                              <Badge variant="info" size="sm" className="inline-flex items-center gap-1">
+                                <Crown className="w-3 h-3" />
+                                <span>{t("admin.agents.default_orchestrator_badge")}</span>
                               </Badge>
-                              <Badge variant="default" size="sm">
-                                {t("admin.agents.version_label", def.version)}
+                            ) : def.is_orchestrator ? (
+                              <Badge variant="outline" size="sm" className="inline-flex items-center gap-1 border-[var(--action-primary)]/40 text-[var(--action-primary)]">
+                                <GitBranch className="w-3 h-3" />
+                                <span>{t("admin.agents.orchestrator_badge")}</span>
                               </Badge>
-                            </div>
+                            ) : null}
+                            {def.node_role && (
+                              <Badge variant="secondary" size="sm">
+                                {t(`admin.agents.node_role.${def.node_role}`)}
+                              </Badge>
+                            )}
                           </div>
                         </div>
                       </div>
 
-                      {/* Task kinds are display labels here; machine keys remain available in the config inspector. */}
-                      <div className="flex flex-wrap gap-1.5">
-                        {def.task_kinds.map((taskKind) => {
-                          const known = STANDARD_TASK_KINDS.some((item) => item.value === taskKind);
+                      {/* Task kinds & Workflow Reuse Chain */}
+                      <div className="space-y-2">
+                        {def.task_kinds?.length ? (
+                          <div className="flex flex-wrap items-center gap-1">
+                            {def.task_kinds.map((kind) => (
+                              <Badge key={kind} size="sm" variant="outline" className="text-[11px]">
+                                {t(`admin.agents.task_kind.${kind}`)}
+                              </Badge>
+                            ))}
+                          </div>
+                        ) : null}
+
+                        {(() => {
+                          const reusedBy = workflowsByDefinitionId.get(def.id) ?? [];
+                          const linkedWorkflow = def.default_workflow_id ? workflowById.get(def.default_workflow_id) : undefined;
+                          if (!linkedWorkflow && reusedBy.length === 0) return null;
                           return (
-                            <span
-                              key={taskKind}
-                              className="px-2 py-0.5 rounded-md text-xs font-medium bg-[var(--bg-subtle)] text-[var(--text-primary)] border border-[var(--border-decorative)]"
-                            >
-                              {t(known ? `admin.agents.task_kind.${taskKind}` : "admin.agents.unknown_task_kind")}
-                            </span>
+                            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-paper)] px-2.5 py-2 space-y-1.5">
+                              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--text-muted)]">
+                                <Link2 className="w-3 h-3 text-[var(--action-primary)]" />
+                                <span>{t("admin.agents.reuse_chain_label")}</span>
+                                {reusedBy.length > 0 && (
+                                  <span className="font-mono tabular-nums">
+                                    · {t("admin.agents.reused_by_workflows", reusedBy.length)}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="flex flex-wrap gap-1">
+                                {linkedWorkflow && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setActiveTab("workflows");
+                                      setSearchQuery(linkedWorkflow.title);
+                                      setWfPage(1);
+                                    }}
+                                    className="inline-flex items-center gap-1 rounded-md border border-[var(--action-primary)]/35 bg-[var(--action-primary)]/10 px-2 py-0.5 text-[11px] font-medium text-[var(--action-primary)] hover:bg-[var(--action-primary)]/15 cursor-pointer"
+                                  >
+                                    <Workflow className="w-3 h-3 shrink-0" />
+                                    <span className="truncate max-w-[180px]">
+                                      {t("admin.agents.default_workflow_link", linkedWorkflow.title)}
+                                    </span>
+                                  </button>
+                                )}
+                                {reusedBy.map((wf) => (
+                                  <button
+                                    key={wf.id}
+                                    type="button"
+                                    onClick={() => {
+                                      setActiveTab("workflows");
+                                      setSearchQuery(wf.title);
+                                      setWfPage(1);
+                                    }}
+                                    className="inline-flex items-center gap-1 rounded-md border border-[var(--border-decorative)] bg-[var(--bg-surface)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-secondary)] hover:border-[var(--action-primary)]/50 hover:text-[var(--text-primary)] cursor-pointer"
+                                  >
+                                    <Workflow className="w-3 h-3 shrink-0 text-[var(--status-success)]" />
+                                    <span className="truncate max-w-[160px]">{wf.title}</span>
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
                           );
-                        })}
+                        })()}
+                      </div>
+
+                      {/* Bound tools pills */}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {def.tool_version_ids?.length ? (
+                          <>
+                            {def.tool_version_ids.slice(0, 4).map((vid) => {
+                              const resolvedTool = toolByVersionId.get(vid);
+                              return (
+                                <Badge key={vid} size="sm" variant="secondary" className="inline-flex items-center gap-1">
+                                  <Wrench className="w-3 h-3 text-[var(--action-primary)]" />
+                                  <span>
+                                    {resolvedTool
+                                      ? getLocalizedToolName(resolvedTool.tool_key, resolvedTool.title, t)
+                                      : vid.slice(0, 8)}
+                                  </span>
+                                </Badge>
+                              );
+                            })}
+                            {def.tool_version_ids.length > 4 && (
+                              <Badge size="sm" variant="outline" className="font-mono tabular-nums">
+                                +{def.tool_version_ids.length - 4}
+                              </Badge>
+                            )}
+                          </>
+                        ) : (
+                          <Badge size="sm" variant="secondary">
+                            {t("admin.agents.no_tools_bound")}
+                          </Badge>
+                        )}
                       </div>
 
                       {/* System Instruction Preview */}
                       {def.system_instruction && (
-                        <p className="text-xs text-[var(--text-secondary)] line-clamp-2 bg-[var(--bg-subtle)]/50 p-2.5 rounded-xl border border-[var(--border-decorative)]/60 leading-relaxed font-sans" title={def.system_instruction}>
+                        <p className="text-xs text-[var(--text-secondary)] line-clamp-3 bg-[var(--input-bg,var(--bg-subtle))] p-2.5 rounded-xl border border-[var(--border-subtle)] leading-relaxed font-sans" title={def.system_instruction}>
                           {def.system_instruction}
                         </p>
                       )}
                     </div>
 
                     {/* Card Actions & Meta */}
-                    <div className="pt-3 border-t border-[var(--border-decorative)] space-y-2.5">
-                      {/* Meta line: bound tool versions & power toggle */}
+                    <div className="pt-3 border-t border-[var(--border-subtle)] space-y-2.5">
                       <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
-                        <div className="flex items-center gap-1">
-                          <span>{t("admin.agents.def_tools")}:</span>
-                          <span className="font-semibold text-[var(--text-primary)]">
+                        <div className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)] tabular-nums">
+                          <Wrench className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                          <span>
                             {def.tool_version_ids?.length
-                              ? t("admin.agents.bound_tool_versions", def.tool_version_ids.length)
+                              ? t("admin.agents.bound_tools_count", def.tool_version_ids.length)
                               : t("admin.agents.no_tools_bound")}
                           </span>
                         </div>
                         <button
+                          type="button"
                           onClick={() => handleToggleEnabled(def, "definitions")}
                           className={`cursor-pointer font-medium flex items-center gap-1.5 px-2.5 py-1 rounded-lg transition-colors border text-xs ${
                             def.enabled
@@ -588,9 +853,8 @@ export function AgentGovernanceRoute() {
                         </button>
                       </div>
 
-                      {/* Action buttons toolbar */}
-                      <div className="flex items-center justify-between gap-2 pt-1 border-t border-[var(--border-decorative)]/40">
-                        <div className="flex items-center gap-2">
+                      <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--border-subtle)]">
+                        <div className="flex items-center gap-1.5">
                           <Button
                             variant="outline"
                             size="sm"
@@ -601,9 +865,9 @@ export function AgentGovernanceRoute() {
                             {t("admin.agents.edit")}
                           </Button>
                           <Button
-                            variant="outline"
+                            variant="ghost"
                             size="sm"
-                            className="whitespace-nowrap shrink-0 text-[var(--status-danger)] hover:bg-[var(--status-danger)]/10 border-[var(--border-decorative)] hover:border-[var(--status-danger)]/30"
+                            className="whitespace-nowrap shrink-0 text-[var(--status-danger)] hover:bg-[var(--status-danger)]/10"
                             icon={<Trash2 className="w-3.5 h-3.5" />}
                             onClick={() => handleDeleteItem(def, "definitions")}
                           >
@@ -629,99 +893,126 @@ export function AgentGovernanceRoute() {
                       </div>
                     </div>
                   </Card>
-              ))
+                ))}
+              </div>
             )}
-            </div>
           </div>
 
-          {/* 统一底部分页组件 */}
-          <AdminPagination
+          <UnifiedPagination
             total={filteredDefinitions.length}
             page={defPage}
             pageSize={defPageSize}
             onPageChange={setDefPage}
             onPageSizeChange={(size) => { setDefPageSize(size); setDefPage(1); }}
             pageSizeOptions={[6, 12, 24, 48]}
-            className="px-6 py-2 bg-[var(--bg-surface)] border-t border-[var(--border-decorative)] shrink-0"
+            className="px-5 sm:px-6 border-t border-[var(--border-subtle)] bg-[var(--glass-header-bg,var(--bg-surface))] backdrop-blur-xl shrink-0 mt-auto transition-colors"
           />
         </div>
       )}
 
       {/* Tab 2: Workflows */}
       {activeTab === "workflows" && (
-        <div className="flex-1 min-h-0 flex flex-col">
-          <div className="flex-1 min-h-0 overflow-auto p-6">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {paginatedWorkflows.length === 0 ? (
-              <div className="col-span-full p-16 text-center bg-[var(--bg-surface)] border border-[var(--border-decorative)] rounded-2xl space-y-4">
-                <div className="w-14 h-14 mx-auto rounded-2xl bg-[var(--bg-subtle)] border border-[var(--border-decorative)] flex items-center justify-center text-[var(--status-success)]">
-                  <Workflow className="w-7 h-7" />
-                </div>
-                <div className="space-y-1.5">
-                  <h3 className="text-base font-bold text-[var(--text-primary)]">
-{loading ? t("common.loading") : !loadedOnce ? t("admin.agents.load_unavailable") : searchQuery ? t("admin.agents.search_empty") : t("admin.agents.empty_workflows")}
-                  </h3>
-                  <p className="text-sm text-[var(--text-secondary)] max-w-md mx-auto leading-relaxed">
-                    {!loadedOnce ? t("admin.agents.load_retry_hint") : searchQuery ? t("admin.agents.search_hint") : t("admin.agents.empty_workflow_hint")}
-                  </p>
-                </div>
-                <div>
-                  {searchQuery ? (
-                    <Button size="md" variant="outline" onClick={() => setSearchQuery("")}>
-                      {t("admin.agents.clear_search")}
-                    </Button>
-                  ) : (
-                    <Button
-                      size="md"
-                      variant="primary"
-                      icon={<Plus className="w-4 h-4" />}
-                      disabled={!loadedOnce || loadError != null}
-                      onClick={handleOpenCreateModal}
-                    >
-                      {t("admin.agents.create_first_workflow")}
-                    </Button>
-                  )}
-                </div>
+        <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+          <div className="flex-1 min-h-0 overflow-auto p-5 sm:p-6">
+            {loading && !loadedOnce ? (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-5" role="status" aria-busy="true">
+                {Array.from({ length: 4 }).map((_, idx) => (
+                  <SkeletonCard key={idx} showFooter lines={4} />
+                ))}
+              </div>
+            ) : paginatedWorkflows.length === 0 ? (
+              <div className="py-10">
+                <EmptyState
+                  icon={<Workflow className="w-5 h-5 text-[var(--action-primary)]" />}
+                  title={!loadedOnce ? t("admin.agents.load_unavailable") : searchQuery ? t("admin.agents.search_empty") : t("admin.agents.empty_workflows")}
+                  description={!loadedOnce ? t("admin.agents.load_retry_hint") : searchQuery ? t("admin.agents.search_hint") : t("admin.agents.empty_workflow_hint")}
+                  action={
+                    searchQuery ? (
+                      <Button size="sm" variant="outline" onClick={() => setSearchQuery("")}>
+                        {t("admin.agents.clear_search")}
+                      </Button>
+                    ) : (
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        icon={<Plus className="w-3.5 h-3.5" />}
+                        disabled={!loadedOnce || loadError != null}
+                        onClick={handleOpenCreateModal}
+                      >
+                        {t("admin.agents.create_first_workflow")}
+                      </Button>
+                    )
+                  }
+                />
               </div>
             ) : (
-              paginatedWorkflows.map((wf) => (
-                <WorkflowCard
-                  key={wf.id}
-                  wf={wf}
-                  onToggleEnabled={(item) => handleToggleEnabled(item, "workflows")}
-                  onEdit={handleOpenEditModal}
-                  onDelete={(item) => handleDeleteItem(item, "workflows")}
-                  onInspect={(item) => {
-                    setInspectItem({
-                      title: item.title,
-                      type: "workflow",
-                      data: item,
-                    });
-                    setInspectModalOpen(true);
-                  }}
-                />
-              ))
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                {paginatedWorkflows.map((wf) => (
+                  <WorkflowCard
+                    key={wf.id}
+                    wf={wf}
+                    definitions={definitions}
+                    tools={tenantTools}
+                    onToggleEnabled={(item) => handleToggleEnabled(item, "workflows")}
+                    onEdit={handleOpenEditModal}
+                    onDelete={(item) => handleDeleteItem(item, "workflows")}
+                    onInspect={(item) => {
+                      setInspectItem({
+                        title: item.title,
+                        type: "workflow",
+                        data: item,
+                      });
+                      setInspectModalOpen(true);
+                    }}
+                  />
+                ))}
+              </div>
             )}
-            </div>
           </div>
 
-          {/* 统一底部分页组件 */}
-          <AdminPagination
+          <UnifiedPagination
             total={filteredWorkflows.length}
             page={wfPage}
             pageSize={wfPageSize}
             onPageChange={setWfPage}
             onPageSizeChange={(size) => { setWfPageSize(size); setWfPage(1); }}
             pageSizeOptions={[6, 12, 24, 48]}
-            className="px-6 py-2 bg-[var(--bg-surface)] border-t border-[var(--border-decorative)] shrink-0"
+            className="px-5 sm:px-6 border-t border-[var(--border-subtle)] bg-[var(--glass-header-bg,var(--bg-surface))] backdrop-blur-xl shrink-0 mt-auto transition-colors"
           />
         </div>
       )}
 
       {/* The server handler registry is the only source for the read-only tool catalog. */}
       {activeTab === "tools" && (
-        <AgentToolAvailability tools={tools} loadedOnce={toolLoadedOnce} loading={toolLoading} searchQuery={searchQuery} />
+        <AgentToolAvailability
+          tools={tools}
+          loadedOnce={toolLoadedOnce}
+          loading={toolLoading}
+          searchQuery={searchQuery}
+          onToolsChanged={() => {
+            void loadData();
+          }}
+        />
       )}
+
+      {activeTab === "policies" && (
+        <div className="flex-1 min-h-0 overflow-auto p-5 sm:p-6">
+          <AgentTaskPolicies />
+        </div>
+      )}
+
+      {activeTab === "mcp" && (
+        <div className="flex-1 min-h-0 overflow-auto p-5 sm:p-6">
+          <AgentMcpServersPanel
+            searchQuery={searchQuery}
+            createSignal={mcpCreateSignal}
+            refreshSignal={mcpRefreshSignal}
+            onError={setActionError}
+          />
+        </div>
+      )}
+
+      {activeTab === "audit" && <AgentRunAudit />}
 
       {/* Detail Contract Inspector Modal */}
       <AgentInspectModal
@@ -742,16 +1033,31 @@ export function AgentGovernanceRoute() {
         modalFormError={modalFormError}
         formTitle={formTitle}
         setFormTitle={setFormTitle}
-        formKey={formKey}
-        setFormKey={setFormKey}
         formEnabled={formEnabled}
         setFormEnabled={setFormEnabled}
         formInstruction={formInstruction}
         setFormInstruction={setFormInstruction}
         formTaskKinds={formTaskKinds}
         setFormTaskKinds={setFormTaskKinds}
+        formNodeRole={formNodeRole}
+        setFormNodeRole={setFormNodeRole}
+        formIsOrchestrator={formIsOrchestrator}
+        setFormIsOrchestrator={setFormIsOrchestrator}
+        formIsDefaultOrchestrator={formIsDefaultOrchestrator}
+        setFormIsDefaultOrchestrator={setFormIsDefaultOrchestrator}
+        formDefaultWorkflowId={formDefaultWorkflowId}
+        setFormDefaultWorkflowId={setFormDefaultWorkflowId}
+        availableDefinitions={definitions}
+        availableWorkflows={workflows}
+        availableTools={tenantTools}
+        formToolVersionIds={formToolVersionIds}
+        setFormToolVersionIds={setFormToolVersionIds}
         formWorkflowManifest={formWorkflowManifest}
         setFormWorkflowManifest={setFormWorkflowManifest}
+        formWorkflowScene={formWorkflowScene}
+        setFormWorkflowScene={setFormWorkflowScene}
+        formWorkflowIsDefault={formWorkflowIsDefault}
+        setFormWorkflowIsDefault={setFormWorkflowIsDefault}
         onSave={handleSaveModal}
       />}
 

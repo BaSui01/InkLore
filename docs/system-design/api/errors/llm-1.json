@@ -1,6 +1,17 @@
 {
  "errors": [
   {
+   "code": "llm.billing_group_invalid",
+   "http_status": 422,
+   "recovery": "fix_input",
+   "message_key": "errors.llm.billing_group_invalid",
+   "operations": [
+    "llm_create_billing_group",
+    "llm_update_billing_group",
+    "llm_adjust_wallet"
+   ]
+  },
+  {
    "code": "llm.budget_below_committed",
    "http_status": 422,
    "recovery": "fix_input",
@@ -39,6 +50,7 @@
     "llm_update_model",
     "llm_update_channel",
     "llm_update_key",
+    "llm_batch_create_models",
     "llm_create_policy",
     "llm_publish_policy"
    ]
@@ -64,6 +76,24 @@
    ]
   },
   {
+   "code": "llm.channel_unavailable",
+   "http_status": 503,
+   "recovery": "retry_later",
+   "message_key": "errors.llm.channel_unavailable",
+   "operations": [
+    "global"
+   ]
+  },
+  {
+   "code": "llm.input_tokens_exceeded",
+   "http_status": 422,
+   "recovery": "fix_input",
+   "message_key": "errors.llm.input_tokens_exceeded",
+   "operations": [
+    "global"
+   ]
+  },
+  {
    "code": "llm.invalid_configuration",
    "http_status": 422,
    "recovery": "fix_input",
@@ -72,7 +102,20 @@
     "llm_create_provider",
     "llm_create_model",
     "llm_create_channel",
-    "llm_create_key"
+    "llm_create_key",
+    "llm_batch_create_models",
+    "llm_preview_pricing",
+    "llm_create_billing_group",
+    "llm_create_pricing"
+   ]
+  },
+  {
+   "code": "llm.output_tokens_exceeded",
+   "http_status": 422,
+   "recovery": "fix_input",
+   "message_key": "errors.llm.output_tokens_exceeded",
+   "operations": [
+    "global"
    ]
   },
   {
@@ -128,7 +171,8 @@
     "llm_create_provider",
     "llm_create_model",
     "llm_create_channel",
-    "llm_create_key"
+    "llm_create_key",
+    "llm_batch_create_models"
    ]
   },
   {
@@ -174,6 +218,15 @@
    ]
   },
   {
+   "code": "llm.usage_missing",
+   "http_status": 502,
+   "recovery": "read_status",
+   "message_key": "errors.llm.usage_missing",
+   "operations": [
+    "global"
+   ]
+  },
+  {
    "code": "llm.version_conflict",
    "http_status": 409,
    "recovery": "refresh_then_merge",
@@ -187,9 +240,29 @@
     "llm_delete_channel",
     "llm_update_key",
     "llm_delete_key",
+    "llm_update_billing_group",
+    "llm_adjust_wallet",
     "llm_publish_policy",
     "llm_delete_policy",
     "llm_configure_budget"
+   ]
+  },
+  {
+   "code": "llm.vision_not_supported",
+   "http_status": 422,
+   "recovery": "fix_input",
+   "message_key": "errors.llm.vision_not_supported",
+   "operations": [
+    "global"
+   ]
+  },
+  {
+   "code": "llm.wallet_insufficient",
+   "http_status": 429,
+   "recovery": "contact_operator",
+   "message_key": "errors.llm.wallet_insufficient",
+   "operations": [
+    "llm_adjust_wallet"
    ]
   }
  ]

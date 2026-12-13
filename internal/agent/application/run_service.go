@@ -27,12 +27,21 @@ const (
 
 // RunService coordinates agent run lifecycles, execution, and termination.
 type RunService struct {
-	repo      d.RunRepository
-	govRepo   d.GovernanceRepository
-	jobs      d.JobsPort
-	gateway   d.ModelGatewayPort
-	resources d.TaskResourcePort
-	manager   *uow.Manager
+	repo           d.RunRepository
+	govRepo        d.GovernanceRepository
+	prefsRepo      d.CreatorPreferenceRepository
+	modelValidator d.ModelPreferenceValidator
+	jobs           d.JobsPort
+	gateway        d.ModelGatewayPort
+	resources      d.TaskResourcePort
+	manager        *uow.Manager
+}
+
+// SetModelPreferenceValidator configures optional model capability validation for creator preferences.
+func (s *RunService) SetModelPreferenceValidator(v d.ModelPreferenceValidator) {
+	if s != nil {
+		s.modelValidator = v
+	}
 }
 
 // NewRunService constructs a RunService instance.
@@ -53,9 +62,11 @@ func NewRunService(
 	if manager == nil {
 		return nil, errors.New("agent run service: uow manager required")
 	}
+	prefsRepo, _ := govRepo.(d.CreatorPreferenceRepository)
 	return &RunService{
 		repo:      repo,
 		govRepo:   govRepo,
+		prefsRepo: prefsRepo,
 		jobs:      jobs,
 		gateway:   gateway,
 		resources: resources,
@@ -76,6 +87,47 @@ func (s *RunService) AuthorizeCreator(p identity.Principal) error {
 	return d.ErrForbidden()
 }
 
+func validateRunResourceAndMode(p identity.Principal, in d.CreateRunInput) (*d.ResourceRef, d.ApprovalMode, error) {
+	approvalMode, ok := d.NormalizeApprovalMode(in.ApprovalMode)
+	if !ok {
+		return nil, "", d.ErrValidationFailed(map[string]any{"reason": "invalid approval_mode"})
+	}
+	var res *d.ResourceRef
+	if in.Resource == nil {
+		res = &d.ResourceRef{
+			ResourceID:     p.UserID,
+			ResourceType:   "workspace",
+			SourceRevision: 1,
+		}
+	} else {
+		copied := *in.Resource
+		if copied.ResourceType == "workspace" {
+			if strings.TrimSpace(copied.ResourceID) == "" {
+				copied.ResourceID = p.UserID
+			}
+			if copied.SourceRevision <= 0 {
+				copied.SourceRevision = 1
+			}
+		}
+		if copied.NovelID != nil && strings.TrimSpace(*copied.NovelID) == "" {
+			copied.NovelID = nil
+		}
+		res = &copied
+	}
+	if !scope.ValidID(res.ResourceID) {
+		return nil, "", d.ErrValidationFailed(map[string]any{"reason": "valid resource reference is required"})
+	}
+	if res.NovelID != nil && !scope.ValidID(*res.NovelID) {
+		return nil, "", d.ErrValidationFailed(map[string]any{"reason": "invalid novel_id"})
+	}
+	if in.TaskKind != string(d.TaskKindInspirationAnalyze) && res.ResourceType != "workspace" {
+		if res.NovelID == nil || !scope.ValidID(*res.NovelID) {
+			return nil, "", d.ErrValidationFailed(map[string]any{"reason": "novel_id is required for this task_kind"})
+		}
+	}
+	return res, approvalMode, nil
+}
+
 // AuthorizeCreateRun checks the current creator can still access a run source.
 // It intentionally does not inspect any optimistic revision: replays must not
 // be rejected by a CAS value before the idempotency record is consulted.
@@ -83,16 +135,14 @@ func (s *RunService) AuthorizeCreateRun(ctx context.Context, p identity.Principa
 	if err := s.AuthorizeCreator(p); err != nil {
 		return err
 	}
-	if in.Resource == nil || !scope.ValidID(in.Resource.ResourceID) {
-		return d.ErrValidationFailed(map[string]any{"reason": "valid resource reference is required"})
-	}
-	if in.TaskKind != string(d.TaskKindInspirationAnalyze) && (in.Resource.NovelID == nil || !scope.ValidID(*in.Resource.NovelID)) {
-		return d.ErrValidationFailed(map[string]any{"reason": "novel_id is required for this task_kind"})
+	res, _, err := validateRunResourceAndMode(p, in)
+	if err != nil {
+		return err
 	}
 	if s.resources == nil {
 		return d.ErrInvalidConfiguration(map[string]any{"reason": "task resource authorizer is required"})
 	}
-	return s.resources.AuthorizeResource(ctx, p, in.Resource)
+	return s.resources.AuthorizeResource(ctx, p, res)
 }
 
 // CreateRun validates prerequisites, freezes policies/DAG, and enqueues a new run.
@@ -111,50 +161,31 @@ func (s *RunService) CreateRun(ctx context.Context, p identity.Principal, in d.C
 		return nil, d.ErrValidationFailed(map[string]any{"reason": "task_kind and published task policy are required"})
 	}
 
-	// Resource validation
-	if in.Resource == nil {
-		return nil, d.ErrValidationFailed(map[string]any{"reason": "resource reference is required"})
-	}
-	if !scope.ValidID(in.Resource.ResourceID) {
-		return nil, d.ErrValidationFailed(map[string]any{"reason": "invalid resource_id"})
-	}
-	if in.TaskKind != string(d.TaskKindInspirationAnalyze) {
-		if in.Resource.NovelID == nil || !scope.ValidID(*in.Resource.NovelID) {
-			return nil, d.ErrValidationFailed(map[string]any{"reason": "novel_id is required for this task_kind"})
-		}
-	}
-
-	// Check active run capacity (max 3 non-terminal runs per creator)
-	activeCount, err := s.repo.CountActiveRunsByOwner(ctx, p.TenantID, p.UserID)
+	// Resource and approval mode validation
+	res, approvalMode, err := validateRunResourceAndMode(p, in)
 	if err != nil {
 		return nil, err
 	}
-	if activeCount >= MaxActiveRunsPerOwner {
-		return nil, d.ErrRunCapacityExceeded(map[string]any{
-			"active_runs": activeCount,
-			"limit":       MaxActiveRunsPerOwner,
-		})
-	}
 
 	// Selection bounds and digest must be frozen with the chapter revision.
-	if selection := in.Resource.Selection; selection != nil {
-		if in.Resource.ResourceType != "chapter" || selection.StartOffset < 0 || selection.EndOffset <= selection.StartOffset || selection.EndOffset > 200000 ||
-			in.Resource.SourceHash == nil || selection.SourceHash != *in.Resource.SourceHash {
+	if selection := res.Selection; selection != nil {
+		if res.ResourceType != "chapter" || selection.StartOffset < 0 || selection.EndOffset <= selection.StartOffset || selection.EndOffset > 200000 ||
+			res.SourceHash == nil || selection.SourceHash != *res.SourceHash {
 			return nil, d.ErrValidationFailed(map[string]any{"reason": "invalid chapter selection binding"})
 		}
 	}
 	// Verify and prepare source snapshot
-	sourceRevision := in.Resource.SourceRevision
+	sourceRevision := res.SourceRevision
 	sourceHash := ""
 	if s.resources != nil {
-		rev, hash, err := s.resources.PrepareExecution(ctx, p, in.TaskKind, in.Resource)
+		rev, hash, err := s.resources.PrepareExecution(ctx, p, in.TaskKind, res)
 		if err != nil {
 			return nil, err
 		}
 		sourceRevision = rev
 		sourceHash = hash
-	} else if in.Resource.SourceHash != nil {
-		sourceHash = *in.Resource.SourceHash
+	} else if res.SourceHash != nil {
+		sourceHash = *res.SourceHash
 	}
 
 	// Validate definition
@@ -208,10 +239,14 @@ func (s *RunService) CreateRun(ctx context.Context, p identity.Principal, in d.C
 
 	// A workflow omitted by the current request contract uses one definition-bound root node.
 	if len(manifestNodes) == 0 {
+		rootRole := string(d.InferNodeRoleFromTaskKinds(def.IsOrchestrator, defVer.TaskKinds))
+		if normalizedRole, rErr := d.NormalizeNodeRole(def.NodeRole, def.IsOrchestrator, defVer.TaskKinds); rErr == nil && def.NodeRole != "" {
+			rootRole = normalizedRole
+		}
 		manifestNodes = []d.ManifestNode{
 			{
 				NodeKey:             "root",
-				Role:                string(d.RoleWriter),
+				Role:                rootRole,
 				DependsOn:           []string{},
 				Required:            true,
 				DefinitionVersionID: defVerID,
@@ -228,6 +263,61 @@ func (s *RunService) CreateRun(ctx context.Context, p identity.Principal, in d.C
 	now := time.Now().UTC()
 	deadLine := now.Add(DefaultRunDeadline)
 
+	novelIDStr := ""
+	if res.NovelID != nil {
+		novelIDStr = strings.TrimSpace(*res.NovelID)
+	}
+	effWS := s.loadEffectiveWorkspacePreferences(ctx, p.TenantID, p.UserID, novelIDStr)
+	if in.ApprovalMode == "" && effWS.ApprovalMode != "" {
+		if normMode, ok := d.NormalizeApprovalMode(effWS.ApprovalMode); ok {
+			approvalMode = normMode
+		}
+	}
+	if (in.ModelID == nil || strings.TrimSpace(*in.ModelID) == "") &&
+		(in.ModelKey == nil || strings.TrimSpace(*in.ModelKey) == "") &&
+		effWS.LeadModelID != nil && strings.TrimSpace(*effWS.LeadModelID) != "" {
+		m := strings.TrimSpace(*effWS.LeadModelID)
+		in.ModelID = &m
+	}
+	if in.ReasoningEffort == "" && effWS.ReasoningEffort != "" {
+		in.ReasoningEffort = effWS.ReasoningEffort
+	}
+	if in.ThinkingEnabled == nil && effWS.ThinkingEnabled != nil {
+		v := *effWS.ThinkingEnabled
+		in.ThinkingEnabled = &v
+	}
+	if in.ServiceTier == "" && effWS.ServiceTier != "" {
+		in.ServiceTier = effWS.ServiceTier
+	}
+	if in.Temperature == nil && effWS.Temperature != nil {
+		v := *effWS.Temperature
+		in.Temperature = &v
+	}
+	decisionModelID := in.DecisionModelID
+	if (decisionModelID == nil || strings.TrimSpace(*decisionModelID) == "") && effWS.DecisionModelID != nil {
+		v := *effWS.DecisionModelID
+		decisionModelID = &v
+	}
+	webSearchEnabled := true
+	if effWS.WebSearchEnabled != nil {
+		webSearchEnabled = *effWS.WebSearchEnabled
+	}
+	if in.WebSearchEnabled != nil {
+		webSearchEnabled = *in.WebSearchEnabled
+	}
+	mcpEnabled := true
+	if effWS.McpEnabled != nil {
+		mcpEnabled = *effWS.McpEnabled
+	}
+	if in.McpEnabled != nil {
+		mcpEnabled = *in.McpEnabled
+	}
+	maxBudgetMicros := in.MaxBudgetMicros
+	if maxBudgetMicros == nil && effWS.MaxBudgetMicros != nil {
+		v := *effWS.MaxBudgetMicros
+		maxBudgetMicros = &v
+	}
+
 	run := &d.AgentRun{
 		ID:                     runID,
 		TenantID:               p.TenantID,
@@ -235,20 +325,28 @@ func (s *RunService) CreateRun(ctx context.Context, p identity.Principal, in d.C
 		UpdatedAt:              now,
 		Revision:               1,
 		OwnerUserID:            p.UserID,
+		OwnerSessionID:         p.SessionID,
 		Kind:                   "creator",
 		TaskKind:               in.TaskKind,
 		TaskKey:                in.TaskKey,
-		ResourceType:           &in.Resource.ResourceType,
-		ResourceID:             &in.Resource.ResourceID,
-		NovelID:                in.Resource.NovelID,
+		ResourceType:           &res.ResourceType,
+		ResourceID:             &res.ResourceID,
+		NovelID:                res.NovelID,
 		SourceRevision:         &sourceRevision,
 		SourceHash:             &sourceHash,
-		Selection:              in.Resource.Selection,
+		Selection:              res.Selection,
 		SelectionScopeVerified: true,
 		Instruction:            in.Instruction,
 		DefinitionVersionID:    defVerID,
 		WorkflowVersionID:      wfVerID,
 		PolicyVersionID:        "",
+		ApprovalMode:           approvalMode,
+		AgentOverrides:         in.AgentOverrides,
+		DecisionModelID:        decisionModelID,
+		Temperature:            in.Temperature,
+		WebSearchEnabled:       webSearchEnabled,
+		McpEnabled:             mcpEnabled,
+		MaxBudgetMicros:        maxBudgetMicros,
 		Status:                 d.RunStatusQueued,
 		NextSeq:                2, // Seq 1 is run.started
 		RetainedFromSeq:        1,
@@ -257,19 +355,15 @@ func (s *RunService) CreateRun(ctx context.Context, p identity.Principal, in d.C
 		UsageReceiptIDs:        []string{},
 	}
 
-	// Build nodes
-	userModel := ""
-	if in.ModelID != nil && strings.TrimSpace(*in.ModelID) != "" {
-		userModel = strings.TrimSpace(*in.ModelID)
-	} else if in.ModelKey != nil && strings.TrimSpace(*in.ModelKey) != "" {
-		userModel = strings.TrimSpace(*in.ModelKey)
+	// Build nodes with per-agent model & thinking resolution
+	savedPrefs := s.loadCreatorPreferencesMap(ctx, p.TenantID, p.UserID, novelIDStr)
+	type resolvedDefMeta struct {
+		id  string
+		key string
 	}
-	checkpointBytes := []byte("{}")
-	if userModel != "" {
-		cpMap := map[string]string{"user_model": userModel}
-		if b, err := json.Marshal(cpMap); err == nil {
-			checkpointBytes = b
-		}
+	defMetaByVer := make(map[string]resolvedDefMeta)
+	if defVerID != nil {
+		defMetaByVer[*defVerID] = resolvedDefMeta{id: def.ID, key: def.DefinitionKey}
 	}
 
 	nodes := make([]d.AgentRunNode, 0, len(manifestNodes))
@@ -278,6 +372,62 @@ func (s *RunService) CreateRun(ctx context.Context, p identity.Principal, in d.C
 		if len(mn.DependsOn) == 0 {
 			nodeStatus = d.NodeStatusReady
 		}
+
+		nodeDefID := ""
+		nodeDefKey := ""
+		if mn.DefinitionVersionID != nil && *mn.DefinitionVersionID != "" {
+			verID := *mn.DefinitionVersionID
+			if cached, ok := defMetaByVer[verID]; ok {
+				nodeDefID, nodeDefKey = cached.id, cached.key
+			} else if s.govRepo != nil {
+				if dv, dvErr := s.govRepo.GetDefinitionVersion(ctx, p.TenantID, verID); dvErr == nil && dv != nil {
+					if nodeDef, _, dErr := s.govRepo.GetDefinition(ctx, p.TenantID, dv.DefinitionID); dErr == nil && nodeDef != nil {
+						nodeDefID, nodeDefKey = nodeDef.ID, nodeDef.DefinitionKey
+					} else {
+						nodeDefID = dv.DefinitionID
+					}
+					defMetaByVer[verID] = resolvedDefMeta{id: nodeDefID, key: nodeDefKey}
+				}
+			}
+		}
+
+		initCP := resolveNodeCheckpointConfig(nodeDefID, nodeDefKey, mn.NodeKey, in, savedPrefs)
+		if mn.DefinitionVersionID != nil {
+			ver := defVer
+			if *mn.DefinitionVersionID != defVer.ID {
+				ver, err = s.govRepo.GetDefinitionVersion(ctx, p.TenantID, *mn.DefinitionVersionID)
+				if err != nil {
+					return nil, err
+				}
+			}
+			if ver == nil {
+				return nil, d.ErrInvalidConfiguration(nil)
+			}
+			for _, v := range ver.ToolVersionIDs {
+				tool, _, e := s.govRepo.GetToolVersion(ctx, p.TenantID, v)
+				if e != nil {
+					return nil, e
+				}
+				if tool == nil {
+					return nil, d.ErrInvalidConfiguration(nil)
+				}
+				if tool.ToolKey == d.SubagentDelegationToolKey || tool.ToolKey == d.SubagentListToolKey {
+					initCP.Delegates, e = freezeDelegates(ctx, s.govRepo, p.TenantID, nodeDefKey, ver.ToolVersionIDs)
+					if e != nil {
+						return nil, e
+					}
+					break
+				}
+			}
+		}
+		checkpointBytes := []byte("{}")
+		if initCP.DefinitionID != "" || initCP.DefinitionKey != "" || initCP.UserModel != "" ||
+			initCP.ThinkingEnabled != nil || initCP.ReasoningEffort != "" || initCP.ServiceTier != "" || initCP.FastMode {
+			if b, mErr := json.Marshal(initCP); mErr == nil {
+				checkpointBytes = b
+			}
+		}
+
 		nodes = append(nodes, d.AgentRunNode{
 			ID:                  uuid.NewString(),
 			TenantID:            p.TenantID,
@@ -288,6 +438,7 @@ func (s *RunService) CreateRun(ctx context.Context, p identity.Principal, in d.C
 			NodeKey:             mn.NodeKey,
 			Role:                d.NodeRole(mn.Role),
 			DependsOn:           mn.DependsOn,
+			InputBindings:       append([]d.Binding(nil), mn.InputBindings...),
 			Required:            mn.Required,
 			DefinitionVersionID: mn.DefinitionVersionID,
 			ToolVersionID:       mn.ToolVersionID,
@@ -304,6 +455,15 @@ func (s *RunService) CreateRun(ctx context.Context, p identity.Principal, in d.C
 
 	// In single UoW transaction: enqueue job, create run + nodes + run.started event
 	err = s.manager.Within(ctx, func(tx context.Context) error {
+		// The lock, count, job and Run share one transaction even when the
+		// caller already opened the HTTP idempotency unit of work.
+		active, err := s.repo.LockAndCountActiveRunsByOwner(tx, p.TenantID, p.UserID)
+		if err != nil {
+			return err
+		}
+		if active >= MaxActiveRunsPerOwner {
+			return d.ErrRunCapacityExceeded(map[string]any{"active_runs": active, "limit": MaxActiveRunsPerOwner})
+		}
 		var policyVersionID string
 		if in.TaskPolicyVersionID != "" {
 			resolver, ok := s.gateway.(d.CreatorPolicyPort)
@@ -396,6 +556,10 @@ func (s *RunService) GetRun(ctx context.Context, p identity.Principal, runID str
 	if err != nil {
 		return nil, err
 	}
+	view.AnsweredQuestions, err = s.repo.ListAnsweredQuestions(ctx, p.TenantID, runID)
+	if err != nil {
+		return nil, err
+	}
 	if s.resources == nil {
 		return nil, d.ErrNotFound()
 	}
@@ -444,6 +608,13 @@ func (s *RunService) CancelRun(ctx context.Context, p identity.Principal, runID 
 		return nil, d.ErrNotFound()
 	}
 
+	if s.resources == nil {
+		return nil, d.ErrNotFound()
+	}
+	if err = s.resources.AuthorizeResource(ctx, p, s.buildRunView(run, nil).Resource); err != nil {
+		return nil, err
+	}
+
 	// Idempotent completion if already in terminal state
 	if run.Status.IsTerminal() {
 		return s.buildRunView(run, nodes), nil
@@ -457,42 +628,15 @@ func (s *RunService) CancelRun(ctx context.Context, p identity.Principal, runID 
 		})
 	}
 
-	// If queued or waiting_approval, terminate immediately
-	if run.Status == d.RunStatusQueued || run.Status == d.RunStatusWaitingApproval || run.Status == d.RunStatusWaitingClarification {
-		terminatedRun, err := s.Terminate(ctx, p.TenantID, runID, run.Revision, d.RunStatusCancelled, "user_requested", "", false, nil)
-		if err != nil {
-			return nil, err
-		}
-		nodes, _ := s.repo.ListNodes(ctx, p.TenantID, runID)
-		return s.buildRunView(terminatedRun, nodes), nil
+	terminated, err := s.Terminate(ctx, p.TenantID, runID, run.Revision, d.RunStatusCancelled, "user_requested", "", false, nil)
+	if err != nil {
+		return nil, err
 	}
-
-	// If running, move to cancelling first, then terminate
-	if run.Status == d.RunStatusRunning {
-		err = s.manager.Within(ctx, func(tx context.Context) error {
-			if err := s.jobs.LockRunJobCommand(tx, p.TenantID, run.PlatformJobID); err != nil {
-				return err
-			}
-			updated, err := s.repo.UpdateRunStatus(tx, p.TenantID, runID, run.Revision, d.RunStatusCancelling)
-			if err != nil {
-				return err
-			}
-			run = updated
-			return nil
-		})
-		if err != nil {
-			return nil, err
-		}
-		// Now terminate to cancelled
-		terminatedRun, err := s.Terminate(ctx, p.TenantID, runID, run.Revision, d.RunStatusCancelled, "user_requested", "", false, nil)
-		if err != nil {
-			return nil, err
-		}
-		nodes, _ := s.repo.ListNodes(ctx, p.TenantID, runID)
-		return s.buildRunView(terminatedRun, nodes), nil
+	nodes, err = s.repo.ListNodes(ctx, p.TenantID, runID)
+	if err != nil {
+		return nil, err
 	}
-
-	return s.buildRunView(run, nodes), nil
+	return s.buildRunView(terminated, nodes), nil
 }
 
 // Terminate is the single CAS entry point for transitioning a run to a terminal state (succeeded, failed, cancelled).
@@ -525,6 +669,9 @@ func (s *RunService) Terminate(
 		}
 
 		if err = s.repo.CloseQuestions(tx, tenantID, runID, "cancelled"); err != nil {
+			return err
+		}
+		if err = closePendingApprovals(tx, s.repo, tenantID, runID); err != nil {
 			return err
 		}
 		// 2. Cascade cancel incomplete nodes
@@ -610,23 +757,47 @@ func (s *RunService) Terminate(
 func (s *RunService) buildRunView(run *d.AgentRun, nodes []d.AgentRunNode) *d.RunView {
 	nodeViews := make([]d.NodeView, 0, len(nodes))
 	for _, n := range nodes {
-		nodeViews = append(nodeViews, d.NodeView{
-			ID:         n.ID,
-			Revision:   n.Revision,
-			CreatedAt:  n.CreatedAt,
-			UpdatedAt:  n.UpdatedAt,
-			RunID:      n.RunID,
-			NodeKey:    n.NodeKey,
-			Role:       n.Role,
-			DependsOn:  n.DependsOn,
-			Status:     n.Status,
-			Phase:      n.Phase,
-			Iteration:  n.Iteration,
-			Attempt:    n.Attempt,
-			ErrorCode:  n.ErrorCode,
-			StartedAt:  n.StartedAt,
-			FinishedAt: n.FinishedAt,
-		})
+		nv := d.NodeView{
+			ID:           n.ID,
+			Revision:     n.Revision,
+			CreatedAt:    n.CreatedAt,
+			UpdatedAt:    n.UpdatedAt,
+			RunID:        n.RunID,
+			NodeKey:      n.NodeKey,
+			Role:         n.Role,
+			DependsOn:    n.DependsOn,
+			Status:       n.Status,
+			Phase:        n.Phase,
+			Iteration:    n.Iteration,
+			Attempt:      n.Attempt,
+			InputTokens:  n.InputTokens,
+			OutputTokens: n.OutputTokens,
+			CostMicros:   n.CostMicros,
+			ModelUsed:    n.ModelUsed,
+			RSIRounds:    n.RSIRounds,
+			RSIScores:    n.RSIScores,
+			ErrorCode:    n.ErrorCode,
+			StartedAt:    n.StartedAt,
+			FinishedAt:   n.FinishedAt,
+		}
+		if len(n.Checkpoint) > 0 {
+			var cp nodeCheckpoint
+			if json.Unmarshal(n.Checkpoint, &cp) == nil {
+				nv.ParentNodeID = strings.TrimSpace(cp.ParentNodeID)
+				nv.DefinitionKey = cp.DefinitionKey
+				if nv.ModelUsed != "" && nv.ModelID == nil {
+					m := nv.ModelUsed
+					nv.ModelID = &m
+				} else if cp.UserModel != "" {
+					m := cp.UserModel
+					nv.ModelID = &m
+				}
+				nv.ThinkingEnabled = cp.ThinkingEnabled
+				nv.ReasoningEffort = cp.ReasoningEffort
+				nv.ServiceTier = cp.ServiceTier
+			}
+		}
+		nodeViews = append(nodeViews, nv)
 	}
 
 	var resRef *d.ResourceRef
@@ -644,6 +815,7 @@ func (s *RunService) buildRunView(run *d.AgentRun, nodes []d.AgentRunNode) *d.Ru
 
 	return &d.RunView{
 		PendingQuestions:    []d.Question{},
+		AnsweredQuestions:   []d.AnsweredQuestionView{},
 		ID:                  run.ID,
 		Revision:            run.Revision,
 		CreatedAt:           run.CreatedAt,
@@ -655,9 +827,11 @@ func (s *RunService) buildRunView(run *d.AgentRun, nodes []d.AgentRunNode) *d.Ru
 		Resource:            resRef,
 		Instruction:         run.Instruction,
 		Status:              run.Status,
+		ApprovalMode:        run.ApprovalMode,
 		PolicyVersionID:     run.PolicyVersionID,
 		DefinitionVersionID: run.DefinitionVersionID,
 		WorkflowVersionID:   run.WorkflowVersionID,
+		ContextAssembly:     run.ContextAssembly,
 		Nodes:               nodeViews,
 		ErrorCode:           run.ErrorCode,
 		DeadlineAt:          run.DeadlineAt,

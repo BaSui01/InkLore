@@ -96,7 +96,7 @@ async function widthFits(page, selector = '[role="dialog"]') {
     await page.getByText("网络离线；当前运行继续在服务端执行，重新连接后可恢复查看。", { exact: true }).waitFor();
     assert.ok(await page.getByRole("button", { name: "提交回答并继续", exact: true }).isDisabled());
     await creator.context.setOffline(false);
-    await waitFor(async () => !(await page.getByRole("button", { name: "提交回答并继续", exact: true }).isDisabled()), "Question did not recover after offline");
+    await waitFor(async () => !(await page.getByRole("textbox", { name: "你的回答", exact: true }).isDisabled()), "Question did not recover after offline");
     const textbox = page.getByRole("textbox", { name: "你的回答", exact: true });
     await textbox.dispatchEvent("compositionstart");
     await textbox.fill("中文输入用于作者澄清");
@@ -194,22 +194,25 @@ async function widthFits(page, selector = '[role="dialog"]') {
     stage = "admin-immutable-policy-and-redacted-audit";
     pageForFailure = admin.page;
     await admin.page.goto(admin.origin + "/agents", { waitUntil: "domcontentloaded" });
-    await admin.page.getByRole("button", { name: "任务策略", exact: true }).click();
-    await admin.page.getByRole("article").filter({ has: admin.page.getByRole("heading", { name: /^UI Task Policy/ }) }).getByRole("button", { name: "编辑并发布新版本", exact: true }).click();
+    await admin.page.getByRole("tab", { name: "任务策略", exact: true }).click();
+    await admin.page.getByRole("row").filter({ hasText: /^UI Task Policy\b/ }).getByRole("button", { name: "编辑并发布新版本", exact: true }).click();
     await admin.page.getByLabel("最大输出 tokens", { exact: true }).fill("896");
     await admin.page.getByRole("button", { name: "发布不可变版本", exact: true }).click();
-    await admin.page.getByText(/已发布版本 v3/).waitFor({ timeout: 15000 });
+    await admin.page.getByText(/已发布版本 v3/).first().waitFor({ timeout: 15000 });
     const policy = await get(admin, "/v1/llm/task-policies/" + fixture.policy_id);
     assert.equal(policy.version, 3); assert.equal(policy.max_output_tokens, 896);
-    await admin.page.getByRole("button", { name: "运行诊断", exact: true }).click();
-    await admin.page.getByRole("button", { name: new RegExp(multiple.run_id) }).click();
-    await admin.page.getByText("节点数:", { exact: true }).waitFor();
-    await admin.page.getByText("未知：尚无可核验的计费回执", { exact: true }).waitFor();
+    await admin.page.getByRole("tab", { name: "运行诊断", exact: true }).click();
+    await admin.page.getByRole("row").filter({ hasText: multiple.run_id }).getByRole("button", { name: "下钻审计", exact: true }).click();
+    await admin.page.getByText("节点数", { exact: true }).first().waitFor();
+    await admin.page.getByText("未知：尚无可核验的计费回执", { exact: true }).first().waitFor();
     const content = await admin.page.locator("#root").innerText();
     assert.ok(!content.includes(fixture.source_body) && !content.includes("private fixture instruction") && !content.includes("中文输入用于作者澄清"), "Admin audit leaked owner data");
     assert.equal(await admin.page.getByRole("button", { name: "提交回答并继续" }).count(), 0, "Admin can answer owner question");
     await admin.page.setViewportSize({ width: 390, height: 900 });
-    await waitFor(async () => (await admin.page.locator("aside").boundingBox()).width <= 65, "Admin sidebar did not collapse at mobile width");
+    await waitFor(async () => {
+      const box = await admin.page.locator("aside").boundingBox();
+      return !box || box.width <= 65;
+    }, "Admin sidebar did not collapse at mobile width");
     await widthFits(admin.page, "#root");
     await admin.page.screenshot({ path: path.join(evidence, "agent-audit-390.png"), fullPage: true });
     verify("Admin publishes immutable policy and sees only tenant-scoped diagnostic fields at 390px");
@@ -233,10 +236,12 @@ async function widthFits(page, selector = '[role="dialog"]') {
     await page.goto(emptyURL, { waitUntil: "domcontentloaded" });
     await page.getByRole("button", { name: "打开任务工作台", exact: true }).click();
     await page.getByLabel("创作指令", { exact: true }).waitFor();
-    const policyOption = page.getByRole("option", { name: /^UI Task Policy · v3$/ });
-    await page.getByLabel("任务策略版本", { exact: true }).selectOption(await policyOption.getAttribute("value"));
-    await page.getByLabel("任务类型", { exact: true }).selectOption("chapter_draft");
     await page.getByLabel("创作指令", { exact: true }).fill("Network fault before the real server receives this request");
+    const selectModelBtn = page.getByRole("button", { name: /请选择可用模型/ });
+    if (await selectModelBtn.count() > 0) {
+      await selectModelBtn.first().click();
+      await page.getByRole("listbox").getByRole("option").first().click();
+    }
     // Abort before forwarding: the real history must remain empty. No fake API
     // success is supplied and no replacement CreateRun is sent on restoration.
     await page.route("**/v1/agents/runs", route => route.request().method() === "POST" ? route.abort("connectionreset") : route.continue());

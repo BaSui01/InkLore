@@ -170,22 +170,24 @@ type Usage struct {
 }
 
 type Analysis struct {
-	ID            string    `json:"id"`
-	TenantID      string    `json:"tenant_id"`
-	CreatedAt     time.Time `json:"created_at"`
-	UpdatedAt     time.Time `json:"updated_at"`
-	Revision      int64     `json:"revision"`
-	OwnerUserID   string    `json:"owner_user_id"`
-	NovelID       *string   `json:"novel_id"`
-	AssetID       *string   `json:"asset_id"`
-	AssetRevision *int64    `json:"asset_revision"`
-	Kind          string    `json:"kind"`
-	Brief         string    `json:"brief"`
-	State         string    `json:"state"`
-	RunID         *string   `json:"run_id"`
-	Budget        Budget    `json:"budget"`
-	Usage         Usage     `json:"usage"`
-	FailureCode   *string   `json:"failure_code"`
+	ID             string    `json:"id"`
+	TenantID       string    `json:"tenant_id"`
+	CreatedAt      time.Time `json:"created_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
+	Revision       int64     `json:"revision"`
+	OwnerUserID    string    `json:"owner_user_id"`
+	NovelID        *string   `json:"novel_id"`
+	AssetID        *string   `json:"asset_id"`
+	AssetRevision  *int64    `json:"asset_revision"`
+	Kind           string    `json:"kind"`
+	Brief          string    `json:"brief"`
+	State          string    `json:"state"`
+	RunID          *string   `json:"run_id"`
+	ExecutionKey   *string   `json:"-"`
+	ExecutionFence int64     `json:"-"`
+	Budget         Budget    `json:"budget"`
+	Usage          Usage     `json:"usage"`
+	FailureCode    *string   `json:"failure_code"`
 }
 
 type AnalysisCreate struct {

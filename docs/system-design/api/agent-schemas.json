@@ -145,6 +145,9 @@
    },
    "QuestionAnswer": {
     "$ref": "./agent-policy-schemas.json#/components/schemas/QuestionAnswer"
+   },
+   "AuditRunDetail": {
+    "$ref": "./agent-core-schemas.json#/components/schemas/AuditRunDetail"
    }
   }
  }

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	app "InkLore/internal/llm/application"
+	"InkLore/internal/llm/billingexpr"
 	d "InkLore/internal/llm/domain"
 	"InkLore/internal/platform/audit"
 	pe "InkLore/internal/platform/errors"
@@ -96,6 +97,11 @@ func newRuntimeFixture(t *testing.T, limit int64, concurrency int, handler http.
 	if len(timeoutSeconds) > 0 {
 		timeout = timeoutSeconds[0]
 	}
+	pricingExpr := `v1:tier("default", p * 1.0 + cr * 0.5 + c * 2.0)`
+	compiledPricing, err := billingexpr.Compile(pricingExpr)
+	if err != nil {
+		t.Fatal(err)
+	}
 	err = db.Transaction(func(tx *gorm.DB) error {
 		statements := []struct {
 			sql  string
@@ -103,16 +109,17 @@ func newRuntimeFixture(t *testing.T, limit int64, concurrency int, handler http.
 		}{
 			{`INSERT INTO platform_tenants(id,name) VALUES(?,'Gateway integration')`, []any{f.tenant}},
 			{`INSERT INTO llm_providers(id,tenant_id,code,title,protocol,enabled) VALUES(?,?,'integration','Integration','openai',true)`, []any{provider, f.tenant}},
-			{`INSERT INTO llm_models(id,tenant_id,provider_id,upstream_name,title,capabilities,context_window,max_output_tokens,enabled) VALUES(?,?,?,'integration-model','Integration',ARRAY['text','tools','structured'],60000,512,true)`, []any{f.model, f.tenant, provider}},
+			{`INSERT INTO llm_models(id,tenant_id,provider_id,upstream_name,title,vendor,model_type,capabilities,context_window,max_output_tokens,enabled) VALUES(?,?,?,'integration-model','Integration','openai','llm',ARRAY['text','tools','structured'],60000,512,true)`, []any{f.model, f.tenant, provider}},
 			// The runtime must use the many-to-many binding, not legacy c.model_id.
-			{`INSERT INTO llm_channels(id,tenant_id,provider_id,title,base_url,weight,rpm,concurrency,enabled) VALUES(?,?,?,'Integration',?,100,1000,?,true)`, []any{f.channel, f.tenant, provider, server.URL, concurrency}},
+			{`INSERT INTO llm_channels(id,tenant_id,provider_id,title,protocol,base_url,weight,rpm,concurrency,enabled) VALUES(?,?,?,'Integration','openai',?,100,1000,?,true)`, []any{f.channel, f.tenant, provider, server.URL, concurrency}},
 			{`INSERT INTO llm_channel_models(tenant_id,channel_id,model_id,upstream_model) VALUES(?,?,?,'integration-model')`, []any{f.tenant, f.channel, f.model}},
 			{`INSERT INTO llm_keys(id,tenant_id,channel_id,title,secret_kind,secret_locator,secret_version,fingerprint,weight,rpm,concurrency,enabled) VALUES(?,?,?,'Integration','env',?,'v1',repeat('a',64),100,1000,?,true)`, []any{f.key, f.tenant, f.channel, keyEnv, concurrency}},
+			{`INSERT INTO llm_key_protocols(tenant_id,key_id,protocol) VALUES(?,?,'openai')`, []any{f.tenant, f.key}},
 			{`INSERT INTO llm_task_policies(id,tenant_id,task_key,title,enabled) VALUES(?,?,'draft','Integration',true)`, []any{policyHead, f.tenant}},
 			{`INSERT INTO llm_task_policy_versions(id,tenant_id,policy_id,version,primary_model_id,max_output_tokens,temperature,timeout_seconds,max_retries,required_capabilities,output_mode) VALUES(?,?,?,1,?,128,0.3,?,0,ARRAY['text'],'text')`, []any{f.policy, f.tenant, policyHead, f.model, timeout}},
 			{`UPDATE llm_task_policies SET current_version_id=? WHERE id=?`, []any{f.policy, policyHead}},
-			{`INSERT INTO llm_pricing_revisions(tenant_id,model_id,version,input_micros_per_million,output_micros_per_million,cache_micros_per_million,effective_at) VALUES(?,?,1,1000000,2000000,500000,clock_timestamp()-interval '1 minute')`, []any{f.tenant, f.model}},
-			{`INSERT INTO llm_budgets(tenant_id,daily_limit_micros) VALUES(?,?)`, []any{f.tenant, limit}},
+			{`INSERT INTO llm_pricing_revisions(tenant_id,model_id,version,input_micros_per_million,output_micros_per_million,cache_micros_per_million,expr_source,compiled_ast_hash,effective_at) VALUES(?,?,1,1000000,2000000,500000,?,?,clock_timestamp()-interval '1 minute')`, []any{f.tenant, f.model, compiledPricing.Source(), compiledPricing.Hash()}},
+			{`INSERT INTO llm_budgets(tenant_id,daily_limit_micros,usd_to_cny_rate) VALUES(?,?,1.000000)`, []any{f.tenant, limit}},
 		}
 		for _, statement := range statements {
 			if err := tx.Exec(statement.sql, statement.args...).Error; err != nil {
@@ -280,6 +287,161 @@ func TestGatewayRuntimePostgresConcurrentReplayCannotReleaseOwner(t *testing.T) 
 	}
 }
 
+func TestGatewayRunHoldPG(t *testing.T) {
+	f := newRuntimeFixture(t, 1_000_000, 8, nil)
+	ctx := context.Background()
+	run := uuid.NewString()
+	reserve := func(node string) (d.Reservation, error) {
+		return f.budget.Reserve(ctx, d.ReserveInput{
+			TenantID: f.tenant, InvocationID: uuid.NewString(), ModelID: f.model, PolicyVersionID: f.policy,
+			Attempt: 1, InputTokens: 10, MaxOutputTokens: 30, Protocol: d.ProtocolOpenAI,
+			RunBilling: &d.RunBilling{RunID: run, NodeID: node, LimitMicros: 100},
+		})
+	}
+	type result struct {
+		hold d.Reservation
+		err  error
+	}
+	done := make(chan result, 2)
+	for range 2 {
+		go func() {
+			hold, err := reserve(uuid.NewString())
+			done <- result{hold, err}
+		}()
+	}
+	a, b := <-done, <-done
+	if a.err != nil {
+		a, b = b, a
+	}
+	if a.err != nil || !errors.Is(b.err, d.ErrBudget) || a.hold.ReservedMicros != 70 {
+		t.Fatalf("concurrent holds must share the Run cap: %v, %v, held %d", a.err, b.err, a.hold.ReservedMicros)
+	}
+	if err := f.budget.ReleasePrepared(ctx, a.hold); err != nil {
+		t.Fatal(err)
+	}
+	node := uuid.NewString()
+	ctx = d.WithRunBilling(ctx, d.RunBilling{RunID: run, NodeID: node, LimitMicros: 100})
+	req := f.request("tool-guard/" + run)
+	req.MaxTokens = 20
+	response, err := f.gateway.GenerateChat(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := NewStore(f.manager)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := store.ListSettledAgentOperations(ctx, "", 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, row := range rows {
+		if row.NodeID == node && row.TenantID == f.tenant && row.Cursor == response.Receipt.ID {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("non-agent prefix receipt missing from reconciliation")
+	}
+	// One settled 20-micro call leaves room for a 70-micro hold. The
+	// estimate must no longer count, and the actual cost must still count.
+	last, err := reserve(uuid.NewString())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := f.budget.ReleasePrepared(ctx, last); err != nil {
+			t.Error(err)
+		}
+	})
+	req.ExecutionKey = "novel-img/" + run
+	if _, err = f.gateway.GenerateChat(ctx, req); err == nil || f.calls.Load() != 1 {
+		t.Fatalf("extra call escaped cap: %v calls=%d", err, f.calls.Load())
+	}
+}
+
+func TestGatewayRunFailoverReceiptsPG(t *testing.T) {
+	f := newRuntimeFixture(t, 1_000_000, 8, func(w http.ResponseWriter, r *http.Request) {
+		var payload struct{ Model string }
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			t.Error(err)
+			return
+		}
+		if payload.Model == "integration-model" {
+			http.Error(w, "temporarily unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		if payload.Model != "backup" {
+			t.Errorf("unexpected model %q", payload.Model)
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"private\",\"content\":\"result\"}}]}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5}}\n\ndata: [DONE]\n\n")
+	})
+	backup := uuid.NewString()
+	if err := f.db.Exec(`INSERT INTO llm_models(id, tenant_id, provider_id, upstream_name, title, vendor, model_type, capabilities, context_window, max_output_tokens, enabled)
+		SELECT ?, tenant_id, provider_id, 'backup', 'Backup', vendor, model_type, capabilities, context_window, max_output_tokens, true FROM llm_models WHERE id=?`, backup, f.model).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.Exec(`INSERT INTO llm_channel_models(tenant_id,channel_id,model_id,upstream_model) VALUES(?,?,?,'backup')`, f.tenant, f.channel, backup).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.Exec(`INSERT INTO llm_pricing_revisions(tenant_id,model_id,version,input_micros_per_million,output_micros_per_million,cache_micros_per_million,expr_source,compiled_ast_hash,effective_at)
+		SELECT tenant_id,?,version,input_micros_per_million,output_micros_per_million,cache_micros_per_million,expr_source,compiled_ast_hash,effective_at FROM llm_pricing_revisions WHERE model_id=?`, backup, f.model).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.Exec(`UPDATE llm_task_policy_versions SET max_retries=1, fallback_model_ids=ARRAY[?::uuid] WHERE id=?`, backup, f.policy).Error; err != nil {
+		t.Fatal(err)
+	}
+	node := uuid.NewString()
+	ctx := d.WithRunBilling(context.Background(), d.RunBilling{RunID: uuid.NewString(), NodeID: node, LimitMicros: 1000})
+	req := f.request("agent/" + node + "/0")
+	var output string
+	req.OnTextChunk = func(chunk string) error { output += chunk; return nil }
+	for range 2 {
+		output = ""
+		if err := f.gateway.GenerateChatStream(ctx, req); err != nil {
+			t.Fatal(err)
+		}
+		if output != "result" || f.calls.Load() != 2 {
+			t.Fatalf("failover or replay mismatch: output=%q calls=%d", output, f.calls.Load())
+		}
+	}
+	store, err := NewStore(f.manager)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt, err := store.FindOperationUsage(ctx, f.tenant, req.ExecutionKey)
+	if err != nil || receipt == nil || receipt.Attempt != 2 || receipt.ModelID != backup || receipt.BillingTrace["route_reason"] != "policy_failover" {
+		t.Fatalf("latest receipt missing: %+v, %v", receipt, err)
+	}
+	var persisted string
+	if err = f.db.Raw("SELECT response::text FROM llm_generation_invocations WHERE id=?", receipt.InvocationID).Scan(&persisted).Error; err != nil || strings.Contains(persisted, "private") {
+		t.Fatalf("private reasoning persisted or response unavailable: %v", err)
+	}
+	cursor := ""
+	attempts := map[int64]bool{}
+	for {
+		rows, err := store.ListSettledAgentOperations(ctx, cursor, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rows) == 0 {
+			break
+		}
+		if rows[0].Cursor == cursor {
+			t.Fatal("receipt cursor failed to advance")
+		}
+		cursor = rows[0].Cursor
+		if rows[0].TenantID == f.tenant && rows[0].NodeID == node {
+			attempts[rows[0].Usage.Attempt] = true
+		}
+	}
+	if !attempts[1] || !attempts[2] {
+		t.Fatalf("attempts=%v", attempts)
+	}
+}
+
 func TestGatewayRuntimePostgresBudgetAndCapacityAdmission(t *testing.T) {
 	for _, budgetLimited := range []bool{true, false} {
 		t.Run(fmt.Sprint(budgetLimited), func(t *testing.T) {
@@ -287,7 +449,7 @@ func TestGatewayRuntimePostgresBudgetAndCapacityAdmission(t *testing.T) {
 			var once sync.Once
 			limit, concurrency := int64(1000000), 1
 			if budgetLimited {
-				limit, concurrency = 500, 10
+				limit, concurrency = 200, 10
 			}
 			f := newRuntimeFixture(t, limit, concurrency, func(w http.ResponseWriter, r *http.Request) {
 				once.Do(func() { close(entered) })
@@ -354,12 +516,11 @@ func TestGatewayRuntimePostgresFailureAccounting(t *testing.T) {
 			if err = f.db.Raw(`SELECT u.status,u.cost_micros,r.reserved_micros,u.estimated FROM llm_usage_records u JOIN llm_reservations r ON r.tenant_id=u.tenant_id AND r.id=u.reservation_id WHERE u.tenant_id=?`, f.tenant).Scan(&row).Error; err != nil {
 				t.Fatal(err)
 			}
-			if status == 500 {
-				if row.Status != "unknown" || !row.Estimated || row.CostMicros != row.ReservedMicros || row.CostMicros == 0 {
-					t.Fatalf("unknown call undercharged: %+v", row)
+			if status == 500 || status == 401 || status == 429 {
+				// Phase 1A refunds 100% of reserved holds on 4xx/5xx upstream failures before output.
+				if row.Status != "failed" || row.CostMicros != 0 || row.Estimated {
+					t.Fatalf("failed pre-output call was not refunded: %+v", row)
 				}
-			} else if row.Status != "failed" || row.CostMicros != 0 || row.Estimated {
-				t.Fatalf("definitive rejection charged: %+v", row)
 			}
 			replayed, err := f.gateway.GenerateChat(context.Background(), f.request("failure"))
 			if err == nil || f.calls.Load() != 1 || replayed.Receipt == nil || replayed.Receipt.ID != response.Receipt.ID {
@@ -382,11 +543,9 @@ func TestGatewayRuntimePostgresMissingUsageAndTruncatedStream(t *testing.T) {
 			fmt.Fprint(w, `{"choices":[{"message":{"content":"done"}}]}`)
 		})
 		response, err := f.gateway.GenerateChat(context.Background(), f.request("missing-usage"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if response.Receipt == nil || !response.Receipt.Estimated || response.Receipt.CostMicros == 0 {
-			t.Fatalf("missing usage became free success: %+v", response.Receipt)
+		assertRuntimeCode(t, err, "llm.usage_missing")
+		if response.Content != "" || response.Receipt == nil || !response.Receipt.Estimated || response.Receipt.Status != "unknown" || response.Receipt.CostMicros == 0 {
+			t.Fatalf("missing usage became free success or leaked content: content=%q receipt=%+v", response.Content, response.Receipt)
 		}
 	})
 	t.Run("truncated stream", func(t *testing.T) {
@@ -440,8 +599,8 @@ func TestGatewayRuntimePostgresCancellationAndRecovery(t *testing.T) {
 		Estimated  bool
 	}
 	f.db.Raw("SELECT status,cost_micros,estimated FROM llm_usage_records WHERE tenant_id=?", f.tenant).Scan(&row)
-	if row.Status != "cancelled" || row.CostMicros == 0 || !row.Estimated {
-		t.Fatalf("cancelled call accounting: %+v", row)
+	if row.Status != "cancelled" || row.CostMicros != 0 || row.Estimated {
+		t.Fatalf("cancelled pre-output call accounting: %+v", row)
 	}
 	reserved, err := f.budget.Reserve(context.Background(), d.ReserveInput{TenantID: f.tenant, InvocationID: uuid.NewString(), PolicyVersionID: f.policy, ModelID: f.model, Attempt: 1, InputTokens: 10, MaxOutputTokens: 20})
 	if err != nil {
@@ -837,8 +996,12 @@ func TestGatewayRuntimePostgresPolicyTimeoutAndLeaseLoss(t *testing.T) {
 			if err := f.db.Raw("SELECT status,cost_micros,estimated FROM llm_usage_records WHERE tenant_id=?", f.tenant).Scan(&receipt).Error; err != nil {
 				t.Fatal(err)
 			}
-			if receipt.Status != "unknown" || receipt.CostMicros == 0 || !receipt.Estimated {
-				t.Fatalf("uncertain call misclassified: %+v", receipt)
+			if loseLease {
+				if receipt.Status != "unknown" || receipt.CostMicros == 0 || !receipt.Estimated {
+					t.Fatalf("uncertain lease-loss call misclassified: %+v", receipt)
+				}
+			} else if receipt.Status != "failed" || receipt.CostMicros != 0 || receipt.Estimated {
+				t.Fatalf("pre-output timeout call was not refunded: %+v", receipt)
 			}
 			_, err := f.gateway.GenerateChat(context.Background(), f.request("timeout-or-lease-loss"))
 			assertRuntimeCode(t, err, "llm.upstream_outcome_unknown")

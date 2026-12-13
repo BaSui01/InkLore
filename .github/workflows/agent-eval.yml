@@ -1,0 +1,44 @@
+name: Agent evaluation
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  evaluate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      DATABASE_DSN: postgres://inklore_ci:ci-only-not-production@127.0.0.1:5432/inklore_ci?sslmode=disable
+      REDIS_ADDR: 127.0.0.1:6379
+    services:
+      postgres:
+        image: pgvector/pgvector:pg18
+        env:
+          POSTGRES_DB: inklore_ci
+          POSTGRES_USER: inklore_ci
+          POSTGRES_PASSWORD: ci-only-not-production
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U inklore_ci -d inklore_ci"
+          --health-interval 5s --health-timeout 5s --health-retries 24
+      redis:
+        image: redis:8-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 5s --health-retries 24
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Apply migrations to the isolated database
+        run: go run ./cmd/migrate -cmd up -timeout 180s
+      - name: Verify Agent execution, approvals, accounting and recovery
+        run: python3 scripts/ci/agent_eval.py

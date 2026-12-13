@@ -4,6 +4,7 @@
  */
 
 export * from "./ApprovalCard";
+export * from "./DagTopologyView";
 export * from "./RunInspector";
 
 export * from "./QuestionCard";

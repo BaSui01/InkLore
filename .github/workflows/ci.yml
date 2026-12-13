@@ -14,6 +14,9 @@ permissions:
   contents: read
 
 jobs:
+  agent-eval:
+    uses: ./.github/workflows/agent-eval.yml
+
   project-skills:
     name: 项目 Skills 与工程记忆校验
     runs-on: ubuntu-latest

@@ -24,17 +24,17 @@ func TestChatTokenLimitWireContract(t *testing.T) {
 		{protocolOpenAI, "gpt-4o", "max_tokens"},
 		{protocolOpenAI, "o3-mini", "max_completion_tokens"},
 		{protocolOpenAI, "gpt-5", "max_completion_tokens"},
-		{protocolDeepSeek, "deepseek-reasoner", "max_tokens"},
+		{protocolOpenAI, "deepseek-reasoner", "max_tokens"},
 		{protocolOpenAI, "deepseek-r1", "max_tokens"},
-		{protocolOllama, "qwen3-max", "max_tokens"},
-		{protocolGeminiOpenAI, "gemini-2.5-pro", "max_tokens"},
+		{protocolOpenAI, "qwen3-max", "max_tokens"},
+		{protocolOpenAI, "gemini-2.5-pro", "max_tokens"},
 	}
 	for _, tc := range cases {
 		for _, stream := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/%s/stream=%t", tc.protocol, tc.model, stream), func(t *testing.T) {
 				var payload map[string]any
 				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					if r.Method != http.MethodPost || r.URL.Path != "/chat/completions" {
+					if r.Method != http.MethodPost || r.URL.Path != "/v1/chat/completions" {
 						t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
 					}
 					if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
@@ -251,4 +251,173 @@ func assertSafeUpstreamError(t *testing.T, err error, status int) {
 			t.Fatal("upstream error leaks credentials or provider URL")
 		}
 	}
+}
+
+func TestOpenAIAdapters_OmitSamplingParamsWhenThinkingEnabled(t *testing.T) {
+	thinkingOn := true
+	thinkingOff := false
+	target := upstreamTarget{
+		supportedThinkingEfforts: []string{"off", "low", "medium", "high"},
+	}
+
+	t.Run("chat completions omits temperature and topP when thinking enabled", func(t *testing.T) {
+		payload, err := buildOpenAIChatRequest(target, "gpt-5", domain.TextGenerationRequest{
+			Messages:        []domain.ChatMessage{{Role: domain.ChatMessageRoleUser, Content: "hi"}},
+			Temperature:     0.6,
+			TopP:            0.9,
+			ThinkingEnabled: &thinkingOn,
+			ReasoningEffort: "high",
+		}, false)
+		if err != nil {
+			t.Fatalf("buildOpenAIChatRequest failed: %v", err)
+		}
+		if payload.Temperature != 0 || payload.TopP != 0 {
+			t.Fatalf("expected temperature and topP omitted, got temp=%v topP=%v", payload.Temperature, payload.TopP)
+		}
+	})
+
+	t.Run("chat completions preserves temperature and topP when thinking off", func(t *testing.T) {
+		payload, err := buildOpenAIChatRequest(target, "gpt-4o", domain.TextGenerationRequest{
+			Messages:        []domain.ChatMessage{{Role: domain.ChatMessageRoleUser, Content: "hi"}},
+			Temperature:     0.6,
+			TopP:            0.9,
+			ThinkingEnabled: &thinkingOff,
+		}, false)
+		if err != nil {
+			t.Fatalf("buildOpenAIChatRequest failed: %v", err)
+		}
+		if payload.Temperature != 0.6 || payload.TopP != 0.9 {
+			t.Fatalf("expected temperature=0.6 topP=0.9 preserved, got temp=%v topP=%v", payload.Temperature, payload.TopP)
+		}
+	})
+
+	t.Run("responses omits temperature and topP when reasoning enabled", func(t *testing.T) {
+		payload, err := buildResponsesRequest(nativeTextRequest{
+			Model:                    "o3",
+			Messages:                 []domain.ChatMessage{{Role: domain.ChatMessageRoleUser, Content: "hi"}},
+			MaxTokens:                256,
+			Temperature:              0.7,
+			TopP:                     0.85,
+			ThinkingEnabled:          &thinkingOn,
+			ReasoningEffort:          "medium",
+			SupportedThinkingEfforts: []string{"low", "medium", "high"},
+		}, false)
+		if err != nil {
+			t.Fatalf("buildResponsesRequest failed: %v", err)
+		}
+		if payload.Reasoning == nil {
+			t.Fatalf("expected reasoning config")
+		}
+		if payload.Temperature != 0 || payload.TopP != 0 {
+			t.Fatalf("expected temperature and topP omitted, got temp=%v topP=%v", payload.Temperature, payload.TopP)
+		}
+	})
+
+	t.Run("responses preserves temperature and topP when reasoning off", func(t *testing.T) {
+		payload, err := buildResponsesRequest(nativeTextRequest{
+			Model:           "gpt-4o",
+			Messages:        []domain.ChatMessage{{Role: domain.ChatMessageRoleUser, Content: "hi"}},
+			MaxTokens:       256,
+			Temperature:     0.7,
+			TopP:            0.85,
+			ThinkingEnabled: &thinkingOff,
+		}, false)
+		if err != nil {
+			t.Fatalf("buildResponsesRequest failed: %v", err)
+		}
+		if payload.Temperature != 0.7 || payload.TopP != 0.85 {
+			t.Fatalf("expected temperature=0.7 topP=0.85 preserved, got temp=%v topP=%v", payload.Temperature, payload.TopP)
+		}
+	})
+}
+
+func TestOpenAIAdapters_ServiceTierWireMapping(t *testing.T) {
+	t.Run("resolveServiceTier omits standard and normalizes case", func(t *testing.T) {
+		cases := []struct {
+			tier     string
+			fastMode bool
+			want     string
+		}{
+			{"standard", false, ""},
+			{"STANDARD", false, ""},
+			{" standard ", true, ""},
+			{"", false, ""},
+			{"", true, "fast"},
+			{"fast", false, "fast"},
+			{"ultrafast", false, "ultrafast"},
+		}
+		for _, tc := range cases {
+			if got := resolveServiceTier(tc.tier, tc.fastMode); got != tc.want {
+				t.Fatalf("resolveServiceTier(%q, %v) = %q, want %q", tc.tier, tc.fastMode, got, tc.want)
+			}
+		}
+	})
+
+	t.Run("chat completions omits service_tier for standard and preserves fast", func(t *testing.T) {
+		stdPayload, err := buildOpenAIChatRequest(upstreamTarget{}, "gpt-6-luna", domain.TextGenerationRequest{
+			Messages:    []domain.ChatMessage{{Role: domain.ChatMessageRoleUser, Content: "hi"}},
+			ServiceTier: "standard",
+		}, false)
+		if err != nil {
+			t.Fatalf("buildOpenAIChatRequest standard failed: %v", err)
+		}
+		stdBytes, err := json.Marshal(stdPayload)
+		if err != nil {
+			t.Fatalf("marshal standard failed: %v", err)
+		}
+		if strings.Contains(string(stdBytes), `"service_tier"`) {
+			t.Fatalf("expected standard service_tier omitted from wire JSON, got %s", stdBytes)
+		}
+
+		fastPayload, err := buildOpenAIChatRequest(upstreamTarget{}, "gpt-6-luna", domain.TextGenerationRequest{
+			Messages:    []domain.ChatMessage{{Role: domain.ChatMessageRoleUser, Content: "hi"}},
+			ServiceTier: "fast",
+		}, false)
+		if err != nil {
+			t.Fatalf("buildOpenAIChatRequest fast failed: %v", err)
+		}
+		fastBytes, err := json.Marshal(fastPayload)
+		if err != nil {
+			t.Fatalf("marshal fast failed: %v", err)
+		}
+		if !strings.Contains(string(fastBytes), `"service_tier":"fast"`) {
+			t.Fatalf("expected fast service_tier in wire JSON, got %s", fastBytes)
+		}
+	})
+
+	t.Run("responses omits service_tier for standard and preserves ultrafast", func(t *testing.T) {
+		stdPayload, err := buildResponsesRequest(nativeTextRequest{
+			Model:       "gpt-6-luna",
+			Messages:    []domain.ChatMessage{{Role: domain.ChatMessageRoleUser, Content: "hi"}},
+			MaxTokens:   256,
+			ServiceTier: "standard",
+		}, false)
+		if err != nil {
+			t.Fatalf("buildResponsesRequest standard failed: %v", err)
+		}
+		stdBytes, err := json.Marshal(stdPayload)
+		if err != nil {
+			t.Fatalf("marshal standard failed: %v", err)
+		}
+		if strings.Contains(string(stdBytes), `"service_tier"`) {
+			t.Fatalf("expected standard service_tier omitted from responses wire JSON, got %s", stdBytes)
+		}
+
+		ultraPayload, err := buildResponsesRequest(nativeTextRequest{
+			Model:       "gpt-6-luna",
+			Messages:    []domain.ChatMessage{{Role: domain.ChatMessageRoleUser, Content: "hi"}},
+			MaxTokens:   256,
+			ServiceTier: "ultrafast",
+		}, false)
+		if err != nil {
+			t.Fatalf("buildResponsesRequest ultrafast failed: %v", err)
+		}
+		ultraBytes, err := json.Marshal(ultraPayload)
+		if err != nil {
+			t.Fatalf("marshal ultrafast failed: %v", err)
+		}
+		if !strings.Contains(string(ultraBytes), `"service_tier":"ultrafast"`) {
+			t.Fatalf("expected ultrafast service_tier in responses wire JSON, got %s", ultraBytes)
+		}
+	})
 }

@@ -58,7 +58,10 @@ async function verifyCreator(browser) {
     let loaded = false;
     try {
       await page.waitForFunction(
-        () => location.pathname === "/outline" &&
+        () =>
+          (location.pathname === "/outline" ||
+            (location.pathname === "/editor" &&
+              new URLSearchParams(location.search).get("panel") === "outline")) &&
           (document.querySelector("#root")?.innerText?.trim().length ?? 0) > 40 &&
           !document.querySelector("#root")?.innerText?.includes("Loading..."),
         null, { timeout: 20000 },

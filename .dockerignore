@@ -17,8 +17,11 @@ vendor
 # 前端源码（后端镜像不需要，前端由 Vite 单独构建）
 frontend
 
-# 文档与开发工具
-docs
+# 文档与开发工具（保留后端 go:embed 所需的 docs/system-design/api）
+docs/*
+!docs/system-design/
+docs/system-design/*
+!docs/system-design/api/
 *.md
 Makefile
 .golangci.yml

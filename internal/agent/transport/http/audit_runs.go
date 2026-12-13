@@ -61,11 +61,17 @@ func (h *Handler) listAuditRuns(c *gin.Context) {
 	if !ok {
 		return
 	}
-	q, binding, err := h.runPageQuery(c, p, "agent_list_audit_runs", "")
+	status := strings.TrimSpace(c.Query("status"))
+	q, binding, err := h.runPageQuery(c, p, "agent_list_audit_runs", status)
 	if err != nil {
 		response.Fail(c, err)
 		return
 	}
+	q.Status = status
+	q.TaskKind = strings.TrimSpace(c.Query("task_kind"))
+	q.Keyword = strings.TrimSpace(c.Query("keyword"))
+	q.StartTime = strings.TrimSpace(c.Query("start_time"))
+	q.EndTime = strings.TrimSpace(c.Query("end_time"))
 	page, err := h.Runs.ListAuditRuns(c.Request.Context(), p, q)
 	if err != nil {
 		response.Fail(c, err)
@@ -89,6 +95,55 @@ func (h *Handler) getAuditRun(c *gin.Context) {
 		return
 	}
 	view, err := h.Runs.GetAuditRun(c.Request.Context(), p, c.Param("run_id"))
+	if err != nil {
+		response.Fail(c, err)
+		return
+	}
+	response.OK(c, 200, view)
+}
+
+func (h *Handler) getAuditRunDetail(c *gin.Context) {
+	p, ok := h.authenticate(c, "admin", false)
+	if !ok {
+		return
+	}
+	id := c.Param("run_id")
+	page, err := parsePagination(c)
+	if err != nil {
+		response.Fail(c, err)
+		return
+	}
+	filter, _ := json.Marshal(map[string]string{"run_id": id})
+	binding := cursor.Binding{TenantID: p.TenantID, ActorID: p.UserID, Audience: p.Audience, PermissionRevision: p.MembershipRevision, Operation: "agent_get_audit_run_detail", Sort: "seq_asc", Filters: filter}
+	query := d.AuditEventQuery{Limit: page.Limit}
+	if page.BeforeID != "" {
+		if err := h.Cursor.Decode(page.BeforeID, binding, &query); err != nil {
+			response.Fail(c, err)
+			return
+		}
+	}
+	view, err := h.Runs.GetAuditRunDetail(c.Request.Context(), p, id, query)
+	if err != nil {
+		response.Fail(c, err)
+		return
+	}
+	if view.HasMore && len(view.Events) > 0 {
+		next, err := h.Cursor.Encode(binding, d.AuditEventQuery{AfterSeq: view.Events[len(view.Events)-1].Seq})
+		if err != nil {
+			response.Fail(c, err)
+			return
+		}
+		view.NextCursor = &next
+	}
+	response.OK(c, 200, view)
+}
+
+func (h *Handler) forceCancelAuditRun(c *gin.Context) {
+	p, ok := h.authenticate(c, "admin", true)
+	if !ok {
+		return
+	}
+	view, err := h.Runs.ForceCancelAuditRun(c.Request.Context(), p, c.Param("run_id"))
 	if err != nil {
 		response.Fail(c, err)
 		return

@@ -34,19 +34,27 @@ func (s *Service) CreateVolume(ctx context.Context, c Command, novel string, r d
 		if pos > 99 {
 			return nil, d.Invalid()
 		}
-		now := s.now()
-		v := d.Volume{ID: uuid.NewString(), TenantID: o.TenantID, NovelID: novel, Title: r.Title, Summary: r.Summary, Position: pos, Revision: 1, CreatedAt: now, UpdatedAt: now}
-		if e = s.o.Repo.InsertVolume(tx, o, v); e != nil {
-			return nil, e
-		}
-		if e = s.projectVolume(tx, o, v, 0); e != nil {
+		v, e := s.insertVolume(tx, c, o, r, pos)
+		if e != nil {
 			return nil, e
 		}
 		if e = s.bumpNovel(tx, o, &n); e != nil {
 			return nil, e
 		}
-		return v, s.event(tx, c.Principal, "volume.created", "volume", v.ID, novel, v.Revision)
+		return v, nil
 	})
+}
+
+func (s *Service) insertVolume(tx context.Context, c Command, o Owner, r d.CreateVolume, pos int64) (d.Volume, error) {
+	now := s.now()
+	v := d.Volume{ID: uuid.NewString(), TenantID: o.TenantID, NovelID: o.NovelID, Title: r.Title, Summary: r.Summary, Position: pos, Revision: 1, CreatedAt: now, UpdatedAt: now}
+	if err := s.o.Repo.InsertVolume(tx, o, v); err != nil {
+		return d.Volume{}, err
+	}
+	if err := s.projectVolume(tx, o, v, 0); err != nil {
+		return d.Volume{}, err
+	}
+	return v, s.event(tx, c.Principal, "volume.created", "volume", v.ID, o.NovelID, v.Revision)
 }
 func (s *Service) UpdateVolume(ctx context.Context, c Command, id string, r d.UpdateVolume) (idempotency.Result, error) {
 	bind(&c, "PUT", "/v1/content/volumes/"+id, r)

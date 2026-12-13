@@ -15,7 +15,7 @@ import (
 func (s *Service) CreateImport(ctx context.Context, c Command, novel string, r d.CreateImport) (idempotency.Result, error) {
 	bind(&c, "POST", "/v1/content/novels/"+novel+"/imports", r)
 	if err := d.ValidateCreateImport(r); err != nil {
-		return idempotency.Result{}, err
+		return idempotency.Result{}, public(err)
 	}
 	if s.o.Files == nil {
 		return idempotency.Result{}, pe.Contract(503, "platform.dependency_unavailable", nil)
@@ -88,7 +88,10 @@ func (s *Service) CreateImport(ctx context.Context, c Command, novel string, r d
 		if len(parsed) > 0 {
 			items := make([]d.ImportItem, len(parsed))
 			for i, p := range parsed {
-				_, hash, words, _ := d.Normalize(p.Body)
+				normBody, hash, words, normErr := d.Normalize(p.Body)
+				if normErr != nil {
+					return nil, normErr
+				}
 				items[i] = d.ImportItem{
 					ID:          uuid.NewString(),
 					TenantID:    o.TenantID,
@@ -98,7 +101,7 @@ func (s *Service) CreateImport(ctx context.Context, c Command, novel string, r d
 					JobID:       jobID,
 					Ordinal:     i,
 					Title:       p.Title,
-					Body:        p.Body,
+					Body:        normBody,
 					WordCount:   words,
 					ContentHash: hash,
 					Selected:    false,
@@ -141,7 +144,7 @@ func (s *Service) PreviewImport(ctx context.Context, p identity.Principal, jobID
 func (s *Service) CommitImport(ctx context.Context, c Command, jobID string, r d.CommitImport) (idempotency.Result, error) {
 	bind(&c, "POST", "/v1/content/imports/"+jobID+"/commit", r)
 	if err := d.ValidateCommitImport(r); err != nil {
-		return idempotency.Result{}, err
+		return idempotency.Result{}, public(err)
 	}
 	if !scope.ValidID(jobID) {
 		return idempotency.Result{}, invalid()
@@ -257,7 +260,7 @@ func (s *Service) CommitImport(ctx context.Context, c Command, jobID string, r d
 func (s *Service) CreateExport(ctx context.Context, c Command, novel string, r d.CreateExport) (idempotency.Result, error) {
 	bind(&c, "POST", "/v1/content/novels/"+novel+"/exports", r)
 	if err := d.ValidateCreateExport(r); err != nil {
-		return idempotency.Result{}, err
+		return idempotency.Result{}, public(err)
 	}
 	if s.o.Files == nil || s.o.Reviews == nil {
 		return idempotency.Result{}, pe.Contract(503, "platform.dependency_unavailable", nil)
@@ -411,7 +414,15 @@ func (s *Service) CreateExport(ctx context.Context, c Command, novel string, r d
 func (s *Service) CopyNovel(ctx context.Context, c Command, novel string, r d.CopyNovel) (idempotency.Result, error) {
 	bind(&c, "POST", "/v1/content/novels/"+novel+"/copy", r)
 	if err := d.ValidateCopyNovel(r); err != nil {
-		return idempotency.Result{}, err
+		return idempotency.Result{}, public(err)
+	}
+	var preparedCopy any
+	if s.o.Copy != nil && (r.IncludePlanning || r.IncludeWorldview) {
+		var prepErr error
+		preparedCopy, prepErr = s.o.Copy.PrepareCopy(ctx, Principal(c.Principal), novel, r.IncludePlanning, r.IncludeWorldview)
+		if prepErr != nil {
+			return idempotency.Result{}, prepErr
+		}
 	}
 	return s.execute(ctx, c, "novel", novel, false, false, 202, func(tx context.Context, o Owner) (any, error) {
 		n, e := s.active(tx, o)
@@ -490,12 +501,14 @@ func (s *Service) CopyNovel(ctx context.Context, c Command, novel string, r d.Co
 			}
 		}
 
+		chapMap := make(map[string]string, len(org.Chapters))
 		for _, ch := range org.Chapters {
 			chRec, err := s.o.Repo.Chapter(tx, o, ch.ID, false)
 			if err != nil {
 				return nil, err
 			}
 			newChapID := uuid.NewString()
+			chapMap[ch.ID] = newChapID
 			newVerID := uuid.NewString()
 			newChap := d.ChapterRecord{
 				Chapter: d.Chapter{
@@ -526,6 +539,17 @@ func (s *Service) CopyNovel(ctx context.Context, c Command, novel string, r d.Co
 				return nil, err
 			}
 			if err := s.projectChapter(tx, newOwner, newChap, 0); err != nil {
+				return nil, err
+			}
+		}
+
+		if (!r.IncludeWorldview || s.o.Copy == nil) && s.o.World != nil {
+			if err := s.o.World.EnsureWorld(tx, Principal(c.Principal), newNovelID); err != nil {
+				return nil, err
+			}
+		}
+		if s.o.Copy != nil && (r.IncludePlanning || r.IncludeWorldview) {
+			if err := s.o.Copy.ApplyCopy(tx, Principal(c.Principal), novel, newNovelID, preparedCopy, volMap, chapMap); err != nil {
 				return nil, err
 			}
 		}

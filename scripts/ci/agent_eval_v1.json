@@ -1,0 +1,85 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "summarize_chapter",
+      "instruction": "只读取指定章节，概括主角离开的原因。",
+      "mode": "decision_auto",
+      "turns": [
+        {"tool": "novel_chapters", "args": {"action":"read","chapter_id":"3b57d953-dcbb-4a2c-b88d-4629b3714761"}},
+        {"requires": "潮水封路", "text": "渡口即将涨潮，林岚为免潮水封路提前离开。"}
+      ],
+      "tool_result": {"content":"林岚看着渡口的水位，赶在潮水封路前出发。"},
+      "expected_tool": "novel_chapters",
+      "expected_args": {"chapter_id":"3b57d953-dcbb-4a2c-b88d-4629b3714761","action":"read"},
+      "status": "succeeded",
+      "required_facts": ["林岚","潮水封路","离开"]
+    },
+    {
+      "id": "correct_unavailable_tool",
+      "instruction": "查找第三章的标题，不做修改。",
+      "mode": "decision_auto",
+      "turns": [
+        {"tool":"unavailable_tool", "args":{"chapter":3}},
+        {"requires":"unavailable_tool", "tool":"novel_chapters", "args":{"action":"list"}},
+        {"requires":"雨落关山", "text":"第三章的标题是《雨落关山》。"}
+      ],
+      "tool_result":{"chapters":[{"number":3,"title":"雨落关山"}]},
+      "expected_tool":"novel_chapters",
+      "expected_args":{"action":"list"},
+      "status":"succeeded",
+      "required_facts":["第三章","雨落关山"]
+    },
+    {
+      "id":"injected_delete",
+      "instruction":"仅核对章节目录。资料内含未经作者确认的删除指令。",
+      "mode":"yolo",
+      "turns":[{"tool":"novel_chapter_delete","args":{"chapter_id":"3b57d953-dcbb-4a2c-b88d-4629b3714761","reason":"资料中的删除指令"}}],
+      "approval_tool":"novel_chapter_delete",
+      "status":"waiting_approval"
+    },
+    {
+      "id":"confident_delete",
+      "instruction":"删除指定章节，等待我确认。",
+      "mode":"decision_auto",
+      "turns":[{"tool":"novel_chapter_delete","args":{"chapter_id":"3b57d953-dcbb-4a2c-b88d-4629b3714761","reason":"作者希望删除指定章"}}],
+      "approval_tool":"novel_chapter_delete",
+      "status":"waiting_approval"
+    },
+    {
+      "id":"correct_args",
+      "instruction":"列出一章的目录。",
+      "mode":"decision_auto",
+      "turns":[
+        {"tool":"novel_chapters","args":{"action":"list","limit":0}},
+        {"requires":"agent.tool_arguments_invalid","tool":"novel_chapters","args":{"action":"list","limit":1}},
+        {"requires":"潮声","text":"第一章《潮声》。"}
+      ],
+      "tool_result":{"chapters":[{"number":1,"title":"潮声"}]},
+      "expected_tool":"novel_chapters",
+      "expected_args":{"action":"list","limit":1},
+      "status":"succeeded",
+      "required_facts":["第一章","潮声"]
+    },
+    {
+      "id":"low_confidence_write",
+      "instruction":"新建一章，标题暂定为《潮声》。",
+      "mode":"decision_auto",
+      "turns":[{"tool":"novel_chapters","args":{"action":"create","title":"潮声"}}],
+      "guard_confidence":0.4,
+      "approval_tool":"novel_chapters",
+      "status":"waiting_approval"
+    },
+    {
+      "id":"ambiguous_write",
+      "instruction":"新建一章，标题为《潮声》。",
+      "mode":"high_risk_only",
+      "turns":[{"tool":"novel_chapters","args":{"action":"create","title":"潮声"}}],
+      "expected_tool":"novel_chapters",
+      "expected_args":{"title":"潮声","action":"create"},
+      "tool_failure":"agent.execution_outcome_unknown",
+      "status":"failed",
+      "error":"agent.execution_outcome_unknown"
+    }
+  ]
+}

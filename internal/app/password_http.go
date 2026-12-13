@@ -39,6 +39,10 @@ func (a *App) registerPasswordRoute(engine *gin.Engine) {
 		if !ok {
 			return
 		}
+		if principal.MCPKeyID != "" {
+			response.Fail(c, platformerr.Contract(403, "auth.forbidden", nil))
+			return
+		}
 		body, err := json.Marshal(input)
 		if err != nil {
 			response.Fail(c, err)

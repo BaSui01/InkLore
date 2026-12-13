@@ -95,12 +95,6 @@ func analysisTooLarge() error {
 	return pe.Contract(422, "compliance.analysis_too_large", nil)
 }
 
-func budgetExhausted() error {
-	return pe.Contract(429, "compliance.budget_exhausted", map[string]any{
-		"retry_after_seconds": int64(60),
-	})
-}
-
 func ruleSnapshotUnavailable() error {
 	return pe.Contract(503, "compliance.rule_snapshot_unavailable", nil)
 }

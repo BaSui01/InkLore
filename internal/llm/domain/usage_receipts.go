@@ -15,12 +15,13 @@ type OperationUsageReader interface {
 }
 
 // SettledAgentOperation is a bounded, read-only reconciliation projection.
-// Cursor is the immutable invocation UUID; it does not expose prompt content.
+// One immutable receipt UUID per attempt prevents pagination from skipping
+// siblings on the same invocation.
 type SettledAgentOperation struct {
-	Cursor       string
-	TenantID     string
-	OperationKey string
-	Usage        Usage
+	Cursor   string
+	TenantID string
+	NodeID   string
+	Usage    Usage
 }
 
 type SettledAgentUsageReader interface {

@@ -23,7 +23,7 @@ import (
 
 func main() {
 	if len(os.Args) < 2 {
-		_, _ = fmt.Fprintln(os.Stderr, "usage:\n  admin bootstrap -tenant-name NAME -email EMAIL -display-name NAME [-username root]\n  admin set-root -email EMAIL [-config PATH]\n  admin seed [-tenant-id ID] [-config PATH]\n  admin seed-tool -tenant-id UUID [-config PATH]")
+		_, _ = fmt.Fprintln(os.Stderr, "usage:\n  admin bootstrap -tenant-name NAME -email EMAIL -display-name NAME [-username root]\n  admin set-root -email EMAIL [-config PATH]\n  admin create-mcp-key [-email EMAIL | -username root] [-tenant-id UUID] [-name NAME] [-read-only] [-expires-days N] [-config PATH]\n  admin seed [-tenant-id ID] [-config PATH]\n  admin seed-tool -tenant-id UUID [-config PATH]")
 		os.Exit(2)
 	}
 
@@ -37,6 +37,8 @@ func main() {
 		runSeedTool()
 	case "set-root":
 		runSetRoot()
+	case "create-mcp-key":
+		runCreateMCPKey()
 	default:
 		fail("unknown command: " + command)
 	}

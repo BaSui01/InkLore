@@ -666,6 +666,9 @@
       "minLength": 1,
       "maxLength": 64
      },
+     "parent_node_id": {
+      "$ref": "./common.json#/components/schemas/UUID"
+     },
      "role": {
       "type": "string",
       "enum": [
@@ -895,6 +898,13 @@
       "items": {
        "$ref": "./agent-question-schemas.json#/components/schemas/Question"
       }
+     },
+     "answered_questions": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+       "$ref": "./agent-question-schemas.json#/components/schemas/AnsweredQuestion"
+      }
      }
     },
     "required": [
@@ -1096,6 +1106,24 @@
      "tool_version_id": {
       "$ref": "./common.json#/components/schemas/UUID"
      },
+     "tool_key": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+     },
+     "tool_title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+     },
+     "side_effect": {
+      "type": "string",
+      "enum": [
+       "read_only",
+       "transactional",
+       "external"
+      ]
+     },
      "arguments_hash": {
       "type": "string",
       "pattern": "^[0-9a-f]{64}$"
@@ -1154,6 +1182,9 @@
      "node_id",
      "owner_user_id",
      "tool_version_id",
+     "tool_key",
+     "tool_title",
+     "side_effect",
      "arguments_hash",
      "arguments_json",
      "source_revision",
@@ -1260,6 +1291,23 @@
      },
      "is_partial": {
       "type": "boolean"
+     },
+     "quality_status": {
+      "type": "string",
+      "enum": [
+       "passed",
+       "needs_review"
+      ]
+     },
+     "quality_hash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+     },
+     "sources": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/AgentArtifactSource"
+      }
      }
     },
     "required": [
@@ -1514,6 +1562,409 @@
      "has_more"
     ],
     "additionalProperties": false
+   },
+   "AgentArtifactSource": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "id": {
+      "$ref": "./common.json#/components/schemas/UUID"
+     },
+     "tenant_id": {
+      "$ref": "./common.json#/components/schemas/UUID"
+     },
+     "run_id": {
+      "$ref": "./common.json#/components/schemas/UUID"
+     },
+     "node_id": {
+      "$ref": "./common.json#/components/schemas/UUID"
+     },
+     "source_id": {
+      "$ref": "./common.json#/components/schemas/UUID"
+     },
+     "created_at": {
+      "$ref": "./common.json#/components/schemas/Timestamp"
+     },
+     "updated_at": {
+      "$ref": "./common.json#/components/schemas/Timestamp"
+     },
+     "source_domain": {
+      "type": "string"
+     },
+     "source_type": {
+      "type": "string"
+     },
+     "memory_kind": {
+      "type": "string"
+     },
+     "invocation_key": {
+      "type": "string"
+     },
+     "source_revision": {
+      "type": "integer"
+     },
+     "chunk_index": {
+      "type": "integer"
+     },
+     "token_count": {
+      "type": "integer"
+     },
+     "estimated": {
+      "type": "boolean"
+     },
+     "content_hash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+     },
+     "memory_parent_ids": {
+      "type": "array",
+      "items": {
+       "$ref": "./common.json#/components/schemas/UUID"
+      }
+     },
+     "disposition": {
+      "type": "string",
+      "enum": [
+       "included",
+       "compressed",
+       "dropped"
+      ]
+     }
+    },
+    "required": [
+     "id",
+     "tenant_id",
+     "run_id",
+     "node_id",
+     "source_id",
+     "source_domain",
+     "source_type",
+     "source_revision",
+     "content_hash",
+     "disposition",
+     "token_count",
+     "estimated",
+     "memory_kind",
+     "invocation_key"
+    ]
+   },
+   "AuditArtifact": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "id": {
+      "$ref": "./common.json#/components/schemas/UUID"
+     },
+     "node_id": {
+      "$ref": "./common.json#/components/schemas/UUID"
+     },
+     "content_hash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+     },
+     "source_count": {
+      "type": "integer"
+     },
+     "quality_status": {
+      "type": "string",
+      "enum": [
+       "passed",
+       "needs_review"
+      ]
+     },
+     "quality_hash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+     }
+    },
+    "required": [
+     "id",
+     "node_id",
+     "content_hash",
+     "source_count"
+    ]
+   },
+   "AuditExecution": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "id": {
+      "$ref": "./common.json#/components/schemas/UUID"
+     },
+     "node_id": {
+      "$ref": "./common.json#/components/schemas/UUID"
+     },
+     "tool_version_id": {
+      "$ref": "./common.json#/components/schemas/UUID"
+     },
+     "approval_id": {
+      "$ref": "./common.json#/components/schemas/UUID"
+     },
+     "decided_by": {
+      "$ref": "./common.json#/components/schemas/UUID"
+     },
+     "tool_key": {
+      "type": "string"
+     },
+     "status": {
+      "type": "string"
+     },
+     "decision": {
+      "type": "string"
+     },
+     "arguments_hash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+     },
+     "result_hash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+     },
+     "decided_at": {
+      "$ref": "./common.json#/components/schemas/Timestamp"
+     },
+     "iteration": {
+      "type": "integer"
+     },
+     "call_index": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "id",
+     "node_id",
+     "tool_key",
+     "tool_version_id",
+     "iteration",
+     "call_index",
+     "arguments_hash",
+     "status"
+    ]
+   },
+   "AuditEvent": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "seq": {
+      "type": "integer"
+     },
+     "duration_ms": {
+      "type": "integer"
+     },
+     "input_tokens": {
+      "type": "integer"
+     },
+     "output_tokens": {
+      "type": "integer"
+     },
+     "cost_micros": {
+      "type": "integer"
+     },
+     "rsi_round": {
+      "type": "integer"
+     },
+     "rsi_score": {
+      "type": "integer"
+     },
+     "node_id": {
+      "$ref": "./common.json#/components/schemas/UUID"
+     },
+     "approval_id": {
+      "$ref": "./common.json#/components/schemas/UUID"
+     },
+     "decided_by": {
+      "$ref": "./common.json#/components/schemas/UUID"
+     },
+     "decision": {
+      "type": "string"
+     },
+     "tool_key": {
+      "type": "string"
+     },
+     "event_name": {
+      "type": "string"
+     },
+     "resource_type": {
+      "type": "string"
+     },
+     "action": {
+      "type": "string"
+     },
+     "model_used": {
+      "type": "string"
+     },
+     "error_code": {
+      "type": "string"
+     },
+     "occurred_at": {
+      "$ref": "./common.json#/components/schemas/Timestamp"
+     },
+     "success": {
+      "type": "boolean"
+     },
+     "confidence": {
+      "type": "number"
+     }
+    },
+    "required": [
+     "seq",
+     "event_name",
+     "occurred_at"
+    ]
+   },
+   "AuditNode": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "id": {
+      "$ref": "./common.json#/components/schemas/UUID"
+     },
+     "parent_node_id": {
+      "$ref": "./common.json#/components/schemas/UUID"
+     },
+     "node_key": {
+      "type": "string"
+     },
+     "role": {
+      "type": "string"
+     },
+     "status": {
+      "type": "string"
+     },
+     "phase": {
+      "type": "string"
+     },
+     "model_id": {
+      "type": "string"
+     },
+     "model_used": {
+      "type": "string"
+     },
+     "error_code": {
+      "type": "string"
+     },
+     "input_tokens": {
+      "type": "integer"
+     },
+     "output_tokens": {
+      "type": "integer"
+     },
+     "cost_micros": {
+      "type": "integer"
+     },
+     "rsi_rounds": {
+      "type": "integer"
+     },
+     "iteration": {
+      "type": "integer"
+     },
+     "attempt": {
+      "type": "integer"
+     },
+     "started_at": {
+      "$ref": "./common.json#/components/schemas/Timestamp"
+     },
+     "finished_at": {
+      "$ref": "./common.json#/components/schemas/Timestamp"
+     },
+     "rsi_scores": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "properties": {
+        "round": {
+         "type": "integer"
+        },
+        "score": {
+         "type": "integer"
+        },
+        "passed": {
+         "type": "boolean"
+        },
+        "refined": {
+         "type": "boolean"
+        }
+       },
+       "required": [
+        "round",
+        "score",
+        "passed"
+       ]
+      }
+     }
+    },
+    "required": [
+     "id",
+     "node_key",
+     "role",
+     "status",
+     "phase",
+     "input_tokens",
+     "output_tokens",
+     "cost_micros",
+     "rsi_rounds",
+     "iteration",
+     "attempt"
+    ]
+   },
+   "AuditRunDetail": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "run": {
+      "$ref": "#/components/schemas/AuditRun"
+     },
+     "context_assembly": {
+      "type": "object"
+     },
+     "receipt_count": {
+      "type": "integer"
+     },
+     "nodes": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/AuditNode"
+      }
+     },
+     "events": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/AuditEvent"
+      }
+     },
+     "artifacts": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/AuditArtifact"
+      }
+     },
+     "executions": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/AuditExecution"
+      }
+     },
+     "has_more": {
+      "type": "boolean"
+     },
+     "next_cursor": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "run",
+     "receipt_count",
+     "nodes",
+     "events",
+     "artifacts",
+     "executions",
+     "has_more",
+     "next_cursor"
+    ]
    }
   }
  }

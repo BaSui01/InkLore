@@ -143,9 +143,9 @@ func checkOutputSchema(value any, root map[string]any, active map[string]bool, d
 
 // 结构化生成（INK-065）。
 //
-// 这是「让模型稳定吐出一个结构」的单一入口：先试上游原生 json_schema 约束，
-// 上游不支持时自动回退到 prompt 约束 + 解析器 + 有限重试，并把**实际用了哪条路径**
-// 写在结果里。调用方（大纲、事实抽取、评分）不再需要自己拼 JSON 提示词与容错逻辑。
+// 这是「让模型稳定吐出一个结构」的单一入口：默认严格使用上游原生 json_schema 约束
+// （仅当调用方显式请求 StructuredModePrompt 时才走 prompt 约束），禁止 auto 回退；
+// json_schema 失败时直接向上返回错误。
 //
 // 失败语义：所有尝试都解析不出合法 JSON 时返回错误，**不返回半成品**——
 // 调用方拿到的一定是解析并形状校验通过的结果，或者是明确失败。
@@ -167,7 +167,7 @@ type StructuredRequest struct {
 	RequestID   string
 	// MaxRetries 是解析失败后的重试次数（不含首次）；0 表示用默认值，负数表示不重试。
 	MaxRetries int
-	// Mode 见 domain.StructuredMode*；空值按 auto 处理。
+	// Mode 见 domain.StructuredMode*；空值按 json_schema 处理，禁止 auto 回退。
 	Mode string
 }
 
@@ -240,14 +240,6 @@ func (s *GatewayService) GenerateStructured(ctx context.Context, request Structu
 
 		response, callErr := s.GenerateChat(ctx, chatRequest)
 		if callErr != nil {
-			lastErr = callErr
-			// 上游不支持 response_format 时**整体请求会失败**：auto 模式下改用 prompt 约束
-			// 重来一次，并记录原因。这是"能力探测"而不是猜——失败是上游给的答案。
-			if useSchema && mode == domain.StructuredModeAuto {
-				useSchema = false
-				result.FallbackReason = callErr.Error()
-				continue
-			}
 			return StructuredResult{}, callErr
 		}
 
@@ -288,8 +280,13 @@ func withJSONInstruction(systemPrompt string, schema any) string {
 	if err != nil {
 		encoded = []byte(fmt.Sprintf("%v", schema))
 	}
-	instruction := "你必须只输出一个 JSON 对象，不要包含任何解释文字，也不要使用 Markdown 代码围栏。" +
-		"输出必须符合以下 JSON Schema：\n" + string(encoded)
+	instruction := "<output_contract>\n" +
+		"你必须只输出一个合法 JSON 对象：\n" +
+		"- 首字符必须是 `{`，末字符必须是 `}`；\n" +
+		"- 严禁包含解释文字、前后缀、注释或 Markdown 代码围栏（如 ```json）；\n" +
+		"- 所有键名与数据类型必须严格符合下方 Schema：\n" +
+		"<json_schema>\n" + string(encoded) + "\n</json_schema>\n" +
+		"</output_contract>"
 	if strings.TrimSpace(systemPrompt) == "" {
 		return instruction
 	}
@@ -298,6 +295,6 @@ func withJSONInstruction(systemPrompt string, schema any) string {
 
 // correctiveInstruction 把解析失败的原因转成一句可执行的纠正要求。
 func correctiveInstruction(err error) string {
-	return "上一次输出无法解析为合法 JSON（" + err.Error() + "）。" +
-		"请只输出一个合法的 JSON 对象，不要包含解释文字，也不要使用 Markdown 代码围栏。"
+	return "<correction_required>\n上一次输出无法解析为合法 JSON（" + err.Error() + "）。" +
+		"请修正问题并只输出一个合法的 JSON 对象（首字符为 `{`，末字符为 `}`），严禁包含解释文字或 Markdown 代码围栏。\n</correction_required>"
 }

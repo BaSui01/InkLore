@@ -18,6 +18,8 @@ package main
 import (
 	"fmt"
 	"os"
+	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 )
@@ -39,8 +41,16 @@ const (
 )
 
 func main() {
+	if len(os.Args) == 1 {
+		if !runDefaultWorkspaceCheck() {
+			os.Exit(1)
+		}
+		fmt.Println()
+		fmt.Println("结果：全部一致")
+		return
+	}
 	if len(os.Args) < 3 {
-		_, _ = fmt.Fprintln(os.Stderr, "用法: i18ncheck <基准文件> <对比文件> [更多文件...]")
+		_, _ = fmt.Fprintln(os.Stderr, "用法: i18ncheck [基准文件 对比文件 [更多文件...]]")
 		os.Exit(2)
 	}
 
@@ -58,23 +68,8 @@ func main() {
 			reportParseFailure(target, targetErr)
 			os.Exit(2)
 		}
-		missing := difference(baseKeys, targetKeys)
-		extra := difference(targetKeys, baseKeys)
-
-		fmt.Printf("%s  基准 %d 条 / 对比 %d 条", target, len(baseKeys), len(targetKeys))
-		fmt.Println()
-		if len(missing) == 0 && len(extra) == 0 {
-			fmt.Println("  一致")
-			continue
-		}
-		failed = true
-		for _, key := range missing {
-			fmt.Printf("  缺失: %s", key)
-			fmt.Println()
-		}
-		for _, key := range extra {
-			fmt.Printf("  多余: %s", key)
-			fmt.Println()
+		if !compareKeyMaps(target, baseKeys, targetKeys) {
+			failed = true
 		}
 	}
 
@@ -85,6 +80,89 @@ func main() {
 	}
 	fmt.Println()
 	fmt.Println("结果：全部一致")
+}
+
+func runDefaultWorkspaceCheck() bool {
+	failed := false
+	pairs := [][2]string{
+		{"frontend/packages/i18n/src/locales/zh-CN.ts", "frontend/packages/i18n/src/locales/en-US.ts"},
+		{"frontend/packages/i18n/src/locales/foundation-zh-CN.ts", "frontend/packages/i18n/src/locales/foundation-en-US.ts"},
+	}
+	for _, pair := range pairs {
+		left, err := extractKeys(pair[0])
+		if err != nil {
+			reportParseFailure(pair[0], err)
+			return false
+		}
+		right, err := extractKeys(pair[1])
+		if err != nil {
+			reportParseFailure(pair[1], err)
+			return false
+		}
+		if !compareKeyMaps(pair[1], left, right) {
+			failed = true
+		}
+	}
+
+	files, err := filepath.Glob("frontend/packages/i18n/src/locales/*.ts")
+	if err != nil {
+		return false
+	}
+	sort.Strings(files)
+	zhRe := regexp.MustCompile(`export const [A-Za-z0-9_]*ZhCN\b`)
+	enRe := regexp.MustCompile(`export const [A-Za-z0-9_]*EnUS\b`)
+	for _, file := range files {
+		raw, rErr := os.ReadFile(file)
+		if rErr != nil {
+			reportParseFailure(file, rErr)
+			return false
+		}
+		text := string(raw)
+		zhLoc := zhRe.FindStringIndex(text)
+		enLoc := enRe.FindStringIndex(text)
+		if zhLoc == nil || enLoc == nil {
+			continue
+		}
+		var zhBlock, enBlock string
+		if zhLoc[0] < enLoc[0] {
+			zhBlock = text[zhLoc[0]:enLoc[0]]
+			enBlock = text[enLoc[0]:]
+		} else {
+			enBlock = text[enLoc[0]:zhLoc[0]]
+			zhBlock = text[zhLoc[0]:]
+		}
+		left, lErr := extractKeysFromText(zhBlock)
+		if lErr != nil {
+			reportParseFailure(file+" (zh-CN)", lErr)
+			return false
+		}
+		right, rErr := extractKeysFromText(enBlock)
+		if rErr != nil {
+			reportParseFailure(file+" (en-US)", rErr)
+			return false
+		}
+		if !compareKeyMaps(file+" (zh vs en)", left, right) {
+			failed = true
+		}
+	}
+	return !failed
+}
+
+func compareKeyMaps(label string, baseKeys, targetKeys map[string]struct{}) bool {
+	missing := difference(baseKeys, targetKeys)
+	extra := difference(targetKeys, baseKeys)
+	fmt.Printf("%s  基准 %d 条 / 对比 %d 条\n", label, len(baseKeys), len(targetKeys))
+	if len(missing) == 0 && len(extra) == 0 {
+		fmt.Println("  一致")
+		return true
+	}
+	for _, key := range missing {
+		fmt.Printf("  缺失(en缺失/zh有): %s\n", key)
+	}
+	for _, key := range extra {
+		fmt.Printf("  多余(en有/zh缺失): %s\n", key)
+	}
+	return false
 }
 
 func reportParseFailure(path string, err error) {
@@ -115,7 +193,11 @@ func extractKeys(path string) (map[string]struct{}, error) {
 	if err != nil {
 		return nil, err
 	}
-	text := strings.ReplaceAll(string(raw),
+	return extractKeysFromText(string(raw))
+}
+
+func extractKeysFromText(source string) (map[string]struct{}, error) {
+	text := strings.ReplaceAll(source,
 		string([]byte{chCR, chLF}),
 		string([]byte{chLF}))
 

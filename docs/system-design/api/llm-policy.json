@@ -529,6 +529,11 @@
       "code": "llm.pricing_effective_conflict",
       "http_status": 409,
       "recovery": "fix_input"
+     },
+     {
+      "code": "llm.invalid_configuration",
+      "http_status": 422,
+      "recovery": "fix_input"
      }
     ],
     "parameters": [

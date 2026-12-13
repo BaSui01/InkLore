@@ -5,11 +5,61 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"InkLore/internal/llm/domain"
 	platformerr "InkLore/internal/platform/errors"
+	"InkLore/internal/platform/logger"
 )
+
+func truncateLogString(s string, maxLen int) string {
+	s = strings.TrimSpace(s)
+	if maxLen <= 0 || len(s) <= maxLen {
+		return s
+	}
+	runes := []rune(s)
+	if len(runes) <= maxLen {
+		return s
+	}
+	return string(runes[:maxLen]) + "..."
+}
+
+func logModelInvocation(ctx context.Context, modelType, model, taskKey, reasoningEffort, serviceTier string, fastMode bool, startedAt time.Time, inTok, outTok int, rawErr, publicErr error) {
+	status := "succeeded"
+	errMsg := ""
+	upstreamStatus := 0
+	upstreamErr := ""
+	if publicErr != nil {
+		status = "failed"
+		errMsg = publicErr.Error()
+	} else if rawErr != nil {
+		status = "failed"
+		errMsg = rawErr.Error()
+	}
+	var upstream domain.HTTPStatusError
+	if rawErr != nil && errors.As(rawErr, &upstream) {
+		upstreamStatus = upstream.ProviderHTTPStatus()
+		upstreamErr = truncateLogString(upstream.Error(), 500)
+	}
+	attrs := []any{
+		"model_type", modelType,
+		"model", model,
+		"task_key", taskKey,
+		"reasoning_effort", reasoningEffort,
+		"service_tier", serviceTier,
+		"fast_mode", fastMode,
+		"duration_ms", time.Since(startedAt).Milliseconds(),
+		"input_tokens", inTok,
+		"output_tokens", outTok,
+		"status", status,
+		"error", errMsg,
+	}
+	if upstreamStatus > 0 {
+		attrs = append(attrs, "upstream_status", upstreamStatus, "upstream_error", upstreamErr)
+	}
+	logger.FromContext(ctx).Info("llm_model_invocation", attrs...)
+}
 
 // GatewayService 编排 LLM 的核心用例。
 type GatewayService struct {
@@ -25,6 +75,9 @@ func (s *GatewayService) Generate(ctx context.Context, request domain.GenerateRe
 	if s == nil || s.gateway == nil {
 		return domain.GenerateResult{}, providerNotConfiguredError()
 	}
+	if s.runtime != nil || strings.TrimSpace(request.TaskKey) != "" {
+		return domain.GenerateResult{}, budgetPublic(domain.ErrCapacityUnavailable)
+	}
 	result, err := s.gateway.Generate(ctx, request)
 	if err != nil {
 		return domain.GenerateResult{}, normalizeProviderError(err)
@@ -36,6 +89,9 @@ func (s *GatewayService) GenerateStream(ctx context.Context, request domain.Gene
 	if s == nil || s.gateway == nil {
 		return providerNotConfiguredError()
 	}
+	if s.runtime != nil || strings.TrimSpace(request.TaskKey) != "" {
+		return budgetPublic(domain.ErrCapacityUnavailable)
+	}
 	return normalizeProviderError(s.gateway.GenerateStream(ctx, request, onChunk))
 }
 
@@ -43,68 +99,223 @@ func (s *GatewayService) GenerateEventsStream(ctx context.Context, request domai
 	if s == nil || s.gateway == nil {
 		return providerNotConfiguredError()
 	}
+	if s.runtime != nil || strings.TrimSpace(request.TaskKey) != "" {
+		return budgetPublic(domain.ErrCapacityUnavailable)
+	}
 	return normalizeProviderError(s.gateway.GenerateEventsStream(ctx, request, onEvent))
 }
 
+func hasTenantBinding(tenantID, modelID, policyVersionID, executionKey string) bool {
+	return strings.TrimSpace(tenantID) != "" ||
+		strings.TrimSpace(modelID) != "" ||
+		strings.TrimSpace(policyVersionID) != "" ||
+		strings.TrimSpace(executionKey) != ""
+}
+
 func (s *GatewayService) Embeddings(ctx context.Context, request domain.EmbeddingRequest) (domain.EmbeddingResult, error) {
+	started := time.Now()
 	if s == nil || s.gateway == nil {
 		return domain.EmbeddingResult{}, providerNotConfiguredError()
 	}
 	embedder, ok := s.gateway.(domain.EmbeddingGateway)
 	if !ok {
-		return domain.EmbeddingResult{}, platformerr.Internal(
+		err := platformerr.Internal(
 			"llm_embeddings_unavailable",
 			"llm.generation_failed",
 			"embeddings are not available on the current gateway",
 		)
+		logModelInvocation(ctx, domain.ModelTypeEmbedding, request.Model, "embedding", "", "", false, started, 0, 0, err, err)
+		return domain.EmbeddingResult{}, err
 	}
-	return embedder.Embeddings(ctx, request)
+	var (
+		res    domain.EmbeddingResult
+		rawErr error
+		err    error
+	)
+	switch {
+	case s.runtime != nil:
+		res, rawErr = s.runtime.embed(ctx, embedder, request)
+		err = runtimePublicError(rawErr)
+	case hasTenantBinding(request.TenantID, request.ModelID, request.PolicyVersionID, request.ExecutionKey):
+		err = budgetPublic(domain.ErrCapacityUnavailable)
+		rawErr = err
+	default:
+		res, err = embedder.Embeddings(ctx, request)
+		rawErr = err
+	}
+	logModelInvocation(ctx, domain.ModelTypeEmbedding, request.Model, "embedding", "", "", false, started, len(request.Inputs), len(res.Vectors), rawErr, err)
+	return res, err
 }
 
 // GenerateImage 执行文生图或图生图调用。
 func (s *GatewayService) GenerateImage(ctx context.Context, request domain.ImageGenerationRequest) (domain.ImageGenerationResponse, error) {
+	started := time.Now()
 	if s == nil || s.gateway == nil {
 		return domain.ImageGenerationResponse{}, providerNotConfiguredError()
 	}
 	imageGateway, ok := s.gateway.(domain.ImageGateway)
 	if !ok {
-		return domain.ImageGenerationResponse{}, platformerr.Internal(
+		err := platformerr.Internal(
 			"llm_image_unavailable",
 			"llm.capability_mismatch",
 			"current gateway does not support image generation",
 		)
+		logModelInvocation(ctx, domain.ModelTypeImage, request.Model, request.TaskKey, "", "", false, started, 0, 0, err, err)
+		return domain.ImageGenerationResponse{}, err
 	}
-	return imageGateway.GenerateImage(ctx, request)
+	var (
+		res    domain.ImageGenerationResponse
+		rawErr error
+		err    error
+	)
+	switch {
+	case s.runtime != nil:
+		res, rawErr = s.runtime.generateImage(ctx, imageGateway, request)
+		err = runtimePublicError(rawErr)
+	case hasTenantBinding(request.TenantID, request.ModelID, request.PolicyVersionID, request.ExecutionKey):
+		err = budgetPublic(domain.ErrCapacityUnavailable)
+		rawErr = err
+	default:
+		res, err = imageGateway.GenerateImage(ctx, request)
+		rawErr = err
+	}
+	inTok, outTok := 0, 0
+	if res.Usage != nil {
+		inTok, outTok = res.Usage.InputTokens, res.Usage.OutputTokens
+	}
+	logModelInvocation(ctx, domain.ModelTypeImage, request.Model, request.TaskKey, "", "", false, started, inTok, outTok, rawErr, err)
+	return res, err
+}
+
+// Rerank 执行检索重排模型调用并记录结构化审计日志。
+func (s *GatewayService) Rerank(ctx context.Context, request domain.RerankRequest) (domain.RerankResult, error) {
+	started := time.Now()
+	if s == nil || s.gateway == nil {
+		return domain.RerankResult{}, providerNotConfiguredError()
+	}
+	reranker, ok := s.gateway.(domain.RerankGateway)
+	if !ok {
+		err := platformerr.Internal(
+			"llm_rerank_unavailable",
+			"llm.capability_mismatch",
+			"current gateway does not support rerank models",
+		)
+		logModelInvocation(ctx, domain.ModelTypeRerank, request.Model, request.TaskKey, "", "", false, started, len(request.Documents), 0, err, err)
+		return domain.RerankResult{}, err
+	}
+	var (
+		res    domain.RerankResult
+		rawErr error
+		err    error
+	)
+	switch {
+	case s.runtime != nil:
+		res, rawErr = s.runtime.rerank(ctx, reranker, request)
+		err = runtimePublicError(rawErr)
+	case hasTenantBinding(request.TenantID, request.ModelID, request.PolicyVersionID, request.ExecutionKey):
+		err = budgetPublic(domain.ErrCapacityUnavailable)
+		rawErr = err
+	default:
+		res, err = reranker.Rerank(ctx, request)
+		rawErr = err
+	}
+	inTok, outTok := len(request.Documents), len(res.Results)
+	if res.Usage != nil {
+		inTok, outTok = res.Usage.InputTokens, res.Usage.OutputTokens
+	}
+	logModelInvocation(ctx, domain.ModelTypeRerank, request.Model, request.TaskKey, "", "", false, started, inTok, outTok, rawErr, err)
+	return res, err
+}
+
+// Decide 执行轻量决策/路由模型调用并记录结构化审计日志。
+func (s *GatewayService) Decide(ctx context.Context, request domain.DecisionRequest) (domain.DecisionResult, error) {
+	started := time.Now()
+	if s == nil || s.gateway == nil {
+		return domain.DecisionResult{}, providerNotConfiguredError()
+	}
+	decider, ok := s.gateway.(domain.DecisionGateway)
+	if !ok {
+		err := platformerr.Internal(
+			"llm_decision_unavailable",
+			"llm.capability_mismatch",
+			"current gateway does not support decision models",
+		)
+		logModelInvocation(ctx, domain.ModelTypeDecision, request.Model, request.TaskKey, "", "", false, started, 0, 0, err, err)
+		return domain.DecisionResult{}, err
+	}
+	var (
+		res    domain.DecisionResult
+		rawErr error
+		err    error
+	)
+	switch {
+	case s.runtime != nil:
+		res, rawErr = s.runtime.decide(ctx, decider, request)
+		err = runtimePublicError(rawErr)
+	case hasTenantBinding(request.TenantID, request.ModelID, request.PolicyVersionID, request.ExecutionKey):
+		err = budgetPublic(domain.ErrCapacityUnavailable)
+		rawErr = err
+	default:
+		res, err = decider.Decide(ctx, request)
+		rawErr = err
+	}
+	inTok, outTok := 0, 0
+	if res.Usage != nil {
+		inTok, outTok = res.Usage.InputTokens, res.Usage.OutputTokens
+	}
+	logModelInvocation(ctx, domain.ModelTypeDecision, request.Model, request.TaskKey, "", "", false, started, inTok, outTok, rawErr, err)
+	return res, err
 }
 
 // GenerateChatStream 执行带工具调用与思考分流的流式对话补全。
 func (s *GatewayService) GenerateChatStream(ctx context.Context, request domain.TextGenerationRequest) error {
+	started := time.Now()
 	if s == nil || s.gateway == nil {
 		return providerNotConfiguredError()
 	}
-	if tenantChat(request) {
-		if s.runtime == nil {
-			return public(domain.ErrCapacityUnavailable)
-		}
-		return runtimePublicError(s.runtime.generateStream(ctx, s.gateway, request))
+	var rawErr, err error
+	switch {
+	case s.runtime != nil:
+		rawErr = s.runtime.generateStream(ctx, s.gateway, request)
+		err = runtimePublicError(rawErr)
+	case hasTenantBinding(request.TenantID, request.ModelID, request.PolicyVersionID, request.ExecutionKey) || request.Dispatch != nil:
+		err = budgetPublic(domain.ErrCapacityUnavailable)
+		rawErr = err
+	default:
+		rawErr = s.gateway.GenerateChatStream(ctx, request)
+		err = normalizeProviderError(rawErr)
 	}
-	return normalizeProviderError(s.gateway.GenerateChatStream(ctx, request))
+	logModelInvocation(ctx, domain.ModelTypeLLM, request.Model, request.TaskKey, request.ReasoningEffort, request.ServiceTier, request.FastMode, started, 0, 0, rawErr, err)
+	return err
 }
 
 func (s *GatewayService) GenerateChat(ctx context.Context, request domain.TextGenerationRequest) (domain.TextGenerationResponse, error) {
+	started := time.Now()
 	if s == nil || s.gateway == nil {
 		return domain.TextGenerationResponse{}, providerNotConfiguredError()
 	}
-	if tenantChat(request) {
-		if s.runtime == nil {
-			return domain.TextGenerationResponse{}, public(domain.ErrCapacityUnavailable)
+	var resp domain.TextGenerationResponse
+	var rawErr, err error
+	switch {
+	case s.runtime != nil:
+		resp, rawErr = s.runtime.generate(ctx, s.gateway, request)
+		err = runtimePublicError(rawErr)
+	case hasTenantBinding(request.TenantID, request.ModelID, request.PolicyVersionID, request.ExecutionKey) || request.Dispatch != nil:
+		err = budgetPublic(domain.ErrCapacityUnavailable)
+		rawErr = err
+	default:
+		resp, rawErr = s.gateway.GenerateChat(ctx, request)
+		if rawErr != nil {
+			err = normalizeProviderError(rawErr)
 		}
-		response, err := s.runtime.generate(ctx, s.gateway, request)
-		return response, runtimePublicError(err)
 	}
-	resp, err := s.gateway.GenerateChat(ctx, request)
+	inTok, outTok := 0, 0
+	if resp.Usage != nil {
+		inTok, outTok = resp.Usage.InputTokens, resp.Usage.OutputTokens
+	}
+	logModelInvocation(ctx, domain.ModelTypeLLM, request.Model, request.TaskKey, request.ReasoningEffort, request.ServiceTier, request.FastMode, started, inTok, outTok, rawErr, err)
 	if err != nil {
-		return domain.TextGenerationResponse{}, normalizeProviderError(err)
+		return domain.TextGenerationResponse{Receipt: resp.Receipt}, err
 	}
 	return resp, nil
 }
@@ -128,7 +339,7 @@ func (s *GatewayService) GetRuntimeConfig(ctx context.Context) domain.RuntimeCon
 			ActiveModel:        "",
 			DefaultTemperature: 0.7,
 			BaseURL:            "",
-			ProviderType:       "smart_builtin",
+			ProviderType:       "none",
 			StreamEnabled:      false,
 		}
 	}

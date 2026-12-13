@@ -34,6 +34,7 @@ func (s *Service) ListTenants(ctx context.Context, p Principal) ([]TenantSummary
 
 func (s *Service) SwitchTenant(ctx context.Context, p Principal, csrf, tenantID string) (Session, error) {
 	var out Session
+	var oldSessionID string
 	if p.Audience != "admin" || !scope.ValidID(tenantID) {
 		return out, invalid()
 	}
@@ -76,6 +77,7 @@ func (s *Service) SwitchTenant(ctx context.Context, p Principal, csrf, tenantID 
 		if err = s.revoke(txctx, old.ID); err != nil {
 			return err
 		}
+		oldSessionID = old.ID
 		next.SessionID = id
 		access, err := s.sign(next, now)
 		if err != nil {
@@ -86,6 +88,9 @@ func (s *Service) SwitchTenant(ctx context.Context, p Principal, csrf, tenantID 
 	})
 	if err != nil {
 		return Session{}, err
+	}
+	if oldSessionID != "" {
+		s.invalidateSession(ctx, oldSessionID)
 	}
 	return out, nil
 }

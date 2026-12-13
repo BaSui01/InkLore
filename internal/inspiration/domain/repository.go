@@ -22,6 +22,7 @@ type Repository interface {
 	GetAnalysis(ctx context.Context, tenantID, id string) (Analysis, error)
 	ListAnalyses(ctx context.Context, tenantID, ownerUserID string, novelID *string, state *string, limit int, cursorTime *time.Time, cursorID string) ([]Analysis, bool, error)
 	CountInFlightAnalyses(ctx context.Context, tenantID, ownerUserID string) (tenantCount int, authorCount int, err error)
+	ListPendingAnalyses(ctx context.Context, limit int) ([]Analysis, error)
 	ClaimAnalysis(ctx context.Context, tenantID, id string, runID, executionKey string, fence int64, expectedRevision int64) (Analysis, error)
 	CancelAnalysis(ctx context.Context, tenantID, id string, expectedRevision int64, reason string) error
 	FailAnalysis(ctx context.Context, tenantID, id string, fence int64, failureCode string, usedTokens, callsUsed int) error
@@ -47,6 +48,7 @@ type Repository interface {
 	GetCard(ctx context.Context, tenantID, id string, includeDeleted bool) (Card, error)
 	CheckCardDuplicate(ctx context.Context, tenantID, ownerUserID string, novelID *string, fingerprint string, excludeID string) (*string, error)
 	ListCards(ctx context.Context, tenantID, ownerUserID string, novelID *string, category *string, state *string, limit int, cursorTime *time.Time, cursorID string, includeDeleted bool) ([]Card, bool, error)
+	ListAdoptedCards(ctx context.Context, tenantID, ownerUserID, novelID string, limit int) ([]Card, error)
 
 	// Adoption operations
 	CreateAdoption(ctx context.Context, a Adoption, cardExpectedRevision int64) error
