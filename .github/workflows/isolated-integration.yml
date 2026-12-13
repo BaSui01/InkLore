@@ -37,7 +37,7 @@ env:
 
 jobs:
   postgres-redis:
-    name: PostgreSQL 18 + Redis 7 真实迁移验收
+    name: PostgreSQL 18 + Redis 8 真实迁移验收
     runs-on: ubuntu-latest
     timeout-minutes: 20
     services:
@@ -55,7 +55,7 @@ jobs:
           --health-timeout 5s
           --health-retries 24
       redis:
-        image: redis:7-alpine
+        image: redis:8-alpine
         ports:
           - 6379:6379
         options: >-
@@ -309,7 +309,7 @@ jobs:
           --health-timeout 5s
           --health-retries 24
       redis:
-        image: redis:7-alpine
+        image: redis:8-alpine
         ports:
           - 6379:6379
         options: >-
@@ -353,7 +353,7 @@ jobs:
           --health-timeout 5s
           --health-retries 24
       redis:
-        image: redis:7-alpine
+        image: redis:8-alpine
         ports:
           - 6379:6379
         options: >-
@@ -395,7 +395,7 @@ jobs:
           --health-timeout 5s
           --health-retries 24
       redis:
-        image: redis:7-alpine
+        image: redis:8-alpine
         ports:
           - 6379:6379
         options: >-

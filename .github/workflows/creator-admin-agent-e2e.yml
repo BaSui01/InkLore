@@ -36,7 +36,7 @@ jobs:
           --health-cmd "pg_isready -U inklore_e2e -d inklore_e2e"
           --health-interval 5s --health-timeout 5s --health-retries 24
       redis:
-        image: redis:7-alpine
+        image: redis:8-alpine
         ports: ['6379:6379']
         options: >-
           --health-cmd "redis-cli ping"

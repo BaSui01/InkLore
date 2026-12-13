@@ -276,7 +276,7 @@ function startProgrammableStub() {
         let result = { text: 'OK', toolCall: null };
 
         // Novel Guide interview flow
-        if (fullText.includes('Interview state') && hasAskUser) {
+        if ((fullText.includes('Interview state') || fullText.includes('<interview_state')) && hasAskUser) {
           if (hasProposeNovel) {
             result = {
               toolCall: {

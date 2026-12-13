@@ -161,7 +161,7 @@ async function startDomainStub() {
             toolCall: {
               id: `call_del_${crypto.randomBytes(3).toString('hex')}`,
               name: 'novel_chapter_delete',
-              args: { chapter_id: ctx.chapterDeleteId, expected_revision: 1, reason: 'Domain security boundary check' },
+              args: { chapter_id: ctx.chapterDeleteId, reason: 'Domain security boundary check' },
             },
           };
         } else if (fullText.includes('DOM_CANCEL_RUN_CASE')) {
@@ -169,7 +169,7 @@ async function startDomainStub() {
             toolCall: {
               id: `call_del_${crypto.randomBytes(3).toString('hex')}`,
               name: 'novel_chapter_delete',
-              args: { chapter_id: ctx.chapterDeleteId, expected_revision: 1, reason: 'Cancel terminal check' },
+              args: { chapter_id: ctx.chapterDeleteId, reason: 'Cancel terminal check' },
             },
           };
         }
