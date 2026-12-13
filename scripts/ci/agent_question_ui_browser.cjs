@@ -194,14 +194,14 @@ async function widthFits(page, selector = '[role="dialog"]') {
     stage = "admin-immutable-policy-and-redacted-audit";
     pageForFailure = admin.page;
     await admin.page.goto(admin.origin + "/agents", { waitUntil: "domcontentloaded" });
-    await admin.page.getByRole("button", { name: "任务策略", exact: true }).click();
-    await admin.page.getByRole("article").filter({ has: admin.page.getByRole("heading", { name: /^UI Task Policy/ }) }).getByRole("button", { name: "编辑并发布新版本", exact: true }).click();
+    await admin.page.getByRole("tab", { name: "任务策略", exact: true }).click();
+    await admin.page.getByRole("row").filter({ hasText: /^UI Task Policy\b/ }).getByRole("button", { name: "编辑并发布新版本", exact: true }).click();
     await admin.page.getByLabel("最大输出 tokens", { exact: true }).fill("896");
     await admin.page.getByRole("button", { name: "发布不可变版本", exact: true }).click();
     await admin.page.getByText(/已发布版本 v3/).waitFor({ timeout: 15000 });
     const policy = await get(admin, "/v1/llm/task-policies/" + fixture.policy_id);
     assert.equal(policy.version, 3); assert.equal(policy.max_output_tokens, 896);
-    await admin.page.getByRole("button", { name: "运行诊断", exact: true }).click();
+    await admin.page.getByRole("tab", { name: "运行诊断", exact: true }).click();
     await admin.page.getByRole("button", { name: new RegExp(multiple.run_id) }).click();
     await admin.page.getByText("节点数:", { exact: true }).waitFor();
     await admin.page.getByText("未知：尚无可核验的计费回执", { exact: true }).waitFor();

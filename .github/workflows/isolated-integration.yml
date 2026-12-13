@@ -428,6 +428,10 @@ jobs:
           ALLOWED_ORIGINS: http://127.0.0.1:29000,http://127.0.0.1:29001
           ENCRYPTION_KEY: ci-only-test-encryption-key-32ch
           JWT_SECRET: ci-only-test-jwt-secret-key-32ch
+          JWT_SIGNING_KEY: ci-only-test-jwt-signing-key-32ch
+          CSRF_KEY: ci-only-test-csrf-signing-key-32ch
+          IDEMPOTENCY_HASH_KEY: ci-only-test-idempotency-key-32ch
+          CURSOR_SIGNING_KEY: ci-only-test-cursor-signing-key-32ch
           LLM_SECRET_PEPPER: ci-only-test-llm-pepper-32chars!
           BCRYPT_COST: '10'
           ALLOW_MEMORY_STORE: 'false'
@@ -443,7 +447,10 @@ jobs:
             fi
             sleep 1
           done
-          curl -fsS http://127.0.0.1:29088/healthz >/dev/null
+          if ! curl -fsS http://127.0.0.1:29088/healthz >/dev/null; then
+            tail -n 50 tmp-ci-server.log || true
+            exit 1
+          fi
           node scripts/run-postman-tests.mjs --base-url http://127.0.0.1:29088 --all --with-deep-e2e --report-dir tmp/postman-reports
       - name: Upload sanitized API test reports
         if: always()
