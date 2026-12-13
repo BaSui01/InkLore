@@ -38,6 +38,26 @@ func (k InvocationKind) ExpectedModelType() (string, bool) {
 
 type gatewayDispatchContextKey struct{}
 type gatewayActorUserIDContextKey struct{}
+type runBillingKey struct{}
+
+// RunBilling is supplied by the worker, never by the provider payload.
+// A zero limit allows unlimited spend within the wallet and tenant limits.
+type RunBilling struct {
+	RunID, NodeID string
+	LimitMicros   int64
+}
+
+func WithRunBilling(ctx context.Context, billing RunBilling) context.Context {
+	return context.WithValue(ctx, runBillingKey{}, billing)
+}
+
+func RunBillingFromContext(ctx context.Context) *RunBilling {
+	billing, ok := ctx.Value(runBillingKey{}).(RunBilling)
+	if !ok {
+		return nil
+	}
+	return &billing
+}
 
 // WithGatewayDispatch attaches a leased PG dispatch to ctx for downstream drivers.
 func WithGatewayDispatch(ctx context.Context, dispatch GatewayDispatch) context.Context {
@@ -91,6 +111,9 @@ func GatewayActorUserIDFromContext(ctx context.Context) *string {
 // GatewayPlan contains catalog metadata only. Secret material is resolved by
 // the provider adapter after the selected reservation is marked dispatched.
 type GatewayPlan struct {
+	ModelName                string
+	DataBoundary             string
+	RouteClass               string
 	InvocationKind           InvocationKind
 	ModelType                string
 	Protocol                 string

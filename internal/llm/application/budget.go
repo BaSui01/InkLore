@@ -141,6 +141,9 @@ func (s *Budget) Provision(ctx context.Context, tenant string) error {
 }
 func (s *Budget) Reserve(ctx context.Context, in d.ReserveInput) (d.Reservation, error) {
 	var out d.Reservation
+	if b := in.RunBilling; b != nil && (!scope.ValidID(b.RunID) || !scope.ValidID(b.NodeID) || b.LimitMicros < 0 || b.LimitMicros > d.MaxMicros) {
+		return out, d.ErrInvalid
+	}
 	if !scope.ValidID(in.TenantID) || !scope.ValidID(in.InvocationID) || (in.PolicyVersionID != "" && !scope.ValidID(in.PolicyVersionID)) || !scope.ValidID(in.ModelID) || (in.ActorUserID != nil && !scope.ValidID(*in.ActorUserID)) || in.Attempt < 1 || in.Attempt > 4 || in.InputTokens < 0 || in.InputTokens > reserveInputTokensUpperCap || in.MaxOutputTokens < 0 || in.MaxOutputTokens > reserveOutputTokensUpperCap || in.EstimatedImageCount < 0 || in.EstimatedImageCount > reserveImageCountUpperCap || (in.MaxCostMicros != nil && (*in.MaxCostMicros < 0 || *in.MaxCostMicros > d.MaxMicros)) {
 		return out, d.ErrInvalid
 	}

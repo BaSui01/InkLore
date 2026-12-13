@@ -287,6 +287,161 @@ func TestGatewayRuntimePostgresConcurrentReplayCannotReleaseOwner(t *testing.T) 
 	}
 }
 
+func TestGatewayRunHoldPG(t *testing.T) {
+	f := newRuntimeFixture(t, 1_000_000, 8, nil)
+	ctx := context.Background()
+	run := uuid.NewString()
+	reserve := func(node string) (d.Reservation, error) {
+		return f.budget.Reserve(ctx, d.ReserveInput{
+			TenantID: f.tenant, InvocationID: uuid.NewString(), ModelID: f.model, PolicyVersionID: f.policy,
+			Attempt: 1, InputTokens: 10, MaxOutputTokens: 30, Protocol: d.ProtocolOpenAI,
+			RunBilling: &d.RunBilling{RunID: run, NodeID: node, LimitMicros: 100},
+		})
+	}
+	type result struct {
+		hold d.Reservation
+		err  error
+	}
+	done := make(chan result, 2)
+	for range 2 {
+		go func() {
+			hold, err := reserve(uuid.NewString())
+			done <- result{hold, err}
+		}()
+	}
+	a, b := <-done, <-done
+	if a.err != nil {
+		a, b = b, a
+	}
+	if a.err != nil || !errors.Is(b.err, d.ErrBudget) || a.hold.ReservedMicros != 70 {
+		t.Fatalf("concurrent holds must share the Run cap: %v, %v, held %d", a.err, b.err, a.hold.ReservedMicros)
+	}
+	if err := f.budget.ReleasePrepared(ctx, a.hold); err != nil {
+		t.Fatal(err)
+	}
+	node := uuid.NewString()
+	ctx = d.WithRunBilling(ctx, d.RunBilling{RunID: run, NodeID: node, LimitMicros: 100})
+	req := f.request("tool-guard/" + run)
+	req.MaxTokens = 20
+	response, err := f.gateway.GenerateChat(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := NewStore(f.manager)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := store.ListSettledAgentOperations(ctx, "", 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, row := range rows {
+		if row.NodeID == node && row.TenantID == f.tenant && row.Cursor == response.Receipt.ID {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("non-agent prefix receipt missing from reconciliation")
+	}
+	// One settled 20-micro call leaves room for a 70-micro hold. The
+	// estimate must no longer count, and the actual cost must still count.
+	last, err := reserve(uuid.NewString())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := f.budget.ReleasePrepared(ctx, last); err != nil {
+			t.Error(err)
+		}
+	})
+	req.ExecutionKey = "novel-img/" + run
+	if _, err = f.gateway.GenerateChat(ctx, req); err == nil || f.calls.Load() != 1 {
+		t.Fatalf("extra call escaped cap: %v calls=%d", err, f.calls.Load())
+	}
+}
+
+func TestGatewayRunFailoverReceiptsPG(t *testing.T) {
+	f := newRuntimeFixture(t, 1_000_000, 8, func(w http.ResponseWriter, r *http.Request) {
+		var payload struct{ Model string }
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			t.Error(err)
+			return
+		}
+		if payload.Model == "integration-model" {
+			http.Error(w, "temporarily unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		if payload.Model != "backup" {
+			t.Errorf("unexpected model %q", payload.Model)
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"private\",\"content\":\"result\"}}]}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5}}\n\ndata: [DONE]\n\n")
+	})
+	backup := uuid.NewString()
+	if err := f.db.Exec(`INSERT INTO llm_models(id, tenant_id, provider_id, upstream_name, title, vendor, model_type, capabilities, context_window, max_output_tokens, enabled)
+		SELECT ?, tenant_id, provider_id, 'backup', 'Backup', vendor, model_type, capabilities, context_window, max_output_tokens, true FROM llm_models WHERE id=?`, backup, f.model).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.Exec(`INSERT INTO llm_channel_models(tenant_id,channel_id,model_id,upstream_model) VALUES(?,?,?,'backup')`, f.tenant, f.channel, backup).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.Exec(`INSERT INTO llm_pricing_revisions(tenant_id,model_id,version,input_micros_per_million,output_micros_per_million,cache_micros_per_million,expr_source,compiled_ast_hash,effective_at)
+		SELECT tenant_id,?,version,input_micros_per_million,output_micros_per_million,cache_micros_per_million,expr_source,compiled_ast_hash,effective_at FROM llm_pricing_revisions WHERE model_id=?`, backup, f.model).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.Exec(`UPDATE llm_task_policy_versions SET max_retries=1, fallback_model_ids=ARRAY[?::uuid] WHERE id=?`, backup, f.policy).Error; err != nil {
+		t.Fatal(err)
+	}
+	node := uuid.NewString()
+	ctx := d.WithRunBilling(context.Background(), d.RunBilling{RunID: uuid.NewString(), NodeID: node, LimitMicros: 1000})
+	req := f.request("agent/" + node + "/0")
+	var output string
+	req.OnTextChunk = func(chunk string) error { output += chunk; return nil }
+	for range 2 {
+		output = ""
+		if err := f.gateway.GenerateChatStream(ctx, req); err != nil {
+			t.Fatal(err)
+		}
+		if output != "result" || f.calls.Load() != 2 {
+			t.Fatalf("failover or replay mismatch: output=%q calls=%d", output, f.calls.Load())
+		}
+	}
+	store, err := NewStore(f.manager)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt, err := store.FindOperationUsage(ctx, f.tenant, req.ExecutionKey)
+	if err != nil || receipt == nil || receipt.Attempt != 2 || receipt.ModelID != backup || receipt.BillingTrace["route_reason"] != "policy_failover" {
+		t.Fatalf("latest receipt missing: %+v, %v", receipt, err)
+	}
+	var persisted string
+	if err = f.db.Raw("SELECT response::text FROM llm_generation_invocations WHERE id=?", receipt.InvocationID).Scan(&persisted).Error; err != nil || strings.Contains(persisted, "private") {
+		t.Fatalf("private reasoning persisted or response unavailable: %v", err)
+	}
+	cursor := ""
+	attempts := map[int64]bool{}
+	for {
+		rows, err := store.ListSettledAgentOperations(ctx, cursor, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rows) == 0 {
+			break
+		}
+		if rows[0].Cursor == cursor {
+			t.Fatal("receipt cursor failed to advance")
+		}
+		cursor = rows[0].Cursor
+		if rows[0].TenantID == f.tenant && rows[0].NodeID == node {
+			attempts[rows[0].Usage.Attempt] = true
+		}
+	}
+	if !attempts[1] || !attempts[2] {
+		t.Fatalf("attempts=%v", attempts)
+	}
+}
+
 func TestGatewayRuntimePostgresBudgetAndCapacityAdmission(t *testing.T) {
 	for _, budgetLimited := range []bool{true, false} {
 		t.Run(fmt.Sprint(budgetLimited), func(t *testing.T) {

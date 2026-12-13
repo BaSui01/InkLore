@@ -246,6 +246,22 @@ type RateLimitConfig struct {
 // MCPServerConfig 内部 MCP 基础安全与鉴权配置
 type MCPServerConfig struct {
 	SecretKey string `yaml:"secret_key"`
+	// Each external destination is scoped to one tenant. An empty list disables outbound MCP.
+	AllowedTargets []MCPDeploymentTarget `yaml:"allowed_targets"`
+}
+
+type MCPDeploymentTarget struct {
+	TenantID string `yaml:"tenant_id"`
+	Endpoint string `yaml:"endpoint"`
+	// Empty selects Secret Store. A deployment credential cannot be shared across targets.
+	EnvRef string                   `yaml:"env_ref"`
+	Tools  map[string]MCPToolPolicy `yaml:"tools"`
+}
+
+type MCPToolPolicy struct {
+	SideEffect    string `yaml:"side_effect"`
+	MaxConcurrent int    `yaml:"max_concurrent"`
+	PerMinute     int    `yaml:"per_minute"`
 }
 
 // WebSearchConfig 外部网络搜索（Exa / AnySearch / Tavily / Jina / Bocha / Firecrawl 等）强类型配置

@@ -76,6 +76,7 @@ func (r *GatewayRuntimeRepository) PlanForInvocation(ctx context.Context, kind d
 		MaxOutputTokens     int64
 		Temperature         float64
 		PrimaryModelID      string
+		ModelName           string
 		FallbackModelsJSON  string
 		ModelType           string
 		ProviderProtocol    string
@@ -91,7 +92,7 @@ func (r *GatewayRuntimeRepository) PlanForInvocation(ctx context.Context, kind d
 			v.max_retries,
 			LEAST(v.max_output_tokens, m.max_output_tokens) AS max_output_tokens,
 			v.temperature,
-			v.primary_model_id::text AS primary_model_id,
+			v.primary_model_id::text AS primary_model_id, m.upstream_name AS model_name,
 			COALESCE(array_to_json(v.fallback_model_ids), '[]'::json)::text AS fallback_models_json,
 			m.model_type,
 			COALESCE(NULLIF(pr.protocol, ''), '') AS provider_protocol,
@@ -104,10 +105,12 @@ func (r *GatewayRuntimeRepository) PlanForInvocation(ctx context.Context, kind d
 			FROM llm_task_policy_versions v
 			JOIN llm_task_policies p ON p.tenant_id=v.tenant_id AND p.id=v.policy_id
 			JOIN llm_models m ON m.tenant_id=v.tenant_id
+			JOIN llm_models base ON base.tenant_id=v.tenant_id AND base.id=v.primary_model_id
 			JOIN llm_providers pr ON pr.tenant_id=m.tenant_id AND pr.id=m.provider_id
 			WHERE v.tenant_id=? AND v.id=? AND m.id=? AND p.task_key=?
 			AND p.enabled AND p.deleted_at IS NULL AND m.enabled AND m.deleted_at IS NULL
-			AND pr.enabled AND pr.deleted_at IS NULL AND v.required_capabilities <@ m.capabilities`,
+			AND pr.enabled AND pr.deleted_at IS NULL AND v.required_capabilities <@ m.capabilities
+			AND (base.metadata->'agent_data_boundary') IS NOT DISTINCT FROM (m.metadata->'agent_data_boundary')`,
 			tenantID, policyVersionID, modelID, taskKey).Scan(&row)
 		if q.Error != nil {
 			return plan, q.Error
@@ -120,7 +123,7 @@ func (r *GatewayRuntimeRepository) PlanForInvocation(ctx context.Context, kind d
 			0 AS max_retries,
 			m.max_output_tokens,
 			0::float8 AS temperature,
-			'' AS primary_model_id,
+			'' AS primary_model_id, m.upstream_name AS model_name,
 			'[]' AS fallback_models_json,
 			m.model_type,
 			COALESCE(NULLIF(pr.protocol, ''), '') AS provider_protocol,
@@ -160,8 +163,15 @@ func (r *GatewayRuntimeRepository) PlanForInvocation(ctx context.Context, kind d
 	}
 	var fallbackIDs []string
 	if strings.TrimSpace(row.FallbackModelsJSON) != "" {
-		_ = json.Unmarshal([]byte(row.FallbackModelsJSON), &fallbackIDs)
+		if err := json.Unmarshal([]byte(row.FallbackModelsJSON), &fallbackIDs); err != nil {
+			return plan, d.ErrPolicy
+		}
 	}
+	boundary, boundaryOK := metadata["agent_data_boundary"].(string)
+	if _, configured := metadata["agent_data_boundary"]; configured && (!boundaryOK || strings.TrimSpace(boundary) == "") {
+		return plan, d.ErrPolicy
+	}
+	routeClass, _ := metadata["agent_route_class"].(string)
 
 	var candidates []struct {
 		d.Selection
@@ -271,6 +281,9 @@ func (r *GatewayRuntimeRepository) PlanForInvocation(ctx context.Context, kind d
 	}
 
 	plan = d.GatewayPlan{
+		ModelName:                row.ModelName,
+		DataBoundary:             boundary,
+		RouteClass:               routeClass,
 		InvocationKind:           kind,
 		ModelType:                strings.TrimSpace(row.ModelType),
 		Protocol:                 dominantProtocol,
@@ -318,6 +331,7 @@ func (r *GatewayRuntimeRepository) BindInvocation(ctx context.Context, req d.Tex
 			return d.GatewayInvocation{}, err
 		}
 		response.Receipt = out.Receipt
+		response.Thinking = ""
 		out.Response = &response
 	}
 	return out, nil
@@ -383,7 +397,7 @@ func (r *GatewayRuntimeRepository) bindInvocation(ctx context.Context, tenantID,
 			// response. Return its durable accounting receipt without dispatching
 			// the operation again or treating its absent result as success.
 			var usage string
-			q = db.Raw(`SELECT row_to_json(u)::text FROM llm_usage_records u WHERE tenant_id=? AND invocation_id=? AND attempt=1`, tenantID, row.ID).Scan(&usage)
+			q = db.Raw(`SELECT row_to_json(u)::text FROM llm_usage_records u WHERE tenant_id=? AND invocation_id=? ORDER BY attempt DESC LIMIT 1`, tenantID, row.ID).Scan(&usage)
 			if q.Error != nil {
 				return q.Error
 			}
@@ -402,6 +416,8 @@ func (r *GatewayRuntimeRepository) SaveResult(ctx context.Context, tenant, invoc
 	if response.Receipt == nil || response.Receipt.InvocationID != invocation {
 		return d.ErrInvalid
 	}
+	// Upstream reasoning is private and is never a replayable model result.
+	response.Thinking = ""
 	raw, err := json.Marshal(response)
 	if err != nil {
 		return err

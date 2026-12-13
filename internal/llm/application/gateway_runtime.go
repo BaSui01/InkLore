@@ -46,6 +46,8 @@ func NewGatewayRuntime(o GatewayRuntimeOptions) (*GatewayRuntime, error) {
 func (s *GatewayService) SetRuntime(runtime *GatewayRuntime) { s.runtime = runtime }
 
 type activeInvocation struct {
+	chatAlternatives   []chatRoute
+	routeReason        string
 	kind               d.InvocationKind
 	tenantID           string
 	modelID            string
@@ -171,6 +173,7 @@ func (s *GatewayRuntime) startAttempt(ctx context.Context, active *activeInvocat
 	active.started = time.Now()
 	active.ctx, active.cancel = context.WithTimeout(ctx, time.Duration(timeoutSeconds)*time.Second)
 	budget := d.ReserveInput{
+		RunBilling:          d.RunBillingFromContext(ctx),
 		TenantID:            active.tenantID,
 		InvocationID:        active.invocation.ID,
 		PolicyVersionID:     active.policyVersion,
@@ -398,6 +401,11 @@ func (s *GatewayRuntime) prepareChatPlanAndBind(ctx context.Context, kind d.Invo
 	if err != nil {
 		return nil, d.TextGenerationRequest{}, err
 	}
+	if active.invocation.Response == nil && active.invocation.Receipt == nil {
+		if err := s.planChatAlternatives(ctx, active, &preparedReq); err != nil {
+			return nil, d.TextGenerationRequest{}, err
+		}
+	}
 	return active, preparedReq, nil
 }
 
@@ -473,14 +481,10 @@ func (s *GatewayRuntime) generate(ctx context.Context, driver d.Gateway, req d.T
 		callErr = combineHeartbeatError(ctx, a, callErr)
 		a.cancel()
 
-		hadOutput := callErr == nil || strings.TrimSpace(response.Content) != "" || len(response.ToolCalls) > 0
-		nextExcluded := a.pending.Lease.ChannelID + "|" + a.pending.Lease.KeyID
-		excluded[nextExcluded] = true
-		nextRemaining := excludeCandidatePair(a.plan.Candidates, excluded)
-		if s.shouldRetryAttempt(ctx, a, attempt, maxAttempts, hadOutput, callErr, excluded, nextRemaining) {
-			if cleanupErr := s.finishAttemptForRetry(ctx, a, response.Usage, 0, true, callErr); cleanupErr != nil {
-				return d.TextGenerationResponse{}, errors.Join(callErr, cleanupErr)
-			}
+		hadOutput := callErr == nil || response.Content != "" || response.Thinking != "" || len(response.ToolCalls) > 0
+		if retry, cleanupErr := s.retryChat(ctx, a, &activeReq, attempt, maxAttempts, hadOutput, callErr, response.Usage, excluded); cleanupErr != nil {
+			return d.TextGenerationResponse{}, cleanupErr
+		} else if retry {
 			err = callErr
 			continue
 		}
@@ -527,7 +531,7 @@ func (s *GatewayRuntime) generateStream(ctx context.Context, driver d.Gateway, r
 		if err = s.startAttempt(ctx, a, attempt, remaining); err != nil {
 			return err
 		}
-		var text, thinking strings.Builder
+		var text strings.Builder
 		var emittedToCaller bool
 		response := d.TextGenerationResponse{Model: activeReq.Model}
 		attemptReq := activeReq
@@ -543,7 +547,6 @@ func (s *GatewayRuntime) generateStream(ctx context.Context, driver d.Gateway, r
 			return nil
 		}
 		attemptReq.OnReasoningChunk = func(chunk string) error {
-			thinking.WriteString(chunk)
 			if chunk != "" {
 				emittedToCaller = true
 			}
@@ -561,18 +564,14 @@ func (s *GatewayRuntime) generateStream(ctx context.Context, driver d.Gateway, r
 		a.cancel()
 
 		hadOutput := callErr == nil || emittedToCaller || len(response.ToolCalls) > 0
-		nextExcluded := a.pending.Lease.ChannelID + "|" + a.pending.Lease.KeyID
-		excluded[nextExcluded] = true
-		nextRemaining := excludeCandidatePair(a.plan.Candidates, excluded)
-		if s.shouldRetryAttempt(ctx, a, attempt, maxAttempts, hadOutput, callErr, excluded, nextRemaining) {
-			if cleanupErr := s.finishAttemptForRetry(ctx, a, response.Usage, 0, true, callErr); cleanupErr != nil {
-				return errors.Join(callErr, cleanupErr)
-			}
+		if retry, cleanupErr := s.retryChat(ctx, a, &activeReq, attempt, maxAttempts, hadOutput, callErr, response.Usage, excluded); cleanupErr != nil {
+			return cleanupErr
+		} else if retry {
 			err = callErr
 			continue
 		}
 
-		response.Content, response.Thinking = text.String(), thinking.String()
+		response.Content = text.String()
 		err = s.finishInvocation(ctx, a, response.Usage, 0, true, false, hadOutput, callErr, func(receipt *d.Usage) {
 			response.Receipt = receipt
 		}, func(tx context.Context, _ *d.Usage) error {
@@ -943,11 +942,6 @@ func combineHeartbeatError(ctx context.Context, a *activeInvocation, callErr err
 }
 
 func replayStream(req d.TextGenerationRequest, response d.TextGenerationResponse) error {
-	if req.OnReasoningChunk != nil && response.Thinking != "" {
-		if err := req.OnReasoningChunk(response.Thinking); err != nil {
-			return err
-		}
-	}
 	if req.OnTextChunk != nil && response.Content != "" {
 		if err := req.OnTextChunk(response.Content); err != nil {
 			return err
@@ -1170,6 +1164,7 @@ func (s *GatewayRuntime) finishInvocationCore(
 	version := a.pending.Lease.KeyVersion
 	in := d.SettlementInput{
 		Settlement: d.Settlement{
+			RouteReason:    a.routeReason,
 			TenantID:       a.tenantID,
 			ReservationID:  a.pending.Reservation.ID,
 			TraceID:        strings.ReplaceAll(uuid.NewString(), "-", ""),

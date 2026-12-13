@@ -200,6 +200,8 @@ func (r *BudgetRepository) Configure(ctx context.Context, t string, in d.BudgetU
 }
 
 type budgetReservation struct {
+	AgentRunID, AgentNodeID                                                                       *string
+	RunLimitMicros                                                                                int64
 	ID, TenantID, InvocationID, PolicyVersionID, ModelID, PricingRevisionID, BusinessDate, Status string
 	ChannelID, KeyID, Protocol                                                                    *string
 	ActorUserID, BillingGroupCode                                                                 *string
@@ -245,7 +247,37 @@ func (v budgetReservation) public() d.Reservation {
 	}
 }
 
-const budgetReservationSelect = "SELECT id,tenant_id,invocation_id,COALESCE(policy_version_id::text,'') AS policy_version_id,model_id,pricing_revision_id,business_date::text AS business_date,status,channel_id,key_id,protocol,actor_user_id,billing_group_code,COALESCE(frozen_expr_source,'') AS frozen_expr_source,COALESCE(frozen_group_ratio,1.0) AS frozen_group_ratio,COALESCE(frozen_usd_to_cny_rate,0) AS frozen_usd_to_cny_rate,reserved_nano_usd,settled_nano_usd,attempt,reserved_micros,revision,created_at,lease_until,dispatched_at FROM llm_reservations"
+const budgetReservationSelect = "SELECT id,tenant_id,invocation_id,COALESCE(policy_version_id::text,'') AS policy_version_id,model_id,pricing_revision_id,business_date::text AS business_date,status,channel_id,key_id,protocol,actor_user_id,billing_group_code,COALESCE(frozen_expr_source,'') AS frozen_expr_source,COALESCE(frozen_group_ratio,1.0) AS frozen_group_ratio,COALESCE(frozen_usd_to_cny_rate,0) AS frozen_usd_to_cny_rate,reserved_nano_usd,settled_nano_usd,attempt,reserved_micros,revision,created_at,lease_until,dispatched_at,agent_run_id,agent_node_id,run_limit_micros FROM llm_reservations"
+
+// Called only under budgetLock, which serializes reserve, dispatch, release
+// and settlement for this tenant. Read actual receipts for completed attempts
+// and count outstanding holds across nodes and business dates.
+func checkRunHold(db *gorm.DB, tenant, runID string, limit, extra int64) error {
+	var state struct {
+		Consistent bool
+		OverLimit  bool
+	}
+	err := db.Raw(`SELECT COALESCE(bool_and(r.run_limit_micros = ?), true) AS consistent,
+		COALESCE(sum(CASE r.status
+			WHEN 'settled' THEN u.cost_micros::numeric + COALESCE((
+				SELECT sum(a.delta_micros::numeric) FROM llm_usage_adjustments a
+				WHERE a.tenant_id=u.tenant_id AND a.usage_id=u.id), 0)
+			WHEN 'released' THEN 0
+			ELSE r.reserved_micros END), 0) + ? > ? AS over_limit
+		FROM llm_reservations r
+		LEFT JOIN llm_usage_records u ON u.tenant_id=r.tenant_id AND u.reservation_id=r.id
+		WHERE r.tenant_id=? AND r.agent_run_id=?`, limit, extra, limit, tenant, runID).Scan(&state).Error
+	if err != nil {
+		return err
+	}
+	if !state.Consistent {
+		return d.ErrConflict
+	}
+	if limit > 0 && state.OverLimit {
+		return d.ErrBudget
+	}
+	return nil
+}
 
 type pricingRevisionRow struct {
 	ID                     string
@@ -438,6 +470,11 @@ func (r *BudgetRepository) Reserve(ctx context.Context, in d.ReserveInput, now t
 	if h.USDToCNYRate <= 0 {
 		return d.Reservation{}, false, d.ErrBudgetState
 	}
+	var runID, nodeID *string
+	var runLimit *int64
+	if b := in.RunBilling; b != nil {
+		runID, nodeID, runLimit = &b.RunID, &b.NodeID, &b.LimitMicros
+	}
 	var existing budgetReservation
 	q := db.Raw(budgetReservationSelect+" WHERE tenant_id=? AND invocation_id=? AND attempt=?", in.TenantID, in.InvocationID, in.Attempt).Scan(&existing)
 	if q.Error != nil {
@@ -448,7 +485,8 @@ func (r *BudgetRepository) Reserve(ctx context.Context, in d.ReserveInput, now t
 		if err != nil {
 			return d.Reservation{}, false, err
 		}
-		if v.ModelID != in.ModelID || v.PolicyVersionID != in.PolicyVersionID || !sameOptString(in.ActorUserID, v.ActorUserID) {
+		if v.ModelID != in.ModelID || v.PolicyVersionID != in.PolicyVersionID || !sameOptString(in.ActorUserID, v.ActorUserID) ||
+			!sameOptString(runID, v.AgentRunID) || !sameOptString(nodeID, v.AgentNodeID) || (runLimit != nil && v.RunLimitMicros != *runLimit) {
 			return d.Reservation{}, false, d.ErrConflict
 		}
 		if in.MaxCostMicros != nil && v.ReservedMicros > *in.MaxCostMicros {
@@ -526,6 +564,11 @@ func (r *BudgetRepository) Reserve(ctx context.Context, in d.ReserveInput, now t
 	if in.MaxCostMicros != nil && hold.HoldMicros > *in.MaxCostMicros {
 		return d.Reservation{}, false, d.ErrBudget
 	}
+	if runID != nil {
+		if err := checkRunHold(db, in.TenantID, *runID, *runLimit, hold.HoldMicros); err != nil {
+			return d.Reservation{}, false, err
+		}
+	}
 	if in.ActorUserID != nil && (wallet.Status != "active" || wallet.BalanceNanoUSD < hold.HoldNanoUSD) {
 		return d.Reservation{}, false, d.ErrWalletInsufficient
 	}
@@ -575,12 +618,12 @@ func (r *BudgetRepository) Reserve(ctx context.Context, in d.ReserveInput, now t
 				tenant_id,invocation_id,attempt,business_date,policy_version_id,model_id,
 				pricing_revision_id,protocol,reserved_micros,actor_user_id,billing_group_code,
 				frozen_expr_source,frozen_group_ratio,frozen_usd_to_cny_rate,reserved_nano_usd,
-				status,lease_until,created_at,updated_at
-			) VALUES(?,?,?,?::date,?,?,?,?,?,?,?,?,?,?,?,'reserved',?,?,?) RETURNING id`,
+				status,lease_until,created_at,updated_at,agent_run_id,agent_node_id,run_limit_micros
+			) VALUES(?,?,?,?::date,?,?,?,?,?,?,?,?,?,?,?,'reserved',?,?,?,?,?,?) RETURNING id`,
 			in.TenantID, in.InvocationID, in.Attempt, date, policyVersionPtr, in.ModelID,
 			price.ID, protocolPtr, hold.HoldMicros, in.ActorUserID, groupCode,
 			price.ExprSource, groupRatio, h.USDToCNYRate, hold.HoldNanoUSD,
-			now.Add(30*time.Second), now, now).Scan(&id)
+			now.Add(30*time.Second), now, now, runID, nodeID, runLimit).Scan(&id)
 	}
 	if q.Error != nil {
 		return d.Reservation{}, false, q.Error
@@ -754,6 +797,11 @@ func (r *BudgetRepository) MarkDispatch(ctx context.Context, in d.DispatchInput,
 		}
 		deltaMicros := newHold.HoldMicros - v.ReservedMicros
 		deltaNanoUSD := newHold.HoldNanoUSD - v.ReservedNanoUSD
+		if v.AgentRunID != nil && deltaMicros > 0 {
+			if err := checkRunHold(db, in.TenantID, *v.AgentRunID, v.RunLimitMicros, deltaMicros); err != nil {
+				return v.public(), false, err
+			}
+		}
 
 		if deltaMicros != 0 {
 			if day.Revision >= d.MaxRevision || day.ReservedMicros+deltaMicros < 0 || (deltaMicros > 0 && deltaMicros > math.MaxInt64-day.ReservedMicros) {
@@ -1247,6 +1295,9 @@ func (r *BudgetRepository) Settle(ctx context.Context, in d.SettlementInput, now
 	snapshot, err := json.Marshal(priceSnap)
 	if err != nil {
 		return nil, false, err
+	}
+	if in.RouteReason != "" {
+		billingTrace["route_reason"] = in.RouteReason
 	}
 	traceJSON, err := json.Marshal(billingTrace)
 	if err != nil {

@@ -48,9 +48,10 @@ func (s *Store) FindOperationUsage(ctx context.Context, tenantID, operationKey s
 	}
 	q := db.Raw(`SELECT r.status,row_to_json(u)::text AS raw_usage
 		FROM llm_generation_invocations i
-		LEFT JOIN llm_reservations r ON r.tenant_id=i.tenant_id AND r.invocation_id=i.id AND r.attempt=1
-		LEFT JOIN llm_usage_records u ON u.tenant_id=i.tenant_id AND u.invocation_id=i.id AND u.attempt=1
-		WHERE i.tenant_id=? AND i.operation_key=?`, tenantID, operationKey).Scan(&row)
+		JOIN llm_reservations r ON r.tenant_id=i.tenant_id AND r.invocation_id=i.id
+		LEFT JOIN llm_usage_records u ON u.tenant_id=r.tenant_id AND u.reservation_id=r.id
+		WHERE i.tenant_id=? AND i.operation_key=? AND r.status <> 'released'
+		ORDER BY r.attempt DESC LIMIT 1`, tenantID, operationKey).Scan(&row)
 	if q.Error != nil {
 		return nil, q.Error
 	}
@@ -82,19 +83,17 @@ func (s *Store) ListSettledAgentOperations(ctx context.Context, after string, li
 		cursor = after
 	}
 	var rows []struct {
-		Cursor       string
-		TenantID     string
-		OperationKey string
-		RawUsage     string
+		Cursor   string
+		TenantID string
+		NodeID   string
+		RawUsage string
 	}
-	err = db.Raw(`SELECT i.id::text AS cursor, i.tenant_id::text AS tenant_id,
-		i.operation_key, row_to_json(u)::text AS raw_usage
-		FROM llm_generation_invocations i
-		JOIN llm_usage_records u ON u.tenant_id=i.tenant_id
-			AND u.invocation_id=i.id AND u.attempt=1
-		WHERE i.operation_key LIKE 'agent/%'
-			AND (?::uuid IS NULL OR i.id > ?::uuid)
-		ORDER BY i.id ASC LIMIT ?`, cursor, cursor, limit).Scan(&rows).Error
+	err = db.Raw(`SELECT u.id::text AS cursor, u.tenant_id::text AS tenant_id,
+		r.agent_node_id::text AS node_id, row_to_json(u)::text AS raw_usage
+		FROM llm_usage_records u
+		JOIN llm_reservations r ON r.tenant_id=u.tenant_id AND r.id=u.reservation_id
+		WHERE r.agent_run_id IS NOT NULL AND (?::uuid IS NULL OR u.id > ?::uuid)
+		ORDER BY u.id ASC LIMIT ?`, cursor, cursor, limit).Scan(&rows).Error
 	if err != nil {
 		return nil, err
 	}
@@ -106,7 +105,7 @@ func (s *Store) ListSettledAgentOperations(ctx context.Context, after string, li
 		}
 		out = append(out, d.SettledAgentOperation{
 			Cursor: row.Cursor, TenantID: row.TenantID,
-			OperationKey: row.OperationKey, Usage: usage,
+			NodeID: row.NodeID, Usage: usage,
 		})
 	}
 	return out, nil

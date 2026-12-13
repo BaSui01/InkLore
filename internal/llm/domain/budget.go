@@ -63,6 +63,7 @@ func Cost(price PriceSnapshot, t Tokens) (int64, error) {
 }
 
 type ReserveInput struct {
+	RunBilling                                       *RunBilling
 	TenantID, InvocationID, PolicyVersionID, ModelID string
 	ChannelID                                        string
 	ActorUserID                                      *string
@@ -93,6 +94,7 @@ type Reservation struct {
 }
 
 type Settlement struct {
+	RouteReason                              string
 	TenantID, ReservationID, TraceID, Status string
 	ActorID                                  *string
 	Tokens                                   *Tokens
