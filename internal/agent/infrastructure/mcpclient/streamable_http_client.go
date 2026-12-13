@@ -77,6 +77,12 @@ func NewStreamableHTTPClientWithPolicy(url, authHeader string, policy httpguard.
 	if policy.Timeout <= 0 {
 		policy.Timeout = 30 * time.Second
 	}
+	// Credentials are scoped to this exact endpoint. Even a same-origin
+	// redirect would change the approved destination.
+	policy.MaxRedirects = 1
+	policy.DisableProxy = true
+	policy.RequireHTTPS = true
+	policy.AllowFakeIP = false
 	return &StreamableHTTPClient{
 		url:         strings.TrimSpace(url),
 		protocol:    ModernProtocolVersion,

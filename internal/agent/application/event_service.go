@@ -114,6 +114,7 @@ func (s *EventService) SubscribeEvents(
 	}
 
 	for _, ev := range events {
+		lastSeq = ev.Seq
 		sanitizedPayload, ok := s.sanitizePayload(ev.EventName, ev.Payload)
 		if !ok {
 			continue // skip any non-public or hidden reasoning
@@ -129,7 +130,6 @@ func (s *EventService) SubscribeEvents(
 		if err := onEvent(envelope, ev.EventName); err != nil {
 			return err
 		}
-		lastSeq = ev.Seq
 
 		if isTerminalEvent(ev.EventName) {
 			terminalReached = true
@@ -178,6 +178,7 @@ func (s *EventService) SubscribeEvents(
 			}
 
 			for _, ev := range newEvents {
+				lastSeq = ev.Seq
 				sanitizedPayload, ok := s.sanitizePayload(ev.EventName, ev.Payload)
 				if !ok {
 					continue
@@ -193,7 +194,6 @@ func (s *EventService) SubscribeEvents(
 				if err := onEvent(envelope, ev.EventName); err != nil {
 					return err
 				}
-				lastSeq = ev.Seq
 
 				if isTerminalEvent(ev.EventName) {
 					return nil // Stream ends cleanly on terminal event
@@ -214,19 +214,35 @@ func (s *EventService) SubscribeEvents(
 // sanitizePayload strips any hidden internal reasoning to strictly enforce "绝不泄露隐藏推理".
 func (s *EventService) sanitizePayload(eventName string, raw json.RawMessage) (json.RawMessage, bool) {
 	switch eventName {
-	case "reasoning.summary":
-		// Only allow {"summary": "..."}
-		var summary d.ReasoningSummaryPayload
-		if err := json.Unmarshal(raw, &summary); err != nil {
+	case "draft.delta", "draft.closed":
+		var payload draftEvent
+		if json.Unmarshal(raw, &payload) != nil || payload.NodeID == "" || payload.DraftID == "" {
 			return nil, false
 		}
-		// Bound to 2000 chars as per spec
-		if len(summary.Summary) > 2000 {
-			summary.Summary = summary.Summary[:2000]
+		clean, err := json.Marshal(payload)
+		return clean, err == nil
+	case "approval.decided":
+		var payload d.ApprovalDecidedPayload
+		if json.Unmarshal(raw, &payload) != nil {
+			return nil, false
 		}
-		cleanBytes, _ := json.Marshal(summary)
-		return cleanBytes, true
-
+		clean, err := json.Marshal(payload)
+		return clean, err == nil
+	case "workspace.changed":
+		var payload d.WorkspaceChangedPayload
+		if json.Unmarshal(raw, &payload) != nil {
+			return nil, false
+		}
+		clean, err := json.Marshal(payload)
+		return clean, err == nil
+	case "rsi.evaluated":
+		var payload d.RSIEvaluatedPayload
+		if json.Unmarshal(raw, &payload) != nil {
+			return nil, false
+		}
+		payload.Issues = nil
+		clean, err := json.Marshal(payload)
+		return clean, err == nil
 	case "question.required":
 		var payload d.QuestionRequiredPayload
 		if json.Unmarshal(raw, &payload) != nil {

@@ -1,7 +1,10 @@
 package infrastructure
 
 import (
+	d "InkLore/internal/agent/domain"
+	"InkLore/internal/platform/config"
 	"InkLore/internal/platform/httpguard"
+	"InkLore/internal/platform/scope"
 	"errors"
 	"net"
 	"net/url"
@@ -41,105 +44,100 @@ var (
 	}
 )
 
-// DeploymentAllowlistOptions configures the deployment allowlist.
-type DeploymentAllowlistOptions struct {
-	AllowedHosts    []string
-	AllowedEnvRefs  []string
-	AllowedPrefixes []string
+// Only an exact deployment binding can authorize egress. Endpoint, tenant and
+// credential are checked together, both at registration and at dispatch.
+type mcpTargetKey struct {
+	tenant, endpoint string
 }
 
-// DeploymentAllowlist implements d.MCPDeploymentAllowlistPort with fail-closed security.
 type DeploymentAllowlist struct {
-	allowedHosts    map[string]bool
-	allowedEnvRefs  map[string]bool
-	allowedPrefixes []string
+	targets map[mcpTargetKey]config.MCPDeploymentTarget
 }
 
-// NewDeploymentAllowlist creates an allowlist port instance.
-func NewDeploymentAllowlist(opts DeploymentAllowlistOptions) *DeploymentAllowlist {
-	al := &DeploymentAllowlist{
-		allowedHosts:    make(map[string]bool),
-		allowedEnvRefs:  make(map[string]bool),
-		allowedPrefixes: append([]string(nil), opts.AllowedPrefixes...),
+func NewDeploymentAllowlist(cfg *config.Config) (*DeploymentAllowlist, error) {
+	a := &DeploymentAllowlist{targets: make(map[mcpTargetKey]config.MCPDeploymentTarget)}
+	if cfg == nil {
+		return a, nil
 	}
-	for _, h := range opts.AllowedHosts {
-		al.allowedHosts[strings.ToLower(strings.TrimSpace(h))] = true
+	refs := make(map[string]bool)
+	for _, target := range cfg.MCPServer.AllowedTargets {
+		if !scope.ValidID(target.TenantID) || !validMCPEndpoint(target.Endpoint) {
+			return nil, errors.New("invalid MCP deployment tenant or HTTPS endpoint")
+		}
+		k := mcpTargetKey{target.TenantID, target.Endpoint}
+		if _, duplicate := a.targets[k]; duplicate {
+			return nil, errors.New("duplicate MCP deployment target")
+		}
+		if ref := target.EnvRef; ref != "" {
+			if refs[ref] || !validMCPEnvRef(ref) {
+				return nil, errors.New("invalid or shared MCP deployment credential reference")
+			}
+			refs[ref] = true
+		}
+		for name, limits := range target.Tools {
+			if strings.TrimSpace(name) != name || name == "" || len(name) > 120 ||
+				(limits.SideEffect != string(d.SideEffectReadOnly) && limits.SideEffect != string(d.SideEffectExternal)) ||
+				limits.MaxConcurrent < 1 || limits.PerMinute < limits.MaxConcurrent {
+				return nil, errors.New("invalid MCP tool policy: require name, read_only or external, and positive concurrency and minute limits")
+			}
+		}
+		a.targets[k] = target
 	}
-	for _, e := range opts.AllowedEnvRefs {
-		al.allowedEnvRefs[strings.TrimSpace(e)] = true
-	}
-	if len(al.allowedPrefixes) == 0 {
-		al.allowedPrefixes = []string{"INKLORE_MCP_"}
-	}
-	return al
+	return a, nil
 }
 
-// ValidateEndpoint ensures endpoint is HTTPS, valid host, non-private, and passes allowlist.
-func (a *DeploymentAllowlist) ValidateEndpoint(endpoint string) error {
-	if len(endpoint) > 2048 || !strings.HasPrefix(endpoint, "https://") {
-		return errors.New("endpoint must start with https:// and be <= 2048 characters")
-	}
+func validMCPEndpoint(endpoint string) bool {
 	u, err := url.Parse(endpoint)
-	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Fragment != "" {
-		return errors.New("invalid https endpoint format")
+	if err != nil || len(endpoint) > 2048 || !strings.HasPrefix(endpoint, "https://") ||
+		u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || strings.Contains(endpoint, "#") {
+		return false
 	}
-
-	hostname := u.Hostname()
-	if hostname == "" {
-		return errors.New("missing endpoint hostname")
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	if host == "localhost" || strings.HasSuffix(host, ".local") || host == "metadata.google.internal" {
+		return false
 	}
-
-	// Forbid localhost and metadata domains
-	lowerHost := strings.ToLower(hostname)
-	if lowerHost == "localhost" || strings.HasSuffix(lowerHost, ".local") || lowerHost == "metadata.google.internal" {
-		return errors.New("localhost or internal metadata hostnames forbidden")
-	}
-
-	// If explicit allowed hosts list is configured, enforce membership
-	if len(a.allowedHosts) > 0 && !a.allowedHosts[lowerHost] {
-		return errors.New("endpoint host is not in deployment allowed hosts list")
-	}
-
-	// SSRF check on IP literal
-	if ip := net.ParseIP(hostname); ip != nil {
-		if isPrivateOrReservedIP(ip) {
-			return errors.New("private, loopback, or metadata IP addresses forbidden")
-		}
-	}
-
-	return nil
+	ip := net.ParseIP(host)
+	return ip == nil || !httpguard.IsBlockedIP(ip)
 }
 
-// ValidateEnvRef ensures the credential reference is well-formed, not in the blacklist,
-// and matches deployment allowed prefixes/references.
-func (a *DeploymentAllowlist) ValidateEnvRef(envRef string) error {
-	if !envPattern.MatchString(envRef) {
-		return errors.New("invalid env_ref identifier format")
+func validMCPEnvRef(ref string) bool {
+	if !envPattern.MatchString(ref) || forbiddenVars[ref] ||
+		(!strings.HasPrefix(ref, "INKLORE_MCP_") && !strings.HasPrefix(ref, "MCP_")) {
+		return false
 	}
-	if forbiddenVars[envRef] {
-		return errors.New("env_ref references forbidden system environment variable")
-	}
-	upper := strings.ToUpper(envRef)
-	for _, marker := range []string{"PEPPER", "MASTER_KEY", "SIGNING_KEY", "SECRET_STORE"} {
-		if strings.Contains(upper, marker) {
-			return errors.New("env_ref references forbidden secret management variable")
+	for _, marker := range []string{"PEPPER", "MASTER_KEY", "SIGNING_KEY", "SECRET_STORE", "ADMIN"} {
+		if strings.Contains(ref, marker) {
+			return false
 		}
 	}
-	if len(a.allowedEnvRefs) > 0 && a.allowedEnvRefs[envRef] {
-		return nil
+	return true
+}
+
+func (a *DeploymentAllowlist) ValidateBinding(s *d.MCPServer) error {
+	if a == nil || s == nil {
+		return errors.New("MCP deployment binding required")
 	}
-	for _, p := range a.allowedPrefixes {
-		if strings.HasPrefix(envRef, p) {
+	target, ok := a.targets[mcpTargetKey{s.TenantID, s.Endpoint}]
+	if !ok {
+		return errors.New("MCP target denied by deployment")
+	}
+	if target.EnvRef == "" {
+		if s.SecretKind == d.MCPSecretKindSecretStore && s.EnvRef == "MCP_SECRET_STORE" {
 			return nil
 		}
-	}
-	// Also allow general MCP environment references like MCP_*
-	if strings.HasPrefix(envRef, "MCP_") {
+	} else if s.SecretKind == d.MCPSecretKindEnvRef && s.EnvRef == target.EnvRef {
 		return nil
 	}
-	return errors.New("env_ref does not match allowed deployment prefix (e.g. INKLORE_MCP_)")
+	return errors.New("MCP credential does not match deployment target")
 }
 
-func isPrivateOrReservedIP(ip net.IP) bool {
-	return httpguard.IsBlockedIP(ip)
+func (a *DeploymentAllowlist) ToolLimits(s *d.MCPServer, name, sideEffect string) (d.MCPToolLimits, error) {
+	if err := a.ValidateBinding(s); err != nil {
+		return d.MCPToolLimits{}, err
+	}
+	p, ok := a.targets[mcpTargetKey{s.TenantID, s.Endpoint}].Tools[name]
+	if !ok || p.SideEffect != sideEffect {
+		return d.MCPToolLimits{}, errors.New("MCP tool or side effect denied by deployment")
+	}
+	return d.MCPToolLimits{MaxConcurrent: p.MaxConcurrent, PerMinute: p.PerMinute}, nil
 }

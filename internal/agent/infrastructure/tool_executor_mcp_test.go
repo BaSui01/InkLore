@@ -13,6 +13,7 @@ import (
 
 	d "InkLore/internal/agent/domain"
 	"InkLore/internal/agent/infrastructure/mcpclient"
+	"InkLore/internal/platform/config"
 	"InkLore/internal/platform/httpguard"
 )
 
@@ -28,18 +29,12 @@ func (f roundTripFuncMCP) RoundTrip(req *http.Request) (*http.Response, error) {
 	return f(req)
 }
 
-type stubAllowlist struct {
-	endpointErr error
-	envErr      error
-}
-
-func (s stubAllowlist) ValidateEndpoint(string) error { return s.endpointErr }
-func (s stubAllowlist) ValidateEnvRef(string) error   { return s.envErr }
-
 type stubGovernanceRepo struct {
 	d.GovernanceRepository
-	ver *d.ToolVersion
-	srv *d.MCPServer
+	ver      *d.ToolVersion
+	srv      *d.MCPServer
+	blocked  bool
+	released bool
 }
 
 func (r *stubGovernanceRepo) GetToolVersion(ctx context.Context, tenantID, versionID string) (*d.AgentTool, *d.ToolVersion, error) {
@@ -56,32 +51,74 @@ func (r *stubGovernanceRepo) GetMCPServer(ctx context.Context, tenantID, id stri
 	return r.srv, nil
 }
 
-func TestMCPSecretSealAndDecrypt(t *testing.T) {
+func (r *stubGovernanceRepo) AcquireMCPTool(_ context.Context, _ *d.MCPServer, _ string, _ int, limits d.MCPToolLimits) (string, error) {
+	if r.blocked || limits.PerMinute != 10 || limits.MaxConcurrent != 2 {
+		return "", errors.New("denied")
+	}
+	return "lease", nil
+}
+func (r *stubGovernanceRepo) ReleaseMCPTool(_ context.Context, tenantID, leaseID string) error {
+	r.released = leaseID == "lease" && tenantID == r.srv.TenantID
+	return nil
+}
+
+func TestMCPSecretBoundToAudience(t *testing.T) {
 	t.Setenv("INKLORE_MCP_SECRET_PEPPER", "0123456789abcdef0123456789abcdef")
-	tenantID := "11111111-1111-4111-8111-111111111111"
+	const tenant = "11111111-1111-4111-8111-111111111111"
+	const server = "22222222-2222-4222-8222-222222222222"
+	const endpoint = "https://mcp.lore.example/mcp"
+	raw, fp, err := (MCPSecretSealer{}).SealSecret(tenant, server, endpoint, "credential")
+	if err != nil || raw == "" || fp == "" || strings.Contains(raw, "credential") {
+		t.Fatal("sealing failed")
+	}
+	for _, aad := range [][]byte{
+		mcpSecretAAD(server, server, endpoint), mcpSecretAAD(tenant, tenant, endpoint), mcpSecretAAD(tenant, server, endpoint+"/other"),
+		[]byte("tenant:" + tenant),
+	} {
+		if _, err := openAgentSecret(aad, raw); err == nil {
+			t.Fatal("audience mismatch was accepted")
+		}
+	}
+}
 
-	cipherText, fp, err := EncryptMCPServerSecret(tenantID, "Bearer super-secret-token")
+func TestMCPDeploymentAdmission(t *testing.T) {
+	s := &d.MCPServer{TenantID: "11111111-1111-4111-8111-111111111111", Endpoint: "https://mcp.lore.example/mcp", EnvRef: "MCP_NOVEL_LOOKUP", SecretKind: d.MCPSecretKindEnvRef, Enabled: true, CredentialBound: true}
+	closed, err := NewDeploymentAllowlist(nil)
+	if err != nil || closed.ValidateBinding(s) == nil {
+		t.Fatal("empty deployment did not disable external MCP")
+	}
+	cfg := &config.Config{}
+	target := config.MCPDeploymentTarget{TenantID: s.TenantID, Endpoint: s.Endpoint, EnvRef: s.EnvRef, Tools: map[string]config.MCPToolPolicy{"lookup": {SideEffect: "read_only", MaxConcurrent: 1, PerMinute: 5}}}
+	cfg.MCPServer.AllowedTargets = []config.MCPDeploymentTarget{target}
+	al, err := NewDeploymentAllowlist(cfg)
 	if err != nil {
-		t.Fatalf("EncryptMCPServerSecret failed: %v", err)
+		t.Fatal(err)
 	}
-	if cipherText == "" || fp == "" || strings.Contains(cipherText, "super-secret-token") {
-		t.Fatalf("unexpected sealed secret output: cipher=%q fp=%q", cipherText, fp)
+	if _, err := al.ToolLimits(s, "lookup", "read_only"); err != nil {
+		t.Fatal(err)
 	}
-
-	plain, err := DecryptMCPServerSecretForTenant(tenantID, cipherText)
-	if err != nil {
-		t.Fatalf("DecryptMCPServerSecretForTenant failed: %v", err)
+	if _, err := al.ToolLimits(s, "lookup", "external"); err == nil {
+		t.Fatal("tool policy mismatch was accepted")
 	}
-	if plain != "Bearer super-secret-token" {
-		t.Fatalf("unexpected plaintext: %q", plain)
+	if _, err := al.ToolLimits(s, "write", "read_only"); err == nil {
+		t.Fatal("unknown tool was accepted")
 	}
-	if _, err := DecryptMCPServerSecretForTenant("22222222-2222-4222-8222-222222222222", cipherText); err == nil {
-		t.Fatalf("expected decryption with mismatched tenant AAD to fail")
+	t.Setenv(s.EnvRef, "")
+	if _, err := resolveMCPServerAuthHeader(s, al); err == nil {
+		t.Fatal("empty credential was accepted")
 	}
-
-	_, fpOther, err := EncryptMCPServerSecret("22222222-2222-4222-8222-222222222222", "Bearer super-secret-token")
-	if err != nil || fpOther == fp {
-		t.Fatalf("expected distinct tenant-scoped HMAC fingerprint, got %q vs %q (err=%v)", fp, fpOther, err)
+	t.Setenv(s.EnvRef, "deployment-secret")
+	if _, err := resolveMCPServerAuthHeader(s, al); err != nil {
+		t.Fatal(err)
+	}
+	s.Endpoint += "/other"
+	if _, err := resolveMCPServerAuthHeader(s, al); err == nil {
+		t.Fatal("audience mismatch was accepted")
+	}
+	target.Endpoint = s.Endpoint
+	cfg.MCPServer.AllowedTargets = append(cfg.MCPServer.AllowedTargets, target)
+	if _, err := NewDeploymentAllowlist(cfg); err == nil {
+		t.Fatal("duplicate deployment credential was accepted")
 	}
 }
 
@@ -94,29 +131,32 @@ func TestToolExecutor_RemoteMCPDispatchAndStatus(t *testing.T) {
 	verID := "44444444-4444-4444-8444-444444444444"
 	remoteName := "lookup_chapter_fact"
 
-	cipherText, fp, err := EncryptMCPServerSecret(tenantID, "tok-12345")
+	cipherText, fp, err := (MCPSecretSealer{}).SealSecret(tenantID, srvID, "https://mcp.lore.example/mcp", "tok-12345")
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	repo := &stubGovernanceRepo{
 		ver: &d.ToolVersion{
-			ID:               verID,
-			TenantID:         tenantID,
-			ToolID:           toolID,
-			Version:          1,
-			InputSchema:      json.RawMessage(`{"type":"object","properties":{"q":{"type":"string"}},"required":["q"],"additionalProperties":false}`),
-			OutputSchema:     json.RawMessage(`{"type":"object","properties":{"summary":{"type":"string"}},"required":["summary"]}`),
-			SideEffect:       string(d.SideEffectExternal),
-			ApprovalRequired: true,
-			TimeoutSeconds:   15,
-			MCPServerID:      &srvID,
-			RemoteToolName:   &remoteName,
+			ID:                verID,
+			TenantID:          tenantID,
+			ToolID:            toolID,
+			Version:           1,
+			InputSchema:       json.RawMessage(`{"type":"object","properties":{"q":{"type":"string"}},"required":["q"],"additionalProperties":false}`),
+			OutputSchema:      json.RawMessage(`{"type":"object","properties":{"summary":{"type":"string"}},"required":["summary"]}`),
+			SideEffect:        string(d.SideEffectExternal),
+			ApprovalRequired:  true,
+			TimeoutSeconds:    15,
+			MCPServerID:       &srvID,
+			MCPServerRevision: 2,
+			RemoteToolName:    &remoteName,
 		},
 		srv: &d.MCPServer{
 			ID:                srvID,
 			TenantID:          tenantID,
 			Title:             "Lore MCP",
+			Revision:          2,
+			CredentialBound:   true,
 			Endpoint:          "https://mcp.lore.example/mcp",
 			EnvRef:            "MCP_SECRET_STORE",
 			SecretKind:        d.MCPSecretKindSecretStore,
@@ -162,7 +202,13 @@ func TestToolExecutor_RemoteMCPDispatchAndStatus(t *testing.T) {
 	})
 
 	exec := NewToolExecutor(repo)
-	exec.SetMCPAllowlist(stubAllowlist{})
+	cfg := &config.Config{}
+	cfg.MCPServer.AllowedTargets = []config.MCPDeploymentTarget{{TenantID: tenantID, Endpoint: repo.srv.Endpoint, Tools: map[string]config.MCPToolPolicy{remoteName: {SideEffect: "external", MaxConcurrent: 2, PerMinute: 10}}}}
+	al, err := NewDeploymentAllowlist(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec.SetMCPAllowlist(al)
 	exec.SetMCPHTTPPolicy(httpguard.Policy{Timeout: 10 * time.Second, Resolver: stubMCPResolver{}})
 	exec.SetMCPTransport(rt)
 
@@ -188,7 +234,7 @@ func TestToolExecutor_RemoteMCPDispatchAndStatus(t *testing.T) {
 		t.Fatalf("expected %q for valid MCP tool, got %q", d.ToolExecutionAvailable, status)
 	}
 
-	out, err := exec.ExecuteTool(context.Background(), d.ToolCallInput{
+	input := d.ToolCallInput{
 		TenantID:      tenantID,
 		RunID:         "55555555-5555-4555-8555-555555555555",
 		NodeID:        "66666666-6666-4666-8666-666666666666",
@@ -197,12 +243,26 @@ func TestToolExecutor_RemoteMCPDispatchAndStatus(t *testing.T) {
 		ToolVersionID: verID,
 		SideEffect:    string(d.SideEffectExternal),
 		Arguments:     json.RawMessage(`{"q":"obsidian sword"}`),
-	})
+	}
+	repo.srv.Revision++
+	if _, err := exec.ExecuteTool(context.Background(), input); err == nil || gotAuth != "" {
+		t.Fatal("stale tool dispatched")
+	}
+	repo.srv.Revision--
+	repo.blocked = true
+	if _, err := exec.ExecuteTool(context.Background(), input); err == nil || gotAuth != "" {
+		t.Fatal("denied quota reached transport")
+	}
+	repo.blocked = false
+	out, err := exec.ExecuteTool(context.Background(), input)
+	if !repo.released {
+		t.Fatal("tool did not release concurrency lease")
+	}
 	if err != nil {
 		t.Fatalf("ExecuteTool failed: %v", err)
 	}
 	if !out.Success || gotAuth != "Bearer tok-12345" || calledRemoteName != remoteName || !strings.Contains(out.ResultText, "obsidian") {
-		t.Fatalf("unexpected execution output: out=%+v auth=%q remote=%q", out, gotAuth, calledRemoteName)
+		t.Fatal("unexpected MCP dispatch or result")
 	}
 
 	// Verify 32KiB output truncation guard.

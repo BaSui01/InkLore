@@ -12,6 +12,7 @@ import (
 // --- Approvals ---
 
 type approvalRow struct {
+	TargetRevoked  bool           `gorm:"column:target_revoked"`
 	ID             string         `gorm:"column:id"`
 	TenantID       string         `gorm:"column:tenant_id"`
 	CreatedAt      time.Time      `gorm:"column:created_at"`
@@ -29,6 +30,7 @@ type approvalRow struct {
 	SourceRevision int64          `gorm:"column:source_revision"`
 	Status         string         `gorm:"column:status"`
 	ExpiresAt      time.Time      `gorm:"column:expires_at"`
+	DecidedBy      *string        `gorm:"column:decided_by"`
 	DecidedAt      sql.NullTime   `gorm:"column:decided_at"`
 	DecisionReason sql.NullString `gorm:"column:decision_reason"`
 }
@@ -44,6 +46,7 @@ func (row *approvalRow) toDomain() *d.AgentApproval {
 	}
 
 	return &d.AgentApproval{
+		TargetRevoked:  row.TargetRevoked,
 		ID:             row.ID,
 		TenantID:       row.TenantID,
 		CreatedAt:      row.CreatedAt,
@@ -62,6 +65,7 @@ func (row *approvalRow) toDomain() *d.AgentApproval {
 		Status:         d.ApprovalStatus(row.Status),
 		ExpiresAt:      row.ExpiresAt,
 		DecidedAt:      decidedAt,
+		DecidedBy:      row.DecidedBy,
 		DecisionReason: decReason,
 	}
 }
@@ -97,7 +101,11 @@ func (r *RunRepositoryPostgres) GetApproval(ctx context.Context, tenantID, appro
 
 	var row approvalRow
 	q := db.Raw(`
-		SELECT a.*, t.tool_key, t.title AS tool_title, tv.side_effect
+		SELECT a.*, t.tool_key, t.title AS tool_title, tv.side_effect,
+			(NOT t.enabled OR t.deleted_at IS NOT NULL OR (tv.mcp_server_id IS NOT NULL AND NOT EXISTS (
+				SELECT 1 FROM agent_mcp_servers s WHERE s.tenant_id=tv.tenant_id AND s.id=tv.mcp_server_id
+					AND s.revision=tv.mcp_server_revision AND s.enabled AND s.credential_bound AND s.deleted_at IS NULL
+			))) AS target_revoked
 		FROM agent_approvals a
 		JOIN agent_tool_versions tv ON tv.tenant_id = a.tenant_id AND tv.id = a.tool_version_id
 		JOIN agent_tools t ON t.tenant_id = tv.tenant_id AND t.id = tv.tool_id
@@ -112,7 +120,7 @@ func (r *RunRepositoryPostgres) GetApproval(ctx context.Context, tenantID, appro
 
 	exec, err := r.GetExecutionByID(ctx, tenantID, row.ExecutionID)
 	if err != nil {
-		return row.toDomain(), nil, nil
+		return nil, nil, err
 	}
 
 	return row.toDomain(), exec, nil
@@ -142,7 +150,7 @@ func (r *RunRepositoryPostgres) ListPendingApprovals(ctx context.Context, tenant
 		Joins("JOIN agent_executions e ON e.tenant_id = a.tenant_id AND e.id = a.execution_id").
 		Joins("JOIN agent_tool_versions tv ON tv.tenant_id = a.tenant_id AND tv.id = a.tool_version_id").
 		Joins("JOIN agent_tools t ON t.tenant_id = tv.tenant_id AND t.id = tv.tool_id").
-		Where("a.tenant_id = ? AND a.owner_user_id = ? AND a.status = 'pending'", tenantID, ownerID)
+		Where("a.tenant_id = ? AND a.owner_user_id = ? AND a.status = 'pending' AND a.expires_at > clock_timestamp()", tenantID, ownerID)
 
 	if query.BeforeTime != "" && query.BeforeID != "" {
 		qb = qb.Where("(a.created_at, a.id) < (?, ?)", query.BeforeTime, query.BeforeID)
@@ -193,36 +201,85 @@ func (r *RunRepositoryPostgres) ListPendingApprovals(ctx context.Context, tenant
 	return views, nextCursor, hasMore, nil
 }
 
-func (r *RunRepositoryPostgres) transitionApprovalStatus(ctx context.Context, tenantID, approvalID string, expectedRev int64, targetStatus, reason string) error {
+func (r *RunRepositoryPostgres) NextApprovalExpiry(ctx context.Context, tenantID, runID string) (*time.Time, error) {
+	db, err := r.db(ctx, false)
+	if err != nil {
+		return nil, err
+	}
+	var result struct{ ExpiresAt time.Time }
+	q := db.Raw(`SELECT expires_at FROM agent_approvals
+		WHERE tenant_id=? AND run_id=? AND status='pending'
+		ORDER BY expires_at LIMIT 1`, tenantID, runID).Scan(&result)
+	if q.Error != nil || q.RowsAffected == 0 {
+		return nil, q.Error
+	}
+	return &result.ExpiresAt, nil
+}
+
+// The caller holds the Job and Run locks. Use one database timestamp for
+// deadline comparison and the recorded decision, including a late callback.
+func (r *RunRepositoryPostgres) DecideApproval(ctx context.Context, app *d.AgentApproval, actor string, target d.ApprovalStatus, reason string) (*d.AgentApproval, error) {
 	db, err := r.db(ctx, true)
 	if err != nil {
-		return err
+		return nil, err
 	}
-
-	q := db.Exec(`
-		UPDATE agent_approvals
-		SET status = ?, decided_at = now(), decision_reason = NULLIF(?, ''),
-		    revision = revision + 1, updated_at = now()
-		WHERE tenant_id = ? AND id = ? AND revision = ? AND status = 'pending'
-	`, targetStatus, reason, tenantID, approvalID, expectedRev)
-
+	if target != d.ApprovalStatusConsumed && target != d.ApprovalStatusRejected {
+		return nil, d.ErrValidationFailed(nil)
+	}
+	var row approvalRow
+	q := db.Raw(`WITH decision AS MATERIALIZED (
+		SELECT a.id, clock_timestamp() AS at, LEAST(a.expires_at,r.deadline_at) AS deadline
+		FROM agent_approvals a JOIN agent_runs r ON r.tenant_id=a.tenant_id AND r.id=a.run_id
+		WHERE a.tenant_id=? AND a.run_id=? AND a.id=? AND a.owner_user_id=? AND a.status='pending' AND a.revision=?
+			AND r.status IN ('waiting_approval','running') AND r.deleted_at IS NULL
+		FOR UPDATE OF a
+	)
+	UPDATE agent_approvals a SET
+		status=CASE WHEN d.at>=d.deadline THEN 'expired' ELSE ? END,
+		decided_by=CASE WHEN d.at<d.deadline THEN a.owner_user_id END,
+		decision_reason=CASE WHEN d.at>=d.deadline THEN 'expired' ELSE NULLIF(?, '') END,
+		decided_at=d.at, updated_at=d.at, revision=a.revision+1
+	FROM decision d WHERE a.tenant_id=? AND a.id=d.id AND a.status='pending'
+	RETURNING a.*`, app.TenantID, app.RunID, app.ID, actor, app.Revision, string(target), reason, app.TenantID).Scan(&row)
 	if q.Error != nil {
-		return q.Error
+		return nil, q.Error
 	}
-	if q.RowsAffected == 0 {
-		return d.ErrVersionConflict(map[string]any{"approval_id": approvalID, "expected_revision": expectedRev})
+	if q.RowsAffected != 1 {
+		return nil, d.ErrVersionConflict(map[string]any{"approval_id": app.ID})
 	}
-	return nil
+	return row.toDomain(), nil
 }
 
-func (r *RunRepositoryPostgres) ConsumeApproval(ctx context.Context, tenantID, approvalID string, expectedRev int64, reason string) error {
-	return r.transitionApprovalStatus(ctx, tenantID, approvalID, expectedRev, "consumed", reason)
-}
-
-func (r *RunRepositoryPostgres) RejectApproval(ctx context.Context, tenantID, approvalID string, expectedRev int64, reason string) error {
-	return r.transitionApprovalStatus(ctx, tenantID, approvalID, expectedRev, "rejected", reason)
-}
-
-func (r *RunRepositoryPostgres) CancelApproval(ctx context.Context, tenantID, approvalID string, expectedRev int64, reason string) error {
-	return r.transitionApprovalStatus(ctx, tenantID, approvalID, expectedRev, "cancelled", reason)
+// Closing a Run also closes every remaining ticket, even on cancellation
+// while another sibling is still running.
+func (r *RunRepositoryPostgres) CloseApprovals(ctx context.Context, tenantID, runID string) ([]d.AgentApproval, error) {
+	db, err := r.db(ctx, true)
+	if err != nil {
+		return nil, err
+	}
+	var rows []approvalRow
+	err = db.Raw(`WITH instant AS MATERIALIZED (SELECT clock_timestamp() AS at)
+	UPDATE agent_approvals a SET
+		status=CASE WHEN t.at>=LEAST(a.expires_at,r.deadline_at) THEN 'expired' ELSE 'cancelled' END,
+		decided_at=t.at,updated_at=t.at,revision=a.revision+1
+	FROM agent_runs r,instant t WHERE a.tenant_id=? AND a.run_id=? AND a.status='pending'
+		AND r.tenant_id=a.tenant_id AND r.id=a.run_id AND r.status IN ('succeeded','failed','cancelled')
+	RETURNING a.*`, tenantID, runID).Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	// Every not-yet-dispatched execution is now unreachable. Never rewrite
+	// a dispatched operation whose outcome may still be unknown.
+	if err := db.Exec(`UPDATE agent_executions e SET status='failed',error_code=COALESCE(r.error_code,'agent.cancelled'),
+			finished_at=clock_timestamp(),updated_at=clock_timestamp(),revision=e.revision+1
+		FROM agent_runs r WHERE e.tenant_id=? AND e.run_id=? AND e.status='prepared'
+			AND r.tenant_id=e.tenant_id AND r.id=e.run_id AND r.status IN ('succeeded','failed','cancelled')`,
+		tenantID, runID).Error; err != nil {
+		return nil, err
+	}
+	result := make([]d.AgentApproval, 0, len(rows))
+	for _, row := range rows {
+		result = append(result, *row.toDomain())
+	}
+	return result, nil
 }

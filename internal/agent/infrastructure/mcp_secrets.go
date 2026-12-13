@@ -26,8 +26,8 @@ func deriveMCPSecretKey() []byte {
 	return nil
 }
 
-// EncryptMCPServerSecret seals an external MCP credential with AES-256-GCM and HMAC-SHA256 fingerprint.
-func EncryptMCPServerSecret(tenantID, plaintext string) (ciphertext string, fingerprint string, err error) {
+// sealAgentSecret encrypts secrets with distinct additional data for each use with AES-256-GCM and HMAC-SHA256 fingerprint.
+func sealAgentSecret(aad []byte, plaintext string) (ciphertext string, fingerprint string, err error) {
 	trimmed := strings.TrimSpace(plaintext)
 	if trimmed == "" {
 		return "", "", errors.New("mcp secret: empty credential")
@@ -50,32 +50,21 @@ func EncryptMCPServerSecret(tenantID, plaintext string) (ciphertext string, fing
 	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
 		return "", "", err
 	}
-	aad := mcpSecretAAD(tenantID)
 	sealed := gcm.Seal(nonce, nonce, []byte(trimmed), aad)
 
 	mac := hmac.New(sha256.New, key)
-	mac.Write([]byte(tenantID))
+	mac.Write(aad)
 	mac.Write([]byte{0})
 	mac.Write([]byte(trimmed))
 
 	return base64.StdEncoding.EncodeToString(sealed), hex.EncodeToString(mac.Sum(nil)), nil
 }
 
-func mcpSecretAAD(tenantID string) []byte {
-	trimmed := strings.TrimSpace(tenantID)
-	if trimmed == "" {
-		return nil
-	}
-	return []byte("tenant:" + trimmed)
+func mcpSecretAAD(tenantID, serverID, endpoint string) []byte {
+	return []byte("mcp\x00" + tenantID + "\x00" + serverID + "\x00" + endpoint)
 }
 
-// DecryptMCPServerSecret decrypts a sealed external MCP credential without tenant AAD (legacy helper).
-func DecryptMCPServerSecret(ciphertext string) (string, error) {
-	return DecryptMCPServerSecretForTenant("", ciphertext)
-}
-
-// DecryptMCPServerSecretForTenant decrypts a sealed external MCP credential bound to tenantID.
-func DecryptMCPServerSecretForTenant(tenantID, ciphertext string) (string, error) {
+func openAgentSecret(aad []byte, ciphertext string) (string, error) {
 	raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(ciphertext))
 	if err != nil || len(raw) == 0 {
 		return "", errors.New("mcp secret: invalid ciphertext")
@@ -98,7 +87,7 @@ func DecryptMCPServerSecretForTenant(tenantID, ciphertext string) (string, error
 	if len(raw) <= nonceSize {
 		return "", errors.New("mcp secret: malformed ciphertext")
 	}
-	plain, err := gcm.Open(nil, raw[:nonceSize], raw[nonceSize:], mcpSecretAAD(tenantID))
+	plain, err := gcm.Open(nil, raw[:nonceSize], raw[nonceSize:], aad)
 	if err != nil || len(plain) == 0 {
 		return "", errors.New("mcp secret: decryption failed")
 	}
@@ -107,30 +96,30 @@ func DecryptMCPServerSecretForTenant(tenantID, ciphertext string) (string, error
 }
 
 func resolveMCPServerAuthHeader(srv *d.MCPServer, allowlist d.MCPDeploymentAllowlistPort) (string, error) {
-	if srv == nil {
-		return "", errors.New("mcp server missing")
+	if srv == nil || !srv.CredentialBound || !srv.Enabled || srv.DeletedAt != nil || allowlist == nil {
+		return "", errors.New("MCP server requires an active credential binding")
+	}
+	if err := allowlist.ValidateBinding(srv); err != nil {
+		return "", err
 	}
 	switch srv.SecretKind {
 	case d.MCPSecretKindSecretStore:
 		if strings.TrimSpace(srv.EncryptedSecret) == "" {
 			return "", errors.New("mcp secret store credential is empty")
 		}
-		tok, err := DecryptMCPServerSecretForTenant(srv.TenantID, srv.EncryptedSecret)
+		tok, err := openAgentSecret(mcpSecretAAD(srv.TenantID, srv.ID, srv.Endpoint), srv.EncryptedSecret)
 		if err != nil {
 			return "", err
 		}
 		return normalizeMCPAuthHeader(tok), nil
-	default:
-		if allowlist != nil {
-			if err := allowlist.ValidateEnvRef(srv.EnvRef); err != nil {
-				return "", err
-			}
-		}
+	case d.MCPSecretKindEnvRef:
 		tok := strings.TrimSpace(os.Getenv(srv.EnvRef))
 		if tok == "" {
-			return "", nil
+			return "", errors.New("MCP deployment credential unavailable")
 		}
 		return normalizeMCPAuthHeader(tok), nil
+	default:
+		return "", errors.New("invalid MCP credential kind")
 	}
 }
 

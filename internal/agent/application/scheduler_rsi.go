@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -38,49 +37,53 @@ func isCreativeProseTask(taskKind string) bool {
 	}
 }
 
-func isRecoverableToolError(errCode string, msg string) bool {
-	c := strings.ToLower(strings.TrimSpace(errCode))
-	m := strings.ToLower(strings.TrimSpace(msg))
-	for _, pat := range []string{
-		"version_conflict",
-		"fact_conflict",
-		"409",
-		"validation_failed",
-		"invalid_state",
-		"not_found",
-		"400",
-		"tool_arguments_invalid",
-		"expected_revision",
-	} {
-		if strings.Contains(c, pat) || strings.Contains(m, pat) {
+func isRecoverableToolError(code string, _ string) bool {
+	switch code {
+	case "409", "400", "agent.tool_arguments_invalid", "agent.tool_failed":
+		return true
+	}
+	area, reason, found := strings.Cut(code, ".")
+	if !found {
+		return false
+	}
+	switch area {
+	case "content", "worldview", "outline", "agent", "platform", "inspiration":
+		switch reason {
+		case "version_conflict", "fact_conflict", "validation_failed", "invalid_state", "not_found":
 			return true
 		}
 	}
 	return false
 }
 
-func extractToolErrorDetails(err error, fallbackCode string) (string, string) {
-	if err == nil {
-		return fallbackCode, ""
+func toolFailureObservation(tool, code string) string {
+	next := "stop"
+	if isRecoverableToolError(code, "") {
+		next = "correct_arguments"
+		if strings.HasSuffix(code, "_conflict") || code == "409" {
+			next = "read_latest_revision"
+		}
 	}
+	raw, _ := json.Marshal(map[string]any{"tool": tool, "code": code, "retryable": next != "stop", "next_action": next})
+	return string(raw)
+}
+
+func extractToolErrorDetails(err error, fallbackCode string) (string, string) {
 	if errors.Is(err, d.ErrToolArgumentsInvalid) {
-		return "agent.tool_arguments_invalid", err.Error()
+		return "agent.tool_arguments_invalid", "agent tool arguments invalid"
 	}
 	var appErr *pe.AppError
-	if errors.As(err, &appErr) && appErr != nil {
-		code := strings.TrimSpace(appErr.Code)
-		if code == "" {
-			code = fallbackCode
-		}
-		detail := err.Error()
-		if len(appErr.Details) > 0 {
-			if raw, mErr := json.Marshal(appErr.Details); mErr == nil {
-				detail += " details=" + string(raw)
+	if errors.As(err, &appErr) && appErr != nil && appErr.Code != "" {
+		// Only schema field names are public. Arbitrary details may contain prose or credentials.
+		if field, ok := appErr.Details["field"].(string); ok {
+			switch field {
+			case "node_id", "expected_revision", "chapter_id", "tool_key", "action", "doc_id", "query", "title":
+				return appErr.Code, field
 			}
 		}
-		return code, detail
+		return appErr.Code, appErr.Code
 	}
-	return fallbackCode, err.Error()
+	return fallbackCode, fallbackCode
 }
 
 var (
@@ -131,12 +134,12 @@ func (s *Scheduler) runCreativeQualityRSI(
 	defVer *d.DefinitionVersion,
 	draftText string,
 	compiledContext string,
-) string {
+) (string, string, error) {
 	if s == nil || s.gateway == nil || run == nil || cp == nil {
-		return draftText
+		return draftText, "", nil
 	}
 	if !isCreativeProseTask(run.TaskKind) || utf8.RuneCountInString(strings.TrimSpace(draftText)) < 400 {
-		return draftText
+		return draftText, "", nil
 	}
 
 	budgetRemaining := func() bool {
@@ -158,6 +161,7 @@ func (s *Scheduler) runCreativeQualityRSI(
 	}
 
 	current := draftText
+	quality := "needs_review"
 	scores := make([]d.RSIScoreEntry, 0, maxCreativeRSIRounds)
 	criticTemp := 0.1
 
@@ -182,7 +186,7 @@ func (s *Scheduler) runCreativeQualityRSI(
 				userPrompt += "\n\n<format_correction>上一次输出不是合法的单个 JSON 对象。请只输出 {\"score\":0-100,\"passed\":true|false,\"issues\":[\"...\"],\"suggestion\":\"...\"}，禁止 Markdown 围栏或任何额外文本。</format_correction>"
 			}
 			critiqueCtx, cancelCritique := context.WithDeadline(ctx, run.DeadlineAt)
-			critOut, cErr := s.gateway.Generate(critiqueCtx, d.ModelGenerateInput{
+			critIn := d.ModelGenerateInput{
 				ExecutionKey:        execKey,
 				TenantID:            lease.TenantID,
 				OwnerUserID:         run.OwnerUserID,
@@ -194,18 +198,23 @@ func (s *Scheduler) runCreativeQualityRSI(
 				ExplicitTemperature: &criticTemp,
 				SystemInstruction:   rsiCritiqueSystemPrompt(),
 				UserInstruction:     userPrompt,
-			})
+			}
+			if err := s.saveModelSources(ctx, critIn, node.ID, cp.Sources); err != nil {
+				cancelCritique()
+				return "", "", err
+			}
+			critOut, cErr := s.gateway.Generate(critiqueCtx, critIn)
 			cancelCritique()
 			if critOut != nil {
 				if uErr := s.recordModelUsage(ctx, lease.TenantID, run.ID, node.ID, node.NodeKey, critOut); uErr != nil {
-					slog.ErrorContext(ctx, "rsi critique usage recording failed", "run_id", run.ID, "node_id", node.ID, "round", round, "error", uErr)
+					return "", "", uErr
 				}
 				if critOut.CostMicros > 0 {
 					cp.SpentCostMicros += critOut.CostMicros
 				}
 			}
 			if cErr != nil || critOut == nil || critOut.FinalText == nil {
-				slog.WarnContext(ctx, "rsi critique model call did not produce output", "run_id", run.ID, "node_id", node.ID, "round", round, "error", cErr)
+				slog.WarnContext(ctx, "rsi critique model call did not produce output", "run_id", run.ID, "node_id", node.ID, "round", round, "error_type", fmt.Sprintf("%T", cErr))
 				critiqueFailed = true
 				break
 			}
@@ -217,7 +226,10 @@ func (s *Scheduler) runCreativeQualityRSI(
 		if critiqueFailed || !parsedOK {
 			break
 		}
-		passed := parsed.Passed || parsed.Score >= creativeRSIPassThreshold
+		passed := parsed.Score >= creativeRSIPassThreshold
+		if passed {
+			quality = "passed"
+		}
 		entry := d.RSIScoreEntry{
 			Round:   round,
 			Score:   parsed.Score,
@@ -226,9 +238,11 @@ func (s *Scheduler) runCreativeQualityRSI(
 			Refined: false,
 		}
 
-		if passed || !budgetRemaining() {
+		if passed || round == maxCreativeRSIRounds || !budgetRemaining() {
 			scores = append(scores, entry)
-			s.emitRSIEvaluated(ctx, lease.TenantID, run.ID, node.ID, entry)
+			if err := s.emitRSIEvaluated(ctx, lease.TenantID, run.ID, node.ID, entry); err != nil {
+				return "", "", err
+			}
 			break
 		}
 
@@ -238,7 +252,7 @@ func (s *Scheduler) runCreativeQualityRSI(
 			sysPrompt = defVer.SystemInstruction
 		}
 		refineCtx, cancelRefine := context.WithDeadline(ctx, run.DeadlineAt)
-		refOut, rErr := s.gateway.Generate(refineCtx, d.ModelGenerateInput{
+		refIn := d.ModelGenerateInput{
 			ExecutionKey:        fmt.Sprintf("%s/rsi_r_%d_%d", node.ID, node.Iteration, round),
 			TenantID:            lease.TenantID,
 			OwnerUserID:         run.OwnerUserID,
@@ -254,24 +268,31 @@ func (s *Scheduler) runCreativeQualityRSI(
 			ExplicitTemperature: cp.Temperature,
 			SystemInstruction:   sysPrompt,
 			UserInstruction:     refineUserPrompt,
-		})
+		}
+		if err := s.saveModelSources(ctx, refIn, node.ID, cp.Sources); err != nil {
+			cancelRefine()
+			return "", "", err
+		}
+		refOut, rErr := s.gateway.Generate(refineCtx, refIn)
 		cancelRefine()
 		if refOut != nil {
 			if uErr := s.recordModelUsage(ctx, lease.TenantID, run.ID, node.ID, node.NodeKey, refOut); uErr != nil {
-				slog.ErrorContext(ctx, "rsi refine usage recording failed", "run_id", run.ID, "node_id", node.ID, "round", round, "error", uErr)
+				return "", "", uErr
 			}
 			if refOut.CostMicros > 0 {
 				cp.SpentCostMicros += refOut.CostMicros
 			}
 		}
 		if rErr != nil {
-			slog.WarnContext(ctx, "rsi refine model call failed", "run_id", run.ID, "node_id", node.ID, "round", round, "error", rErr)
+			slog.WarnContext(ctx, "rsi refine model call failed", "run_id", run.ID, "node_id", node.ID, "round", round, "error_type", fmt.Sprintf("%T", rErr))
 		} else if refOut != nil && refOut.FinalText != nil && strings.TrimSpace(*refOut.FinalText) != "" {
 			current = *refOut.FinalText
 			entry.Refined = true
 		}
 		scores = append(scores, entry)
-		s.emitRSIEvaluated(ctx, lease.TenantID, run.ID, node.ID, entry)
+		if err := s.emitRSIEvaluated(ctx, lease.TenantID, run.ID, node.ID, entry); err != nil {
+			return "", "", err
+		}
 		if !entry.Refined {
 			break
 		}
@@ -280,17 +301,17 @@ func (s *Scheduler) runCreativeQualityRSI(
 	if len(scores) > 0 {
 		raw, mErr := json.Marshal(scores)
 		if mErr != nil {
-			slog.ErrorContext(ctx, "rsi scores marshal failed", "run_id", run.ID, "node_id", node.ID, "error", mErr)
+			return "", "", mErr
 		} else if tel, ok := s.repo.(d.RunTelemetryRepository); ok {
 			if uErr := tel.UpdateNodeRSI(ctx, lease.TenantID, node.ID, len(scores), raw); uErr != nil {
-				slog.ErrorContext(ctx, "rsi node telemetry update failed", "run_id", run.ID, "node_id", node.ID, "error", uErr)
+				return "", "", uErr
 			}
 		}
 	}
-	return current
+	return current, quality, nil
 }
 
-func (s *Scheduler) emitRSIEvaluated(ctx context.Context, tenantID, runID, nodeID string, entry d.RSIScoreEntry) {
+func (s *Scheduler) emitRSIEvaluated(ctx context.Context, tenantID, runID, nodeID string, entry d.RSIScoreEntry) error {
 	payload, err := json.Marshal(d.RSIEvaluatedPayload{
 		NodeID:  nodeID,
 		Round:   entry.Round,
@@ -300,9 +321,9 @@ func (s *Scheduler) emitRSIEvaluated(ctx context.Context, tenantID, runID, nodeI
 		Refined: entry.Refined,
 	})
 	if err != nil {
-		return
+		return err
 	}
-	_ = s.appendWorkerEvent(ctx, tenantID, runID, "rsi.evaluated", payload)
+	return s.appendWorkerEvent(ctx, tenantID, runID, "rsi.evaluated", payload)
 }
 
 func parseRSICritiqueJSON(raw string) (rsiCritiqueJSON, bool) {
@@ -336,7 +357,7 @@ func parseRSICritiqueJSON(raw string) (rsiCritiqueJSON, bool) {
 	if len(parsed.Issues) > 8 {
 		parsed.Issues = parsed.Issues[:8]
 	}
-	_ = strconv.Itoa(parsed.Score)
+
 	return parsed, true
 }
 

@@ -12,6 +12,9 @@ type NovelToolScope struct {
 	OwnerSessionID string
 	NovelID        string
 	RunID          string
+	NodeID         string
+	ExecutionKey   string
+	SourceBindings []AgentContextSource
 }
 
 // NovelWorkspacePort exposes authorized read/write operations over a novel's project meta,

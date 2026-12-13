@@ -9,25 +9,26 @@ import (
 )
 
 type toolRow struct {
-	CreatedAt        time.Time  `gorm:"column:created_at"`
-	UpdatedAt        time.Time  `gorm:"column:updated_at"`
-	CurrentVersionID *string    `gorm:"column:current_version_id"`
-	DeletedAt        *time.Time `gorm:"column:deleted_at"`
-	MCPServerID      *string    `gorm:"column:mcp_server_id"`
-	RemoteToolName   *string    `gorm:"column:remote_tool_name"`
-	Description      string     `gorm:"column:description"`
-	ID               string     `gorm:"column:id"`
-	TenantID         string     `gorm:"column:tenant_id"`
-	ToolKey          string     `gorm:"column:tool_key"`
-	Title            string     `gorm:"column:title"`
-	SideEffect       string     `gorm:"column:side_effect"`
-	InputSchema      JSONB      `gorm:"column:input_schema"`
-	OutputSchema     JSONB      `gorm:"column:output_schema"`
-	Revision         int64      `gorm:"column:revision"`
-	Version          int        `gorm:"column:version"`
-	TimeoutSeconds   int        `gorm:"column:timeout_seconds"`
-	Enabled          bool       `gorm:"column:enabled"`
-	ApprovalRequired bool       `gorm:"column:approval_required"`
+	CreatedAt         time.Time  `gorm:"column:created_at"`
+	UpdatedAt         time.Time  `gorm:"column:updated_at"`
+	CurrentVersionID  *string    `gorm:"column:current_version_id"`
+	DeletedAt         *time.Time `gorm:"column:deleted_at"`
+	MCPServerRevision int64      `gorm:"column:mcp_server_revision"`
+	MCPServerID       *string    `gorm:"column:mcp_server_id"`
+	RemoteToolName    *string    `gorm:"column:remote_tool_name"`
+	Description       string     `gorm:"column:description"`
+	ID                string     `gorm:"column:id"`
+	TenantID          string     `gorm:"column:tenant_id"`
+	ToolKey           string     `gorm:"column:tool_key"`
+	Title             string     `gorm:"column:title"`
+	SideEffect        string     `gorm:"column:side_effect"`
+	InputSchema       JSONB      `gorm:"column:input_schema"`
+	OutputSchema      JSONB      `gorm:"column:output_schema"`
+	Revision          int64      `gorm:"column:revision"`
+	Version           int        `gorm:"column:version"`
+	TimeoutSeconds    int        `gorm:"column:timeout_seconds"`
+	Enabled           bool       `gorm:"column:enabled"`
+	ApprovalRequired  bool       `gorm:"column:approval_required"`
 }
 
 func (r *Repository) GetTool(ctx context.Context, tenantID, id string) (*d.AgentTool, *d.ToolVersion, error) {
@@ -39,7 +40,7 @@ func (r *Repository) GetTool(ctx context.Context, tenantID, id string) (*d.Agent
 	var row toolRow
 	query := `
 		SELECT t.id, t.tenant_id, t.created_at, t.updated_at, t.revision, t.tool_key, t.title, t.enabled, t.current_version_id, t.deleted_at,
-		       v.version, v.input_schema, v.output_schema, v.side_effect, v.approval_required, v.timeout_seconds, v.mcp_server_id, v.remote_tool_name, v.description
+		       v.version, v.input_schema, v.output_schema, v.side_effect, v.approval_required, v.timeout_seconds, v.mcp_server_id, v.mcp_server_revision, v.remote_tool_name, v.description
 		FROM agent_tools t
 		JOIN agent_tool_versions v ON v.tenant_id = t.tenant_id AND v.id = t.current_version_id
 		WHERE t.tenant_id = ? AND t.id = ? AND t.deleted_at IS NULL
@@ -66,20 +67,21 @@ func (r *Repository) GetTool(ctx context.Context, tenantID, id string) (*d.Agent
 		curVerID = *row.CurrentVersionID
 	}
 	ver := &d.ToolVersion{
-		ID:               curVerID,
-		TenantID:         row.TenantID,
-		CreatedAt:        row.CreatedAt,
-		UpdatedAt:        row.UpdatedAt,
-		ToolID:           row.ID,
-		Version:          row.Version,
-		InputSchema:      json.RawMessage(row.InputSchema),
-		OutputSchema:     json.RawMessage(row.OutputSchema),
-		SideEffect:       row.SideEffect,
-		ApprovalRequired: row.ApprovalRequired,
-		TimeoutSeconds:   row.TimeoutSeconds,
-		MCPServerID:      row.MCPServerID,
-		RemoteToolName:   row.RemoteToolName,
-		Description:      row.Description,
+		ID:                curVerID,
+		TenantID:          row.TenantID,
+		CreatedAt:         row.CreatedAt,
+		UpdatedAt:         row.UpdatedAt,
+		ToolID:            row.ID,
+		Version:           row.Version,
+		InputSchema:       json.RawMessage(row.InputSchema),
+		OutputSchema:      json.RawMessage(row.OutputSchema),
+		SideEffect:        row.SideEffect,
+		ApprovalRequired:  row.ApprovalRequired,
+		TimeoutSeconds:    row.TimeoutSeconds,
+		MCPServerID:       row.MCPServerID,
+		MCPServerRevision: row.MCPServerRevision,
+		RemoteToolName:    row.RemoteToolName,
+		Description:       row.Description,
 	}
 
 	return tool, ver, nil
@@ -91,25 +93,26 @@ func (r *Repository) GetToolVersion(ctx context.Context, tenantID, versionID str
 		return nil, nil, err
 	}
 	var row struct {
-		ToolID           string     `gorm:"column:tool_id"`
-		ToolKey          string     `gorm:"column:tool_key"`
-		Title            string     `gorm:"column:title"`
-		CurrentVersionID *string    `gorm:"column:current_version_id"`
-		MCPServerID      *string    `gorm:"column:mcp_server_id"`
-		RemoteToolName   *string    `gorm:"column:remote_tool_name"`
-		Description      string     `gorm:"column:description"`
-		InputSchema      JSONB      `gorm:"column:input_schema"`
-		OutputSchema     JSONB      `gorm:"column:output_schema"`
-		SideEffect       string     `gorm:"column:side_effect"`
-		Version          int        `gorm:"column:version"`
-		TimeoutSeconds   int        `gorm:"column:timeout_seconds"`
-		ApprovalRequired bool       `gorm:"column:approval_required"`
-		Enabled          bool       `gorm:"column:enabled"`
-		DeletedAt        *time.Time `gorm:"column:deleted_at"`
+		ToolID            string     `gorm:"column:tool_id"`
+		ToolKey           string     `gorm:"column:tool_key"`
+		Title             string     `gorm:"column:title"`
+		CurrentVersionID  *string    `gorm:"column:current_version_id"`
+		MCPServerRevision int64      `gorm:"column:mcp_server_revision"`
+		MCPServerID       *string    `gorm:"column:mcp_server_id"`
+		RemoteToolName    *string    `gorm:"column:remote_tool_name"`
+		Description       string     `gorm:"column:description"`
+		InputSchema       JSONB      `gorm:"column:input_schema"`
+		OutputSchema      JSONB      `gorm:"column:output_schema"`
+		SideEffect        string     `gorm:"column:side_effect"`
+		Version           int        `gorm:"column:version"`
+		TimeoutSeconds    int        `gorm:"column:timeout_seconds"`
+		ApprovalRequired  bool       `gorm:"column:approval_required"`
+		Enabled           bool       `gorm:"column:enabled"`
+		DeletedAt         *time.Time `gorm:"column:deleted_at"`
 	}
 	if err := db.Raw(`SELECT v.tool_id, t.tool_key, t.title, t.current_version_id, t.enabled, t.deleted_at,
 		v.version, v.input_schema, v.output_schema, v.side_effect, v.approval_required,
-		v.timeout_seconds, v.mcp_server_id, v.remote_tool_name, v.description
+		v.timeout_seconds, v.mcp_server_id, v.mcp_server_revision, v.remote_tool_name, v.description
 		FROM agent_tool_versions v JOIN agent_tools t ON t.id = v.tool_id AND t.tenant_id = v.tenant_id
 		WHERE v.tenant_id = ? AND v.id = ?`, tenantID, versionID).Take(&row).Error; err != nil {
 		return nil, nil, handleNotFound(err)
@@ -119,7 +122,7 @@ func (r *Repository) GetToolVersion(ctx context.Context, tenantID, versionID str
 		&d.ToolVersion{ID: versionID, TenantID: tenantID, ToolID: row.ToolID, Version: row.Version,
 			InputSchema: json.RawMessage(row.InputSchema), OutputSchema: json.RawMessage(row.OutputSchema),
 			SideEffect: row.SideEffect, ApprovalRequired: row.ApprovalRequired,
-			TimeoutSeconds: row.TimeoutSeconds, MCPServerID: row.MCPServerID, RemoteToolName: row.RemoteToolName, Description: row.Description}, nil
+			TimeoutSeconds: row.TimeoutSeconds, MCPServerID: row.MCPServerID, MCPServerRevision: row.MCPServerRevision, RemoteToolName: row.RemoteToolName, Description: row.Description}, nil
 }
 
 func (r *Repository) GetToolByKey(ctx context.Context, tenantID, key string) (*d.AgentTool, *d.ToolVersion, error) {
@@ -131,7 +134,7 @@ func (r *Repository) GetToolByKey(ctx context.Context, tenantID, key string) (*d
 	var row toolRow
 	query := `
 		SELECT t.id, t.tenant_id, t.created_at, t.updated_at, t.revision, t.tool_key, t.title, t.enabled, t.current_version_id, t.deleted_at,
-		       v.version, v.input_schema, v.output_schema, v.side_effect, v.approval_required, v.timeout_seconds, v.mcp_server_id, v.remote_tool_name, v.description
+		       v.version, v.input_schema, v.output_schema, v.side_effect, v.approval_required, v.timeout_seconds, v.mcp_server_id, v.mcp_server_revision, v.remote_tool_name, v.description
 		FROM agent_tools t
 		JOIN agent_tool_versions v ON v.tenant_id = t.tenant_id AND v.id = t.current_version_id
 		WHERE t.tenant_id = ? AND t.tool_key = ? AND t.deleted_at IS NULL
@@ -158,20 +161,21 @@ func (r *Repository) GetToolByKey(ctx context.Context, tenantID, key string) (*d
 		curVerID = *row.CurrentVersionID
 	}
 	ver := &d.ToolVersion{
-		ID:               curVerID,
-		TenantID:         row.TenantID,
-		CreatedAt:        row.CreatedAt,
-		UpdatedAt:        row.UpdatedAt,
-		ToolID:           row.ID,
-		Version:          row.Version,
-		InputSchema:      json.RawMessage(row.InputSchema),
-		OutputSchema:     json.RawMessage(row.OutputSchema),
-		SideEffect:       row.SideEffect,
-		ApprovalRequired: row.ApprovalRequired,
-		TimeoutSeconds:   row.TimeoutSeconds,
-		MCPServerID:      row.MCPServerID,
-		RemoteToolName:   row.RemoteToolName,
-		Description:      row.Description,
+		ID:                curVerID,
+		TenantID:          row.TenantID,
+		CreatedAt:         row.CreatedAt,
+		UpdatedAt:         row.UpdatedAt,
+		ToolID:            row.ID,
+		Version:           row.Version,
+		InputSchema:       json.RawMessage(row.InputSchema),
+		OutputSchema:      json.RawMessage(row.OutputSchema),
+		SideEffect:        row.SideEffect,
+		ApprovalRequired:  row.ApprovalRequired,
+		TimeoutSeconds:    row.TimeoutSeconds,
+		MCPServerID:       row.MCPServerID,
+		MCPServerRevision: row.MCPServerRevision,
+		RemoteToolName:    row.RemoteToolName,
+		Description:       row.Description,
 	}
 
 	return tool, ver, nil
@@ -190,7 +194,7 @@ func (r *Repository) ListTools(ctx context.Context, tenantID string, query d.Lis
 
 	sql := `
 		SELECT t.id, t.tenant_id, t.created_at, t.updated_at, t.revision, t.tool_key, t.title, t.enabled, t.current_version_id, t.deleted_at,
-		       v.version, v.input_schema, v.output_schema, v.side_effect, v.approval_required, v.timeout_seconds, v.mcp_server_id, v.remote_tool_name, v.description
+		       v.version, v.input_schema, v.output_schema, v.side_effect, v.approval_required, v.timeout_seconds, v.mcp_server_id, v.mcp_server_revision, v.remote_tool_name, v.description
 		FROM agent_tools t
 		JOIN agent_tool_versions v ON v.tenant_id = t.tenant_id AND v.id = t.current_version_id
 		WHERE t.tenant_id = ? AND t.deleted_at IS NULL
@@ -269,10 +273,10 @@ func (r *Repository) CreateTool(ctx context.Context, tenantID string, tool *d.Ag
 	}
 
 	insertVerSQL := `
-		INSERT INTO agent_tool_versions (id, tenant_id, created_at, updated_at, tool_id, version, input_schema, output_schema, side_effect, approval_required, timeout_seconds, mcp_server_id, remote_tool_name, description)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO agent_tool_versions (id, tenant_id, created_at, updated_at, tool_id, version, input_schema, output_schema, side_effect, approval_required, timeout_seconds, mcp_server_id, mcp_server_revision, remote_tool_name, description)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`
-	return db.Exec(insertVerSQL, ver.ID, tenantID, ver.CreatedAt, ver.UpdatedAt, tool.ID, ver.Version, JSONB(ver.InputSchema), JSONB(ver.OutputSchema), ver.SideEffect, ver.ApprovalRequired, ver.TimeoutSeconds, ver.MCPServerID, ver.RemoteToolName, ver.Description).Error
+	return db.Exec(insertVerSQL, ver.ID, tenantID, ver.CreatedAt, ver.UpdatedAt, tool.ID, ver.Version, JSONB(ver.InputSchema), JSONB(ver.OutputSchema), ver.SideEffect, ver.ApprovalRequired, ver.TimeoutSeconds, ver.MCPServerID, ver.MCPServerRevision, ver.RemoteToolName, ver.Description).Error
 }
 
 func (r *Repository) UpdateTool(ctx context.Context, tenantID string, tool *d.AgentTool, ver *d.ToolVersion, expectedRev int64) error {
@@ -282,10 +286,10 @@ func (r *Repository) UpdateTool(ctx context.Context, tenantID string, tool *d.Ag
 	}
 
 	insertVerSQL := `
-		INSERT INTO agent_tool_versions (id, tenant_id, created_at, updated_at, tool_id, version, input_schema, output_schema, side_effect, approval_required, timeout_seconds, mcp_server_id, remote_tool_name, description)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO agent_tool_versions (id, tenant_id, created_at, updated_at, tool_id, version, input_schema, output_schema, side_effect, approval_required, timeout_seconds, mcp_server_id, mcp_server_revision, remote_tool_name, description)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`
-	if err := db.Exec(insertVerSQL, ver.ID, tenantID, ver.CreatedAt, ver.UpdatedAt, tool.ID, ver.Version, JSONB(ver.InputSchema), JSONB(ver.OutputSchema), ver.SideEffect, ver.ApprovalRequired, ver.TimeoutSeconds, ver.MCPServerID, ver.RemoteToolName, ver.Description).Error; err != nil {
+	if err := db.Exec(insertVerSQL, ver.ID, tenantID, ver.CreatedAt, ver.UpdatedAt, tool.ID, ver.Version, JSONB(ver.InputSchema), JSONB(ver.OutputSchema), ver.SideEffect, ver.ApprovalRequired, ver.TimeoutSeconds, ver.MCPServerID, ver.MCPServerRevision, ver.RemoteToolName, ver.Description).Error; err != nil {
 		return err
 	}
 

@@ -274,12 +274,27 @@ func TestAppendStepMessages_MultiRoundWebSearchStaysAppendOnly(t *testing.T) {
 		}
 	}
 
-	capped := capToolObservationRunes(strings.Repeat("长", 20000), maxSingleToolObservationRunes)
-	if !strings.Contains(capped, "原长 20000 字符") {
-		t.Fatalf("expected capped observation notice, got len=%d", len([]rune(capped)))
+	body := strings.Repeat("长", 20000)
+	page, err := resultPage("result", body, 0, maxSingleToolObservationRunes-384)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if len([]rune(capped)) > maxSingleToolObservationRunes+120 {
-		t.Fatalf("expected capped runes close to %d, got %d", maxSingleToolObservationRunes, len([]rune(capped)))
+	var head struct {
+		Next    int    `json:"next_offset"`
+		Content string `json:"content"`
+	}
+	if json.Unmarshal([]byte(page), &head) != nil || head.Next == 0 || len([]rune(page)) > maxSingleToolObservationRunes {
+		t.Fatal("expected a bounded, valid JSON page")
+	}
+	next, err := resultPage("result", body, head.Next, maxSingleToolObservationRunes-384)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tail struct {
+		Content string `json:"content"`
+	}
+	if json.Unmarshal([]byte(next), &tail) != nil || head.Content+tail.Content != body {
+		t.Fatal("paged observation lost text")
 	}
 }
 
@@ -343,6 +358,7 @@ func TestScheduler_SubagentBudgetAndDuplicateDelegationGuard(t *testing.T) {
 		Checkpoint:          json.RawMessage(`{"definition_key":"orchestrator"}`),
 	}
 
+	node.Checkpoint, _ = json.Marshal(nodeCheckpoint{DefinitionKey: "orchestrator", Delegates: testDelegates(t, gov, tenantID, "orchestrator", nil)})
 	longSummary := strings.Repeat("这是总控编排官整理的前置设定与章节摘要背景。", 10) // >= 120 runes
 	dupArgsJSON, _ := json.Marshal(map[string]any{
 		"agent_key":       "outline_planner",

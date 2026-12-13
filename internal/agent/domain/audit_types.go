@@ -46,6 +46,12 @@ type AuditRunNodeSummary struct {
 
 // AuditRunEventSummary exposes only redacted operational event metadata.
 type AuditRunEventSummary struct {
+	NodeID     string   `json:"node_id,omitempty"`
+	ApprovalID string   `json:"approval_id,omitempty"`
+	DecidedBy  string   `json:"decided_by,omitempty"`
+	Decision   string   `json:"decision,omitempty"`
+	Confidence *float64 `json:"confidence,omitempty"`
+
 	Seq          int64     `json:"seq"`
 	EventName    string    `json:"event_name"`
 	OccurredAt   time.Time `json:"occurred_at"`
@@ -63,8 +69,44 @@ type AuditRunEventSummary struct {
 	ErrorCode    string    `json:"error_code,omitempty"`
 }
 
+// AuditArtifact and AuditExecution intentionally contain no snippets, arguments,
+// output previews, author requests or untrusted free text from model reviews.
+type AuditArtifact struct {
+	ID            string `json:"id"`
+	NodeID        string `json:"node_id"`
+	ContentHash   string `json:"content_hash"`
+	QualityStatus string `json:"quality_status,omitempty"`
+	QualityHash   string `json:"quality_hash,omitempty"`
+	SourceCount   int64  `json:"source_count"`
+}
+
+type AuditExecution struct {
+	ID            string     `json:"id"`
+	NodeID        string     `json:"node_id"`
+	ToolKey       string     `json:"tool_key"`
+	ToolVersionID string     `json:"tool_version_id"`
+	Iteration     int        `json:"iteration"`
+	CallIndex     int        `json:"call_index"`
+	ArgumentsHash string     `json:"arguments_hash"`
+	ResultHash    *string    `json:"result_hash,omitempty"`
+	Status        string     `json:"status"`
+	ApprovalID    *string    `json:"approval_id,omitempty"`
+	DecidedBy     *string    `json:"decided_by,omitempty"`
+	DecidedAt     *time.Time `json:"decided_at,omitempty"`
+	Decision      *string    `json:"decision,omitempty"`
+}
+
+type AuditEventQuery struct {
+	AfterSeq int64 `json:"after_seq"`
+	Limit    int   `json:"-"`
+}
+
 // AuditRunDetailView represents the redacted drill-down projection for Admin Console.
 type AuditRunDetailView struct {
+	Artifacts       []AuditArtifact        `json:"artifacts"`
+	Executions      []AuditExecution       `json:"executions"`
+	HasMore         bool                   `json:"has_more"`
+	NextCursor      *string                `json:"next_cursor"`
 	Run             AuditRunView           `json:"run"`
 	ContextAssembly json.RawMessage        `json:"context_assembly,omitempty"`
 	ReceiptCount    int                    `json:"receipt_count"`
@@ -74,6 +116,9 @@ type AuditRunDetailView struct {
 
 // AuditRunDetailRecord carries internal receipt count before computing redacted detail.
 type AuditRunDetailRecord struct {
+	Artifacts       []AuditArtifact
+	Executions      []AuditExecution
+	HasMore         bool
 	Run             AuditRunRecord
 	ContextAssembly json.RawMessage
 	Nodes           []AuditRunNodeSummary
@@ -98,7 +143,7 @@ type AuditRunRepository interface {
 }
 
 type AuditRunDetailRepository interface {
-	GetAuditRunDetail(context.Context, string, string) (*AuditRunDetailRecord, error)
+	GetAuditRunDetail(context.Context, string, string, AuditEventQuery) (*AuditRunDetailRecord, error)
 }
 
 // RunUsagePort delegates billing reads to the owning LLM domain. Missing

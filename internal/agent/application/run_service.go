@@ -167,18 +167,6 @@ func (s *RunService) CreateRun(ctx context.Context, p identity.Principal, in d.C
 		return nil, err
 	}
 
-	// Check active run capacity (max 3 non-terminal runs per creator)
-	activeCount, err := s.repo.CountActiveRunsByOwner(ctx, p.TenantID, p.UserID)
-	if err != nil {
-		return nil, err
-	}
-	if activeCount >= MaxActiveRunsPerOwner {
-		return nil, d.ErrRunCapacityExceeded(map[string]any{
-			"active_runs": activeCount,
-			"limit":       MaxActiveRunsPerOwner,
-		})
-	}
-
 	// Selection bounds and digest must be frozen with the chapter revision.
 	if selection := res.Selection; selection != nil {
 		if res.ResourceType != "chapter" || selection.StartOffset < 0 || selection.EndOffset <= selection.StartOffset || selection.EndOffset > 200000 ||
@@ -404,6 +392,34 @@ func (s *RunService) CreateRun(ctx context.Context, p identity.Principal, in d.C
 		}
 
 		initCP := resolveNodeCheckpointConfig(nodeDefID, nodeDefKey, mn.NodeKey, in, savedPrefs)
+		if mn.DefinitionVersionID != nil {
+			ver := defVer
+			if *mn.DefinitionVersionID != defVer.ID {
+				ver, err = s.govRepo.GetDefinitionVersion(ctx, p.TenantID, *mn.DefinitionVersionID)
+				if err != nil {
+					return nil, err
+				}
+			}
+			if ver == nil {
+				return nil, d.ErrInvalidConfiguration(nil)
+			}
+			for _, v := range ver.ToolVersionIDs {
+				tool, _, e := s.govRepo.GetToolVersion(ctx, p.TenantID, v)
+				if e != nil {
+					return nil, e
+				}
+				if tool == nil {
+					return nil, d.ErrInvalidConfiguration(nil)
+				}
+				if tool.ToolKey == d.SubagentDelegationToolKey || tool.ToolKey == d.SubagentListToolKey {
+					initCP.Delegates, e = freezeDelegates(ctx, s.govRepo, p.TenantID, nodeDefKey, ver.ToolVersionIDs)
+					if e != nil {
+						return nil, e
+					}
+					break
+				}
+			}
+		}
 		checkpointBytes := []byte("{}")
 		if initCP.DefinitionID != "" || initCP.DefinitionKey != "" || initCP.UserModel != "" ||
 			initCP.ThinkingEnabled != nil || initCP.ReasoningEffort != "" || initCP.ServiceTier != "" || initCP.FastMode {
@@ -439,6 +455,15 @@ func (s *RunService) CreateRun(ctx context.Context, p identity.Principal, in d.C
 
 	// In single UoW transaction: enqueue job, create run + nodes + run.started event
 	err = s.manager.Within(ctx, func(tx context.Context) error {
+		// The lock, count, job and Run share one transaction even when the
+		// caller already opened the HTTP idempotency unit of work.
+		active, err := s.repo.LockAndCountActiveRunsByOwner(tx, p.TenantID, p.UserID)
+		if err != nil {
+			return err
+		}
+		if active >= MaxActiveRunsPerOwner {
+			return d.ErrRunCapacityExceeded(map[string]any{"active_runs": active, "limit": MaxActiveRunsPerOwner})
+		}
 		var policyVersionID string
 		if in.TaskPolicyVersionID != "" {
 			resolver, ok := s.gateway.(d.CreatorPolicyPort)
@@ -583,6 +608,13 @@ func (s *RunService) CancelRun(ctx context.Context, p identity.Principal, runID 
 		return nil, d.ErrNotFound()
 	}
 
+	if s.resources == nil {
+		return nil, d.ErrNotFound()
+	}
+	if err = s.resources.AuthorizeResource(ctx, p, s.buildRunView(run, nil).Resource); err != nil {
+		return nil, err
+	}
+
 	// Idempotent completion if already in terminal state
 	if run.Status.IsTerminal() {
 		return s.buildRunView(run, nodes), nil
@@ -596,42 +628,15 @@ func (s *RunService) CancelRun(ctx context.Context, p identity.Principal, runID 
 		})
 	}
 
-	// If queued or waiting_approval, terminate immediately
-	if run.Status == d.RunStatusQueued || run.Status == d.RunStatusWaitingApproval || run.Status == d.RunStatusWaitingClarification {
-		terminatedRun, err := s.Terminate(ctx, p.TenantID, runID, run.Revision, d.RunStatusCancelled, "user_requested", "", false, nil)
-		if err != nil {
-			return nil, err
-		}
-		nodes, _ := s.repo.ListNodes(ctx, p.TenantID, runID)
-		return s.buildRunView(terminatedRun, nodes), nil
+	terminated, err := s.Terminate(ctx, p.TenantID, runID, run.Revision, d.RunStatusCancelled, "user_requested", "", false, nil)
+	if err != nil {
+		return nil, err
 	}
-
-	// If running, move to cancelling first, then terminate
-	if run.Status == d.RunStatusRunning {
-		err = s.manager.Within(ctx, func(tx context.Context) error {
-			if err := s.jobs.LockRunJobCommand(tx, p.TenantID, run.PlatformJobID); err != nil {
-				return err
-			}
-			updated, err := s.repo.UpdateRunStatus(tx, p.TenantID, runID, run.Revision, d.RunStatusCancelling)
-			if err != nil {
-				return err
-			}
-			run = updated
-			return nil
-		})
-		if err != nil {
-			return nil, err
-		}
-		// Now terminate to cancelled
-		terminatedRun, err := s.Terminate(ctx, p.TenantID, runID, run.Revision, d.RunStatusCancelled, "user_requested", "", false, nil)
-		if err != nil {
-			return nil, err
-		}
-		nodes, _ := s.repo.ListNodes(ctx, p.TenantID, runID)
-		return s.buildRunView(terminatedRun, nodes), nil
+	nodes, err = s.repo.ListNodes(ctx, p.TenantID, runID)
+	if err != nil {
+		return nil, err
 	}
-
-	return s.buildRunView(run, nodes), nil
+	return s.buildRunView(terminated, nodes), nil
 }
 
 // Terminate is the single CAS entry point for transitioning a run to a terminal state (succeeded, failed, cancelled).
@@ -664,6 +669,9 @@ func (s *RunService) Terminate(
 		}
 
 		if err = s.repo.CloseQuestions(tx, tenantID, runID, "cancelled"); err != nil {
+			return err
+		}
+		if err = closePendingApprovals(tx, s.repo, tenantID, runID); err != nil {
 			return err
 		}
 		// 2. Cascade cancel incomplete nodes

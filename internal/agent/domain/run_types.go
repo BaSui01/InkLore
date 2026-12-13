@@ -262,6 +262,7 @@ type AgentExecution struct {
 
 // AgentApproval represents a pending or resolved human approval.
 type AgentApproval struct {
+	TargetRevoked  bool           `json:"-"`
 	ID             string         `json:"id"`
 	TenantID       string         `json:"tenant_id"`
 	CreatedAt      time.Time      `json:"created_at"`
@@ -279,29 +280,36 @@ type AgentApproval struct {
 	SourceRevision int64          `json:"source_revision"`
 	Status         ApprovalStatus `json:"status"`
 	ExpiresAt      time.Time      `json:"expires_at"`
+	DecidedBy      *string        `json:"decided_by,omitempty"`
 	DecidedAt      *time.Time     `json:"decided_at,omitempty"`
 	DecisionReason *string        `json:"decision_reason,omitempty"`
 }
 
 // AgentArtifact represents an immutable suggestion artifact.
 type AgentArtifact struct {
-	ID               string       `json:"id"`
-	TenantID         string       `json:"tenant_id"`
-	CreatedAt        time.Time    `json:"created_at"`
-	UpdatedAt        time.Time    `json:"updated_at"`
-	RunID            string       `json:"run_id"`
-	NodeID           string       `json:"node_id"`
-	Kind             ArtifactKind `json:"kind"`
-	TargetResourceID *string      `json:"target_resource_id,omitempty"`
-	SourceRevision   int64        `json:"source_revision"`
-	ContentHash      string       `json:"content_hash"`
-	TextContent      *string      `json:"text_content,omitempty"`
-	FileID           *string      `json:"file_id,omitempty"`
-	IsPartial        bool         `json:"is_partial"`
+	QualityStatus    string               `json:"quality_status,omitempty"`
+	QualityHash      string               `json:"quality_hash,omitempty"`
+	Sources          []AgentContextSource `json:"sources,omitempty"`
+	ID               string               `json:"id"`
+	TenantID         string               `json:"tenant_id"`
+	CreatedAt        time.Time            `json:"created_at"`
+	UpdatedAt        time.Time            `json:"updated_at"`
+	RunID            string               `json:"run_id"`
+	NodeID           string               `json:"node_id"`
+	Kind             ArtifactKind         `json:"kind"`
+	TargetResourceID *string              `json:"target_resource_id,omitempty"`
+	SourceRevision   int64                `json:"source_revision"`
+	ContentHash      string               `json:"content_hash"`
+	TextContent      *string              `json:"text_content,omitempty"`
+	FileID           *string              `json:"file_id,omitempty"`
+	IsPartial        bool                 `json:"is_partial"`
 }
 
 // AgentContextSource documents provenance and budget impact of context chunks.
 type AgentContextSource struct {
+	NodeID          string      `json:"node_id"`
+	InvocationKey   string      `json:"invocation_key"`
+	ChunkIndex      *int        `json:"chunk_index,omitempty"`
 	ID              string      `json:"id"`
 	TenantID        string      `json:"tenant_id"`
 	CreatedAt       time.Time   `json:"created_at"`
@@ -387,6 +395,14 @@ type ToolCompletedPayload struct {
 	ResultSummary string         `json:"result_summary,omitempty"`
 	ResultPreview map[string]any `json:"result_preview,omitempty"`
 	DurationMs    int64          `json:"duration_ms,omitempty"`
+}
+
+type ApprovalDecidedPayload struct {
+	ApprovalID string         `json:"approval_id"`
+	NodeID     string         `json:"node_id"`
+	Status     ApprovalStatus `json:"status"`
+	DecidedBy  *string        `json:"decided_by,omitempty"`
+	DecidedAt  time.Time      `json:"decided_at"`
 }
 
 type ApprovalRequiredPayload struct {
@@ -574,17 +590,20 @@ type ApprovalView struct {
 
 // ArtifactView matches Artifact in agent-core-schemas.json.
 type ArtifactView struct {
-	ID               string       `json:"id"`
-	CreatedAt        time.Time    `json:"created_at"`
-	RunID            string       `json:"run_id"`
-	NodeID           string       `json:"node_id"`
-	Kind             ArtifactKind `json:"kind"`
-	TargetResourceID *string      `json:"target_resource_id"`
-	SourceRevision   int64        `json:"source_revision"`
-	ContentHash      string       `json:"content_hash"`
-	TextContent      *string      `json:"text_content"`
-	FileID           *string      `json:"file_id"`
-	IsPartial        bool         `json:"is_partial"`
+	QualityStatus    string               `json:"quality_status,omitempty"`
+	QualityHash      string               `json:"quality_hash,omitempty"`
+	Sources          []AgentContextSource `json:"sources,omitempty"`
+	ID               string               `json:"id"`
+	CreatedAt        time.Time            `json:"created_at"`
+	RunID            string               `json:"run_id"`
+	NodeID           string               `json:"node_id"`
+	Kind             ArtifactKind         `json:"kind"`
+	TargetResourceID *string              `json:"target_resource_id"`
+	SourceRevision   int64                `json:"source_revision"`
+	ContentHash      string               `json:"content_hash"`
+	TextContent      *string              `json:"text_content"`
+	FileID           *string              `json:"file_id"`
+	IsPartial        bool                 `json:"is_partial"`
 }
 
 // Page response views

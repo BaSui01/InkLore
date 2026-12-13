@@ -100,7 +100,12 @@ func (g *multiDefGovRepo) ListDefinitions(_ context.Context, _ string, _ d.ListQ
 				taskKinds = append([]string(nil), ver.TaskKinds...)
 			}
 		}
+		if def.CurrentVersionID == nil {
+			continue
+		}
 		items = append(items, d.DefinitionView{
+			CurrentVersionID:      *def.CurrentVersionID,
+			ToolVersionIDs:        g.defVers[*def.CurrentVersionID].ToolVersionIDs,
 			ID:                    def.ID,
 			DefinitionKey:         def.DefinitionKey,
 			Title:                 def.Title,
@@ -424,6 +429,7 @@ func TestSchedulerUpstreamHandoffAndSubagentDelegation(t *testing.T) {
 		"context_summary": handoff,
 	})
 	out, err := sched.executeSubagentDelegation(context.Background(), lease, run, runRepo.nodes[1], nodeCheckpoint{
+		Delegates:       testDelegates(t, gov, tenantID, "novel_architect", nil),
 		DefinitionID:    leadDefID,
 		DefinitionKey:   "novel_architect",
 		UserModel:       leadModel,
@@ -445,14 +451,14 @@ func TestSchedulerUpstreamHandoffAndSubagentDelegation(t *testing.T) {
 	if len(runRepo.nodes) != 3 || runRepo.nodes[2].Status != d.NodeStatusSucceeded {
 		t.Fatalf("expected persisted succeeded subagent child node, got %+v", runRepo.nodes)
 	}
-	// Self-delegation must return structured ok=false without crashing parent run.
+	// Self-delegation must return structured blocked without crashing parent run.
 	selfArgs, _ := json.Marshal(map[string]any{"agent_key": "novel_architect", "task_prompt": "loop"})
 	selfOut, err := sched.executeSubagentDelegation(context.Background(), lease, run, runRepo.nodes[1], nodeCheckpoint{
 		DefinitionID:  leadDefID,
 		DefinitionKey: "novel_architect",
 	}, d.ToolCall{ToolKey: d.SubagentDelegationToolKey, Arguments: selfArgs}, nil)
-	if err != nil || !selfOut.Success || !strings.Contains(selfOut.ResultText, `"ok":false`) {
-		t.Fatalf("expected graceful ok=false self-delegation guard, got %+v err=%v", selfOut, err)
+	if err != nil || selfOut.Success || !strings.Contains(selfOut.ResultText, `"status":"blocked"`) {
+		t.Fatalf("expected graceful blocked self-delegation guard, got %+v err=%v", selfOut, err)
 	}
 	_ = uow.InTransaction(context.Background())
 	_ = leadCPBytes
@@ -491,7 +497,7 @@ func TestSchedulerListSubagentsExcludesSelfAndFiltersRole(t *testing.T) {
 		t.Fatalf("NewScheduler: %v", err)
 	}
 	lease := &d.RunJobLease{TenantID: tenantID, RunID: uuid.NewString(), WorkerID: uuid.NewString(), LeaseEpoch: 1}
-	cp := nodeCheckpoint{DefinitionID: chiefID, DefinitionKey: "chief_orchestrator"}
+	cp := nodeCheckpoint{Delegates: testDelegates(t, gov, tenantID, "chief_orchestrator", nil), DefinitionID: chiefID, DefinitionKey: "chief_orchestrator"}
 
 	outAll, err := sched.executeListSubagents(context.Background(), lease, cp, d.ToolCall{ToolKey: d.SubagentListToolKey, Arguments: json.RawMessage(`{}`)})
 	if err != nil {
@@ -742,7 +748,7 @@ func TestSubagentInheritsLeadDefaultModelWhenNoOverride(t *testing.T) {
 		t.Fatalf("NewScheduler: %v", err)
 	}
 	lease := &d.RunJobLease{TenantID: tenantID, RunID: runID, WorkerID: uuid.NewString(), LeaseEpoch: 1}
-	cp := nodeCheckpoint{DefinitionID: leadDefID, DefinitionKey: "chief_orchestrator", UserModel: leadModel}
+	cp := nodeCheckpoint{Delegates: testDelegates(t, gov, tenantID, "chief_orchestrator", nil), DefinitionID: leadDefID, DefinitionKey: "chief_orchestrator", UserModel: leadModel}
 	out, err := sched.executeSubagentDelegation(context.Background(), lease, runRepo.run, runRepo.node, cp, d.ToolCall{
 		ToolKey:   d.SubagentDelegationToolKey,
 		Arguments: json.RawMessage(`{"agent_key":"prose_polisher","task_prompt":"润色这段对白"}`),
@@ -819,7 +825,7 @@ func TestSubagentModelFallsBackToPlatformDefaultWhenParentEmpty(t *testing.T) {
 		t.Fatalf("NewScheduler: %v", err)
 	}
 	lease := &d.RunJobLease{TenantID: tenantID, RunID: runID, WorkerID: uuid.NewString(), LeaseEpoch: 1}
-	cp := nodeCheckpoint{DefinitionID: leadDefID, DefinitionKey: "chief_orchestrator", UserModel: ""}
+	cp := nodeCheckpoint{Delegates: testDelegates(t, gov, tenantID, "chief_orchestrator", nil), DefinitionID: leadDefID, DefinitionKey: "chief_orchestrator", UserModel: ""}
 	out, err := sched.executeSubagentDelegation(context.Background(), lease, runRepo.run, runRepo.node, cp, d.ToolCall{
 		ToolKey:   d.SubagentDelegationToolKey,
 		Arguments: json.RawMessage(`{"agent_key":"prose_polisher","task_prompt":"润色这段对白"}`),
@@ -922,6 +928,7 @@ func TestSubagentAndLeadRuntimeWebResearchPromptCue(t *testing.T) {
 				t.Fatalf("lead executeNodeTAO: %v", err)
 			}
 			out, err := sched.executeSubagentDelegation(context.Background(), lease, run, leadNode, nodeCheckpoint{
+				Delegates:     testDelegates(t, gov, tenantID, "chief_orchestrator", gov.defVers[leadVerID].ToolVersionIDs),
 				DefinitionID:  leadDefID,
 				DefinitionKey: "chief_orchestrator",
 			}, d.ToolCall{
@@ -962,4 +969,40 @@ func TestSubagentAndLeadRuntimeWebResearchPromptCue(t *testing.T) {
 			}
 		})
 	}
+}
+
+func testDelegates(t *testing.T, gov d.GovernanceRepository, tenant, self string, tools []string) []frozenDelegate {
+	t.Helper()
+	list, err := freezeDelegates(context.Background(), gov, tenant, self, tools)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return list
+}
+func (r *subagentAwareRunRepo) GetNodeByID(_ context.Context, _, _, id string) (*d.AgentRunNode, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, n := range r.nodes {
+		if n.ID == id {
+			return &n, nil
+		}
+	}
+	return nil, d.ErrNotFound()
+}
+func (r *subagentAwareRunRepo) SaveNodeCheckpoint(ctx context.Context, tenant, id string, rev, epoch, fence int64, phase d.NodePhase, iter int, st d.NodeStatus, cp json.RawMessage, code *string) error {
+	if id == r.node.ID {
+		return r.memRunRepo.SaveNodeCheckpoint(ctx, tenant, id, rev, epoch, fence, phase, iter, st, cp, code)
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for i, n := range r.nodes {
+		if n.ID == id && n.Revision == rev {
+			n.Checkpoint = cp
+			n.Revision++
+			n.Iteration = iter
+			r.nodes[i] = n
+			return nil
+		}
+	}
+	return d.ErrVersionConflict(nil)
 }

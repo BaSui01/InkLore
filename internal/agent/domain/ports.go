@@ -59,17 +59,24 @@ type GovernanceRepository interface {
 	UpdateMCPServer(ctx context.Context, tenantID string, srv *MCPServer, expectedRev int64) error
 	DeleteMCPServer(ctx context.Context, tenantID, id string, expectedRev int64) error
 	IsMCPServerInUse(ctx context.Context, tenantID, id string) (bool, error)
+	AcquireMCPTool(ctx context.Context, server *MCPServer, remoteName string, timeoutSeconds int, limits MCPToolLimits) (string, error)
+	ReleaseMCPTool(ctx context.Context, tenantID, leaseID string) error
 }
 
 // MCPDeploymentAllowlistPort validates external MCP endpoint URLs and environment references against deployment policies.
 type MCPDeploymentAllowlistPort interface {
-	ValidateEndpoint(endpoint string) error
-	ValidateEnvRef(envRef string) error
+	ValidateBinding(server *MCPServer) error
+	ToolLimits(server *MCPServer, remoteName, sideEffect string) (MCPToolLimits, error)
+}
+
+type MCPToolLimits struct {
+	MaxConcurrent int
+	PerMinute     int
 }
 
 // MCPSecretSealerPort seals plaintext MCP credentials into AES-256-GCM ciphertext.
 type MCPSecretSealerPort interface {
-	SealSecret(tenantID, plaintext string) (ciphertext string, fingerprint string, err error)
+	SealSecret(tenantID, serverID, endpoint, plaintext string) (ciphertext string, fingerprint string, err error)
 }
 
 // RemoteMCPToolSpec describes a tool discovered from an external MCP server.

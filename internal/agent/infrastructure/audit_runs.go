@@ -141,7 +141,7 @@ type auditEventRow struct {
 }
 
 // GetAuditRunDetail loads a strictly allowlisted, redacted drill-down trace for Admin audit.
-func (r *RunRepositoryPostgres) GetAuditRunDetail(ctx context.Context, tenantID, id string) (*d.AuditRunDetailRecord, error) {
+func (r *RunRepositoryPostgres) GetAuditRunDetail(ctx context.Context, tenantID, id string, query d.AuditEventQuery) (*d.AuditRunDetailRecord, error) {
 	rec, err := r.GetAuditRun(ctx, tenantID, id)
 	if err != nil {
 		return nil, err
@@ -154,11 +154,13 @@ func (r *RunRepositoryPostgres) GetAuditRunDetail(ctx context.Context, tenantID,
 	var assemblyRow struct {
 		ContextAssembly []byte
 	}
-	_ = db.Table("agent_runs").Select("context_assembly").Where("tenant_id = ? AND id = ? AND deleted_at IS NULL", tenantID, id).Take(&assemblyRow).Error
+	if err := db.Table("agent_runs").Select("context_assembly - 'novel_id' - 'chapter_id' AS context_assembly").Where("tenant_id = ? AND id = ? AND deleted_at IS NULL", tenantID, id).Take(&assemblyRow).Error; err != nil {
+		return nil, err
+	}
 
 	var nodeRows []auditNodeRow
 	if err := db.Table("agent_run_nodes").
-		Select("id, node_key, role, NULLIF(checkpoint->>'parent_node_id', '') AS parent_node_id, status, phase, NULLIF(COALESCE(checkpoint->>'user_model', model_used, ''), '') AS model_id, COALESCE(model_used, '') AS model_used, input_tokens, output_tokens, cost_micros, rsi_rounds, rsi_scores, iteration, attempt, error_code, started_at, finished_at").
+		Select("id, node_key, role, NULLIF(checkpoint->>'parent_node_id', '') AS parent_node_id, status, phase, NULLIF(COALESCE(checkpoint->>'user_model', model_used, ''), '') AS model_id, COALESCE(model_used, '') AS model_used, input_tokens, output_tokens, cost_micros, rsi_rounds, (SELECT jsonb_agg(jsonb_build_object('round',s->'round','score',s->'score','passed',s->'passed','refined',s->'refined')) FROM jsonb_array_elements(rsi_scores) AS s) AS rsi_scores, iteration, attempt, error_code, started_at, finished_at").
 		Where("tenant_id = ? AND run_id = ?", tenantID, id).
 		Order("created_at ASC, id ASC").
 		Scan(&nodeRows).Error; err != nil {
@@ -195,11 +197,15 @@ func (r *RunRepositoryPostgres) GetAuditRunDetail(ctx context.Context, tenantID,
 	var eventRows []auditEventRow
 	if err := db.Table("agent_run_events").
 		Select("seq, event_name, created_at, payload").
-		Where("tenant_id = ? AND run_id = ?", tenantID, id).
+		Where("tenant_id = ? AND run_id = ? AND seq > ?", tenantID, id, query.AfterSeq).
 		Order("seq ASC").
-		Limit(200).
+		Limit(query.Limit + 1).
 		Scan(&eventRows).Error; err != nil {
 		return nil, err
+	}
+	more := len(eventRows) > query.Limit
+	if more {
+		eventRows = eventRows[:query.Limit]
 	}
 	events := make([]d.AuditRunEventSummary, 0, len(eventRows))
 	for _, er := range eventRows {
@@ -208,52 +214,62 @@ func (r *RunRepositoryPostgres) GetAuditRunDetail(ctx context.Context, tenantID,
 			EventName:  er.EventName,
 			OccurredAt: er.CreatedAt,
 		}
-		var raw map[string]any
-		if len(er.Payload) > 0 && json.Unmarshal(er.Payload, &raw) == nil && raw != nil {
-			if tk, ok := raw["tool_key"].(string); ok {
-				ev.ToolKey = tk
-			}
-			if b, ok := raw["success"].(bool); ok {
-				ev.Success = &b
-			}
-			if dm, ok := raw["duration_ms"].(float64); ok {
-				v := int64(dm)
-				ev.DurationMS = &v
-			}
-			if rt, ok := raw["resource_type"].(string); ok {
-				ev.ResourceType = rt
-			}
-			if act, ok := raw["action"].(string); ok {
-				ev.Action = act
-			}
-			if mu, ok := raw["model_used"].(string); ok {
-				ev.ModelUsed = mu
-			}
-			if it, ok := raw["input_tokens"].(float64); ok {
-				v := int64(it)
-				ev.InputTokens = &v
-			}
-			if ot, ok := raw["output_tokens"].(float64); ok {
-				v := int64(ot)
-				ev.OutputTokens = &v
-			}
-			if cm, ok := raw["cost_micros"].(float64); ok {
-				v := int64(cm)
-				ev.CostMicros = &v
-			}
-			if rr, ok := raw["round"].(float64); ok {
-				v := int(rr)
-				ev.RSIRound = &v
-			}
-			if rs, ok := raw["score"].(float64); ok {
-				v := int(rs)
-				ev.RSIScore = &v
-			}
-			if ec, ok := raw["error_code"].(string); ok {
-				ev.ErrorCode = ec
-			}
+		// Decode only operational fields. Model/tool text, raw arguments,
+		// clarification answers and approval reasons never enter admin responses.
+		var meta struct {
+			NodeID       string   `json:"node_id"`
+			ToolKey      string   `json:"tool_key"`
+			ApprovalID   string   `json:"approval_id"`
+			DecidedBy    string   `json:"decided_by"`
+			Status       string   `json:"status"`
+			Verdict      string   `json:"verdict"`
+			Confidence   *float64 `json:"confidence"`
+			Success      *bool    `json:"success"`
+			DurationMS   *int64   `json:"duration_ms"`
+			ResourceType string   `json:"resource_type"`
+			Action       string   `json:"action"`
+			ModelUsed    string   `json:"model_used"`
+			InputTokens  *int64   `json:"input_tokens"`
+			OutputTokens *int64   `json:"output_tokens"`
+			CostMicros   *int64   `json:"cost_micros"`
+			Round        *int     `json:"round"`
+			Score        *int     `json:"score"`
+			ErrorCode    string   `json:"error_code"`
+		}
+		if err := json.Unmarshal(er.Payload, &meta); err != nil {
+			return nil, err
+		}
+		ev.NodeID, ev.ToolKey, ev.Success, ev.DurationMS = meta.NodeID, meta.ToolKey, meta.Success, meta.DurationMS
+		ev.ResourceType, ev.Action, ev.ModelUsed = meta.ResourceType, meta.Action, meta.ModelUsed
+		ev.InputTokens, ev.OutputTokens, ev.CostMicros = meta.InputTokens, meta.OutputTokens, meta.CostMicros
+		ev.RSIRound, ev.RSIScore, ev.ErrorCode = meta.Round, meta.Score, meta.ErrorCode
+		switch er.EventName {
+		case "approval.decided":
+			ev.ApprovalID, ev.DecidedBy, ev.Decision = meta.ApprovalID, meta.DecidedBy, meta.Status
+		case "tool.guard_decided":
+			ev.Decision, ev.Confidence = meta.Verdict, meta.Confidence
 		}
 		events = append(events, ev)
+	}
+
+	artifacts := []d.AuditArtifact{}
+	if err := db.Raw(`
+		SELECT a.id,a.node_id,a.content_hash,a.quality_status,a.quality_hash,
+			(SELECT count(DISTINCT (s.source_domain,s.source_type,s.source_id,s.source_revision,s.chunk_index))
+			 FROM agent_context_sources s WHERE s.tenant_id=a.tenant_id AND s.run_id=a.run_id AND s.node_id=a.node_id AND s.disposition<>'dropped') AS source_count
+		FROM agent_artifacts a WHERE a.tenant_id=? AND a.run_id=? ORDER BY a.created_at,a.id`, tenantID, id).Scan(&artifacts).Error; err != nil {
+		return nil, err
+	}
+	executions := []d.AuditExecution{}
+	if err := db.Raw(`
+		SELECT e.id,e.node_id,t.tool_key,e.tool_version_id,e.iteration,e.call_index,
+		       e.arguments_hash,e.result_hash,e.status,a.id AS approval_id,a.decided_by,a.decided_at,a.status AS decision
+		FROM agent_executions e
+		JOIN agent_tool_versions v ON v.tenant_id=e.tenant_id AND v.id=e.tool_version_id
+		JOIN agent_tools t ON t.tenant_id=v.tenant_id AND t.id=v.tool_id
+		LEFT JOIN agent_approvals a ON a.tenant_id=e.tenant_id AND a.run_id=e.run_id AND a.execution_id=e.id
+		WHERE e.tenant_id=? AND e.run_id=? ORDER BY e.created_at,e.id`, tenantID, id).Scan(&executions).Error; err != nil {
+		return nil, err
 	}
 
 	asm := json.RawMessage(assemblyRow.ContextAssembly)
@@ -266,6 +282,7 @@ func (r *RunRepositoryPostgres) GetAuditRunDetail(ctx context.Context, tenantID,
 		ContextAssembly: asm,
 		Nodes:           nodes,
 		Events:          events,
+		Artifacts:       artifacts, Executions: executions, HasMore: more,
 	}, nil
 }
 

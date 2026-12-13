@@ -25,6 +25,8 @@ import (
 
 const (
 	MaxConcurrentNodesPerRun     = 4
+	MaxNodeSteps                 = 15
+	MaxBatchCalls                = 8
 	MaxConsecutiveDuplicateCalls = 3
 	HeartbeatTick                = 10 * time.Second
 )
@@ -111,6 +113,10 @@ func (s *Scheduler) ClaimAndExecute(ctx context.Context, workerID string) (proce
 	// stops in-flight model/tool work without cancelling the entire process.
 	operationCtx, stopOperation := context.WithCancel(ctx)
 	defer stopOperation()
+	// Subscribe before reading Run state, so a concurrent commit is
+	// either visible to the read or waiting on the signal channel.
+	cancelHint, unsubscribe := s.jobs.WatchRunJobCancellation(lease)
+	defer unsubscribe()
 	ctx = operationCtx
 	leaseErrors := make(chan error, 1)
 	defer func() {
@@ -201,7 +207,9 @@ func (s *Scheduler) ClaimAndExecute(ctx context.Context, workerID string) (proce
 					ErrorCode:    "agent.execution_outcome_unknown",
 					ErrorMessage: "服务或执行器在节点运行中重启，为避免重复写入已中止该步骤",
 				}); mErr == nil {
-					_ = s.appendWorkerEvent(ctx, tenantID, runID, "node.updated", payload)
+					if e := s.appendWorkerEvent(ctx, tenantID, runID, "node.updated", payload); e != nil {
+						return true, e
+					}
 				}
 			}
 			current, err := s.repo.GetRunOnly(ctx, tenantID, runID)
@@ -212,14 +220,25 @@ func (s *Scheduler) ClaimAndExecute(ctx context.Context, workerID string) (proce
 		}
 	}
 
-	if run.Status == d.RunStatusWaitingClarification {
-		return true, s.checkWaitingQuestion(ctx, lease)
-	}
-	// Resuming a question does not renew the original Run deadline, including
-	// when the queue itself delayed the resumed job past that deadline.
 	now, err := s.repo.DatabaseTime(ctx)
 	if err != nil {
 		return true, err
+	}
+	for _, node := range nodes {
+		if node.Status != d.NodeStatusWaitingApproval {
+			continue
+		}
+		expires, err := s.repo.NextApprovalExpiry(ctx, tenantID, runID)
+		if err != nil {
+			return true, err
+		}
+		if expires != nil && (!expires.After(now) || !run.DeadlineAt.After(now)) {
+			return true, s.completeRun(ctx, lease, run.Revision, d.RunStatusFailed, "agent.approval_expired")
+		}
+		break
+	}
+	if run.Status == d.RunStatusWaitingClarification {
+		return true, s.checkWaitingQuestion(ctx, lease)
 	}
 	if !run.DeadlineAt.After(now) {
 		count, err := s.repo.CountQuestions(ctx, tenantID, runID)
@@ -229,6 +248,7 @@ func (s *Scheduler) ClaimAndExecute(ctx context.Context, workerID string) (proce
 		if count > 0 {
 			return true, s.completeRun(ctx, lease, run.Revision, d.RunStatusFailed, "agent.question_expired")
 		}
+		return true, s.completeRun(ctx, lease, run.Revision, d.RunStatusFailed, "agent.timeout")
 	}
 	// If queued, transition to running
 	if run.Status == d.RunStatusQueued {
@@ -254,11 +274,19 @@ func (s *Scheduler) ClaimAndExecute(ctx context.Context, workerID string) (proce
 		defer close(heartbeatDone)
 		ticker := time.NewTicker(HeartbeatTick)
 		defer ticker.Stop()
+		// A session disconnect or pooler can lose notifications. This
+		// indexed read also bounds cancellation latency in that case.
+		check := time.NewTicker(time.Second)
+		defer check.Stop()
 
 		for {
 			select {
 			case <-stopHeartbeat:
 				return
+			case <-ctx.Done():
+				return
+			case <-cancelHint:
+			case <-check.C:
 			case <-ticker.C:
 				if err := s.jobs.HeartbeatRunJob(ctx, lease); err != nil {
 					leaseErrors <- fmt.Errorf("agent job heartbeat: %w", err)
@@ -275,9 +303,26 @@ func (s *Scheduler) ClaimAndExecute(ctx context.Context, workerID string) (proce
 						return
 					}
 				}
+				continue
+			}
+			cancelled, err := s.jobs.RunJobCancelled(ctx, lease)
+			if err != nil {
+				leaseErrors <- fmt.Errorf("agent cancellation check: %w", err)
+				stopOperation()
+				return
+			}
+			if cancelled {
+				stopOperation()
+				return
 			}
 		}
 	}()
+
+	// Decide downstream state once per batch. Siblings must not race to
+	// CAS the same dependent node. Reconcile after a crash before picking work.
+	if err := s.advanceDependencies(ctx, tenantID, runID, nodes); err != nil {
+		return true, err
+	}
 
 	// Query ready nodes up to concurrency limit (4)
 	readyNodes, err := s.repo.ListReadyNodes(ctx, tenantID, runID, MaxConcurrentNodesPerRun)
@@ -305,12 +350,7 @@ func (s *Scheduler) ClaimAndExecute(ctx context.Context, workerID string) (proce
 		}
 
 		if hasWaitingApproval {
-			if run.Status != d.RunStatusWaitingApproval {
-				if _, err := s.repo.UpdateRunStatus(ctx, tenantID, runID, run.Revision, d.RunStatusWaitingApproval); err != nil {
-					return true, err
-				}
-			}
-			return true, s.jobs.SuspendRunJob(ctx, lease, time.Now().UTC().Add(15*time.Minute))
+			return true, s.waitForApproval(ctx, lease)
 		}
 
 		if allFinished {
@@ -356,16 +396,17 @@ func (s *Scheduler) ClaimAndExecute(ctx context.Context, workerID string) (proce
 	// Execute ready nodes concurrently (up to MaxConcurrentNodesPerRun)
 	var wg sync.WaitGroup
 	nodeErrors := make([]error, len(readyNodes))
+	nodeCtx := context.WithValue(ctx, runSlotsKey{}, make(chan struct{}, MaxConcurrentNodesPerRun-len(readyNodes)))
 
 	for i, node := range readyNodes {
 		wg.Add(1)
 		go func(idx int, n d.AgentRunNode) {
 			defer wg.Done()
 
-			unregister := registerActiveNode(ctx, n.ID)
+			unregister := registerActiveNode(nodeCtx, n.ID)
 			defer unregister()
 
-			err := s.executeNodeTAO(ctx, lease, run, n)
+			err := s.executeNodeTAO(nodeCtx, lease, run, n)
 			nodeErrors[idx] = err
 		}(i, node)
 	}
@@ -384,6 +425,9 @@ func (s *Scheduler) ClaimAndExecute(ctx context.Context, workerID string) (proce
 		return false, err
 	}
 
+	if err := s.advanceDependencies(ctx, tenantID, runID, allNodes); err != nil {
+		return true, err
+	}
 	hasFailedRequired := false
 	allRequiredSucceeded := true
 	hasActiveOrReady := false
@@ -429,10 +473,7 @@ func (s *Scheduler) ClaimAndExecute(ctx context.Context, workerID string) (proce
 		return true, s.completeRun(ctx, lease, currentRun.Revision, state, code)
 	}
 	if !hasActiveOrReady && hasWaitingApproval {
-		if _, err := s.repo.UpdateRunStatus(ctx, tenantID, runID, currentRun.Revision, d.RunStatusWaitingApproval); err != nil {
-			return true, err
-		}
-		return true, s.jobs.SuspendRunJob(ctx, lease, time.Now().UTC().Add(15*time.Minute))
+		return true, s.waitForApproval(ctx, lease)
 	}
 	return true, s.jobs.SuspendRunJob(ctx, lease, time.Now().UTC().Add(time.Second))
 }
@@ -457,7 +498,6 @@ func requiredNodeFailureCode(nodes []d.AgentRunNode) string {
 // executeNodeTAO executes the Think-Act-Observe cycle for a single node.
 func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, run *d.AgentRun, node d.AgentRunNode) error {
 	tenantID := lease.TenantID
-	runID := run.ID
 	workerID := lease.WorkerID
 
 	// Claim node attempt: increments fencing_token, freezes job_epoch
@@ -465,10 +505,24 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 	if err != nil {
 		return err
 	}
-	node = *claimedNode
+	return s.runClaimedNode(ctx, lease, run, *claimedNode, nil)
+}
+
+// Every claimed node uses the same loop and dispatch gates. A delegate may
+// return an artifact to its caller, but cannot acquire new capabilities.
+func (s *Scheduler) runClaimedNode(ctx context.Context, lease *d.RunJobLease, run *d.AgentRun, node d.AgentRunNode, child *delegateOutcome) error {
+	tenantID, runID := lease.TenantID, run.ID
+	ctx = d.WithRunBilling(ctx, run.ID, node.ID, run.MaxBudgetMicros)
 
 	// Persist node.started before producing model or tool output.
-	payload, err := json.Marshal(d.NodeUpdatedPayload{NodeID: node.ID, Status: d.NodeStatusRunning})
+	started := d.NodeUpdatedPayload{NodeID: node.ID, Status: d.NodeStatusRunning}
+	if child != nil {
+		started.ParentNodeID = child.ParentID
+		started.AgentKey = child.AgentKey
+		started.AgentTitle = child.Title
+		started.TaskSummary = truncateSubagentSummary(child.Task, 240)
+	}
+	payload, err := json.Marshal(started)
 	if err != nil {
 		return err
 	}
@@ -491,14 +545,77 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 	messages := checkpoint.Messages
 	stepMessages := checkpoint.StepMessages
 
-	upstreamHandoff, err := s.buildUpstreamHandoff(ctx, tenantID, runID, node)
+	var defVer *d.DefinitionVersion
+	var toolVersions []string
+	isTool := node.ToolVersionID != nil && node.Role == d.RoleTool
+	switch {
+	case isTool && node.ToolVersionID != nil:
+		toolVersions = []string{*node.ToolVersionID}
+	case !isTool && node.DefinitionVersionID != nil:
+		defVer, err = s.govRepo.GetDefinitionVersion(ctx, tenantID, *node.DefinitionVersionID)
+		if err != nil {
+			return err
+		}
+		if defVer == nil || strings.TrimSpace(defVer.SystemInstruction) == "" {
+			return s.failNodeWithEvent(ctx, tenantID, runID, node, lease.LeaseEpoch, "agent.invalid_configuration")
+		}
+		toolVersions = defVer.ToolVersionIDs
+	default:
+		return s.failNodeWithEvent(ctx, tenantID, runID, node, lease.LeaseEpoch, "agent.invalid_configuration")
+	}
+	allowedTools := make(map[string]d.ToolView, len(toolVersions))
+	toolStatus, ok := s.tools.(interface {
+		ToolExecutionStatus(context.Context, string, d.ToolView) string
+	})
+	if !ok {
+		return errors.New("agent tool executor cannot verify tool availability")
+	}
+	for _, versionID := range toolVersions {
+		tool, version, err := s.govRepo.GetToolVersion(ctx, tenantID, versionID)
+		if err != nil {
+			return err
+		}
+		if tool == nil || version == nil || tool.ToolKey == "" || version.ID != versionID {
+			return errors.New("frozen agent tool version is unavailable")
+		}
+		view := d.ToolView{
+			ID: tool.ID, ToolKey: tool.ToolKey, Title: tool.Title,
+			Enabled: tool.Enabled, CurrentVersionID: version.ID,
+			InputSchema: version.InputSchema, OutputSchema: version.OutputSchema,
+			SideEffect: version.SideEffect, ApprovalRequired: version.ApprovalRequired,
+			MCPServerID: version.MCPServerID, RemoteToolName: version.RemoteToolName,
+			TimeoutSeconds: version.TimeoutSeconds,
+			Description:    version.Description,
+		}
+		if tool.ToolKey == pageTool {
+			return s.failNodeWithEvent(ctx, tenantID, runID, node, lease.LeaseEpoch, "agent.invalid_configuration")
+		}
+		if child != nil && (!child.Allowed[versionID] || tool.ToolKey == d.ClarificationToolKey || tool.ToolKey == d.SubagentDelegationToolKey || tool.ToolKey == d.SubagentListToolKey) {
+			continue
+		}
+		if tool.ToolKey == "web_research" && !run.WebSearchEnabled {
+			continue
+		}
+		if version.MCPServerID != nil && !run.McpEnabled {
+			continue
+		}
+		if toolStatus.ToolExecutionStatus(ctx, tenantID, view) == d.ToolExecutionAvailable {
+			allowedTools[versionID] = view
+		}
+	}
+
+	var upstreamHandoff string
+	if !isTool {
+		upstreamHandoff, err = s.buildUpstreamHandoff(ctx, tenantID, runID, node)
+	}
 	if err != nil {
 		// Never run a downstream node without the upstream outputs it depends on.
-		return fmt.Errorf("agent upstream handoff unavailable: %w", err)
+		return s.failNodeWithEvent(ctx, tenantID, runID, node, lease.LeaseEpoch, "agent.invalid_configuration")
 	}
 	compiledContext := checkpoint.CompiledContext
-	if compiledContext == "" && s.contextCompiler != nil && runNovelID(run) != "" {
-		compileRes, cErr := s.contextCompiler.CompileRunContext(ctx, d.ContextCompileInput{
+	if !isTool && compiledContext == "" && s.contextCompiler != nil && runNovelID(run) != "" {
+		compileIn := d.ContextCompileInput{
+			Model:          userModel,
 			TenantID:       tenantID,
 			OwnerUserID:    run.OwnerUserID,
 			OwnerSessionID: run.OwnerSessionID,
@@ -508,17 +625,49 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 			Selection:      run.Selection,
 			TaskKind:       run.TaskKind,
 			Instruction:    run.Instruction,
-		})
+		}
+		if child != nil {
+			compileIn.MaxChars = 12000
+			if utf8.RuneCountInString(child.Handoff) >= 120 {
+				compileIn.MaxChars = 6000
+			}
+			compileIn.Instruction = child.Task
+		}
+		inputBudget, budgetErr := s.gateway.InputBudget(ctx, tenantID, run.PolicyVersionID, userModel)
+		if budgetErr != nil {
+			return s.failNodeWithEvent(ctx, tenantID, runID, node, lease.LeaseEpoch, extractGatewayFailCode(budgetErr))
+		}
+		// Leave room for message framing, tools and the next observation. The
+		// gateway independently checks the actual serialized request on dispatch.
+		overhead := 256 + d.EstimateTokenCountForModel(defVer.SystemInstruction+upstreamHandoff+compileIn.Instruction, userModel)
+		if child != nil {
+			overhead += d.EstimateTokenCountForModel(child.Handoff, userModel)
+		}
+		for _, tool := range allowedTools {
+			overhead += d.EstimateTokenCountForModel(tool.ToolKey+tool.Description+string(tool.InputSchema), userModel)
+		}
+		compileIn.MaxTokens = min(12000, (inputBudget-overhead)*3/4)
+		if compileIn.MaxTokens < 1 {
+			return s.failNodeWithEvent(ctx, tenantID, runID, node, lease.LeaseEpoch, "agent.context_budget_exceeded")
+		}
+		if run.SourceRevision != nil {
+			compileIn.SourceRevision = *run.SourceRevision
+		}
+		if run.SourceHash != nil {
+			compileIn.SourceHash = *run.SourceHash
+		}
+		compileRes, cErr := s.contextCompiler.CompileRunContext(ctx, compileIn)
 		if cErr != nil {
-			slog.ErrorContext(ctx, "failed to compile run context", "run_id", runID, "node_id", node.ID, "error", cErr)
-			return cErr
+			code, _ := extractToolErrorDetails(cErr, "agent.context_unavailable")
+			return s.failNodeWithEvent(ctx, tenantID, runID, node, lease.LeaseEpoch, code)
 		}
 		if compileRes != nil {
 			compiledContext = compileRes.ContextText
 			checkpoint.CompiledContext = compiledContext
+			checkpoint.Sources = compileRes.Sources
 			if node.Iteration == 0 && len(compileRes.Assembly) > 0 {
 				if tel, ok := s.repo.(d.RunTelemetryRepository); ok {
-					if tErr := tel.UpdateRunContextAssembly(ctx, tenantID, runID, compileRes.Assembly); tErr != nil {
+					if tErr := tel.UpdateRunContextAssembly(ctx, tenantID, runID, node.ID, compileRes.Assembly); tErr != nil {
 						return tErr
 					}
 				}
@@ -580,8 +729,12 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 		if !run.DeadlineAt.IsZero() && !nowUTC.Before(run.DeadlineAt) {
 			return s.failNodeWithReason(ctx, tenantID, runID, node, lease.LeaseEpoch, "agent.timeout", "当前指令执行总时长超出运行期限")
 		}
-		if run.MaxBudgetMicros != nil && *run.MaxBudgetMicros > 0 && checkpoint.SpentCostMicros >= *run.MaxBudgetMicros {
+		if run.MaxBudgetMicros != nil && *run.MaxBudgetMicros > 0 && (checkpoint.SpentCostMicros >= *run.MaxBudgetMicros || child != nil && child.Spend.Load() >= *run.MaxBudgetMicros) {
 			return s.failNodeWithReason(ctx, tenantID, runID, node, lease.LeaseEpoch, "agent.budget_exceeded", "已达到单次运行预算上限")
+		}
+
+		if node.Iteration >= MaxNodeSteps {
+			return s.failNodeWithReason(ctx, tenantID, runID, node, lease.LeaseEpoch, "agent.max_iterations_exceeded", "已达到节点步骤上限，请确认已完成的工作后再继续。")
 		}
 
 		// Resume an approved frozen tool execution once without re-thinking or double-dispatching.
@@ -589,61 +742,30 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 			if err := s.executeApprovedTool(ctx, lease, &node, &checkpoint, &observation, &stepMessages); err != nil {
 				return err
 			}
+			// Only a successful checkpoint transition clears the approval.
+			// A terminal failure must never enter the dispatch path again.
+			if checkpoint.PendingApprovalID != "" {
+				return nil
+			}
 			continue
 		}
 
-		// Phase: Think
-		if node.DefinitionVersionID == nil || s.govRepo == nil {
-			failCode := "agent.invalid_configuration"
-			_ = s.repo.FinishNode(ctx, tenantID, node.ID, node.Revision, lease.LeaseEpoch, node.FencingToken, d.NodeStatusFailed, &failCode)
-			return errors.New("agent definition version is unavailable")
+		if isTool && node.Iteration > 0 {
+			if checkpoint.ToolResult == "" {
+				return s.failNodeWithEvent(ctx, tenantID, runID, node, lease.LeaseEpoch, "agent.tool_failed")
+			}
+			return s.persistAndCompleteNodeText(ctx, lease, run, node, &checkpoint, nil, checkpoint.ToolResult, "")
 		}
-		defVer, err := s.govRepo.GetDefinitionVersion(ctx, tenantID, *node.DefinitionVersionID)
-		if err != nil || defVer == nil || strings.TrimSpace(defVer.SystemInstruction) == "" {
-			failCode := "agent.invalid_configuration"
-			_ = s.repo.FinishNode(ctx, tenantID, node.ID, node.Revision, lease.LeaseEpoch, node.FencingToken, d.NodeStatusFailed, &failCode)
-			if err != nil {
-				return err
-			}
-			return errors.New("agent definition instruction is unavailable")
+		sysInstruction := ""
+		if defVer != nil {
+			sysInstruction = defVer.SystemInstruction
 		}
-		sysInstruction := defVer.SystemInstruction
-		allowedTools := make(map[string]d.ToolView, len(defVer.ToolVersionIDs))
-		toolStatus, ok := s.tools.(interface {
-			ToolExecutionStatus(context.Context, string, d.ToolView) string
-		})
-		if !ok {
-			return errors.New("agent tool executor cannot verify tool availability")
+		instruction := run.Instruction
+		if child != nil {
+			instruction = child.Task
+			upstreamHandoff = child.Handoff
 		}
-		for _, versionID := range defVer.ToolVersionIDs {
-			tool, version, err := s.govRepo.GetToolVersion(ctx, tenantID, versionID)
-			if err != nil {
-				return err
-			}
-			if tool == nil || version == nil || tool.ToolKey == "" || version.ID != versionID {
-				return errors.New("frozen agent tool version is unavailable")
-			}
-			view := d.ToolView{
-				ID: tool.ID, ToolKey: tool.ToolKey, Title: tool.Title,
-				Enabled: tool.Enabled, CurrentVersionID: version.ID,
-				InputSchema: version.InputSchema, OutputSchema: version.OutputSchema,
-				SideEffect: version.SideEffect, ApprovalRequired: version.ApprovalRequired,
-				MCPServerID: version.MCPServerID, RemoteToolName: version.RemoteToolName,
-				TimeoutSeconds: version.TimeoutSeconds,
-				Description:    version.Description,
-			}
-			if tool.ToolKey == "web_research" && !run.WebSearchEnabled {
-				continue
-			}
-			if version.MCPServerID != nil && !run.McpEnabled {
-				continue
-			}
-			if toolStatus.ToolExecutionStatus(ctx, tenantID, view) == d.ToolExecutionAvailable {
-				allowedTools[versionID] = view
-			}
-		}
-
-		userInstruction := buildNodeUserInstruction(compiledContext, upstreamHandoff, run.Instruction)
+		userInstruction := buildNodeUserInstruction(compiledContext, upstreamHandoff, instruction)
 
 		contextText := ""
 		if len(stepMessages) == 0 && observation != "" {
@@ -681,7 +803,7 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 		}
 		hasDelegateTool := false
 		hasWebResearchTool := false
-		for _, versionID := range defVer.ToolVersionIDs {
+		for _, versionID := range toolVersions {
 			if tool, ok := allowedTools[versionID]; ok {
 				if tool.ToolKey == d.ClarificationToolKey {
 					parallel := false
@@ -696,10 +818,18 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 				genInput.Tools = append(genInput.Tools, tool)
 			}
 		}
+		if checkpoint.HasPages {
+			// The scheduler owns this immutable read capability. Its version is
+			// the schema digest and its scope is one node, never a remote action.
+			version := HashString(pageSchema)
+			view := d.ToolView{ToolKey: pageTool, Title: "读取工具结果分页", Description: "Read another segment of a stored result by ref and next_offset, without repeating the original request.", CurrentVersionID: version, SideEffect: string(d.SideEffectReadOnly), InputSchema: json.RawMessage(pageSchema), Enabled: true}
+			allowedTools[version] = view
+			genInput.Tools = append(genInput.Tools, view)
+		}
 		runtimeSysInstruction := sysInstruction
 		if hasDelegateTool {
 			if !subagentRosterResolved {
-				subagentRosterBlock = s.buildSubagentRosterBlock(ctx, tenantID, checkpoint.DefinitionKey)
+				subagentRosterBlock = buildSubagentRosterBlock(checkpoint.Delegates)
 				subagentRosterResolved = true
 			}
 			if subagentRosterBlock != "" {
@@ -710,11 +840,28 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 			runtimeSysInstruction += "\n\n" + buildRuntimeWebResearchBlock(webResearchDate)
 		}
 		genInput.SystemInstruction = runtimeSysInstruction
+		if node.Iteration == 5 || node.Iteration == 10 {
+			genInput.ContextText += fmt.Sprintf("\n请核对已经完成的目标和剩余预算，重排必要步骤。剩余 %d 步，无法完成时说明阻碍并停止写入。", MaxNodeSteps-node.Iteration)
+		}
+		if node.Iteration == MaxNodeSteps-1 {
+			genInput.Tools = nil
+			genInput.ContextText += "\n这是最后一步。仅交付已验证的成果，并明确列出未完成事项。"
+		}
 
 		var genOutput *d.ModelGenerateOutput
-		if s.gateway != nil {
+		if isTool {
+			tool, allowed := allowedTools[*node.ToolVersionID]
+			args, e := s.boundToolArgs(ctx, run, node)
+			if e != nil || !allowed || tool.ToolKey == d.SubagentDelegationToolKey || tool.ToolKey == d.SubagentListToolKey || tool.ToolKey == d.ClarificationToolKey {
+				return s.failNodeWithEvent(ctx, tenantID, runID, node, lease.LeaseEpoch, "agent.invalid_configuration")
+			}
+			genOutput = &d.ModelGenerateOutput{ToolCalls: []d.ToolCall{{ToolVersion: *node.ToolVersionID, ToolKey: tool.ToolKey, Arguments: args}}}
+		} else if s.gateway != nil {
+			if err := s.saveModelSources(ctx, genInput, node.ID, checkpoint.Sources); err != nil {
+				return err
+			}
 			modelCtx, cancelModel := context.WithDeadline(ctx, run.DeadlineAt)
-			genOutput, err = s.gateway.Generate(modelCtx, genInput)
+			genOutput, err = s.generateDraft(modelCtx, node.ID, checkpoint.ParentNodeID, genInput)
 			cancelModel()
 			if usageErr := s.recordModelUsage(ctx, tenantID, runID, node.ID, node.NodeKey, genOutput); usageErr != nil {
 				// Keep the running checkpoint for read-only recovery if persistence
@@ -723,6 +870,9 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 			}
 			if genOutput != nil && genOutput.CostMicros > 0 {
 				checkpoint.SpentCostMicros += genOutput.CostMicros
+				if child != nil {
+					child.Spend.Add(genOutput.CostMicros)
+				}
 			}
 			if genOutput != nil {
 				if genOutput.InputTokens > 0 {
@@ -797,23 +947,8 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 			return errors.New("agent model gateway is not configured")
 		}
 
-		// Record reasoning summary if provided
-		if genOutput.ReasoningSummary != nil && *genOutput.ReasoningSummary != "" {
-			seq, err := s.repo.AllocateNextSeq(ctx, tenantID, runID)
-			if err == nil {
-				payload, _ := json.Marshal(d.ReasoningSummaryPayload{Summary: *genOutput.ReasoningSummary})
-				_ = s.repo.AppendEvent(ctx, tenantID, &d.AgentRunEvent{
-					ID:        uuid.NewString(),
-					TenantID:  tenantID,
-					CreatedAt: time.Now().UTC(),
-					UpdatedAt: time.Now().UTC(),
-					RunID:     runID,
-					Seq:       seq,
-					EventName: "reasoning.summary",
-					Payload:   payload,
-					ExpiresAt: time.Now().UTC().Add(7 * 24 * time.Hour),
-				})
-			}
+		if len(genOutput.ToolCalls) > MaxBatchCalls || (node.Iteration == MaxNodeSteps-1 && len(genOutput.ToolCalls) > 0) {
+			return s.failNodeWithReason(ctx, tenantID, runID, node, lease.LeaseEpoch, "agent.max_iterations_exceeded", "工具请求超出步骤或批次上限。")
 		}
 
 		// Reject any model-invented or disabled tool before emitting a tool event,
@@ -829,7 +964,7 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 		}
 		if len(unknownTools) > 0 {
 			slog.WarnContext(ctx, "agent model requested a tool outside the frozen executable set",
-				"run_id", runID, "node_id", node.ID, "tools", unknownTools)
+				"run_id", runID, "node_id", node.ID, "unknown_tool_count", len(unknownTools))
 			if checkpoint.RecoverableRetryCount >= maxRecoverableToolRetry {
 				return s.failNodeWithReason(ctx, tenantID, runID, node, lease.LeaseEpoch, "agent.invalid_configuration",
 					"智能体多次调用未授权或不存在的工具（"+strings.Join(unknownTools, ", ")+"），已中止该步骤。")
@@ -855,7 +990,7 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 					"run_id", runID,
 					"node_id", node.ID,
 					"tool_calls", len(genOutput.ToolCalls),
-					"error", questionErr,
+					"error_type", fmt.Sprintf("%T", questionErr),
 				)
 				if checkpoint.RecoverableRetryCount < maxRecoverableToolRetry {
 					checkpoint.RecoverableRetryCount++
@@ -887,6 +1022,26 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 		if clarificationRetry {
 			continue
 		}
+		// Validate the entire batch before approval, scheduling or any side effect.
+		invalid := ""
+		for _, call := range genOutput.ToolCalls {
+			if s.tools.ValidateArguments(allowedTools[call.ToolVersion].InputSchema, call.Arguments) != nil {
+				invalid = call.ToolKey
+				break
+			}
+		}
+		if invalid != "" {
+			if isTool || checkpoint.RecoverableRetryCount >= maxRecoverableToolRetry {
+				return s.failNodeWithEvent(ctx, tenantID, runID, node, lease.LeaseEpoch, "agent.tool_arguments_invalid")
+			}
+			checkpoint.RecoverableRetryCount++
+			stepMessages = appendStepMessages(stepMessages, node.Iteration+1, []string{invalid}, []string{toolFailureObservation(invalid, "agent.tool_arguments_invalid")})
+			if err := advanceThink(""); err != nil {
+				return err
+			}
+			continue
+		}
+
 		// Case 1: Model returned final text (no tool calls)
 		if len(genOutput.ToolCalls) == 0 {
 			text := ""
@@ -906,10 +1061,16 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 				if cleaned := stripSyntheticToolStepLines(text); cleaned != "" {
 					text = cleaned
 				} else {
-					text = "已完成前置调用，请查看上方工具执行轨迹或补充下一步指示。"
+					return s.failNodeWithEvent(ctx, tenantID, runID, node, lease.LeaseEpoch, "agent.invalid_configuration")
 				}
 			} else if cleaned := stripSyntheticToolStepLines(text); cleaned != "" {
 				text = cleaned
+			}
+			if strings.TrimSpace(text) == "" {
+				return s.failNodeWithEvent(ctx, tenantID, runID, node, lease.LeaseEpoch, "agent.invalid_configuration")
+			}
+			if child != nil {
+				return s.finishDelegate(ctx, lease, run, node, child, text)
 			}
 			return s.persistAndCompleteNodeText(ctx, lease, run, node, &checkpoint, defVer, text, compiledContext)
 		}
@@ -945,11 +1106,14 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 
 			// Approval is determined from the frozen tool version, never from a mutable head.
 			tool := allowedTools[tc.ToolVersion]
-			if tool.SideEffect == string(d.SideEffectReadOnly) && !tool.ApprovalRequired {
+			if _, done := checkpoint.CompletedWrites[canonicalToolCallKey(tc.ToolVersion, tc.Arguments)]; done {
+				continue
+			}
+			if tool.SideEffect == string(d.SideEffectReadOnly) && !mandatoryApproval(tool, tc) {
 				continue
 			}
 
-			highRisk := tool.ApprovalRequired || tc.ToolKey == "novel_chapter_delete" || tool.SideEffect == string(d.SideEffectExternal)
+			highRisk := mandatoryApproval(tool, tc)
 			needHuman, rejected, guardReason, err := s.evaluateToolApproval(ctx, tenantID, run.OwnerUserID, runID, run.DecisionModelID, run.Instruction, mode, node, tc, tool, highRisk)
 			if err != nil {
 				return err
@@ -978,10 +1142,22 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 
 		// If approval is required: gate execution and pause node
 		if requiresApproval && pendingApprovalTool != nil {
+			if child != nil {
+				return s.failNodeWithReason(ctx, tenantID, runID, node, lease.LeaseEpoch, "agent.approval_required", "委派的变更需要作者确认。")
+			}
 			execID := uuid.NewString()
 			appID := uuid.NewString()
-			now := time.Now().UTC()
+			now, clockErr := s.repo.DatabaseTime(ctx)
+			if clockErr != nil {
+				return clockErr
+			}
 			expiresAt := now.Add(15 * time.Minute)
+			if !run.DeadlineAt.IsZero() && expiresAt.After(run.DeadlineAt) {
+				expiresAt = run.DeadlineAt
+			}
+			if !expiresAt.After(now) {
+				return s.failNodeWithEvent(ctx, tenantID, runID, node, lease.LeaseEpoch, "agent.timeout")
+			}
 			argHash := HashString(string(pendingApprovalTool.Arguments))
 			sourceRev := int64(1)
 			if run.SourceRevision != nil {
@@ -1082,12 +1258,18 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 		// Run budget is enforced on the combined spend.
 		batchSpend := &atomic.Int64{}
 		batchSpend.Store(checkpoint.SpentCostMicros)
-		delegated, err := s.runBatchDelegations(ctx, lease, run, node, checkpoint, genOutput.ToolCalls, invocationIDs, allowedTools, batchSpend)
+		delegated, err := s.runIndependentCalls(ctx, lease, run, node, checkpoint, genOutput.ToolCalls, invocationIDs, allowedTools, batchSpend)
 		if err != nil {
 			return err
 		}
 		for idx, tc := range genOutput.ToolCalls {
 			batchToolKeys = append(batchToolKeys, tc.ToolKey)
+			writeID := canonicalToolCallKey(tc.ToolVersion, tc.Arguments)
+			if receipt, done := checkpoint.CompletedWrites[writeID]; done {
+				notice, _ := json.Marshal(map[string]any{"status": "succeeded", "skipped_duplicate": true, "result_hash": receipt, "tool": tc.ToolKey})
+				batchObservations = append(batchObservations, string(notice))
+				continue
+			}
 			if novelID == "" {
 				if refreshed, refErr := s.repo.GetRunOnly(ctx, tenantID, runID); refErr == nil && refreshed != nil {
 					run = refreshed
@@ -1103,7 +1285,7 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 			if pre, ok := delegated[idx]; ok {
 				toolStartedAt = pre.startedAt
 				toolOutput, toolErr = pre.out, pre.err
-				if agentKey, fp := parseSubagentDelegationFingerprint(tc.Arguments); toolErr == nil && toolOutput != nil && toolOutput.Success && agentKey != "" && fp != "" {
+				if agentKey, fp := parseSubagentDelegationFingerprint(tc.Arguments); tc.ToolKey == d.SubagentDelegationToolKey && toolErr == nil && toolOutput != nil && toolOutput.Success && agentKey != "" && fp != "" {
 					if checkpoint.SucceededSubagents == nil {
 						checkpoint.SucceededSubagents = make(map[string]string)
 					}
@@ -1122,7 +1304,7 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 				if agentKey != "" && fp != "" && checkpoint.SucceededSubagents != nil && checkpoint.SucceededSubagents[agentKey] == fp {
 					toolOutput = &d.ToolCallOutput{
 						Success:    true,
-						ResultText: fmt.Sprintf(`{"skipped_duplicate":true,"agent_key":%q,"message":"Subagent %s already succeeded on this identical task in the current turn. Reuse its earlier result instead of delegating again."}`, agentKey, agentKey),
+						ResultText: fmt.Sprintf(`{"status":"succeeded","skipped_duplicate":true,"agent_key":%q,"summary":"Reuse the completed delegation."}`, agentKey),
 					}
 				} else {
 					toolOutput, toolErr = s.executeSubagentDelegation(ctx, lease, run, node, checkpoint, tc, batchSpend)
@@ -1133,39 +1315,28 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 						checkpoint.SucceededSubagents[agentKey] = fp
 					}
 				}
+			} else if tc.ToolKey == pageTool && tc.ToolVersion == HashString(pageSchema) {
+				toolOutput, toolErr = s.readPage(ctx, run, node.ID, tc, allowedTools)
 			} else if tc.ToolKey == d.SubagentListToolKey {
 				toolOutput, toolErr = s.executeListSubagents(ctx, lease, checkpoint, tc)
 			} else if s.tools == nil {
 				toolErr = errors.New("agent tool executor is not configured")
 			} else {
-				toolOutput, toolErr = s.tools.ExecuteTool(ctx, d.ToolCallInput{
-					TenantID:       tenantID,
-					OwnerUserID:    run.OwnerUserID,
-					OwnerSessionID: run.OwnerSessionID,
-					NovelID:        novelID,
-					RunID:          runID,
-					NodeID:         node.ID,
-					ExecutionKey:   uuid.NewString(),
-					ToolKey:        tc.ToolKey,
-					ToolVersionID:  tc.ToolVersion,
-					SideEffect:     allowedTools[tc.ToolVersion].SideEffect,
-					Arguments:      tc.Arguments,
-				})
+				toolOutput, toolErr = s.dispatchTool(ctx, lease, node, node.Iteration+1, idx, toolInput(run, node, checkpoint, tc, allowedTools[tc.ToolVersion]), nil)
 			}
 			durationMs := time.Since(toolStartedAt).Milliseconds()
 			if toolErr != nil || toolOutput == nil {
 				errCode, errDetail := extractToolErrorDetails(toolErr, "agent.execution_outcome_unknown")
-				isReadOnlyTool := allowedTools[tc.ToolVersion].SideEffect == string(d.SideEffectReadOnly)
+				isReadOnlyTool := tc.ToolKey != d.SubagentDelegationToolKey && allowedTools[tc.ToolVersion].SideEffect == string(d.SideEffectReadOnly)
 				readOnlyRecoverable := isReadOnlyTool && ctx.Err() == nil && checkpoint.RecoverableRetryCount < maxRecoverableToolRetry
-				if errors.Is(toolErr, d.ErrToolArgumentsInvalid) ||
+				if errors.Is(toolErr, d.ErrToolArgumentsInvalid) && checkpoint.RecoverableRetryCount < maxRecoverableToolRetry ||
 					(errCode != "agent.execution_outcome_unknown" && isRecoverableToolError(errCode, errDetail) && checkpoint.RecoverableRetryCount < maxRecoverableToolRetry) ||
 					readOnlyRecoverable {
 					if readOnlyRecoverable && errCode == "agent.execution_outcome_unknown" {
+						errDetail = "agent.tool_failed"
 						errCode = "agent.tool_failed"
 					}
-					if !errors.Is(toolErr, d.ErrToolArgumentsInvalid) {
-						checkpoint.RecoverableRetryCount++
-					}
+					checkpoint.RecoverableRetryCount++
 					resSummary, resPreview := buildToolResultPreview(tc.ToolKey, "", false, errCode, errDetail)
 					completedPayload, cErr := json.Marshal(d.ToolCompletedPayload{
 						NodeID: node.ID, ToolKey: tc.ToolKey, ToolTitle: toolTitle, InvocationID: invID, Success: false,
@@ -1177,7 +1348,7 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 					if cErr := s.appendWorkerEvent(ctx, tenantID, runID, "tool.completed", completedPayload); cErr != nil {
 						return cErr
 					}
-					batchObservations = append(batchObservations, "Untrusted tool error ("+tc.ToolKey+", code="+errCode+"): "+errDetail+". Please adjust arguments or fetch latest state and retry.")
+					batchObservations = append(batchObservations, toolFailureObservation(tc.ToolKey, errCode))
 					continue
 				}
 				slog.ErrorContext(ctx, "agent tool execution failed",
@@ -1185,14 +1356,16 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 					"node_id", node.ID,
 					"tool_key", tc.ToolKey,
 					"tool_version_id", tc.ToolVersion,
-					"error", toolErr,
+					"error_type", fmt.Sprintf("%T", toolErr),
 				)
 				resSummary, resPreview := buildToolResultPreview(tc.ToolKey, "", false, errCode, errDetail)
 				if completedPayload, cErr := json.Marshal(d.ToolCompletedPayload{
 					NodeID: node.ID, ToolKey: tc.ToolKey, ToolTitle: toolTitle, InvocationID: invID, Success: false, ErrorCode: &errCode,
 					ResultSummary: resSummary, ResultPreview: resPreview, DurationMs: durationMs,
 				}); cErr == nil {
-					_ = s.appendWorkerEvent(ctx, tenantID, runID, "tool.completed", completedPayload)
+					if e := s.appendWorkerEvent(ctx, tenantID, runID, "tool.completed", completedPayload); e != nil {
+						return e
+					}
 				}
 				if fErr := s.failNodeWithEvent(ctx, tenantID, runID, node, lease.LeaseEpoch, errCode); fErr != nil {
 					return fErr
@@ -1200,6 +1373,13 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 				return nil
 			}
 
+			observationText := toolOutput.ResultText
+			if toolOutput.Success && !isTool {
+				observationText, err = s.observation(ctx, run, node.ID, tc.ToolVersion, toolOutput, observationCapPerCall(len(genOutput.ToolCalls)), &checkpoint)
+				if err != nil {
+					return err
+				}
+			}
 			// Persist the executor's sanitized summary & result preview without leaking raw prose/secrets.
 			var errCodeStr string
 			if toolOutput.ErrorCode != nil {
@@ -1224,21 +1404,35 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 				}
 				if failCode != "agent.execution_outcome_unknown" && isRecoverableToolError(failCode, toolOutput.ResultText) && checkpoint.RecoverableRetryCount < maxRecoverableToolRetry {
 					checkpoint.RecoverableRetryCount++
-					batchObservations = append(batchObservations, "<tool_error tool=\""+tc.ToolKey+"\" code=\""+failCode+"\" recoverable=\"true\">\n"+toolOutput.ResultText+"\n</tool_error>\n<!-- 可恢复冲突/参数错误：请先读取最新 revision 或修正参数后重试。 -->")
+					batchObservations = append(batchObservations, toolFailureObservation(tc.ToolKey, failCode))
 					continue
 				}
 				return s.failNodeWithEvent(ctx, tenantID, runID, node, lease.LeaseEpoch, failCode)
 			}
 			// Treat tool output as untrusted data; preserve it for the next Think and
 			// crash recovery without placing its contents in SSE events.
-			batchObservations = append(batchObservations, "<tool_result tool=\""+tc.ToolKey+"\" trust=\"untrusted_data\">\n"+capToolObservationRunes(toolOutput.ResultText, observationCapPerCall(len(genOutput.ToolCalls)))+"\n</tool_result>")
+			batchObservations = append(batchObservations, "<tool_result tool=\""+tc.ToolKey+"\" trust=\"untrusted_data\">\n"+observationText+"\n</tool_result>")
+			if allowedTools[tc.ToolVersion].SideEffect != string(d.SideEffectReadOnly) && !isReadOnlyWorkspaceToolCall(tc.ToolKey, tc.Arguments) {
+				if checkpoint.CompletedWrites == nil {
+					checkpoint.CompletedWrites = map[string]string{}
+				}
+				checkpoint.CompletedWrites[writeID] = toolOutput.ResultHash
+			}
+			if isTool {
+				checkpoint.ToolResult = toolOutput.ResultText
+			}
+			if allowedTools[tc.ToolVersion].MCPServerID == nil {
+				checkpoint.Sources = append(checkpoint.Sources, d.ToolContextSources(tc.ToolKey, toolOutput.ResultText)...)
+			}
 			if tc.ToolKey == "novel_project" {
 				if refreshed, refErr := s.repo.GetRunOnly(ctx, tenantID, runID); refErr == nil && refreshed != nil {
 					run = refreshed
 					novelID = runNovelID(refreshed)
 				}
 			}
-			s.emitWorkspaceChangedAfterTool(ctx, tenantID, runID, node.ID, tc.ToolKey, novelID, tc.Arguments, toolOutput)
+			if emitErr := s.emitWorkspaceChangedAfterTool(ctx, tenantID, runID, node.ID, tc.ToolKey, novelID, tc.Arguments, toolOutput); emitErr != nil {
+				return emitErr
+			}
 		}
 		checkpoint.SpentCostMicros = batchSpend.Load()
 		if loopEval.WarningNotice != "" {
@@ -1278,35 +1472,58 @@ func (s *Scheduler) executeNodeTAO(ctx context.Context, lease *d.RunJobLease, ru
 	}
 }
 
-// activateDownstreamNodes unlocks nodes whose dependencies have all succeeded.
-func (s *Scheduler) activateDownstreamNodes(ctx context.Context, tenantID, runID, completedNodeKey string) error {
-	nodes, err := s.repo.ListNodes(ctx, tenantID, runID)
-	if err != nil {
-		return err
-	}
-
-	succeededKeys := make(map[string]bool)
+// advanceDependencies propagates failed prerequisites even across optional
+// branches. Required dependents fail; optional dependents are skipped.
+func (s *Scheduler) advanceDependencies(ctx context.Context, tenantID, runID string, nodes []d.AgentRunNode) error {
+	states := map[string]d.NodeStatus{}
 	for _, n := range nodes {
-		if n.Status == d.NodeStatusSucceeded {
-			succeededKeys[n.NodeKey] = true
-		}
+		states[n.NodeKey] = n.Status
 	}
-	succeededKeys[completedNodeKey] = true
-
-	for _, n := range nodes {
-		if n.Status == d.NodeStatusPending {
-			allSatisfied := true
-			for _, dep := range n.DependsOn {
-				if !succeededKeys[dep] {
-					allSatisfied = false
+	for changed := true; changed; {
+		changed = false
+		for i := range nodes {
+			n := &nodes[i]
+			if n.Status != d.NodeStatusPending {
+				continue
+			}
+			ready, blocked := true, false
+			for _, key := range n.DependsOn {
+				st, exists := states[key]
+				if !exists || (st.IsTerminal() && st != d.NodeStatusSucceeded) {
+					blocked = true
 					break
 				}
-			}
-			if allSatisfied {
-				if err := s.repo.UpdateNodeStatus(ctx, tenantID, n.ID, n.Revision, d.NodeStatusReady); err != nil {
-					return err
+				if st != d.NodeStatusSucceeded {
+					ready = false
 				}
 			}
+			if !ready && !blocked {
+				continue
+			}
+			next := d.NodeStatusReady
+			if blocked {
+				next = d.NodeStatusSkipped
+				if n.Required {
+					next = d.NodeStatusFailed
+				}
+			}
+			err := s.manager.Within(ctx, func(tx context.Context) error {
+				if err := s.repo.UpdateNodeStatus(tx, tenantID, n.ID, n.Revision, next); err != nil {
+					return err
+				}
+				payload, e := json.Marshal(d.NodeUpdatedPayload{NodeID: n.ID, Status: next})
+				if e != nil {
+					return e
+				}
+				return s.appendWorkerEvent(tx, tenantID, runID, "node.updated", payload)
+			})
+			if err != nil {
+				return err
+			}
+			n.Revision++
+			n.Status = next
+			states[n.NodeKey] = next
+			changed = true
 		}
 	}
 	return nil
@@ -1370,6 +1587,9 @@ func (s *Scheduler) completeRun(ctx context.Context, lease *d.RunJobLease, revis
 		if err := s.repo.CloseQuestions(tx, lease.TenantID, lease.RunID, "cancelled"); err != nil {
 			return err
 		}
+		if err := closePendingApprovals(tx, s.repo, lease.TenantID, lease.RunID); err != nil {
+			return err
+		}
 		for _, n := range nodes {
 			if !n.Status.IsTerminal() {
 				if err := s.repo.UpdateNodeStatus(tx, lease.TenantID, n.ID, n.Revision, d.NodeStatusCancelled); err != nil {
@@ -1382,7 +1602,14 @@ func (s *Scheduler) completeRun(ctx context.Context, lease *d.RunJobLease, revis
 			return err
 		}
 		name := "run.succeeded"
-		payload, err := json.Marshal(d.RunSucceededPayload{ArtifactIDs: []string{}, Revision: run.Revision})
+		ids := []string{}
+		if status == d.RunStatusSucceeded {
+			ids, err = s.repo.ArtifactIDs(tx, lease.TenantID, lease.RunID)
+			if err != nil {
+				return err
+			}
+		}
+		payload, err := json.Marshal(d.RunSucceededPayload{ArtifactIDs: ids, Revision: run.Revision})
 		if status == d.RunStatusFailed {
 			name = "run.failed"
 			payload, err = json.Marshal(d.RunFailedPayload{Code: code, Message: reason, Retryable: false, Revision: run.Revision})
@@ -1399,6 +1626,20 @@ func (s *Scheduler) completeRun(ctx context.Context, lease *d.RunJobLease, revis
 	})
 }
 
+func mandatoryApproval(tool d.ToolView, tc d.ToolCall) bool {
+	if tool.ApprovalRequired || tool.SideEffect == string(d.SideEffectExternal) || tc.ToolKey == "novel_chapter_delete" {
+		return true
+	}
+	var args struct {
+		Action string `json:"action"`
+	}
+	if json.Unmarshal(tc.Arguments, &args) != nil {
+		return true
+	}
+	action := strings.ToLower(strings.TrimSpace(args.Action))
+	return strings.HasPrefix(action, "delete") || strings.HasPrefix(action, "remove") || strings.HasPrefix(action, "grant") || strings.HasPrefix(action, "revoke")
+}
+
 func (s *Scheduler) evaluateToolApproval(
 	ctx context.Context,
 	tenantID, ownerUserID, runID string,
@@ -1410,22 +1651,23 @@ func (s *Scheduler) evaluateToolApproval(
 	tool d.ToolView,
 	highRisk bool,
 ) (needHuman bool, rejected bool, rejectReason string, err error) {
+	// Mandatory approval is independent of user preferences and model confidence.
+	if highRisk || mandatoryApproval(tool, tc) {
+		return true, false, "", nil
+	}
 	switch mode {
 	case d.ApprovalModeYOLO:
-		// YOLO auto-approves workspace writes because the version chain can roll
-		// them back. External side effects (remote MCP calls) cannot be undone
-		// by that chain, so they still require a human decision.
-		if tool.SideEffect == string(d.SideEffectExternal) {
-			return true, false, "", nil
-		}
 		return false, false, "", nil
 	case d.ApprovalModeReviewAll:
 		return true, false, "", nil
 	case d.ApprovalModeHighRiskOnly:
-		return highRisk, false, "", nil
+		return false, false, "", nil
 	case d.ApprovalModeDecisionAuto:
-		if !highRisk && isReadOnlyWorkspaceToolCall(tc.ToolKey, tc.Arguments) {
+		if isReadOnlyWorkspaceToolCall(tc.ToolKey, tc.Arguments) {
 			return false, false, "", nil
+		}
+		if utf8.RuneCount(tc.Arguments) > 2000 || utf8.RuneCountInString(instruction) > 1000 {
+			return true, false, "", nil
 		}
 		if s.toolGuard == nil {
 			slog.WarnContext(ctx, "decision_auto tool guard not configured; failing closed to human approval",
@@ -1433,8 +1675,7 @@ func (s *Scheduler) evaluateToolApproval(
 				"node_id", node.ID,
 				"tool_key", tc.ToolKey,
 			)
-			s.emitToolGuardFallbackEvent(ctx, tenantID, runID, node.ID, tc.ToolKey, nil)
-			return true, false, "", nil
+			return true, false, "", s.emitToolGuardFallbackEvent(ctx, tenantID, runID, node.ID, tc.ToolKey, nil)
 		}
 		dec, decErr := s.toolGuard.EvaluateToolCall(ctx, d.ToolGuardInput{
 			TenantID:        tenantID,
@@ -1453,10 +1694,9 @@ func (s *Scheduler) evaluateToolApproval(
 				"run_id", runID,
 				"node_id", node.ID,
 				"tool_key", tc.ToolKey,
-				"error", decErr,
+				"error_type", fmt.Sprintf("%T", decErr),
 			)
-			s.emitToolGuardFallbackEvent(ctx, tenantID, runID, node.ID, tc.ToolKey, decErr)
-			return true, false, "", nil
+			return true, false, "", s.emitToolGuardFallbackEvent(ctx, tenantID, runID, node.ID, tc.ToolKey, decErr)
 		}
 		guardPayload, marshalErr := json.Marshal(d.ToolGuardDecidedPayload{
 			NodeID:     node.ID,
@@ -1475,16 +1715,12 @@ func (s *Scheduler) evaluateToolApproval(
 		if dec.Verdict == "reject" {
 			return false, true, dec.Reason, nil
 		}
-		threshold := 0.75
-		if highRisk {
-			threshold = 0.90
-		}
-		if dec.Verdict == "approve" && dec.Confidence >= threshold {
+		if dec.Verdict == "approve" && dec.Confidence >= 0.75 && dec.Confidence <= 1 {
 			return false, false, "", nil
 		}
 		return true, false, "", nil
 	default:
-		return highRisk, false, "", nil
+		return true, false, "", nil
 	}
 }
 
@@ -1517,7 +1753,7 @@ func isReadOnlyWorkspaceToolCall(toolKey string, rawArgs json.RawMessage) bool {
 	}
 }
 
-func (s *Scheduler) emitToolGuardFallbackEvent(ctx context.Context, tenantID, runID, nodeID, toolKey string, err error) {
+func (s *Scheduler) emitToolGuardFallbackEvent(ctx context.Context, tenantID, runID, nodeID, toolKey string, err error) error {
 	payload, mErr := json.Marshal(d.ToolGuardDecidedPayload{
 		NodeID:     nodeID,
 		ToolKey:    toolKey,
@@ -1527,9 +1763,9 @@ func (s *Scheduler) emitToolGuardFallbackEvent(ctx context.Context, tenantID, ru
 		Source:     "guard_fallback",
 	})
 	if mErr != nil {
-		return
+		return mErr
 	}
-	_ = s.appendWorkerEvent(ctx, tenantID, runID, "tool.guard_decided", payload)
+	return s.appendWorkerEvent(ctx, tenantID, runID, "tool.guard_decided", payload)
 }
 
 func formatToolGuardFallbackReason(err error) string {
@@ -1666,13 +1902,13 @@ func (r *schedulerRunRepository) AddNodeUsage(ctx context.Context, tenantID, nod
 	})
 }
 
-func (r *schedulerRunRepository) UpdateRunContextAssembly(ctx context.Context, tenantID, runID string, assembly json.RawMessage) error {
+func (r *schedulerRunRepository) UpdateRunContextAssembly(ctx context.Context, tenantID, runID, nodeID string, assembly json.RawMessage) error {
 	tel, ok := r.RunRepository.(d.RunTelemetryRepository)
 	if !ok {
 		return nil
 	}
 	return r.manager.Within(ctx, func(tx context.Context) error {
-		return tel.UpdateRunContextAssembly(tx, tenantID, runID, assembly)
+		return tel.UpdateRunContextAssembly(tx, tenantID, runID, nodeID, assembly)
 	})
 }
 
@@ -1779,12 +2015,17 @@ func (s *Scheduler) executeApprovedTool(ctx context.Context, lease *d.RunJobLeas
 		toolErr = errors.New("agent tool executor is not configured")
 	} else {
 		var ownerUserID, ownerSessionID, novelID string
-		if run, runErr := s.repo.GetRunOnly(ctx, tenantID, runID); runErr == nil && run != nil {
+		if run, runErr := s.repo.GetRunOnly(ctx, tenantID, runID); runErr != nil {
+			return runErr
+		} else if run == nil || run.Status != d.RunStatusRunning {
+			return context.Canceled
+		} else {
 			ownerUserID = run.OwnerUserID
 			ownerSessionID = run.OwnerSessionID
 			novelID = runNovelID(run)
 		}
-		toolOutput, toolErr = s.tools.ExecuteTool(ctx, d.ToolCallInput{
+		toolOutput, toolErr = s.dispatchTool(ctx, lease, *node, exec.Iteration, exec.CallIndex, d.ToolCallInput{
+			SourceBindings: checkpoint.Sources,
 			TenantID:       tenantID,
 			OwnerUserID:    ownerUserID,
 			OwnerSessionID: ownerSessionID,
@@ -1796,7 +2037,7 @@ func (s *Scheduler) executeApprovedTool(ctx context.Context, lease *d.RunJobLeas
 			ToolVersionID:  exec.ToolVersionID,
 			SideEffect:     checkpoint.PendingToolSide,
 			Arguments:      exec.FrozenArguments,
-		})
+		}, exec)
 	}
 	durationMs := time.Since(toolStartedAt).Milliseconds()
 	if toolErr != nil || toolOutput == nil {
@@ -1805,12 +2046,10 @@ func (s *Scheduler) executeApprovedTool(ctx context.Context, lease *d.RunJobLeas
 			"node_id", node.ID,
 			"tool_key", toolKey,
 			"tool_version_id", exec.ToolVersionID,
-			"error", toolErr,
+			"error_type", fmt.Sprintf("%T", toolErr),
 		)
 		failCode, errMsg := extractToolErrorDetails(toolErr, "agent.execution_outcome_unknown")
-		if errMsg == "" && toolErr != nil {
-			errMsg = toolErr.Error()
-		}
+
 		resSummary, resPreview := buildToolResultPreview(toolKey, "", false, failCode, errMsg)
 		completedPayload, cErr := json.Marshal(d.ToolCompletedPayload{
 			NodeID: node.ID, ToolKey: toolKey, ToolTitle: toolTitle, InvocationID: invID, Success: false, ErrorCode: &failCode,
@@ -1822,16 +2061,11 @@ func (s *Scheduler) executeApprovedTool(ctx context.Context, lease *d.RunJobLeas
 		if err := s.appendWorkerEvent(ctx, tenantID, runID, "tool.completed", completedPayload); err != nil {
 			return err
 		}
-		if err := s.repo.UpdateExecution(ctx, tenantID, exec.ID, d.ExecutionStatusFailed, nil, nil, nil, &failCode); err != nil {
-			return err
-		}
-		recoverable := errors.Is(toolErr, d.ErrToolArgumentsInvalid) ||
+		recoverable := errors.Is(toolErr, d.ErrToolArgumentsInvalid) && checkpoint.RecoverableRetryCount < maxRecoverableToolRetry ||
 			(failCode != "agent.execution_outcome_unknown" && isRecoverableToolError(failCode, errMsg) && checkpoint.RecoverableRetryCount < maxRecoverableToolRetry)
 		if recoverable {
-			if !errors.Is(toolErr, d.ErrToolArgumentsInvalid) {
-				checkpoint.RecoverableRetryCount++
-			}
-			obs := "Untrusted tool error (" + checkpoint.PendingToolKey + ", code=" + failCode + "): " + errMsg + ". Please adjust arguments or fetch latest state and retry."
+			checkpoint.RecoverableRetryCount++
+			obs := toolFailureObservation(checkpoint.PendingToolKey, failCode)
 			return s.resumeApprovedToolCheckpoint(ctx, lease, node, checkpoint, observation, stepMessages, obs)
 		}
 		if fErr := s.failNodeWithEvent(ctx, tenantID, runID, *node, lease.LeaseEpoch, failCode); fErr != nil {
@@ -1861,18 +2095,12 @@ func (s *Scheduler) executeApprovedTool(ctx context.Context, lease *d.RunJobLeas
 		if toolOutput.ErrorCode != nil && strings.TrimSpace(*toolOutput.ErrorCode) != "" {
 			failCode = *toolOutput.ErrorCode
 		}
-		if err := s.repo.UpdateExecution(ctx, tenantID, exec.ID, d.ExecutionStatusFailed, toolOutput.ResultFileID, &toolOutput.ResultHash, toolOutput.UpstreamReceipt, &failCode); err != nil {
-			return err
-		}
 		if failCode != "agent.execution_outcome_unknown" && isRecoverableToolError(failCode, toolOutput.ResultText) && checkpoint.RecoverableRetryCount < maxRecoverableToolRetry {
 			checkpoint.RecoverableRetryCount++
-			obs := "Untrusted tool error (" + checkpoint.PendingToolKey + ", code=" + failCode + "): " + toolOutput.ResultText + ". Please adjust arguments or fetch latest state and retry."
+			obs := toolFailureObservation(checkpoint.PendingToolKey, failCode)
 			return s.resumeApprovedToolCheckpoint(ctx, lease, node, checkpoint, observation, stepMessages, obs)
 		}
 		return s.failNodeWithEvent(ctx, tenantID, runID, *node, lease.LeaseEpoch, failCode)
-	}
-	if err := s.repo.UpdateExecution(ctx, tenantID, exec.ID, d.ExecutionStatusSucceeded, toolOutput.ResultFileID, &toolOutput.ResultHash, toolOutput.UpstreamReceipt, nil); err != nil {
-		return err
 	}
 	var approvedNovelID string
 	if curRun, rErr := s.repo.GetRunOnly(ctx, tenantID, runID); rErr != nil {
@@ -1880,9 +2108,34 @@ func (s *Scheduler) executeApprovedTool(ctx context.Context, lease *d.RunJobLeas
 	} else if curRun != nil {
 		approvedNovelID = runNovelID(curRun)
 	}
-	s.emitWorkspaceChangedAfterTool(ctx, tenantID, runID, node.ID, toolKey, approvedNovelID, exec.FrozenArguments, toolOutput)
+	if emitErr := s.emitWorkspaceChangedAfterTool(ctx, tenantID, runID, node.ID, toolKey, approvedNovelID, exec.FrozenArguments, toolOutput); emitErr != nil {
+		return emitErr
+	}
 
-	approvedObs := "<tool_result tool=\"" + checkpoint.PendingToolKey + "\" trust=\"untrusted_data\">\n" + capToolObservationRunes(toolOutput.ResultText, maxSingleToolObservationRunes) + "\n</tool_result>"
+	if checkpoint.PendingToolSide != string(d.SideEffectReadOnly) && !isReadOnlyWorkspaceToolCall(toolKey, exec.FrozenArguments) {
+		if checkpoint.CompletedWrites == nil {
+			checkpoint.CompletedWrites = map[string]string{}
+		}
+		checkpoint.CompletedWrites[canonicalToolCallKey(exec.ToolVersionID, exec.FrozenArguments)] = toolOutput.ResultHash
+	}
+	if node.ToolVersionID != nil {
+		checkpoint.ToolResult = toolOutput.ResultText
+	}
+	if _, ver, e := s.govRepo.GetToolVersion(ctx, tenantID, exec.ToolVersionID); e == nil && ver != nil && ver.MCPServerID == nil {
+		checkpoint.Sources = append(checkpoint.Sources, d.ToolContextSources(checkpoint.PendingToolKey, toolOutput.ResultText)...)
+	}
+	observationText := toolOutput.ResultText
+	if node.ToolVersionID == nil {
+		current, e := s.repo.GetRunOnly(ctx, tenantID, runID)
+		if e != nil {
+			return e
+		}
+		observationText, err = s.observation(ctx, current, node.ID, exec.ToolVersionID, toolOutput, maxSingleToolObservationRunes, checkpoint)
+		if err != nil {
+			return err
+		}
+	}
+	approvedObs := "<tool_result tool=\"" + checkpoint.PendingToolKey + "\" trust=\"untrusted_data\">\n" + observationText + "\n</tool_result>"
 	return s.resumeApprovedToolCheckpoint(ctx, lease, node, checkpoint, observation, stepMessages, approvedObs)
 }
 
@@ -2000,7 +2253,9 @@ func (s *Scheduler) failNodeWithReason(ctx context.Context, tenantID, runID stri
 		ErrorCode:    failCode,
 		ErrorMessage: trimmedMsg,
 	}); err == nil {
-		_ = s.appendWorkerEvent(ctx, tenantID, runID, "node.updated", payload)
+		if e := s.appendWorkerEvent(ctx, tenantID, runID, "node.updated", payload); e != nil {
+			return e
+		}
 	}
 	return nil
 }
@@ -2017,7 +2272,17 @@ func (s *Scheduler) persistAndCompleteNodeText(
 ) error {
 	tenantID := lease.TenantID
 	runID := run.ID
-	text = s.runCreativeQualityRSI(ctx, lease, run, node, checkpoint, defVer, text, compiledContext)
+	var quality, qualityHash string
+	if node.ToolVersionID == nil {
+		var err error
+		text, quality, err = s.runCreativeQualityRSI(ctx, lease, run, node, checkpoint, defVer, text, compiledContext)
+		if err != nil {
+			return err
+		}
+		if quality != "" {
+			qualityHash = HashString(text)
+		}
+	}
 
 	artID := uuid.NewString()
 	cHash := HashString(text)
@@ -2027,6 +2292,7 @@ func (s *Scheduler) persistAndCompleteNodeText(
 	}
 
 	artifact := &d.AgentArtifact{
+		QualityStatus: quality, QualityHash: qualityHash,
 		ID:               artID,
 		TenantID:         tenantID,
 		CreatedAt:        time.Now().UTC(),
@@ -2040,7 +2306,11 @@ func (s *Scheduler) persistAndCompleteNodeText(
 		TextContent:      &text,
 		IsPartial:        false,
 	}
-	deltaPayload, err := json.Marshal(d.TextDeltaPayload{ArtifactID: artID, Delta: text})
+	if node.ToolVersionID != nil {
+		artifact.Kind = d.ArtifactKindAnalysisResult
+		artifact.TargetResourceID = nil
+	}
+	deltaPayload, err := json.Marshal(d.TextDeltaPayload{ArtifactID: artID, NodeID: node.ID, Delta: text})
 	if err != nil {
 		return err
 	}
@@ -2064,7 +2334,7 @@ func (s *Scheduler) persistAndCompleteNodeText(
 	}); err != nil {
 		return err
 	}
-	return s.activateDownstreamNodes(ctx, tenantID, runID, node.NodeKey)
+	return nil
 }
 
 func buildNodeUserInstruction(compiledContext, upstreamHandoff, runInstruction string) string {
@@ -2129,15 +2399,6 @@ func isContextOverflowError(err error) bool {
 		}
 	}
 	return false
-}
-
-func capToolObservationRunes(text string, maxRunes int) string {
-	total := utf8.RuneCountInString(text)
-	if maxRunes <= 0 || total <= maxRunes {
-		return text
-	}
-	runes := []rune(text)
-	return string(runes[:maxRunes]) + fmt.Sprintf("\n...[工具返回已按上限截断，原长 %d 字符；如需精读请按需指定具体条目或调用 web_research fetch]", total)
 }
 
 func parseSubagentDelegationFingerprint(raw json.RawMessage) (string, string) {
@@ -2282,4 +2543,18 @@ func totalModelMessageRunes(msgs []d.ModelMessage) int {
 		total += utf8.RuneCountInString(m.Content)
 	}
 	return total
+}
+
+func (s *Scheduler) saveModelSources(ctx context.Context, in d.ModelGenerateInput, nodeID string, sources []d.AgentContextSource) error {
+	if len(sources) == 0 {
+		return nil
+	}
+	records := append([]d.AgentContextSource(nil), sources...)
+	for i := range records {
+		records[i].TenantID = in.TenantID
+		records[i].RunID = in.RunID
+		records[i].NodeID = nodeID
+		records[i].InvocationKey = in.ExecutionKey
+	}
+	return s.manager.Within(ctx, func(tx context.Context) error { return s.repo.SaveContextSources(tx, in.TenantID, records) })
 }

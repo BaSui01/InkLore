@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"reflect"
 	"slices"
@@ -52,7 +53,7 @@ const (
 	NovelWorldviewInputSchema  = `{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","enum":["query","upsert_character","upsert_lore","upsert_relation","batch_upsert_relations","delete_relation","check_facts"]},"keyword":{"type":"string","maxLength":120},"limit":{"type":"integer","minimum":1,"maximum":100},"entity_id":{"type":"string","maxLength":64},"name":{"type":"string","maxLength":120},"title":{"type":"string","maxLength":120},"role_type":{"type":"string","maxLength":60},"category":{"type":"string","maxLength":80},"status":{"type":"string","maxLength":40},"description":{"type":"string","maxLength":4000},"aliases":{"type":"array","maxItems":20,"items":{"type":"string","maxLength":80}},"portrait_file_id":{"type":"string","maxLength":64},"profile":{"type":"object"},"relation_id":{"type":"string","maxLength":64},"subject_id":{"type":"string","maxLength":64},"subject_name":{"type":"string","maxLength":120},"object_id":{"type":"string","maxLength":64},"object_name":{"type":"string","maxLength":120},"predicate":{"type":"string","maxLength":80},"relation_type":{"type":"string","maxLength":80},"weight":{"type":"integer","minimum":0,"maximum":100},"relations":{"type":"array","maxItems":25,"items":{"type":"object","additionalProperties":false,"properties":{"relation_id":{"type":"string","maxLength":64},"subject_id":{"type":"string","maxLength":64},"subject_name":{"type":"string","maxLength":120},"object_id":{"type":"string","maxLength":64},"object_name":{"type":"string","maxLength":120},"predicate":{"type":"string","maxLength":80},"relation_type":{"type":"string","maxLength":80},"description":{"type":"string","maxLength":4000},"weight":{"type":"integer","minimum":0,"maximum":100},"status":{"type":"string","maxLength":40}}}},"expected_world_revision":{"type":"integer","minimum":0},"fact_proposals":{"type":"array","maxItems":30,"items":{"type":"object"}},"fact_statements":{"type":"array","maxItems":30,"items":{"type":"string","maxLength":500}}},"required":["action"]}`
 	NovelWorldviewOutputSchema = `{"type":"object","additionalProperties":false,"properties":{"ok":{"type":"boolean"},"action":{"type":"string"},"operation":{"type":"string"},"deleted":{"type":"boolean"},"saved_count":{"type":"integer"},"novel_id":{"type":"string"},"world_revision":{"type":"integer"},"entities":{"type":"array"},"relations":{"type":"array"},"unlinked_entities":{"type":"array"},"facts":{"type":"array"},"entity":{"type":"object"},"relation":{"type":"object"},"conflicts":{"type":"array"},"passed":{"type":"boolean"},"message":{"type":"string"}}}`
 
-	NovelKnowledgeInputSchema  = `{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","enum":["search","list","read","save_note"]},"scope":{"type":"string","enum":["all","novel","global"]},"doc_id":{"type":"string","maxLength":64},"query":{"type":"string","maxLength":500},"keyword":{"type":"string","maxLength":200},"category":{"type":"string","enum":["style_bible","research","world_doc","glossary","web_note"]},"title":{"type":"string","maxLength":160},"content":{"type":"string","maxLength":200000},"source_url":{"type":"string","maxLength":2048},"tags":{"type":"array","maxItems":20,"items":{"type":"string","maxLength":40}},"pinned":{"type":"boolean"},"pinned_only":{"type":"boolean"},"limit":{"type":"integer","minimum":1,"maximum":100},"max_chars":{"type":"integer","minimum":200,"maximum":20000}},"required":["action"]}`
+	NovelKnowledgeInputSchema  = `{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","enum":["search","list","read","save_note"]},"scope":{"type":"string","enum":["all","novel","global"]},"doc_id":{"type":"string","maxLength":64},"query":{"type":"string","maxLength":500},"keyword":{"type":"string","maxLength":200},"category":{"type":"string","enum":["style_bible","research","world_doc","glossary","web_note"]},"title":{"type":"string","maxLength":160},"content":{"type":"string","maxLength":200000},"source_url":{"type":"string","maxLength":2048},"tags":{"type":"array","maxItems":20,"items":{"type":"string","maxLength":40}},"pinned":{"type":"boolean"},"pinned_only":{"type":"boolean"},"offset":{"type":"integer","minimum":0,"maximum":200000},"expected_revision":{"type":"integer","minimum":1},"limit":{"type":"integer","minimum":1,"maximum":100},"max_chars":{"type":"integer","minimum":200,"maximum":20000}},"required":["action"]}`
 	NovelKnowledgeOutputSchema = `{"type":"object","additionalProperties":false,"properties":{"ok":{"type":"boolean"},"action":{"type":"string"},"scope":{"type":"string"},"novel_id":{"type":"string"},"doc_id":{"type":"string"},"doc":{"type":"object"},"docs":{"type":"array"},"chunks":{"type":"array"},"hits":{"type":"array"},"message":{"type":"string"}}}`
 
 	NovelGenerateImageInputSchema  = `{"type":"object","additionalProperties":false,"properties":{"kind":{"type":"string","enum":["cover","illustration","character_portrait","scene_art"]},"prompt":{"type":"string","minLength":1,"maxLength":4000},"negative_prompt":{"type":"string","maxLength":2000},"aspect_ratio":{"type":"string","maxLength":20},"style":{"type":"string","maxLength":120},"entity_id":{"type":"string","maxLength":64},"entity_name":{"type":"string","maxLength":120},"chapter_id":{"type":"string","maxLength":64}},"required":["kind","prompt"]}`
@@ -205,6 +206,9 @@ func novelScopeFromInput(input d.ToolCallInput) d.NovelToolScope {
 		OwnerSessionID: input.OwnerSessionID,
 		NovelID:        input.NovelID,
 		RunID:          input.RunID,
+		NodeID:         input.NodeID,
+		ExecutionKey:   input.ExecutionKey,
+		SourceBindings: input.SourceBindings,
 	}
 }
 
@@ -361,26 +365,14 @@ func (e *ToolExecutor) ToolExecutionStatus(ctx context.Context, tenantID string,
 		return d.ToolExecutionNotBound
 	}
 	if view.MCPServerID != nil {
-		if e.allowlist == nil && e.mcpPolicy == nil && e.mcpTransport == nil {
+		_, version, err := e.repo.GetToolVersion(ctx, tenantID, view.CurrentVersionID)
+		if err != nil || version == nil || version.ID != view.CurrentVersionID ||
+			version.MCPServerID == nil || *view.MCPServerID != *version.MCPServerID ||
+			view.RemoteToolName == nil || version.RemoteToolName == nil || *view.RemoteToolName != *version.RemoteToolName ||
+			version.SideEffect != view.SideEffect || version.ApprovalRequired != view.ApprovalRequired {
 			return d.ToolExecutionNotBound
 		}
-		if !scope.ValidID(*view.MCPServerID) || view.RemoteToolName == nil || strings.TrimSpace(*view.RemoteToolName) == "" {
-			return d.ToolExecutionNotBound
-		}
-		if view.SideEffect == string(d.SideEffectExternal) && !view.ApprovalRequired {
-			return d.ToolExecutionNotBound
-		}
-		if view.SideEffect != string(d.SideEffectReadOnly) && view.SideEffect != string(d.SideEffectTransactional) && view.SideEffect != string(d.SideEffectExternal) {
-			return d.ToolExecutionNotBound
-		}
-		srv, err := e.repo.GetMCPServer(ctx, tenantID, *view.MCPServerID)
-		if err != nil || srv == nil || srv.DeletedAt != nil || !srv.Enabled || srv.TenantID != tenantID {
-			return d.ToolExecutionNotBound
-		}
-		if !slices.Contains(srv.AllowedMethods, "tools/call") {
-			return d.ToolExecutionNotBound
-		}
-		if e.allowlist != nil && e.allowlist.ValidateEndpoint(srv.Endpoint) != nil {
+		if _, _, err := e.resolveMCPTool(ctx, tenantID, version); err != nil {
 			return d.ToolExecutionNotBound
 		}
 		return d.ToolExecutionAvailable
@@ -490,6 +482,13 @@ func validateToolDocumentWithin(schema json.RawMessage, payload []byte, maxPaylo
 
 // ExecuteTool resolves the exact frozen version, validates arguments and result,
 // then executes the registered read-only handler under the version timeout.
+func (e *ToolExecutor) ValidateArguments(schema, arguments json.RawMessage) error {
+	if err := validateToolDocumentWithin(schema, arguments, maxToolInputPayload); err != nil {
+		return d.ErrToolArgumentsInvalid
+	}
+	return nil
+}
+
 func (e *ToolExecutor) ExecuteTool(ctx context.Context, input d.ToolCallInput) (*d.ToolCallOutput, error) {
 	if e == nil || e.repo == nil || !scope.ValidID(input.TenantID) ||
 		!scope.ValidID(input.ToolVersionID) || !scope.ValidID(input.RunID) ||
@@ -502,14 +501,14 @@ func (e *ToolExecutor) ExecuteTool(ctx context.Context, input d.ToolCallInput) (
 	}
 	if tool == nil || version == nil || tool.TenantID != input.TenantID || version.TenantID != input.TenantID ||
 		version.ID != input.ToolVersionID || version.ToolID != tool.ID || tool.ToolKey != input.ToolKey ||
-		tool.DeletedAt != nil || (input.SideEffect != "" && input.SideEffect != version.SideEffect) {
+		!tool.Enabled || version.TimeoutSeconds < 1 || version.TimeoutSeconds > 120 || tool.DeletedAt != nil || (input.SideEffect != "" && input.SideEffect != version.SideEffect) {
 		return nil, errors.New("agent tool executor: tenant, key or version mismatch")
 	}
 	view := d.ToolView{ToolKey: tool.ToolKey, Enabled: tool.Enabled, CurrentVersionID: version.ID,
 		InputSchema: version.InputSchema, OutputSchema: version.OutputSchema, SideEffect: version.SideEffect,
 		TimeoutSeconds: version.TimeoutSeconds, ApprovalRequired: version.ApprovalRequired,
 		MCPServerID: version.MCPServerID, RemoteToolName: version.RemoteToolName}
-	if e.ToolExecutionStatus(ctx, input.TenantID, view) != d.ToolExecutionAvailable {
+	if version.MCPServerID == nil && e.ToolExecutionStatus(ctx, input.TenantID, view) != d.ToolExecutionAvailable {
 		return nil, errors.New("agent tool executor: no compatible registered handler")
 	}
 	if err := validateToolDocumentWithin(version.InputSchema, input.Arguments, maxToolInputPayload); err != nil {
@@ -548,21 +547,28 @@ func (e *ToolExecutor) ExecuteTool(ctx context.Context, input d.ToolCallInput) (
 	return &d.ToolCallOutput{Success: true, ResultText: string(encoded), ResultHash: hex.EncodeToString(digest[:])}, nil
 }
 
-func (e *ToolExecutor) executeRemoteMCPTool(ctx context.Context, tenantID string, version *d.ToolVersion, rawArgs json.RawMessage) ([]byte, error) {
-	if version.MCPServerID == nil || version.RemoteToolName == nil {
-		return nil, errors.New("agent tool executor: remote MCP metadata missing")
+func (e *ToolExecutor) resolveMCPTool(ctx context.Context, tenantID string, version *d.ToolVersion) (*d.MCPServer, d.MCPToolLimits, error) {
+	if e.allowlist == nil || version.MCPServerID == nil || !scope.ValidID(*version.MCPServerID) ||
+		version.RemoteToolName == nil || version.TenantID != tenantID || version.MCPServerRevision < 1 ||
+		(version.SideEffect == string(d.SideEffectExternal) && !version.ApprovalRequired) {
+		return nil, d.MCPToolLimits{}, errors.New("missing MCP deployment binding")
 	}
 	srv, err := e.repo.GetMCPServer(ctx, tenantID, *version.MCPServerID)
-	if err != nil || srv == nil || srv.DeletedAt != nil || !srv.Enabled || srv.TenantID != tenantID {
-		return nil, errors.New("agent tool executor: mcp server unavailable")
+	if err != nil || srv == nil || srv.ID != *version.MCPServerID || srv.DeletedAt != nil || !srv.Enabled || !srv.CredentialBound ||
+		srv.TenantID != tenantID || srv.Revision != version.MCPServerRevision || !slices.Contains(srv.AllowedMethods, "tools/call") {
+		return nil, d.MCPToolLimits{}, errors.New("MCP server version disabled, unbound or changed")
 	}
-	if !slices.Contains(srv.AllowedMethods, "tools/call") {
-		return nil, errors.New("agent tool executor: tools/call not allowed on mcp server")
+	limits, err := e.allowlist.ToolLimits(srv, *version.RemoteToolName, version.SideEffect)
+	if err != nil {
+		return nil, d.MCPToolLimits{}, err
 	}
-	if e.allowlist != nil {
-		if err := e.allowlist.ValidateEndpoint(srv.Endpoint); err != nil {
-			return nil, err
-		}
+	return srv, limits, nil
+}
+
+func (e *ToolExecutor) executeRemoteMCPTool(ctx context.Context, tenantID string, version *d.ToolVersion, rawArgs json.RawMessage) ([]byte, error) {
+	srv, limits, err := e.resolveMCPTool(ctx, tenantID, version)
+	if err != nil {
+		return nil, err
 	}
 	authHeader, err := resolveMCPServerAuthHeader(srv, e.allowlist)
 	if err != nil {
@@ -582,7 +588,6 @@ func (e *ToolExecutor) executeRemoteMCPTool(ctx context.Context, tenantID string
 	policy := httpguard.Policy{
 		Timeout:      time.Duration(version.TimeoutSeconds) * time.Second,
 		DisableProxy: true,
-		AllowFakeIP:  isDevFakeIPAllowed(),
 		RequireHTTPS: true,
 	}
 	if e.mcpPolicy != nil {
@@ -591,13 +596,25 @@ func (e *ToolExecutor) executeRemoteMCPTool(ctx context.Context, tenantID string
 			policy.Timeout = time.Duration(version.TimeoutSeconds) * time.Second
 		}
 	}
+	leaseID, err := e.repo.AcquireMCPTool(ctx, srv, *version.RemoteToolName, version.TimeoutSeconds, limits)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+		defer cancel()
+		if err := e.repo.ReleaseMCPTool(cleanup, tenantID, leaseID); err != nil {
+			// The hold expires independently. Never replay a completed external call.
+			slog.WarnContext(cleanup, "MCP quota release failed", "server_id", srv.ID, "tool_version_id", version.ID)
+		}
+	}()
 	client := mcpclient.NewStreamableHTTPClientWithPolicy(srv.Endpoint, authHeader, policy)
 	if e.mcpTransport != nil {
 		client.SetTransport(e.mcpTransport)
 	}
 	res, err := client.CallTool(ctx, *version.RemoteToolName, argsMap)
 	if err != nil {
-		return nil, err
+		return nil, errors.New("MCP tool dispatch failed")
 	}
 	return normalizeRemoteToolOutput(res, version.OutputSchema)
 }

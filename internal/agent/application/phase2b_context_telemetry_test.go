@@ -73,7 +73,7 @@ func (r *telemetryMemRepo) AddNodeUsage(_ context.Context, _, nodeID string, inp
 	return nil
 }
 
-func (r *telemetryMemRepo) UpdateRunContextAssembly(_ context.Context, _, runID string, assembly json.RawMessage) error {
+func (r *telemetryMemRepo) UpdateRunContextAssembly(_ context.Context, _, runID, nodeID string, assembly json.RawMessage) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.assemblies == nil {
@@ -158,8 +158,8 @@ func TestSchedulerEvaluatesInputBindings(t *testing.T) {
 	if !strings.Contains(handoff, "主角潜入古城地宫") {
 		t.Fatalf("expected extracted JSON field value in handoff, got: %s", handoff)
 	}
-	if !strings.Contains(handoff, `<upstream_handoff node_key="outline_step"`) {
-		t.Fatalf("expected DependsOn upstream_handoff alongside bound field, got: %s", handoff)
+	if strings.Contains(handoff, `<upstream_handoff node_key="outline_step"`) {
+		t.Fatalf("explicit input binding must exclude unrelated upstream data, got: %s", handoff)
 	}
 }
 

@@ -14,18 +14,21 @@ func (s *Scheduler) emitWorkspaceChangedAfterTool(
 	tenantID, runID, nodeID, toolKey, fallbackNovelID string,
 	rawArgs json.RawMessage,
 	out *d.ToolCallOutput,
-) {
+) error {
 	if s == nil || s.repo == nil || out == nil || !out.Success {
-		return
+		return nil
 	}
 	changes := extractWorkspaceChanges(toolKey, fallbackNovelID, nodeID, rawArgs, out.ResultText)
 	for _, ch := range changes {
 		raw, err := json.Marshal(ch)
 		if err != nil {
-			continue
+			return err
 		}
-		_ = s.appendWorkerEvent(ctx, tenantID, runID, "workspace.changed", raw)
+		if err := s.appendWorkerEvent(ctx, tenantID, runID, "workspace.changed", raw); err != nil {
+			return err
+		}
 	}
+	return nil
 }
 
 func extractWorkspaceChanges(toolKey, fallbackNovelID, nodeID string, rawArgs json.RawMessage, resultText string) []d.WorkspaceChangedPayload {

@@ -74,7 +74,7 @@ func TestCreativeRSIEnforcesBudgetHardStopAndPersistsScores(t *testing.T) {
 
 	initialDraft := strings.Repeat("窗外下雪，主角心里很紧张地走上了台阶。", 24)
 	cp := nodeCheckpoint{UserModel: "gemini-4-hydrogen"}
-	out := sched.runCreativeQualityRSI(
+	out, quality, err := sched.runCreativeQualityRSI(
 		context.Background(),
 		&d.RunJobLease{TenantID: tenantID, RunID: runID, WorkerID: "w1", LeaseEpoch: 1},
 		repo.run,
@@ -85,6 +85,9 @@ func TestCreativeRSIEnforcesBudgetHardStopAndPersistsScores(t *testing.T) {
 		"",
 	)
 
+	if err != nil || quality != "needs_review" {
+		t.Fatalf("unreviewed revision must need review: %s %v", quality, err)
+	}
 	if !strings.Contains(out, "青铜密钥") {
 		t.Fatalf("expected refined draft text after L1 RSI, got: %s", out)
 	}

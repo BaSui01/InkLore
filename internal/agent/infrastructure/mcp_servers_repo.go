@@ -16,6 +16,7 @@ type mcpServerRow struct {
 	Endpoint          string     `gorm:"column:endpoint"`
 	EnvRef            string     `gorm:"column:env_ref"`
 	SecretKind        string     `gorm:"column:secret_kind"`
+	CredentialBound   bool       `gorm:"column:credential_bound"`
 	EncryptedSecret   string     `gorm:"column:encrypted_secret"`
 	SecretFingerprint *string    `gorm:"column:secret_fingerprint"`
 	AllowedMethods    TextArray  `gorm:"column:allowed_methods"`
@@ -43,6 +44,7 @@ func rowToMCPServer(row mcpServerRow) d.MCPServer {
 		EnvRef:            row.EnvRef,
 		SecretKind:        kind,
 		EncryptedSecret:   row.EncryptedSecret,
+		CredentialBound:   row.CredentialBound,
 		SecretFingerprint: fp,
 		AllowedMethods:    row.AllowedMethods,
 		Enabled:           row.Enabled,
@@ -59,7 +61,7 @@ func (r *Repository) GetMCPServer(ctx context.Context, tenantID, id string) (*d.
 	var row mcpServerRow
 	query := `
 		SELECT id, tenant_id, created_at, updated_at, revision, title, endpoint, env_ref,
-		       secret_kind, encrypted_secret, secret_fingerprint, allowed_methods, enabled, deleted_at
+		       secret_kind, encrypted_secret, secret_fingerprint, allowed_methods, enabled, credential_bound, deleted_at
 		FROM agent_mcp_servers
 		WHERE tenant_id = ? AND id = ? AND deleted_at IS NULL
 	`
@@ -84,7 +86,7 @@ func (r *Repository) ListMCPServers(ctx context.Context, tenantID string, query 
 
 	sql := `
 		SELECT id, tenant_id, created_at, updated_at, revision, title, endpoint, env_ref,
-		       secret_kind, encrypted_secret, secret_fingerprint, allowed_methods, enabled, deleted_at
+		       secret_kind, encrypted_secret, secret_fingerprint, allowed_methods, enabled, credential_bound, deleted_at
 		FROM agent_mcp_servers
 		WHERE tenant_id = ? AND deleted_at IS NULL
 	`
@@ -140,10 +142,10 @@ func (r *Repository) CreateMCPServer(ctx context.Context, tenantID string, srv *
 	}
 
 	sql := `
-		INSERT INTO agent_mcp_servers (id, tenant_id, created_at, updated_at, revision, title, endpoint, env_ref, secret_kind, encrypted_secret, secret_fingerprint, allowed_methods, enabled)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO agent_mcp_servers (id, tenant_id, created_at, updated_at, revision, title, endpoint, env_ref, secret_kind, encrypted_secret, secret_fingerprint, allowed_methods, enabled, credential_bound)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`
-	return db.Exec(sql, srv.ID, tenantID, srv.CreatedAt, srv.UpdatedAt, srv.Revision, srv.Title, srv.Endpoint, srv.EnvRef, kind, srv.EncryptedSecret, fp, TextArray(srv.AllowedMethods), srv.Enabled).Error
+	return db.Exec(sql, srv.ID, tenantID, srv.CreatedAt, srv.UpdatedAt, srv.Revision, srv.Title, srv.Endpoint, srv.EnvRef, kind, srv.EncryptedSecret, fp, TextArray(srv.AllowedMethods), srv.Enabled, srv.CredentialBound).Error
 }
 
 func (r *Repository) UpdateMCPServer(ctx context.Context, tenantID string, srv *d.MCPServer, expectedRev int64) error {
@@ -162,10 +164,10 @@ func (r *Repository) UpdateMCPServer(ctx context.Context, tenantID string, srv *
 
 	sql := `
 		UPDATE agent_mcp_servers
-		SET title = ?, endpoint = ?, env_ref = ?, secret_kind = ?, encrypted_secret = ?, secret_fingerprint = ?, allowed_methods = ?, enabled = ?, revision = revision + 1, updated_at = ?
+		SET title = ?, endpoint = ?, env_ref = ?, secret_kind = ?, encrypted_secret = ?, secret_fingerprint = ?, allowed_methods = ?, enabled = ?, credential_bound = ?, revision = revision + 1, updated_at = ?
 		WHERE tenant_id = ? AND id = ? AND revision = ? AND deleted_at IS NULL
 	`
-	res := db.Exec(sql, srv.Title, srv.Endpoint, srv.EnvRef, kind, srv.EncryptedSecret, fp, TextArray(srv.AllowedMethods), srv.Enabled, srv.UpdatedAt, tenantID, srv.ID, expectedRev)
+	res := db.Exec(sql, srv.Title, srv.Endpoint, srv.EnvRef, kind, srv.EncryptedSecret, fp, TextArray(srv.AllowedMethods), srv.Enabled, srv.CredentialBound, srv.UpdatedAt, tenantID, srv.ID, expectedRev)
 	if res.Error != nil {
 		return res.Error
 	}

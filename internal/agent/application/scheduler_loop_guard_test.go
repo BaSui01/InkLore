@@ -200,59 +200,44 @@ func TestLoopGuard_ConsecutiveVsInterleavedAndJSONCanonicalization(t *testing.T)
 	}
 }
 
-func TestScheduler_DynamicUnboundedLoopAutoCompactAndHardBounds(t *testing.T) {
-	t.Run("runs >30 distinct turns freely without premature wrap-up or budget/search notices", func(t *testing.T) {
-		var webVerID string
-		var schedRepo *loopAwareRunRepo
-
-		model := &stubModelGateway{
-			reply: func(call int, in d.ModelGenerateInput) (*d.ModelGenerateOutput, error) {
-				if len(in.Tools) == 0 {
-					t.Fatalf("call %d: unexpected tool-disabled premature synthesis turn", call)
+func TestScheduler_BoundedLoopAutoCompactAndHardBounds(t *testing.T) {
+	for _, tooMany := range []bool{false, true} {
+		t.Run(fmt.Sprintf("tool_limit_batch_%v", tooMany), func(t *testing.T) {
+			var version string
+			model := &stubModelGateway{reply: func(call int, in d.ModelGenerateInput) (*d.ModelGenerateOutput, error) {
+				if call > MaxNodeSteps {
+					t.Fatal("dispatched after deadline")
 				}
-				if strings.TrimSpace(in.ContextText) != "" {
-					t.Fatalf("call %d: expected clean cache-stable ContextText without dynamic notices, got %q", call, in.ContextText)
+				if (call == 6 || call == 11) && !strings.Contains(in.ContextText, "剩余") {
+					t.Fatal("missing replanning checkpoint")
 				}
-				for _, m := range in.StepMessages {
-					if strings.Contains(m.Content, "[System research budget notice]") {
-						t.Fatalf("call %d: unexpected research budget notice in StepMessages", call)
-					}
+				if call == MaxNodeSteps && len(in.Tools) != 0 {
+					t.Fatal("tools exposed on final turn")
 				}
-				if call == 1 {
-					// Even with 25s remaining and 96% budget spent, loop must continue working freely without premature cutoff.
-					b := int64(1000)
-					schedRepo.run.DeadlineAt = time.Now().UTC().Add(25 * time.Second)
-					schedRepo.run.MaxBudgetMicros = &b
+				count := 1
+				if tooMany {
+					count = MaxBatchCalls + 1
 				}
-				if call <= 30 {
-					argsJSON, _ := json.Marshal(map[string]any{"query": fmt.Sprintf("第%d轮独特调研词条", call)})
-					return &d.ModelGenerateOutput{
-						ToolCalls: []d.ToolCall{{
-							InvocationID: fmt.Sprintf("call_%d", call),
-							ToolKey:      "web_research",
-							ToolVersion:  webVerID,
-							Arguments:    argsJSON,
-						}},
-					}, nil
+				out := &d.ModelGenerateOutput{}
+				for i := 0; i < count; i++ {
+					out.ToolCalls = append(out.ToolCalls, d.ToolCall{ToolKey: "web_research", ToolVersion: version, Arguments: json.RawMessage(fmt.Sprintf(`{"query":"search %d %d"}`, call, i))})
 				}
-				final := "已完成 30 轮无固定步数限制的深度检索并整理完整结论。"
-				return &d.ModelGenerateOutput{FinalText: &final}, nil
-			},
-		}
-
-		sched, repo, lease, vID := setupWebResearchSchedulerTest(t, model)
-		schedRepo = repo
-		webVerID = vID
-		repo.node.Checkpoint = json.RawMessage(`{"spent_cost_micros":960}`)
-
-		if err := sched.executeNodeTAO(context.Background(), lease, repo.run, repo.node); err != nil {
-			t.Fatalf("executeNodeTAO failed: %v", err)
-		}
-		if repo.node.Status != d.NodeStatusSucceeded || model.calls != 31 {
-			t.Fatalf("expected 30 tool turns + 1 natural completion without premature cutoff, got status=%s calls=%d code=%v", repo.node.Status, model.calls, repo.node.ErrorCode)
-		}
-	})
-
+				return out, nil
+			}}
+			sched, repo, lease, v := setupWebResearchSchedulerTest(t, model)
+			version = v
+			if err := sched.executeNodeTAO(context.Background(), lease, repo.run, repo.node); err != nil {
+				t.Fatal(err)
+			}
+			want := MaxNodeSteps
+			if tooMany {
+				want = 1
+			}
+			if repo.node.Status != d.NodeStatusFailed || repo.node.ErrorCode == nil || *repo.node.ErrorCode != "agent.max_iterations_exceeded" || model.calls != want || repo.node.Iteration != want-1 {
+				t.Fatalf("unexpected terminal state %v, step %d, calls %d", repo.node.Status, repo.node.Iteration, model.calls)
+			}
+		})
+	}
 	t.Run("mid-loop dynamic semantic auto-compact shrinks trajectory and continues tool execution", func(t *testing.T) {
 		var webVerID string
 		compactionCalls := 0
@@ -414,7 +399,7 @@ func TestScheduler_SubagentDynamicLoopAndHardBounds(t *testing.T) {
 			Revision:         1,
 			DeadlineAt:       deadline,
 		}
-		cpRaw := fmt.Sprintf(`{"definition_key":"orchestrator","spent_cost_micros":%d}`, initialSpent)
+		cpRaw, _ := json.Marshal(nodeCheckpoint{DefinitionKey: "orchestrator", SpentCostMicros: initialSpent, Delegates: testDelegates(t, gov, tenantID, "orchestrator", []string{webVerID})})
 		node := d.AgentRunNode{
 			ID:                  nodeID,
 			TenantID:            tenantID,
@@ -453,11 +438,11 @@ func TestScheduler_SubagentDynamicLoopAndHardBounds(t *testing.T) {
 					return &d.ModelGenerateOutput{FinalText: &final}, nil
 				}
 
-				if len(in.Tools) == 0 {
-					t.Fatal("subagent must not receive premature tool-disabled wrap-up turn")
+				if len(in.Tools) == 0 && subTurn != MaxNodeSteps-1 {
+					t.Fatal("subagent was not granted the frozen tool")
 				}
-				if strings.TrimSpace(in.ContextText) != "" {
-					t.Fatalf("expected clean subagent ContextText without budget notices, got %q", in.ContextText)
+				if (subTurn == 5 || subTurn == 10) && !strings.Contains(in.ContextText, "剩余") {
+					t.Fatal("missing subagent replanning")
 				}
 				subTurn++
 				if subTurn <= targetTurns {
@@ -503,16 +488,16 @@ func TestScheduler_SubagentDynamicLoopAndHardBounds(t *testing.T) {
 		return nil
 	}
 
-	// 1. Subagent runs 18 distinct turns freely even at 96% budget without premature wrap-up or search notices.
+	// 1. Subagent uses the same final synthesis step as the lead.
 	budget := int64(1000)
-	sched1, repo1, lease1, node1, _, getRes1 := setupSubagentEnv(t, &budget, 960, time.Now().UTC().Add(10*time.Minute), 18, "已完成 18 轮无限制专员考据。")
+	sched1, repo1, lease1, node1, _, getRes1 := setupSubagentEnv(t, &budget, 960, time.Now().UTC().Add(10*time.Minute), 14, "已完成专员考据。")
 	if err := sched1.executeNodeTAO(context.Background(), lease1, repo1.run, repo1.node); err != nil {
 		t.Fatalf("executeNodeTAO failed: %v", err)
 	}
-	unboundedRes := getRes1()
-	unboundedNode := latestSubNode(repo1, node1.ID)
-	if !strings.Contains(unboundedRes, "已完成 18 轮无限制专员考据。") || unboundedNode == nil || unboundedNode.Status != d.NodeStatusSucceeded {
-		t.Fatalf("expected unbounded 18-turn subagent at 96%% budget to succeed naturally, got res=%s node=%+v", unboundedRes, unboundedNode)
+	boundedRes := getRes1()
+	boundedNode := latestSubNode(repo1, node1.ID)
+	if !strings.Contains(boundedRes, "已完成专员考据。") || boundedNode == nil || boundedNode.Status != d.NodeStatusSucceeded {
+		t.Fatalf("expected bounded 15-turn subagent at 96%% budget to succeed naturally, got res=%s node=%+v", boundedRes, boundedNode)
 	}
 
 	// 2. Subagent stops cleanly with agent.budget_exceeded ONLY when hard 100% MaxBudgetMicros is hit.
@@ -526,12 +511,15 @@ func TestScheduler_SubagentDynamicLoopAndHardBounds(t *testing.T) {
 		lease2,
 		repo2.run,
 		node2,
-		nodeCheckpoint{DefinitionKey: "orchestrator", SpentCostMicros: 1000},
+		decodeTestCheckpoint(t, node2),
 		d.ToolCall{InvocationID: "del_budget", ToolKey: d.SubagentDelegationToolKey, ToolVersion: delVerID, Arguments: delArgs},
 		nil,
 	)
 	if err != nil {
 		t.Fatalf("executeSubagentDelegation returned error: %v", err)
+	}
+	if failOut.Success {
+		t.Fatal("failed delegate marked successful")
 	}
 	failRes := failOut.ResultText
 	failSubNode := latestSubNode(repo2, node2.ID)
@@ -553,7 +541,7 @@ func TestScheduler_SubagentDynamicLoopAndHardBounds(t *testing.T) {
 	spend.Store(100)
 	delArgs3, _ := json.Marshal(map[string]any{"agent_key": "worldbuilder", "task_prompt": "累计花费校验"})
 	okOut, err := sched3.executeSubagentDelegation(context.Background(), lease3, repo3.run, node3,
-		nodeCheckpoint{DefinitionKey: "orchestrator", SpentCostMicros: 100},
+		decodeTestCheckpoint(t, node3),
 		d.ToolCall{InvocationID: "del_spend", ToolKey: d.SubagentDelegationToolKey, ToolVersion: delVerID3, Arguments: delArgs3},
 		spend)
 	if err != nil || okOut == nil || !okOut.Success {
@@ -628,4 +616,12 @@ func TestCompactStepMessagesLocalDigest_PreservesMultiWaveQueries(t *testing.T) 
 	if !strings.Contains(wave2[1].Content, "阶段考据-1") || !strings.Contains(wave2[1].Content, "阶段考据-9") {
 		t.Fatalf("expected multi-wave queries preserved in digest, got %s", wave2[1].Content)
 	}
+}
+
+func decodeTestCheckpoint(t *testing.T, n d.AgentRunNode) nodeCheckpoint {
+	var cp nodeCheckpoint
+	if err := json.Unmarshal(n.Checkpoint, &cp); err != nil {
+		t.Fatal(err)
+	}
+	return cp
 }

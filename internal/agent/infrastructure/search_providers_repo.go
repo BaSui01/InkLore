@@ -239,7 +239,7 @@ func SealSearchAPIKeys(tenantID string, rawKeys []string) (string, int, []string
 	if err != nil {
 		return "", 0, nil, err
 	}
-	ciphertext, _, err := EncryptMCPServerSecret(tenantID, string(payload))
+	ciphertext, _, err := sealAgentSecret([]byte("tenant:"+strings.TrimSpace(tenantID)), string(payload))
 	if err != nil {
 		return "", 0, nil, err
 	}
@@ -251,7 +251,7 @@ func UnsealSearchAPIKeys(tenantID, ciphertext string) ([]string, error) {
 	if strings.TrimSpace(ciphertext) == "" {
 		return nil, nil
 	}
-	plain, err := DecryptMCPServerSecretForTenant(tenantID, ciphertext)
+	plain, err := openAgentSecret([]byte("tenant:"+strings.TrimSpace(tenantID)), ciphertext)
 	if err != nil {
 		return nil, err
 	}

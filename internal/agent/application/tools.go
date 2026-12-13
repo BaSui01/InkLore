@@ -149,10 +149,9 @@ func (s *GovernanceService) CreateTool(ctx context.Context, p identity.Principal
 	if err := d.ValidateTool(input.ToolKey, input.Title, input.InputSchema, input.OutputSchema, input.SideEffect, input.ApprovalRequired, input.TimeoutSeconds, input.MCPServerID, input.RemoteToolName); err != nil {
 		return nil, err
 	}
-	if input.MCPServerID != nil {
-		if _, err := s.repo.GetMCPServer(ctx, p.TenantID, strings.TrimSpace(*input.MCPServerID)); err != nil {
-			return nil, err
-		}
+	revision, bindErr := s.mcpToolRevision(ctx, p.TenantID, input.MCPServerID, input.RemoteToolName, input.SideEffect)
+	if bindErr != nil {
+		return nil, bindErr
 	}
 
 	now := time.Now().UTC()
@@ -170,19 +169,20 @@ func (s *GovernanceService) CreateTool(ctx context.Context, p identity.Principal
 		CurrentVersionID: &verID,
 	}
 	ver := &d.ToolVersion{
-		ID:               verID,
-		TenantID:         p.TenantID,
-		CreatedAt:        now,
-		UpdatedAt:        now,
-		ToolID:           toolID,
-		Version:          1,
-		InputSchema:      input.InputSchema,
-		OutputSchema:     input.OutputSchema,
-		SideEffect:       input.SideEffect,
-		ApprovalRequired: input.ApprovalRequired,
-		TimeoutSeconds:   input.TimeoutSeconds,
-		MCPServerID:      input.MCPServerID,
-		RemoteToolName:   input.RemoteToolName,
+		ID:                verID,
+		TenantID:          p.TenantID,
+		CreatedAt:         now,
+		UpdatedAt:         now,
+		ToolID:            toolID,
+		Version:           1,
+		InputSchema:       input.InputSchema,
+		OutputSchema:      input.OutputSchema,
+		SideEffect:        input.SideEffect,
+		ApprovalRequired:  input.ApprovalRequired,
+		TimeoutSeconds:    input.TimeoutSeconds,
+		MCPServerID:       input.MCPServerID,
+		MCPServerRevision: revision,
+		RemoteToolName:    input.RemoteToolName,
 	}
 	if err := s.manager.Within(ctx, func(txctx context.Context) error {
 		return s.repo.CreateTool(txctx, p.TenantID, tool, ver)
@@ -226,10 +226,9 @@ func (s *GovernanceService) UpdateTool(ctx context.Context, p identity.Principal
 	if err := d.ValidateTool(input.ToolKey, input.Title, input.InputSchema, input.OutputSchema, input.SideEffect, input.ApprovalRequired, input.TimeoutSeconds, input.MCPServerID, input.RemoteToolName); err != nil {
 		return nil, err
 	}
-	if input.MCPServerID != nil {
-		if _, err := s.repo.GetMCPServer(ctx, p.TenantID, strings.TrimSpace(*input.MCPServerID)); err != nil {
-			return nil, err
-		}
+	revision, bindErr := s.mcpToolRevision(ctx, p.TenantID, input.MCPServerID, input.RemoteToolName, input.SideEffect)
+	if bindErr != nil {
+		return nil, bindErr
 	}
 
 	var out *d.ToolView
@@ -244,19 +243,20 @@ func (s *GovernanceService) UpdateTool(ctx context.Context, p identity.Principal
 		now := time.Now().UTC()
 		verID := uuid.NewString()
 		ver := &d.ToolVersion{
-			ID:               verID,
-			TenantID:         p.TenantID,
-			CreatedAt:        now,
-			UpdatedAt:        now,
-			ToolID:           curTool.ID,
-			Version:          curVer.Version + 1,
-			InputSchema:      input.InputSchema,
-			OutputSchema:     input.OutputSchema,
-			SideEffect:       input.SideEffect,
-			ApprovalRequired: input.ApprovalRequired,
-			TimeoutSeconds:   input.TimeoutSeconds,
-			MCPServerID:      input.MCPServerID,
-			RemoteToolName:   input.RemoteToolName,
+			ID:                verID,
+			TenantID:          p.TenantID,
+			CreatedAt:         now,
+			UpdatedAt:         now,
+			ToolID:            curTool.ID,
+			Version:           curVer.Version + 1,
+			InputSchema:       input.InputSchema,
+			OutputSchema:      input.OutputSchema,
+			SideEffect:        input.SideEffect,
+			ApprovalRequired:  input.ApprovalRequired,
+			TimeoutSeconds:    input.TimeoutSeconds,
+			MCPServerID:       input.MCPServerID,
+			MCPServerRevision: revision,
+			RemoteToolName:    input.RemoteToolName,
 		}
 		curTool.Title = input.Title
 		curTool.Enabled = input.Enabled
@@ -291,4 +291,21 @@ func (s *GovernanceService) UpdateTool(ctx context.Context, p identity.Principal
 		return nil, err
 	}
 	return out, nil
+}
+
+func (s *GovernanceService) mcpToolRevision(ctx context.Context, tenantID string, serverID, remoteName *string, sideEffect string) (int64, error) {
+	if serverID == nil {
+		return 0, nil
+	}
+	srv, err := s.repo.GetMCPServer(ctx, tenantID, strings.TrimSpace(*serverID))
+	if err != nil {
+		return 0, err
+	}
+	if srv == nil || !srv.CredentialBound || srv.Revision < 1 || srv.TenantID != tenantID || remoteName == nil {
+		return 0, d.ErrInvalidConfiguration(map[string]any{"reason": "MCP server requires a current credential binding"})
+	}
+	if _, err := s.allowlist.ToolLimits(srv, *remoteName, sideEffect); err != nil {
+		return 0, d.ErrInvalidConfiguration(map[string]any{"reason": "MCP tool or side effect denied by deployment"})
+	}
+	return srv.Revision, nil
 }

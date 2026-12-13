@@ -190,19 +190,20 @@ type AgentTool struct {
 
 // ToolVersion is an immutable version of a tool.
 type ToolVersion struct {
-	ID               string          `json:"id"`
-	TenantID         string          `json:"tenant_id"`
-	CreatedAt        time.Time       `json:"created_at"`
-	UpdatedAt        time.Time       `json:"updated_at"`
-	ToolID           string          `json:"tool_id"`
-	Version          int             `json:"version"`
-	InputSchema      json.RawMessage `json:"input_schema"`
-	OutputSchema     json.RawMessage `json:"output_schema"`
-	SideEffect       string          `json:"side_effect"`
-	ApprovalRequired bool            `json:"approval_required"`
-	TimeoutSeconds   int             `json:"timeout_seconds"`
-	MCPServerID      *string         `json:"mcp_server_id,omitempty"`
-	RemoteToolName   *string         `json:"remote_tool_name,omitempty"`
+	ID                string          `json:"id"`
+	TenantID          string          `json:"tenant_id"`
+	CreatedAt         time.Time       `json:"created_at"`
+	UpdatedAt         time.Time       `json:"updated_at"`
+	ToolID            string          `json:"tool_id"`
+	Version           int             `json:"version"`
+	InputSchema       json.RawMessage `json:"input_schema"`
+	OutputSchema      json.RawMessage `json:"output_schema"`
+	SideEffect        string          `json:"side_effect"`
+	ApprovalRequired  bool            `json:"approval_required"`
+	TimeoutSeconds    int             `json:"timeout_seconds"`
+	MCPServerID       *string         `json:"mcp_server_id,omitempty"`
+	MCPServerRevision int64           `json:"-"`
+	RemoteToolName    *string         `json:"remote_tool_name,omitempty"`
 	// Description is model-facing guidance (e.g. a remote MCP tool's own
 	// description); it is frozen with the version and not part of the API.
 	Description string `json:"-"`
@@ -256,6 +257,7 @@ type MCPServer struct {
 	EnvRef            string     `json:"env_ref"`
 	SecretKind        string     `json:"secret_kind"`
 	EncryptedSecret   string     `json:"-"`
+	CredentialBound   bool       `json:"-"`
 	SecretFingerprint string     `json:"secret_fingerprint,omitempty"`
 	AllowedMethods    []string   `json:"allowed_methods"`
 	Enabled           bool       `json:"enabled"`
@@ -282,7 +284,7 @@ type MCPServerView struct {
 const (
 	SubagentDelegationToolKey      = "delegate_subagent"
 	SubagentDelegationInputSchema  = `{"type":"object","additionalProperties":false,"properties":{"agent_key":{"type":"string","minLength":1,"maxLength":80},"task_prompt":{"type":"string","minLength":1,"maxLength":4000},"context_summary":{"type":"string","maxLength":4000}},"required":["agent_key","task_prompt"]}`
-	SubagentDelegationOutputSchema = `{"type":"object","additionalProperties":false,"properties":{"ok":{"type":"boolean"},"agent_key":{"type":"string"},"agent_title":{"type":"string"},"sub_node_id":{"type":"string"},"model_used":{"type":"string"},"reasoning_effort":{"type":"string"},"summary":{"type":"string"},"message":{"type":"string"}},"required":["ok","agent_key","summary"]}`
+	SubagentDelegationOutputSchema = `{"type":"object","additionalProperties":false,"properties":{"status":{"type":"string","enum":["succeeded","failed","blocked","cancelled","unknown"]},"agent_key":{"type":"string"},"sub_node_id":{"type":"string"},"artifact_id":{"type":"string"},"model_used":{"type":"string"},"summary":{"type":"string"},"error_code":{"type":"string"},"skipped_duplicate":{"type":"boolean"}},"required":["status","agent_key"]}`
 
 	// SubagentListToolKey is the builtin orchestration tool enabling a lead node to inspect available specialist subagents.
 	SubagentListToolKey      = "list_subagents"

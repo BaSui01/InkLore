@@ -20,6 +20,8 @@ type RunJobLease struct {
 
 // JobsPort defines the boundary to platform_jobs for agent run scheduling.
 type JobsPort interface {
+	WatchRunJobCancellation(*RunJobLease) (<-chan struct{}, func())
+	RunJobCancelled(context.Context, *RunJobLease) (bool, error)
 	WithRunJobLease(context.Context, *RunJobLease, func(context.Context) error) error
 	LockRunJobCommand(context.Context, string, string) error
 	EnqueueRunJob(ctx context.Context, p identity.Principal, runID string) (string, error)
@@ -49,6 +51,7 @@ type ModelMessage struct {
 
 // ModelGenerateInput is the input for Think phase model generation.
 type ModelGenerateInput struct {
+	OnTextChunk         func(string) error `json:"-"`
 	ExecutionKey        string
 	TenantID            string
 	OwnerUserID         string
@@ -99,6 +102,7 @@ type ModelGenerateOutput struct {
 
 // ModelGatewayPort defines the boundary for invoking LLM models.
 type ModelGatewayPort interface {
+	InputBudget(ctx context.Context, tenantID, policyVersionID, model string) (int, error)
 	Generate(ctx context.Context, input ModelGenerateInput) (*ModelGenerateOutput, error)
 	ResolvePolicy(ctx context.Context, tenantID, taskKey string) (string, error)
 	// RecordPolicyVersionReference pins a frozen policy version on the
@@ -129,6 +133,7 @@ type ModelUsageSweepPort interface {
 
 // ToolCallInput is the input for Act phase tool execution.
 type ToolCallInput struct {
+	SourceBindings []AgentContextSource
 	TenantID       string
 	OwnerUserID    string
 	OwnerSessionID string
@@ -154,6 +159,7 @@ type ToolCallOutput struct {
 
 // ToolExecutionPort defines the boundary for executing tools.
 type ToolExecutionPort interface {
+	ValidateArguments(schema, arguments json.RawMessage) error
 	ExecuteTool(ctx context.Context, input ToolCallInput) (*ToolCallOutput, error)
 }
 
@@ -214,7 +220,7 @@ type RunRepository interface {
 	ListRunsByOwner(ctx context.Context, tenantID, ownerID, status string, query ListQuery) ([]RunSummaryView, *string, bool, error)
 	ListAuditRuns(ctx context.Context, tenantID string, query ListQuery) ([]AuditRunRecord, bool, error)
 	GetAuditRun(ctx context.Context, tenantID, runID string) (*AuditRunRecord, error)
-	CountActiveRunsByOwner(ctx context.Context, tenantID, ownerID string) (int, error)
+	LockAndCountActiveRunsByOwner(ctx context.Context, tenantID, ownerID string) (int, error)
 	UpdateRunStatus(ctx context.Context, tenantID, runID string, expectedRev int64, newStatus RunStatus) (*AgentRun, error)
 	BindRunNovel(ctx context.Context, tenantID, runID, novelID string) error
 	AppendUsageReceipt(ctx context.Context, tenantID, runID string, expectedRev int64, receiptID string) error
@@ -236,20 +242,25 @@ type RunRepository interface {
 	CreateExecution(ctx context.Context, tenantID string, exec *AgentExecution) error
 	GetExecutionByKey(ctx context.Context, tenantID, executionKey string) (*AgentExecution, error)
 	GetExecutionByID(ctx context.Context, tenantID, executionID string) (*AgentExecution, error)
+	DispatchExecution(ctx context.Context, tenantID, execID string, epoch, fence int64) error
 	UpdateExecution(ctx context.Context, tenantID, execID string, status ExecutionStatus, resultFileID *string, resultHash *string, receipt *string, errCode *string) error
 
 	// Approvals
 	CreateApproval(ctx context.Context, tenantID string, app *AgentApproval) error
 	GetApproval(ctx context.Context, tenantID, approvalID string) (*AgentApproval, *AgentExecution, error)
 	ListPendingApprovals(ctx context.Context, tenantID, ownerID string, query ListQuery) ([]ApprovalView, *string, bool, error)
-	ConsumeApproval(ctx context.Context, tenantID, approvalID string, expectedRev int64, reason string) error
-	RejectApproval(ctx context.Context, tenantID, approvalID string, expectedRev int64, reason string) error
-	CancelApproval(ctx context.Context, tenantID, approvalID string, expectedRev int64, reason string) error
+	DecideApproval(ctx context.Context, approval *AgentApproval, actor string, target ApprovalStatus, reason string) (*AgentApproval, error)
+	NextApprovalExpiry(ctx context.Context, tenantID, runID string) (*time.Time, error)
+	CloseApprovals(ctx context.Context, tenantID, runID string) ([]AgentApproval, error)
 
 	// Artifacts
+	ArtifactIDs(ctx context.Context, tenantID, runID string) ([]string, error)
 	CreateArtifact(ctx context.Context, tenantID string, art *AgentArtifact) error
 	GetArtifact(ctx context.Context, tenantID, artifactID string) (*AgentArtifact, error)
 	ListArtifacts(ctx context.Context, tenantID, runID string, query ListQuery) ([]ArtifactView, *string, bool, error)
+
+	SaveToolResult(ctx context.Context, run *AgentRun, nodeID, versionID, body string) (string, error)
+	ReadToolResult(ctx context.Context, run *AgentRun, nodeID, ref string) (versionID, body string, err error)
 
 	// Context Sources
 	SaveContextSources(ctx context.Context, tenantID string, sources []AgentContextSource) error
@@ -269,12 +280,16 @@ type SubagentNodeRepository interface {
 // RunTelemetryRepository persists per-node token/cost attribution, context breakdown, and RSI metrics.
 type RunTelemetryRepository interface {
 	AddNodeUsage(ctx context.Context, tenantID, nodeID string, inputTokens, outputTokens, costMicros int64, modelUsed string) error
-	UpdateRunContextAssembly(ctx context.Context, tenantID, runID string, assembly json.RawMessage) error
+	UpdateRunContextAssembly(ctx context.Context, tenantID, runID, nodeID string, assembly json.RawMessage) error
 	UpdateNodeRSI(ctx context.Context, tenantID, nodeID string, rounds int, scores json.RawMessage) error
 }
 
 // ContextCompileInput carries scope and token budget for layered workspace context assembly.
 type ContextCompileInput struct {
+	SourceRevision int64
+	SourceHash     string
+	MaxTokens      int
+	Model          string
 	TenantID       string
 	OwnerUserID    string
 	OwnerSessionID string
@@ -289,6 +304,7 @@ type ContextCompileInput struct {
 
 // ContextCompileResult contains the compiled multi-layer prompt context and redacted metadata breakdown.
 type ContextCompileResult struct {
+	Sources     []AgentContextSource
 	ContextText string          `json:"context_text"`
 	Assembly    json.RawMessage `json:"assembly"`
 }

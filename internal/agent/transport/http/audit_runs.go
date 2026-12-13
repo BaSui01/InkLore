@@ -107,10 +107,33 @@ func (h *Handler) getAuditRunDetail(c *gin.Context) {
 	if !ok {
 		return
 	}
-	view, err := h.Runs.GetAuditRunDetail(c.Request.Context(), p, c.Param("run_id"))
+	id := c.Param("run_id")
+	page, err := parsePagination(c)
 	if err != nil {
 		response.Fail(c, err)
 		return
+	}
+	filter, _ := json.Marshal(map[string]string{"run_id": id})
+	binding := cursor.Binding{TenantID: p.TenantID, ActorID: p.UserID, Audience: p.Audience, PermissionRevision: p.MembershipRevision, Operation: "agent_get_audit_run_detail", Sort: "seq_asc", Filters: filter}
+	query := d.AuditEventQuery{Limit: page.Limit}
+	if page.BeforeID != "" {
+		if err := h.Cursor.Decode(page.BeforeID, binding, &query); err != nil {
+			response.Fail(c, err)
+			return
+		}
+	}
+	view, err := h.Runs.GetAuditRunDetail(c.Request.Context(), p, id, query)
+	if err != nil {
+		response.Fail(c, err)
+		return
+	}
+	if view.HasMore && len(view.Events) > 0 {
+		next, err := h.Cursor.Encode(binding, d.AuditEventQuery{AfterSeq: view.Events[len(view.Events)-1].Seq})
+		if err != nil {
+			response.Fail(c, err)
+			return
+		}
+		view.NextCursor = &next
 	}
 	response.OK(c, 200, view)
 }

@@ -86,7 +86,7 @@ func authorizeRunOperator(p identity.Principal) error {
 	return d.ErrForbidden()
 }
 
-func (s *RunService) GetAuditRunDetail(ctx context.Context, p identity.Principal, id string) (*d.AuditRunDetailView, error) {
+func (s *RunService) GetAuditRunDetail(ctx context.Context, p identity.Principal, id string, query d.AuditEventQuery) (*d.AuditRunDetailView, error) {
 	if err := authorizeRunAudit(p); err != nil {
 		return nil, err
 	}
@@ -95,22 +95,12 @@ func (s *RunService) GetAuditRunDetail(ctx context.Context, p identity.Principal
 	}
 	detailRepo, ok := s.repo.(d.AuditRunDetailRepository)
 	if !ok {
-		rec, err := s.repo.GetAuditRun(ctx, p.TenantID, id)
-		if err != nil {
-			return nil, err
-		}
-		view, err := s.auditView(ctx, p.TenantID, *rec)
-		if err != nil {
-			return nil, err
-		}
-		return &d.AuditRunDetailView{
-			Run:          view,
-			ReceiptCount: len(rec.ReceiptIDs),
-			Nodes:        []d.AuditRunNodeSummary{},
-			Events:       []d.AuditRunEventSummary{},
-		}, nil
+		return nil, errors.New("agent run audit: detail reader unavailable")
 	}
-	rec, err := detailRepo.GetAuditRunDetail(ctx, p.TenantID, id)
+	if query.AfterSeq < 0 || query.Limit < 1 || query.Limit > 100 {
+		return nil, d.ErrCursorInvalid()
+	}
+	rec, err := detailRepo.GetAuditRunDetail(ctx, p.TenantID, id, query)
 	if err != nil {
 		return nil, err
 	}
@@ -124,6 +114,7 @@ func (s *RunService) GetAuditRunDetail(ctx context.Context, p identity.Principal
 		ReceiptCount:    len(rec.Run.ReceiptIDs),
 		Nodes:           rec.Nodes,
 		Events:          rec.Events,
+		Artifacts:       rec.Artifacts, Executions: rec.Executions, HasMore: rec.HasMore,
 	}, nil
 }
 

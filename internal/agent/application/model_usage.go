@@ -47,10 +47,8 @@ func (s *Scheduler) recordModelUsage(ctx context.Context, tenantID, runID, nodeI
 				}
 			}
 		}
-		// Skip noisy 0-token/0-cost empty usage events from interrupted stubs.
-		if output.InputTokens == 0 && output.OutputTokens == 0 && output.CostMicros == 0 {
-			return nil
-		}
+		// A zero-cost settlement is still a durable attempt. Consumers need
+		// to distinguish a refunded failure from a missing accounting event.
 		payload, err := json.Marshal(d.UsageUpdatedPayload{
 			NodeID:       nodeID,
 			NodeKey:      nodeKey,

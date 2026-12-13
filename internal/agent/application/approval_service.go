@@ -37,8 +37,8 @@ func NewApprovalService(
 	if runs == nil {
 		return nil, errors.New("agent approval service: run service required")
 	}
-	if manager == nil {
-		return nil, errors.New("agent approval service: uow manager required")
+	if manager == nil || jobs == nil {
+		return nil, errors.New("agent approval service: jobs and uow manager required")
 	}
 	return &ApprovalService{
 		repo:      repo,
@@ -131,293 +131,243 @@ func (s *ApprovalService) GetApproval(ctx context.Context, p identity.Principal,
 	}, nil
 }
 
-// Approve consumes a pending approval in a single CAS transaction and resumes the run.
-func (s *ApprovalService) Approve(
-	ctx context.Context,
-	p identity.Principal,
-	approvalID string,
-	in d.ApprovalDecisionInput,
-	idempotencyKey string,
-) (*d.ApprovalView, error) {
+func (s *ApprovalService) Approve(ctx context.Context, p identity.Principal, id string, in d.ApprovalDecisionInput, _ string) (*d.ApprovalView, error) {
+	return s.decide(ctx, p, id, in, d.ApprovalStatusConsumed)
+}
+
+func (s *ApprovalService) Reject(ctx context.Context, p identity.Principal, id string, in d.ApprovalDecisionInput, _ string) (*d.ApprovalView, error) {
+	return s.decide(ctx, p, id, in, d.ApprovalStatusRejected)
+}
+
+func (s *ApprovalService) decide(ctx context.Context, p identity.Principal, id string, in d.ApprovalDecisionInput, target d.ApprovalStatus) (*d.ApprovalView, error) {
 	if err := s.AuthorizeCreator(p); err != nil {
 		return nil, err
 	}
-	if !scope.ValidID(approvalID) {
+	if !scope.ValidID(id) {
 		return nil, d.ErrValidationFailed(map[string]any{"reason": "invalid approval_id"})
 	}
-
-	app, exec, err := s.repo.GetApproval(ctx, p.TenantID, approvalID)
+	app, _, err := s.repo.GetApproval(ctx, p.TenantID, id)
 	if err != nil {
 		return nil, err
 	}
-	if app.OwnerUserID != p.UserID {
+	if app.TenantID != p.TenantID || app.OwnerUserID != p.UserID {
 		return nil, d.ErrNotFound()
 	}
-
-	// Invariant: once not pending, cannot be approved
+	if err = s.runs.AuthorizeRun(ctx, p, app.RunID); err != nil {
+		return nil, err
+	}
+	if app.Status == d.ApprovalStatusExpired {
+		return nil, d.ErrApprovalExpired(nil)
+	}
 	if app.Status != d.ApprovalStatusPending {
-		if app.Status == d.ApprovalStatusConsumed {
-			return nil, d.ErrApprovalConsumed(map[string]any{"status": app.Status})
-		}
-		if app.Status == d.ApprovalStatusExpired {
-			return nil, d.ErrApprovalExpired(map[string]any{"status": app.Status})
-		}
-		return nil, d.ErrApprovalConsumed(map[string]any{"status": app.Status})
+		return nil, d.ErrApprovalConsumed(nil)
 	}
-
-	// Expiry check (PG now() / server time)
-	now := time.Now().UTC()
-	if now.After(app.ExpiresAt) {
-		_ = s.manager.Within(ctx, func(tx context.Context) error {
-			return s.repo.CancelApproval(tx, p.TenantID, approvalID, app.Revision, "expired")
-		})
-		return nil, d.ErrApprovalExpired(map[string]any{"expires_at": app.ExpiresAt})
-	}
-
-	// Revision check
-	if in.ExpectedRevision > 0 && in.ExpectedRevision != app.Revision {
-		return nil, d.ErrVersionConflict(map[string]any{
-			"current_revision":  app.Revision,
-			"expected_revision": in.ExpectedRevision,
-		})
-	}
-
-	// Arguments hash check
-	if in.ArgumentsHash != "" && in.ArgumentsHash != app.ArgumentsHash {
-		return nil, d.ErrApprovalBindingMismatch(map[string]any{
-			"expected_hash": app.ArgumentsHash,
-			"provided_hash": in.ArgumentsHash,
-		})
-	}
-
-	// Source revision check & verification
-	run, err := s.repo.GetRunOnly(ctx, p.TenantID, app.RunID)
+	binding, err := s.repo.GetRunOnly(ctx, p.TenantID, app.RunID)
 	if err != nil {
 		return nil, err
 	}
-
-	sourceUnchanged := true
-	if s.resources != nil && run.ResourceID != nil && run.ResourceType != nil {
-		resRef := &d.ResourceRef{
-			ResourceID:     *run.ResourceID,
-			ResourceType:   *run.ResourceType,
-			SourceRevision: app.SourceRevision,
-			NovelID:        run.NovelID,
-			SourceHash:     run.SourceHash,
-		}
-		expectedHash := ""
-		if run.SourceHash != nil {
-			expectedHash = *run.SourceHash
-		}
-		unchanged, err := s.resources.VerifySourceUnchanged(ctx, p, run.TaskKind, resRef, app.SourceRevision, expectedHash)
-		if err != nil {
-			return nil, err
-		}
-		if !unchanged {
-			sourceUnchanged = false
-		}
-	} else if in.SourceRevision > 0 && in.SourceRevision != app.SourceRevision {
-		sourceUnchanged = false
-	}
-
-	// If source changed, execute committed error: cancel ticket, fail node and run, return 409
-	if !sourceUnchanged {
-		if cleanupErr := s.manager.Within(ctx, func(tx context.Context) error {
-			if err := s.repo.CancelApproval(tx, p.TenantID, approvalID, app.Revision, "source_changed"); err != nil {
-				return err
-			}
-			node, err := s.repo.GetNodeByID(tx, p.TenantID, app.RunID, app.NodeID)
-			if err != nil {
-				return err
-			}
-			if err := s.repo.UpdateNodeStatus(tx, p.TenantID, node.ID, node.Revision, d.NodeStatusFailed); err != nil {
-				return err
-			}
-			_, err = s.runs.Terminate(tx, p.TenantID, app.RunID, run.Revision, d.RunStatusFailed, "", "agent.approval_source_changed", false, nil)
-			return err
-		}); cleanupErr != nil {
-			return nil, cleanupErr
-		}
-		return nil, d.ErrApprovalSourceChanged(map[string]any{
-			"approval_id":     approvalID,
-			"source_revision": app.SourceRevision,
-		})
-	}
-
-	// Single CAS transaction:
-	// 1. Consume approval (pending -> consumed)
-	// 2. Resume node (waiting_approval -> ready with continuation 'act')
-	// 3. Emit node.updated event
-	// 4. If run is waiting_approval, restore run to running
-	// 5. Wake platform job
+	var committed error
 	err = s.manager.Within(ctx, func(tx context.Context) error {
-		if err := s.repo.ConsumeApproval(tx, p.TenantID, approvalID, app.Revision, in.Reason); err != nil {
+		// Job → Run → ticket. Use the same lock order as cancellation and
+		// worker completion, including while other nodes are still active.
+		if err := s.jobs.LockRunJobCommand(tx, p.TenantID, binding.PlatformJobID); err != nil {
 			return err
 		}
-
+		run, err := s.repo.LockRun(tx, p.TenantID, app.RunID)
+		if err != nil {
+			return err
+		}
+		if run.OwnerUserID != p.UserID || run.PlatformJobID != binding.PlatformJobID {
+			return d.ErrNotFound()
+		}
+		if run.Status != d.RunStatusWaitingApproval && run.Status != d.RunStatusRunning {
+			return d.ErrApprovalConsumed(nil)
+		}
+		app, exec, err := s.repo.GetApproval(tx, p.TenantID, id)
+		if err != nil {
+			return err
+		}
+		if app.RunID != run.ID || app.OwnerUserID != p.UserID {
+			return d.ErrNotFound()
+		}
+		if app.Status == d.ApprovalStatusExpired {
+			return d.ErrApprovalExpired(nil)
+		}
+		if app.Status != d.ApprovalStatusPending {
+			return d.ErrApprovalConsumed(nil)
+		}
+		now, err := s.repo.DatabaseTime(tx)
+		if err != nil {
+			return err
+		}
+		fail := func(code string, public error) error {
+			_, err := s.runs.Terminate(tx, p.TenantID, run.ID, run.Revision, d.RunStatusFailed, "", code, false, nil)
+			if err == nil {
+				committed = public
+			}
+			return err
+		}
+		expire := func() error {
+			return fail("agent.approval_expired", d.ErrApprovalExpired(map[string]any{"expires_at": app.ExpiresAt}))
+		}
+		if !app.ExpiresAt.After(now) || !run.DeadlineAt.After(now) {
+			return expire()
+		}
+		if in.ExpectedRevision != app.Revision {
+			return d.ErrVersionConflict(map[string]any{"current_revision": app.Revision})
+		}
+		if exec == nil || exec.Status != d.ExecutionStatusPrepared || exec.ID != app.ExecutionID || exec.NodeID != app.NodeID ||
+			exec.RunID != app.RunID || exec.ToolVersionID != app.ToolVersionID || exec.ArgumentsHash != app.ArgumentsHash ||
+			in.ArgumentsHash != app.ArgumentsHash || in.SourceRevision != app.SourceRevision {
+			return d.ErrApprovalBindingMismatch(nil)
+		}
 		node, err := s.repo.GetNodeByID(tx, p.TenantID, app.RunID, app.NodeID)
 		if err != nil {
 			return err
 		}
-		if err := s.repo.UpdateNodeStatus(tx, p.TenantID, node.ID, node.Revision, d.NodeStatusReady); err != nil {
-			return err
+		var cp nodeCheckpoint
+		if node.Status != d.NodeStatusWaitingApproval || json.Unmarshal(node.Checkpoint, &cp) != nil || cp.PendingApprovalID != app.ID {
+			return d.ErrApprovalBindingMismatch(nil)
 		}
-
-		// Emit node.updated event
-		seq, err := s.repo.AllocateNextSeq(tx, p.TenantID, app.RunID)
+		if target == d.ApprovalStatusConsumed {
+			if app.TargetRevoked {
+				return fail("agent.approval_source_changed", d.ErrApprovalSourceChanged(map[string]any{"approval_id": id, "reason": "tool_binding_changed"}))
+			}
+			if s.resources == nil || run.ResourceID == nil || run.ResourceType == nil {
+				return d.ErrApprovalBindingMismatch(nil)
+			}
+			expectedHash := ""
+			if run.SourceHash != nil {
+				expectedHash = *run.SourceHash
+			}
+			unchanged, err := s.resources.VerifySourceUnchanged(tx, p, run.TaskKind, s.runs.buildRunView(run, nil).Resource, app.SourceRevision, expectedHash)
+			if err != nil {
+				return err
+			}
+			if !unchanged {
+				return fail("agent.approval_source_changed", d.ErrApprovalSourceChanged(map[string]any{"approval_id": id, "source_revision": app.SourceRevision}))
+			}
+		}
+		decision, err := s.repo.DecideApproval(tx, app, p.UserID, target, in.Reason)
 		if err != nil {
 			return err
 		}
-		nodePayload, err := json.Marshal(d.NodeUpdatedPayload{
-			NodeID: node.ID,
-			Status: d.NodeStatusReady,
-		})
-		if err != nil {
+		if err = emitApprovalDecision(tx, s.repo, decision); err != nil {
 			return err
 		}
-		if err := s.repo.AppendEvent(tx, p.TenantID, &d.AgentRunEvent{
-			ID:        uuid.NewString(),
-			TenantID:  p.TenantID,
-			CreatedAt: now,
-			UpdatedAt: now,
-			RunID:     app.RunID,
-			Seq:       seq,
-			EventName: "node.updated",
-			Payload:   nodePayload,
-			ExpiresAt: now.Add(7 * 24 * time.Hour),
-		}); err != nil {
+		if decision.Status == d.ApprovalStatusExpired {
+			return expire()
+		}
+		if decision.Status == d.ApprovalStatusRejected {
+			_, err = s.runs.Terminate(tx, p.TenantID, run.ID, run.Revision, d.RunStatusCancelled, "approval_rejected", "", false, nil)
 			return err
 		}
-
-		// Check if run was waiting_approval
+		if decision.Status != d.ApprovalStatusConsumed {
+			return d.ErrApprovalBindingMismatch(nil)
+		}
+		if err = s.repo.UpdateNodeStatus(tx, p.TenantID, node.ID, node.Revision, d.NodeStatusReady); err != nil {
+			return err
+		}
+		if err = approvalEvent(tx, s.repo, decision, "node.updated", d.NodeUpdatedPayload{NodeID: node.ID, Status: d.NodeStatusReady}); err != nil {
+			return err
+		}
+		// A worker with an active sibling must keep its lease. It rechecks
+		// readiness under the Job lock immediately before suspension.
 		if run.Status == d.RunStatusWaitingApproval {
-			if _, err := s.repo.UpdateRunStatus(tx, p.TenantID, run.ID, run.Revision, d.RunStatusRunning); err != nil {
+			if _, err = s.repo.UpdateRunStatus(tx, p.TenantID, run.ID, run.Revision, d.RunStatusRunning); err != nil {
 				return err
 			}
+			return s.jobs.WakeRunJob(tx, p.TenantID, run.PlatformJobID)
 		}
-
-		// Wake the platform job so a worker can claim it and execute Act phase
-		if s.jobs != nil && run.PlatformJobID != "" {
-			if err := s.jobs.WakeRunJob(tx, p.TenantID, run.PlatformJobID); err != nil {
-				return err
-			}
-		}
-
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
-
-	if err := s.runs.AuthorizeRun(ctx, p, app.RunID); err != nil {
-		return nil, err
+	if committed != nil {
+		return nil, committed
 	}
-	argsJSON := ""
-	if exec != nil && len(exec.FrozenArguments) > 0 {
-		argsJSON = string(exec.FrozenArguments)
-	}
-
-	return &d.ApprovalView{
-		ID:             app.ID,
-		Revision:       app.Revision + 1,
-		CreatedAt:      app.CreatedAt,
-		UpdatedAt:      now,
-		RunID:          app.RunID,
-		NodeID:         app.NodeID,
-		OwnerUserID:    app.OwnerUserID,
-		ToolVersionID:  app.ToolVersionID,
-		ToolKey:        app.ToolKey,
-		ToolTitle:      app.ToolTitle,
-		SideEffect:     app.SideEffect,
-		ArgumentsHash:  app.ArgumentsHash,
-		ArgumentsJSON:  argsJSON,
-		SourceRevision: app.SourceRevision,
-		Status:         d.ApprovalStatusConsumed,
-		ExpiresAt:      app.ExpiresAt,
-		DecidedAt:      &now,
-		DecisionReason: &in.Reason,
-	}, nil
+	return s.GetApproval(ctx, p, id)
 }
 
-// Reject rejects the approval ticket and cancels the entire run.
-func (s *ApprovalService) Reject(
-	ctx context.Context,
-	p identity.Principal,
-	approvalID string,
-	in d.ApprovalDecisionInput,
-	idempotencyKey string,
-) (*d.ApprovalView, error) {
-	if err := s.AuthorizeCreator(p); err != nil {
-		return nil, err
+func approvalEvent(ctx context.Context, repo d.RunRepository, app *d.AgentApproval, name string, payload any) error {
+	if app.DecidedAt == nil {
+		return d.ErrApprovalBindingMismatch(nil)
 	}
-	if !scope.ValidID(approvalID) {
-		return nil, d.ErrValidationFailed(map[string]any{"reason": "invalid approval_id"})
-	}
-
-	app, exec, err := s.repo.GetApproval(ctx, p.TenantID, approvalID)
+	data, err := json.Marshal(payload)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	if app.OwnerUserID != p.UserID {
-		return nil, d.ErrNotFound()
-	}
-
-	if app.Status != d.ApprovalStatusPending {
-		return nil, d.ErrApprovalConsumed(map[string]any{"status": app.Status})
-	}
-
-	now := time.Now().UTC()
-	if now.After(app.ExpiresAt) {
-		_ = s.manager.Within(ctx, func(tx context.Context) error {
-			return s.repo.CancelApproval(tx, p.TenantID, approvalID, app.Revision, "expired")
-		})
-		return nil, d.ErrApprovalExpired(map[string]any{"expires_at": app.ExpiresAt})
-	}
-
-	run, err := s.repo.GetRunOnly(ctx, p.TenantID, app.RunID)
+	seq, err := repo.AllocateNextSeq(ctx, app.TenantID, app.RunID)
 	if err != nil {
-		return nil, err
+		return err
 	}
+	return repo.AppendEvent(ctx, app.TenantID, &d.AgentRunEvent{
+		ID: uuid.NewString(), TenantID: app.TenantID, RunID: app.RunID, CreatedAt: *app.DecidedAt, UpdatedAt: *app.DecidedAt, ExpiresAt: app.DecidedAt.Add(7 * 24 * time.Hour),
+		Seq: seq, EventName: name, Payload: data,
+	})
+}
 
-	err = s.manager.Within(ctx, func(tx context.Context) error {
-		if err := s.repo.RejectApproval(tx, p.TenantID, approvalID, app.Revision, in.Reason); err != nil {
+func emitApprovalDecision(ctx context.Context, repo d.RunRepository, app *d.AgentApproval) error {
+	if app.DecidedAt == nil {
+		return d.ErrApprovalBindingMismatch(nil)
+	}
+	return approvalEvent(ctx, repo, app, "approval.decided", d.ApprovalDecidedPayload{
+		ApprovalID: app.ID, NodeID: app.NodeID, Status: app.Status, DecidedBy: app.DecidedBy, DecidedAt: *app.DecidedAt,
+	})
+}
+
+func closePendingApprovals(ctx context.Context, repo d.RunRepository, tenantID, runID string) error {
+	closed, err := repo.CloseApprovals(ctx, tenantID, runID)
+	if err != nil {
+		return err
+	}
+	for idx := range closed {
+		if err := emitApprovalDecision(ctx, repo, &closed[idx]); err != nil {
 			return err
 		}
+	}
+	return nil
+}
 
-		// Reject cancels the entire run with reason "approval_rejected"
-		_, err := s.runs.Terminate(tx, p.TenantID, app.RunID, run.Revision, d.RunStatusCancelled, "approval_rejected", "", false, nil)
-		return err
+// An approval may arrive before a sibling finishes. Recheck node readiness
+// under the same Job and Run locks as the callback before releasing the lease.
+func (s *Scheduler) waitForApproval(ctx context.Context, lease *d.RunJobLease) error {
+	return s.jobs.WithRunJobLease(ctx, lease, func(tx context.Context) error {
+		run, err := s.repo.LockRun(tx, lease.TenantID, lease.RunID)
+		if err != nil {
+			return err
+		}
+		now, err := s.repo.DatabaseTime(tx)
+		if err != nil {
+			return err
+		}
+		ready, err := s.repo.ListReadyNodes(tx, run.TenantID, run.ID, 1)
+		if err != nil {
+			return err
+		}
+		if len(ready) > 0 {
+			return s.jobs.SuspendRunJob(tx, lease, now)
+		}
+		expires, err := s.repo.NextApprovalExpiry(tx, run.TenantID, run.ID)
+		if err != nil {
+			return err
+		}
+		if expires == nil {
+			return s.completeRun(tx, lease, run.Revision, d.RunStatusFailed, "agent.approval_binding_mismatch")
+		}
+		wake := *expires
+		if run.DeadlineAt.Before(wake) {
+			wake = run.DeadlineAt
+		}
+		if !wake.After(now) {
+			return s.completeRun(tx, lease, run.Revision, d.RunStatusFailed, "agent.approval_expired")
+		}
+		if run.Status != d.RunStatusWaitingApproval {
+			if _, err = s.repo.UpdateRunStatus(tx, run.TenantID, run.ID, run.Revision, d.RunStatusWaitingApproval); err != nil {
+				return err
+			}
+		}
+		return s.jobs.SuspendRunJob(tx, lease, wake)
 	})
-	if err != nil {
-		return nil, err
-	}
-
-	if err := s.runs.AuthorizeRun(ctx, p, app.RunID); err != nil {
-		return nil, err
-	}
-	argsJSON := ""
-	if exec != nil && len(exec.FrozenArguments) > 0 {
-		argsJSON = string(exec.FrozenArguments)
-	}
-
-	return &d.ApprovalView{
-		ID:             app.ID,
-		Revision:       app.Revision + 1,
-		CreatedAt:      app.CreatedAt,
-		UpdatedAt:      now,
-		RunID:          app.RunID,
-		NodeID:         app.NodeID,
-		OwnerUserID:    app.OwnerUserID,
-		ToolVersionID:  app.ToolVersionID,
-		ToolKey:        app.ToolKey,
-		ToolTitle:      app.ToolTitle,
-		SideEffect:     app.SideEffect,
-		ArgumentsHash:  app.ArgumentsHash,
-		ArgumentsJSON:  argsJSON,
-		SourceRevision: app.SourceRevision,
-		Status:         d.ApprovalStatusRejected,
-		ExpiresAt:      app.ExpiresAt,
-		DecidedAt:      &now,
-		DecisionReason: &in.Reason,
-	}, nil
 }

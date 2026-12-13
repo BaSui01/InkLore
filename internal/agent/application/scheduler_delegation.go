@@ -8,6 +8,7 @@ import (
 	"time"
 
 	d "InkLore/internal/agent/domain"
+	"github.com/google/uuid"
 )
 
 // delegationResult is the pre-computed outcome of a delegate_subagent call that
@@ -36,12 +37,15 @@ func (s *Scheduler) emitToolStarted(ctx context.Context, tenantID, runID, nodeID
 	return s.appendWorkerEvent(ctx, tenantID, runID, "tool.started", payload)
 }
 
-// runBatchDelegations executes independent delegate_subagent calls of one
-// model turn concurrently (bounded by MaxConcurrentNodesPerRun). Calls that
-// repeat an already-succeeded or same-batch fingerprint are left to the ordered
-// pass, which reuses the earlier result. A single delegation keeps the inline
-// path because concurrency would add nothing.
-func (s *Scheduler) runBatchDelegations(
+type runSlotsKey struct{}
+
+func toolInput(run *d.AgentRun, node d.AgentRunNode, cp nodeCheckpoint, call d.ToolCall, tool d.ToolView) d.ToolCallInput {
+	return d.ToolCallInput{TenantID: run.TenantID, OwnerUserID: run.OwnerUserID, OwnerSessionID: run.OwnerSessionID, NovelID: runNovelID(run), RunID: run.ID, NodeID: node.ID, ExecutionKey: uuid.NewString(), ToolKey: call.ToolKey, ToolVersionID: call.ToolVersion, SideEffect: tool.SideEffect, Arguments: call.Arguments, SourceBindings: cp.Sources}
+}
+
+// Only pure batches can be reordered. Each DAG node has a slot; extra
+// work borrows unused Run capacity without blocking nested delegations.
+func (s *Scheduler) runIndependentCalls(
 	ctx context.Context,
 	lease *d.RunJobLease,
 	run *d.AgentRun,
@@ -56,7 +60,21 @@ func (s *Scheduler) runBatchDelegations(
 	var indexes []int
 	for idx, tc := range calls {
 		if tc.ToolKey != d.SubagentDelegationToolKey {
+			if tc.ToolKey == pageTool || calls[0].ToolKey == d.SubagentDelegationToolKey || tc.ToolKey == d.SubagentListToolKey || allowedTools[tc.ToolVersion].SideEffect != string(d.SideEffectReadOnly) && !isReadOnlyWorkspaceToolCall(tc.ToolKey, tc.Arguments) {
+				return nil, nil
+			}
+			indexes = append(indexes, idx)
 			continue
+		}
+		if calls[0].ToolKey != d.SubagentDelegationToolKey {
+			return nil, nil
+		}
+		for _, def := range checkpoint.Delegates {
+			for ver := range def.Allowed {
+				if tool, ok := allowedTools[ver]; ok && tool.SideEffect != string(d.SideEffectReadOnly) {
+					return nil, nil
+				}
+			}
 		}
 		agentKey, fp := parseSubagentDelegationFingerprint(tc.Arguments)
 		if agentKey != "" && fp != "" {
@@ -84,25 +102,34 @@ func (s *Scheduler) runBatchDelegations(
 	results := make(map[int]delegationResult, len(indexes))
 	var mu sync.Mutex
 	var wg sync.WaitGroup
-	sem := make(chan struct{}, MaxConcurrentNodesPerRun)
-	for _, idx := range indexes {
-		wg.Add(1)
-		go func(idx int) {
-			defer wg.Done()
-			select {
-			case sem <- struct{}{}:
-			case <-ctx.Done():
-				mu.Lock()
-				results[idx] = delegationResult{err: ctx.Err(), startedAt: startedAt[idx]}
-				mu.Unlock()
-				return
+	slots, ok := ctx.Value(runSlotsKey{}).(chan struct{})
+	if !ok {
+		slots = make(chan struct{}, MaxConcurrentNodesPerRun-1)
+		ctx = context.WithValue(ctx, runSlotsKey{}, slots)
+	}
+	do := func(idx int) {
+		tc := calls[idx]
+		var out *d.ToolCallOutput
+		err := ctx.Err()
+		if err == nil {
+			if tc.ToolKey == d.SubagentDelegationToolKey {
+				out, err = s.executeSubagentDelegation(ctx, lease, run, node, checkpoint, tc, spend)
+			} else {
+				out, err = s.dispatchTool(ctx, lease, node, node.Iteration+1, idx, toolInput(run, node, checkpoint, tc, allowedTools[tc.ToolVersion]), nil)
 			}
-			defer func() { <-sem }()
-			out, err := s.executeSubagentDelegation(ctx, lease, run, node, checkpoint, calls[idx], spend)
-			mu.Lock()
-			results[idx] = delegationResult{out: out, err: err, startedAt: startedAt[idx]}
-			mu.Unlock()
-		}(idx)
+		}
+		mu.Lock()
+		results[idx] = delegationResult{out: out, err: err, startedAt: startedAt[idx]}
+		mu.Unlock()
+	}
+	for _, idx := range indexes {
+		select {
+		case slots <- struct{}{}:
+			wg.Add(1)
+			go func() { defer wg.Done(); defer func() { <-slots }(); do(idx) }()
+		default:
+			do(idx)
+		}
 	}
 	wg.Wait()
 	return results, nil

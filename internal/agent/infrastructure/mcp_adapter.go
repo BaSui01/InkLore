@@ -17,8 +17,8 @@ import (
 // MCPSecretSealer implements d.MCPSecretSealerPort using AES-256-GCM.
 type MCPSecretSealer struct{}
 
-func (MCPSecretSealer) SealSecret(tenantID, plaintext string) (string, string, error) {
-	return EncryptMCPServerSecret(tenantID, plaintext)
+func (MCPSecretSealer) SealSecret(tenantID, serverID, endpoint, plaintext string) (string, string, error) {
+	return sealAgentSecret(mcpSecretAAD(tenantID, serverID, endpoint), plaintext)
 }
 
 // MCPServerInspector implements d.MCPServerInspectorPort via dual-era mcpclient.
@@ -34,7 +34,6 @@ func NewMCPServerInspector(allowlist d.MCPDeploymentAllowlistPort) *MCPServerIns
 		policy: httpguard.Policy{
 			Timeout:      20 * time.Second,
 			DisableProxy: true,
-			AllowFakeIP:  isDevFakeIPAllowed(),
 			RequireHTTPS: true,
 		},
 	}
@@ -57,11 +56,6 @@ func (i *MCPServerInspector) SetTransport(rt http.RoundTripper) {
 func (i *MCPServerInspector) DiscoverServer(ctx context.Context, srv *d.MCPServer) (*d.MCPDiscoveryResult, error) {
 	if srv == nil {
 		return nil, errors.New("mcp inspector: server required")
-	}
-	if i.allowlist != nil {
-		if err := i.allowlist.ValidateEndpoint(srv.Endpoint); err != nil {
-			return nil, d.ErrInvalidConfiguration(map[string]any{"reason": "endpoint not in allowlist", "error": err.Error()})
-		}
 	}
 	authHeader, err := resolveMCPServerAuthHeader(srv, i.allowlist)
 	if err != nil {

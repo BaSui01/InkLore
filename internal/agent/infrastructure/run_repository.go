@@ -507,9 +507,14 @@ func (r *RunRepositoryPostgres) ListRunsByOwner(ctx context.Context, tenantID, o
 	return views, nextCursor, hasMore, nil
 }
 
-func (r *RunRepositoryPostgres) CountActiveRunsByOwner(ctx context.Context, tenantID, ownerID string) (int, error) {
-	db, err := r.db(ctx, false)
+func (r *RunRepositoryPostgres) LockAndCountActiveRunsByOwner(ctx context.Context, tenantID, ownerID string) (int, error) {
+	db, err := r.db(ctx, true)
 	if err != nil {
+		return 0, err
+	}
+	// A fresh statement snapshot under READ COMMITTED sees the previous
+	// holder's insertion after this owner-scoped lock has been acquired.
+	if err := db.Exec(`SELECT pg_advisory_xact_lock(hashtextextended(?,0))`, "agent:capacity:"+tenantID+":"+ownerID).Error; err != nil {
 		return 0, err
 	}
 	var count int64
@@ -957,9 +962,10 @@ func (r *RunRepositoryPostgres) UpdateNodeStatus(ctx context.Context, tenantID, 
 
 	q := db.Exec(`
 		UPDATE agent_run_nodes
-		SET status = ?, revision = revision + 1, updated_at = now()
+		SET status = ?, revision = revision + 1, updated_at = now(),
+		    finished_at=CASE WHEN ? IN ('cancelled','skipped','failed') THEN clock_timestamp() ELSE finished_at END
 		WHERE tenant_id = ? AND id = ? AND revision = ?
-	`, string(status), tenantID, nodeID, expectedRev)
+	`, string(status), string(status), tenantID, nodeID, expectedRev)
 
 	if q.Error != nil {
 		return q.Error
@@ -1104,6 +1110,34 @@ func (r *RunRepositoryPostgres) GetExecutionByID(ctx context.Context, tenantID, 
 	return row.toDomain(), nil
 }
 
+// DispatchExecution consumes a prepared intent once under the current node
+// lease. A resumed approval has a new job epoch and fencing token.
+func (r *RunRepositoryPostgres) DispatchExecution(ctx context.Context, tenantID, execID string, epoch, fence int64) error {
+	db, err := r.db(ctx, true)
+	if err != nil {
+		return err
+	}
+	q := db.Exec(`
+	 UPDATE agent_executions e SET status='dispatching', dispatched_at=clock_timestamp(),
+	     revision=e.revision+1,updated_at=clock_timestamp(),job_epoch=?,fencing_token=?
+	 FROM agent_run_nodes n JOIN agent_runs r ON r.tenant_id=n.tenant_id AND r.id=n.run_id
+	 JOIN platform_jobs j ON j.tenant_id=r.tenant_id AND j.id=r.platform_job_id
+	 WHERE e.tenant_id=? AND e.id=? AND e.status='prepared'
+	   AND e.node_id=n.id AND e.tenant_id=n.tenant_id AND n.run_id=e.run_id
+	   AND n.status='running' AND n.fencing_token=? AND n.job_epoch=? AND n.lease_until>clock_timestamp()
+	   AND r.status='running' AND r.deadline_at>clock_timestamp()
+	   AND j.state='leased' AND j.lease_epoch=n.job_epoch AND j.lease_owner=n.lease_owner AND j.lease_until>clock_timestamp()
+	   AND NOT EXISTS(SELECT 1 FROM agent_approvals a WHERE a.tenant_id=e.tenant_id AND a.execution_id=e.id AND a.status<>'consumed')
+	`, epoch, fence, tenantID, execID, fence, epoch)
+	if q.Error != nil {
+		return q.Error
+	}
+	if q.RowsAffected != 1 {
+		return d.ErrVersionConflict(nil)
+	}
+	return nil
+}
+
 func (r *RunRepositoryPostgres) UpdateExecution(
 	ctx context.Context,
 	tenantID, execID string,
@@ -1118,12 +1152,19 @@ func (r *RunRepositoryPostgres) UpdateExecution(
 		return err
 	}
 
-	return db.Exec(`
+	q := db.Exec(`
 		UPDATE agent_executions
 		SET status = ?, result_file_id = ?, result_hash = ?, upstream_receipt = ?,
 		    error_code = ?, finished_at = now(), updated_at = now(), revision = revision + 1
-		WHERE tenant_id = ? AND id = ?
-	`, string(status), resultFileID, resultHash, receipt, errCode, tenantID, execID).Error
+		WHERE tenant_id = ? AND id = ? AND status='dispatching'
+	`, string(status), resultFileID, resultHash, receipt, errCode, tenantID, execID)
+	if q.Error != nil {
+		return q.Error
+	}
+	if q.RowsAffected != 1 {
+		return d.ErrVersionConflict(nil)
+	}
+	return nil
 }
 
 func (r *RunRepositoryPostgres) AddNodeUsage(ctx context.Context, tenantID, nodeID string, inputTokens, outputTokens, costMicros int64, modelUsed string) error {
@@ -1142,7 +1183,7 @@ func (r *RunRepositoryPostgres) AddNodeUsage(ctx context.Context, tenantID, node
 	`, inputTokens, outputTokens, costMicros, strings.TrimSpace(modelUsed), tenantID, nodeID).Error
 }
 
-func (r *RunRepositoryPostgres) UpdateRunContextAssembly(ctx context.Context, tenantID, runID string, assembly json.RawMessage) error {
+func (r *RunRepositoryPostgres) UpdateRunContextAssembly(ctx context.Context, tenantID, runID, nodeID string, assembly json.RawMessage) error {
 	db, err := r.db(ctx, true)
 	if err != nil {
 		return err
@@ -1151,12 +1192,24 @@ func (r *RunRepositoryPostgres) UpdateRunContextAssembly(ctx context.Context, te
 	if len(assembly) > 0 {
 		raw = string(assembly)
 	}
+	// Append each node once using a single row update. Concurrent nodes see
+	// the preceding writer's committed totals after taking the Run lock.
 	return db.Exec(`
-		UPDATE agent_runs
-		SET context_assembly = ?::jsonb,
-		    updated_at = now()
-		WHERE tenant_id = ? AND id = ?
-	`, raw, tenantID, runID).Error
+		UPDATE agent_runs r SET context_assembly = jsonb_build_object(
+			'node_ids',COALESCE(r.context_assembly->'node_ids','[]'::jsonb) || to_jsonb(n.id::text),
+			'budget_chars',COALESCE((r.context_assembly->>'budget_chars')::bigint,0)+COALESCE((a.summary->>'budget_chars')::bigint,0),
+			'total_chars',COALESCE((r.context_assembly->>'total_chars')::bigint,0)+COALESCE((a.summary->>'total_chars')::bigint,0),
+			'budget_tokens',COALESCE((r.context_assembly->>'budget_tokens')::bigint,0)+COALESCE((a.summary->>'budget_tokens')::bigint,0),
+			'estimated_tokens',COALESCE((r.context_assembly->>'estimated_tokens')::bigint,0)+COALESCE((a.summary->>'estimated_tokens')::bigint,0),
+			'layers',COALESCE(r.context_assembly->'layers','[]'::jsonb) || COALESCE((
+			 SELECT jsonb_agg(layer || jsonb_build_object('name',n.node_key || '/' || (layer->>'name')))
+			 FROM jsonb_array_elements(NULLIF(a.summary->'layers','null'::jsonb)) layer
+			),'[]'::jsonb)
+		), updated_at=now()
+		FROM agent_run_nodes n, (SELECT ?::jsonb AS summary) a
+		WHERE r.tenant_id=? AND r.id=? AND n.id=? AND n.run_id=r.id AND n.tenant_id=r.tenant_id
+		  AND NOT COALESCE(jsonb_exists(r.context_assembly->'node_ids',n.id::text),false)
+	`, raw, tenantID, runID, nodeID).Error
 }
 
 func (r *RunRepositoryPostgres) UpdateNodeRSI(ctx context.Context, tenantID, nodeID string, rounds int, scores json.RawMessage) error {
@@ -1181,3 +1234,13 @@ var (
 	_ d.RunRepository          = (*RunRepositoryPostgres)(nil)
 	_ d.RunTelemetryRepository = (*RunRepositoryPostgres)(nil)
 )
+
+func (r *RunRepositoryPostgres) ArtifactIDs(ctx context.Context, tenantID, runID string) ([]string, error) {
+	db, err := r.db(ctx, false)
+	if err != nil {
+		return nil, err
+	}
+	ids := []string{}
+	err = db.Table("agent_artifacts").Where("tenant_id=? AND run_id=?", tenantID, runID).Order("created_at,id").Pluck("id", &ids).Error
+	return ids, err
+}

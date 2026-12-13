@@ -112,7 +112,7 @@ func (r *memRunRepo) CreateRun(ctx context.Context, tenantID string, run *d.Agen
 	return nil
 }
 
-func (r *memRunRepo) CountActiveRunsByOwner(context.Context, string, string) (int, error) {
+func (r *memRunRepo) LockAndCountActiveRunsByOwner(context.Context, string, string) (int, error) {
 	return 0, nil
 }
 
@@ -261,6 +261,7 @@ func (m *stubModelGateway) Generate(_ context.Context, in d.ModelGenerateInput) 
 }
 
 type stubToolExecutor struct {
+	mu       sync.Mutex
 	executed []d.ToolCallInput
 	repo     *memRunRepo
 	newNovel string
@@ -272,7 +273,9 @@ func (e *stubToolExecutor) ToolExecutionStatus(context.Context, string, d.ToolVi
 }
 
 func (e *stubToolExecutor) ExecuteTool(ctx context.Context, input d.ToolCallInput) (*d.ToolCallOutput, error) {
+	e.mu.Lock()
 	e.executed = append(e.executed, input)
+	e.mu.Unlock()
 	if e.fn != nil {
 		return e.fn(ctx, input)
 	}
@@ -482,7 +485,7 @@ func TestScheduler_ApprovalModes_And_DecisionGuard(t *testing.T) {
 		}
 	})
 
-	t.Run("decision_auto highRisk below 0.90 escalates to human approval", func(t *testing.T) {
+	t.Run("decision_auto never delegates mandatory approval to a model", func(t *testing.T) {
 		var delVer string
 		model := &stubModelGateway{
 			reply: func(int, d.ModelGenerateInput) (*d.ModelGenerateOutput, error) {
@@ -495,9 +498,7 @@ func TestScheduler_ApprovalModes_And_DecisionGuard(t *testing.T) {
 		}
 		guard := &stubToolGuard{
 			fn: func(in d.ToolGuardInput) (*d.ToolGuardDecision, error) {
-				if !in.HighRisk {
-					t.Fatalf("expected HighRisk=true for novel_chapter_delete")
-				}
+				t.Fatal("mandatory approval must precede model evaluation")
 				return &d.ToolGuardDecision{Verdict: "approve", Confidence: 0.85, Reason: "uncertain delete", Source: "decision_model"}, nil
 			},
 		}
@@ -577,7 +578,7 @@ func TestScheduler_ApprovalModes_And_DecisionGuard(t *testing.T) {
 		}
 	})
 
-	t.Run("yolo allows delete without approval; review_all pauses normal write", func(t *testing.T) {
+	t.Run("yolo requires approval for delete; review_all pauses normal write", func(t *testing.T) {
 		var delVer string
 		modelYOLO := &stubModelGateway{
 			reply: func(call int, _ d.ModelGenerateInput) (*d.ModelGenerateOutput, error) {
@@ -597,8 +598,8 @@ func TestScheduler_ApprovalModes_And_DecisionGuard(t *testing.T) {
 		if err := schedYOLO.executeNodeTAO(context.Background(), leaseYOLO, repoYOLO.run, repoYOLO.node); err != nil {
 			t.Fatalf("yolo executeNodeTAO failed: %v", err)
 		}
-		if len(execYOLO.executed) != 1 || len(repoYOLO.approvals) != 0 || repoYOLO.node.Status != d.NodeStatusSucceeded {
-			t.Fatalf("expected yolo to execute delete directly")
+		if len(execYOLO.executed) != 0 || len(repoYOLO.approvals) != 1 || repoYOLO.node.Status != d.NodeStatusWaitingApproval {
+			t.Fatalf("delete requires a frozen approval in yolo mode")
 		}
 
 		var chapVerRev string
@@ -738,7 +739,7 @@ func TestScheduler_ToolStartedMetadata_And_ArgumentErrorRecovery(t *testing.T) {
 		if model.calls != 3 || repo.node.Status != d.NodeStatusSucceeded {
 			t.Fatalf("expected recovery over 3 model calls, got calls=%d status=%s", model.calls, repo.node.Status)
 		}
-		if len(model.inputs[1].StepMessages) != 2 || !strings.Contains(model.inputs[1].StepMessages[1].Content, "agent tool arguments invalid") {
+		if len(model.inputs[1].StepMessages) != 2 || !strings.Contains(model.inputs[1].StepMessages[1].Content, "agent.tool_arguments_invalid") {
 			t.Fatalf("expected invalid argument error fed back in StepMessages, got %+v", model.inputs[1].StepMessages)
 		}
 		var sawStartedMeta, sawFailedCompleted bool
@@ -904,14 +905,14 @@ func (r *approvalTestRepo) GetApproval(_ context.Context, _, id string) (*d.Agen
 	return nil, nil, d.ErrNotFound()
 }
 
-func (r *approvalTestRepo) CancelApproval(context.Context, string, string, int64, string) error {
-	r.cancelCalled = true
-	return nil
-}
-
-func (r *approvalTestRepo) ConsumeApproval(context.Context, string, string, int64, string) error {
+func (r *approvalTestRepo) DecideApproval(_ context.Context, a *d.AgentApproval, actor string, status d.ApprovalStatus, _ string) (*d.AgentApproval, error) {
 	r.consumeCalled = true
-	return nil
+	now := time.Now().UTC()
+	app := *a
+	app.Status = status
+	app.DecidedAt = &now
+	app.DecidedBy = &actor
+	return &app, nil
 }
 
 func (r *approvalTestRepo) GetNodeByID(_ context.Context, _, _, _ string) (*d.AgentRunNode, error) {
@@ -984,15 +985,17 @@ func TestApprovalService_And_PersistPendingApproval_NoSilentSwallow(t *testing.T
 				ResourceID:    &resID,
 				ResourceType:  &resType,
 				PlatformJobID: uuid.NewString(),
+				DeadlineAt:    time.Now().Add(time.Hour),
 				Status:        d.RunStatusWaitingApproval,
 				Revision:      1,
 			},
 			node: d.AgentRunNode{
-				ID:       nodeID,
-				TenantID: tenantID,
-				RunID:    runID,
-				Status:   d.NodeStatusWaitingApproval,
-				Revision: 1,
+				ID:         nodeID,
+				TenantID:   tenantID,
+				RunID:      runID,
+				Status:     d.NodeStatusWaitingApproval,
+				Checkpoint: mustApprovalCheckpoint(t, appID),
+				Revision:   1,
 			},
 			approvals: []*d.AgentApproval{{
 				ID:             appID,
@@ -1010,7 +1013,8 @@ func TestApprovalService_And_PersistPendingApproval_NoSilentSwallow(t *testing.T
 				ExpiresAt:      time.Now().Add(time.Hour),
 			}},
 			executions: []*d.AgentExecution{{
-				ID:              execID,
+				ID:    execID,
+				RunID: runID, NodeID: nodeID, Status: d.ExecutionStatusPrepared,
 				FrozenArguments: json.RawMessage(`{}`),
 			}},
 			nextSeq: 1,
@@ -1029,7 +1033,7 @@ func TestApprovalService_And_PersistPendingApproval_NoSilentSwallow(t *testing.T
 		if err != nil {
 			t.Fatalf("NewApprovalService: %v", err)
 		}
-		if _, err := svc.Approve(context.Background(), p, appID, d.ApprovalDecisionInput{ExpectedRevision: 1}, "k1"); err == nil || !strings.Contains(err.Error(), "db timeout") {
+		if _, err := svc.Approve(context.Background(), p, appID, d.ApprovalDecisionInput{ExpectedRevision: 1, SourceRevision: 1}, "k1"); err == nil || !strings.Contains(err.Error(), "db timeout") {
 			t.Fatalf("expected transient db timeout error, got %v", err)
 		}
 		if baseRepo.cancelCalled {
@@ -1047,7 +1051,7 @@ func TestApprovalService_And_PersistPendingApproval_NoSilentSwallow(t *testing.T
 		if err != nil {
 			t.Fatalf("NewApprovalService: %v", err)
 		}
-		if _, err := svc.Approve(context.Background(), p, appID, d.ApprovalDecisionInput{ExpectedRevision: 1}, "k2"); err == nil || !strings.Contains(err.Error(), "wake failed") {
+		if _, err := svc.Approve(context.Background(), p, appID, d.ApprovalDecisionInput{ExpectedRevision: 1, SourceRevision: 1}, "k2"); err == nil || !strings.Contains(err.Error(), "wake failed") {
 			t.Fatalf("expected WakeRunJob error propagated, got %v", err)
 		}
 	})
@@ -1415,4 +1419,47 @@ type recoverableStubGateway struct {
 
 func (g *recoverableStubGateway) RecoverUsage(context.Context, string, string) (*d.ModelGenerateOutput, error) {
 	return nil, nil
+}
+
+func (r *memRunRepo) DatabaseTime(context.Context) (time.Time, error) { return time.Now().UTC(), nil }
+
+func (*stubToolExecutor) ValidateArguments(_, args json.RawMessage) error {
+	if !json.Valid(args) {
+		return d.ErrToolArgumentsInvalid
+	}
+	return nil
+}
+func (r *memRunRepo) DispatchExecution(_ context.Context, _, id string, _, _ int64) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, v := range r.executions {
+		if v.ID == id && v.Status == d.ExecutionStatusPrepared {
+			v.Status = d.ExecutionStatusDispatching
+			return nil
+		}
+	}
+	return d.ErrVersionConflict(nil)
+}
+func (r *memRunRepo) UpdateExecution(_ context.Context, _, id string, status d.ExecutionStatus, _, _, _, _ *string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, v := range r.executions {
+		if v.ID == id && v.Status == d.ExecutionStatusDispatching {
+			v.Status = status
+			return nil
+		}
+	}
+	return d.ErrVersionConflict(nil)
+}
+
+func (r *memRunRepo) ArtifactIDs(context.Context, string, string) ([]string, error) {
+	var ids []string
+	for _, a := range r.artifacts {
+		ids = append(ids, a.ID)
+	}
+	return ids, nil
+}
+
+func (*stubModelGateway) InputBudget(context.Context, string, string, string) (int, error) {
+	return 32000, nil
 }
