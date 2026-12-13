@@ -2695,6 +2695,12 @@ export function AgentWorkbench(props: AgentWorkbenchProps) {
                     </div>
                   ) : null}
 
+                  {isRunActive && snapshot?.drafts && Array.from(snapshot.drafts, ([id, text]) => (
+                    <div key={id} className="space-y-1.5 pt-1">
+                      <div className="text-xs text-[var(--text-secondary)]">{t('studio.preview')}</div>
+                      <div className="whitespace-pre-wrap text-[13px] leading-relaxed text-[var(--text-primary)]">{text}</div>
+                    </div>
+                  ))}
                   {/* Streamed Prose Response (Markdown rendered) */}
                   {snapshot?.textBuffer ? (
                     <div className='pt-1 space-y-1.5'>

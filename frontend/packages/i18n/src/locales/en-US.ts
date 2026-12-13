@@ -1183,7 +1183,7 @@ const localeDict: Record<string, string> = {
   "approvalMode.decision_auto": "AI Auto-Guard",
   "approvalMode.decision_auto.desc": "Read-only auto-allowed; writes reviewed by decision model, high-risk escalated",
   "approvalMode.yolo": "YOLO Auto",
-  "approvalMode.yolo.desc": "Zero interruptions; roll back safely anytime via version chain",
+  "approvalMode.yolo.desc": "Run routine writes automatically. Deletions, external writes and mandatory approvals still require confirmation.",
   "approvalMode.high_risk_only": "High-Risk Only",
   "approvalMode.high_risk_only.desc": "Standard writes auto-allowed; delete chapter & external MCP prompt",
   "approvalMode.review_all": "Review All",

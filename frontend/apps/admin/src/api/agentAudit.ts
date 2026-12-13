@@ -99,20 +99,30 @@ export async function getAgentAuditRun(id: string): Promise<AgentAuditRun> {
   return safe;
 }
 
-export async function getAgentAuditRunDetail(id: string): Promise<AgentAuditRunDetail> {
+export async function getAgentAuditRunDetail(id: string, cursor?: string): Promise<AgentAuditRunDetail> {
   const { data } = await adminClient.request<unknown, AgentAuditRunDetail>({
     operationId: "agent_get_audit_run_detail",
     method: "GET",
     path: "/v1/agents/audit/runs/:run_id/detail",
     pathParams: { run_id: id },
+    query: { limit: 100, cursor },
   });
-  if (!data || !data.run) throw new NetworkError("Incomplete run audit detail");
+  if (
+    !data?.run || data.run.id !== id ||
+    !Array.isArray(data.nodes) || !Array.isArray(data.events) ||
+    !Array.isArray(data.artifacts) || !Array.isArray(data.executions) ||
+    typeof data.has_more !== "boolean" || (data.has_more && !data.next_cursor)
+  ) throw new NetworkError("Incomplete run audit detail");
   return {
     run: safeAudit(data.run),
     context_assembly: data.context_assembly,
     receipt_count: data.receipt_count ?? 0,
-    nodes: Array.isArray(data.nodes) ? data.nodes : [],
-    events: Array.isArray(data.events) ? data.events : [],
+    nodes: data.nodes,
+    events: data.events,
+    artifacts: data.artifacts,
+    executions: data.executions,
+    has_more: data.has_more,
+    next_cursor: data.next_cursor,
   };
 }
 

@@ -196,9 +196,32 @@ export const ArtifactAdoptPanel: React.FC<ArtifactAdoptPanelProps> = ({
 
   const isAdopted = Boolean(adoptedIds[activeArtifact.id]);
   const draftCharCount = Array.from(draftText).length;
+  const sources = [...new Map((activeArtifact.sources ?? [])
+    .filter((source) => source.disposition !== "dropped")
+    .map((source) => [`${source.source_id}/${source.source_revision}/${source.chunk_index ?? ""}`, source])).values()];
 
   return (
     <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/75 p-3 space-y-2.5 text-xs">
+      {activeArtifact.quality_status && (
+        <div className="font-medium text-[var(--text-secondary)]">
+          {activeArtifact.quality_status === "passed" && activeArtifact.quality_hash === activeArtifact.content_hash
+            ? t("agentWorkbench.qualityPassed") : t("agentWorkbench.needsReview")}
+        </div>
+      )}
+      {sources.length > 0 && (
+        <details className="text-[var(--text-secondary)]">
+          <summary className="cursor-pointer">{t("agentWorkbench.references")} ({sources.length})</summary>
+          <ul className="mt-1.5 space-y-1 break-all">
+            {sources.map((source) => (
+              <li key={source.id}>
+                {source.source_type} · {source.source_id} · v{source.source_revision}
+                {source.chunk_index != null && ` · #${source.chunk_index + 1}`}
+                <code className="block text-[var(--text-muted)]">SHA-256 {source.content_hash}</code>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
           <FileCheck2 className="h-4 w-4 shrink-0 text-[var(--action-primary)]" aria-hidden="true" />

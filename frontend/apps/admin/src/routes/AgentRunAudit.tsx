@@ -159,14 +159,18 @@ export function AgentRunAudit() {
     };
   }, [load, clear]);
 
-  const inspect = async (id: string) => {
+  const inspect = async (id: string, after?: string) => {
     const current = version.current;
     const detail = ++detailVersion.current;
     setInspectingId(id);
     try {
-      const value = await getAgentAuditRunDetail(id);
+      const value = await getAgentAuditRunDetail(id, after);
       if (current === version.current && detail === detailVersion.current) {
-        setSelectedDetail(value);
+        setSelectedDetail((previous) =>
+          after && previous?.run.id === id && previous.next_cursor === after
+            ? { ...value, events: [...previous.events, ...value.events] }
+            : value
+        );
         setDrawerOpen(true);
         setError(null);
       }
@@ -542,9 +546,44 @@ export function AgentRunAudit() {
               </div>
             </Card>
 
+            {selectedDetail.artifacts.length > 0 && (
+              <Card className="p-3.5 space-y-2.5">
+                <h3 className="font-semibold text-[var(--text-primary)]">{t("agentAudit.artifacts")}</h3>
+                {selectedDetail.artifacts.map((artifact) => (
+                  <div key={artifact.id} className="space-y-1 text-xs text-[var(--text-secondary)]">
+                    <span>{t("agentAudit.sourceCount", artifact.source_count)}</span>
+                    {artifact.quality_status && <span className="ml-2">{t(`agentAudit.${artifact.quality_status}`)}</span>}
+                    <div className="break-all font-mono text-[11px]">{artifact.content_hash}</div>
+                  </div>
+                ))}
+              </Card>
+            )}
+
+            {selectedDetail.executions.length > 0 && (
+              <Card className="p-3.5 space-y-2.5">
+                <h3 className="font-semibold text-[var(--text-primary)]">{t("agentAudit.executionHistory")}</h3>
+                <div className="max-h-60 overflow-y-auto divide-y divide-[var(--border-subtle)]">
+                  {selectedDetail.executions.map((execution) => (
+                    <details key={execution.id} className="py-1.5 text-xs text-[var(--text-secondary)]">
+                      <summary className="cursor-pointer">
+                        {execution.tool_key} · {execution.status}
+                        {execution.decision && ` · ${t(`agentAudit.${execution.decision}`)}`}
+                      </summary>
+                      <div className="mt-1 break-all font-mono text-[11px]">
+                        {execution.decided_by && <div>{t("agentAudit.reviewer")} · {execution.decided_by}</div>}
+                        {execution.decided_at && <div>{new Date(execution.decided_at).toLocaleString()}</div>}
+                        <div>{t("agentAudit.input")} · {execution.arguments_hash}</div>
+                        {execution.result_hash && <div>{t("agentAudit.result")} · {execution.result_hash}</div>}
+                      </div>
+                    </details>
+                  ))}
+                </div>
+              </Card>
+            )}
+
             <Card className="p-3.5 space-y-2.5">
               <div className="font-semibold text-[var(--text-primary)]">
-                脱敏事件时序追踪 ({selectedDetail.events.length})
+                {t("agentAudit.eventCount", selectedDetail.events.length)}
               </div>
               <div className="max-h-60 overflow-y-auto divide-y divide-[var(--border-subtle)]">
                 {selectedDetail.events.map((ev) => (
@@ -552,6 +591,8 @@ export function AgentRunAudit() {
                     <span className="text-[var(--text-primary)] truncate">
                       #{ev.seq} [{ev.event_name}]
                       {ev.tool_key ? ` · ${ev.tool_key}` : ""}
+                      {ev.decision ? ` · ${ev.decision}` : ""}
+                      {ev.confidence !== undefined ? ` · ${Math.round(ev.confidence * 100)}%` : ""}
                       {ev.resource_type ? ` · ${ev.resource_type}:${ev.action}` : ""}
                       {ev.rsi_score !== undefined ? ` · RSI=${ev.rsi_score}` : ""}
                       {ev.error_code ? ` · ${ev.error_code}` : ""}
@@ -562,6 +603,12 @@ export function AgentRunAudit() {
                   </div>
                 ))}
               </div>
+              {selectedDetail.has_more && selectedDetail.next_cursor && (
+                <Button size="sm" variant="outline" disabled={inspectingId !== null}
+                  onClick={() => void inspect(selectedDetail.run.id, selectedDetail.next_cursor ?? undefined)}>
+                  {t("agentAudit.moreEvents")}
+                </Button>
+              )}
             </Card>
 
             {isNonTerminal(selected.status) && (

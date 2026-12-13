@@ -9,7 +9,7 @@
  * 4. 实时聚合流状态、打字机正文、节点进展与 Token 用量。
  */
 
-import {
+import type {
   RunEventEnvelope,
   RunEventType,
   Seq,
@@ -116,6 +116,7 @@ export interface AggregatedRunState {
   runId: string;
   lastSeq: Seq | 0;
   textBuffer: string;
+  drafts?: ReadonlyMap<string, string>;
   reasoningSummary: string;
   timeline: RunTimelineItem[];
   activeTools: Map<
@@ -164,6 +165,7 @@ export class RunEventBuffer {
   private isTruncated = false;
 
   private textAccumulator = "";
+  private drafts = new Map<string, string>();
   private reasoningSummary = "";
   private timeline: RunTimelineItem[] = [];
   private activeTools = new Map<
@@ -256,6 +258,22 @@ export class RunEventBuffer {
     const ts = Number.isFinite(occurredMs) ? occurredMs : now;
 
     switch (event) {
+      case "draft.delta": {
+        const p = payload as { draft_id: string; parent_node_id?: string; delta: string };
+        if (p?.draft_id && p.delta && !p.parent_node_id) {
+          this.drafts.set(p.draft_id, (this.drafts.get(p.draft_id) ?? "") + p.delta);
+          if (this.firstTextOccurredAt === null) this.firstTextOccurredAt = ts;
+        }
+        break;
+      }
+      case "draft.closed":
+        this.drafts.delete((payload as { draft_id: string }).draft_id);
+        break;
+      case "approval.decided":
+        if (this.activeApproval?.approval_id === (payload as { approval_id: string }).approval_id) {
+          this.activeApproval = null;
+        }
+        break;
       case "text.delta": {
         const p = payload as { delta: string; node_id?: string; parent_node_id?: string };
         if (p?.delta) {
@@ -623,6 +641,7 @@ export class RunEventBuffer {
       case "run.succeeded":
       case "run.failed":
       case "run.cancelled": {
+        this.drafts.clear();
         const failPayload = payload as {
           code?: string;
           error_code?: string;
@@ -765,7 +784,8 @@ export class RunEventBuffer {
       this.isTruncated = true;
       // Rebuild only retained display data. Dropping an event without dropping
       // its aggregate would leave unbounded text/tool memory behind.
-      this.textAccumulator = ""; this.reasoningSummary = ""; this.timeline = [];
+      this.drafts.clear();
+    this.textAccumulator = ""; this.reasoningSummary = ""; this.timeline = [];
       this.activeTools.clear(); this.completedTools = []; this.guardDecisions = []; this.nodeStates.clear();
       this.usage = null; this.usageRounds = []; this.llmRounds = 0;
       this.latestInputTokens = 0; this.latestCachedTokens = 0;
@@ -799,6 +819,7 @@ export class RunEventBuffer {
       runId: this.runId,
       lastSeq: this.lastSeq,
       textBuffer: this.textAccumulator,
+      drafts: new Map(this.drafts),
       reasoningSummary: this.reasoningSummary,
       timeline: this.timeline.map((item) =>
         item.kind === "subagent"
@@ -841,6 +862,7 @@ export class RunEventBuffer {
     this.events.length = 0;
     this.currentBytes = 0;
     this.lastSeq = 0;
+    this.drafts.clear();
     this.textAccumulator = "";
     this.reasoningSummary = "";
     this.timeline = [];
