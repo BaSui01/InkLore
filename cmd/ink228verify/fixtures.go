@@ -96,8 +96,8 @@ func seedFixture(db *gorm.DB, tag string) (fixture, error) {
 		return f, err
 	}
 	if err := execute(`INSERT INTO llm_channels(
-		id,tenant_id,provider_id,model_id,title,base_url,upstream_model,priority,weight,rpm,concurrency,enabled
-	) VALUES (?::uuid,?::uuid,?::uuid,?::uuid,'CI Channel',?, ?, 1,100,100,5,TRUE)`,
+		id,tenant_id,provider_id,model_id,protocol,title,base_url,upstream_model,priority,weight,rpm,concurrency,enabled
+	) VALUES (?::uuid,?::uuid,?::uuid,?::uuid,'openai','CI Channel',?, ?, 1,100,100,5,TRUE)`,
 		f.channel, f.tenant, f.provider, f.model, "https://ci-"+tag+".invalid/v1", f.routeAlias); err != nil {
 		return f, err
 	}

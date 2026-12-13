@@ -2836,6 +2836,7 @@ export function EditorRoute({
 
           <button
             type="button"
+            aria-label={t("agentWorkbench.open")}
             onClick={() => {
               if (workbenchBlocked) {
                 toast.info(workbenchDisabledReason || t("editor.loadingNovel"));
