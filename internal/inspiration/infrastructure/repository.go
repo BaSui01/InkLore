@@ -983,6 +983,33 @@ func (r *Repository) ListCards(ctx context.Context, tenantID, ownerUserID string
 
 // --- Adoption operations ---
 
+func (r *Repository) ListAdoptedCards(ctx context.Context, tenantID, ownerUserID, novelID string, limit int) ([]d.Card, error) {
+	db, err := r.db(ctx, false)
+	if err != nil {
+		return nil, err
+	}
+	var rows []cardRow
+	err = db.Raw(`
+		SELECT c.* FROM inspiration_cards c
+		WHERE c.tenant_id=? AND c.owner_user_id=? AND c.novel_id=?
+			AND c.deleted_at IS NULL AND c.redacted_at IS NULL AND c.state='suggested'
+			AND EXISTS (SELECT 1 FROM inspiration_adoptions a
+				WHERE a.tenant_id=c.tenant_id AND a.actor_user_id=c.owner_user_id
+				AND a.card_id=c.id AND a.state='active')
+		ORDER BY c.updated_at DESC,c.id DESC LIMIT ?`, tenantID, ownerUserID, novelID, limit).Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	items := make([]d.Card, len(rows))
+	for i, row := range rows {
+		items[i], err = rowToCard(row)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return items, nil
+}
+
 func (r *Repository) CreateAdoption(ctx context.Context, a d.Adoption, cardExpectedRevision int64) error {
 	db, err := r.db(ctx, true)
 	if err != nil {

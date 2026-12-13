@@ -165,7 +165,7 @@ func RegisterKnowledgeMediaRoutes(r gin.IRoutes, km *a.KnowledgeMediaService) {
 			response.Fail(c, err)
 			return
 		}
-		out, err := km.GetKnowledgeDoc(c.Request.Context(), p, c.Param("doc_id"))
+		out, err := km.GetKnowledgeDoc(c.Request.Context(), p, c.Param("doc_id"), nil)
 		if err != nil {
 			response.Fail(c, err)
 			return
@@ -188,7 +188,7 @@ func RegisterKnowledgeMediaRoutes(r gin.IRoutes, km *a.KnowledgeMediaService) {
 			response.Fail(c, err)
 			return
 		}
-		out, err := km.UpdateKnowledgeDoc(c.Request.Context(), p, c.Param("doc_id"), req)
+		out, err := km.UpdateKnowledgeDoc(c.Request.Context(), p, c.Param("doc_id"), req, nil)
 		if err != nil {
 			response.Fail(c, err)
 			return

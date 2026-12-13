@@ -12,9 +12,24 @@ import (
 
 func (s *Service) CreateChapter(ctx context.Context, c Command, novel string, r d.CreateChapter) (idempotency.Result, error) {
 	bind(&c, "POST", "/v1/content/novels/"+novel+"/chapters", r)
+	return s.createChapter(ctx, c, novel, r, "", false)
+}
+
+// CreateAgentChapter creates the initial version, including its draft and any
+// default volume, under the same command lock and idempotency record.
+func (s *Service) CreateAgentChapter(ctx context.Context, c Command, novel string, r d.CreateChapter, body string) (idempotency.Result, error) {
+	bind(&c, "POST", "/v1/content/novels/"+novel+"/agent-chapters", map[string]any{"chapter": r, "body": body})
+	return s.createChapter(ctx, c, novel, r, body, true)
+}
+
+func (s *Service) createChapter(ctx context.Context, c Command, novel string, r d.CreateChapter, initialBody string, agent bool) (idempotency.Result, error) {
 	return s.execute(ctx, c, "novel", novel, false, true, 201, func(tx context.Context, o Owner) (any, error) {
-		if !scope.ValidID(r.VolumeID) {
+		if (!agent || r.VolumeID != "") && !scope.ValidID(r.VolumeID) {
 			return nil, invalid()
+		}
+		body, hash, words, e := d.Normalize(initialBody)
+		if e != nil {
+			return nil, e
 		}
 		if e := d.Metadata(r.Title, "", "", 0); e != nil {
 			return nil, e
@@ -29,19 +44,37 @@ func (s *Service) CreateChapter(ctx context.Context, c Command, novel string, r 
 		if e != nil {
 			return nil, e
 		}
-		v, e := s.o.Repo.Volume(tx, o, r.VolumeID, true)
-		if e != nil {
-			return nil, e
-		}
-		if v.DeletedAt != nil {
-			return nil, d.Missing()
-		}
 		org, e := s.o.Repo.Organization(tx, o)
 		if e != nil {
 			return nil, e
 		}
 		if len(org.Chapters) >= 2000 {
 			return nil, d.Invalid()
+		}
+		volumeID := r.VolumeID
+		if volumeID == "" {
+			if len(org.Volumes) == 0 {
+				v, err := s.insertVolume(tx, c, o, d.CreateVolume{Title: "第一卷"}, 0)
+				if err != nil {
+					return nil, err
+				}
+				volumeID = v.ID
+			} else {
+				first := org.Volumes[0]
+				for _, candidate := range org.Volumes[1:] {
+					if candidate.Position < first.Position {
+						first = candidate
+					}
+				}
+				volumeID = first.ID
+			}
+		}
+		v, e := s.o.Repo.Volume(tx, o, volumeID, true)
+		if e != nil {
+			return nil, e
+		}
+		if v.DeletedAt != nil {
+			return nil, d.Missing()
 		}
 		var pos int64
 		for _, ch := range org.Chapters {
@@ -53,18 +86,21 @@ func (s *Service) CreateChapter(ctx context.Context, c Command, novel string, r 
 			return nil, d.Invalid()
 		}
 		now := s.now()
-		_, hash, _, _ := d.Normalize("")
-		ch := d.ChapterRecord{Chapter: d.Chapter{
+		ch := d.ChapterRecord{Body: body, Chapter: d.Chapter{
 			ID: uuid.NewString(), TenantID: o.TenantID, NovelID: novel, VolumeID: v.ID,
 			Title: r.Title, Position: pos, Status: "draft", ContentHash: hash,
-			CurrentVersionID: uuid.NewString(), Revision: 1,
+			CurrentVersionID: uuid.NewString(), Revision: 1, WordCount: words,
 			OutlineSummary: outlineSummary, ChapterSummary: chapterSummary, StoryTime: storyTime,
 			CreatedAt: now, UpdatedAt: now,
 		}}
 		if e = s.o.Repo.InsertChapter(tx, o, ch); e != nil {
 			return nil, e
 		}
-		ver := s.version(c, o, ch, "create", nil)
+		source := "create"
+		if agent && body != "" {
+			source = "agent"
+		}
+		ver := s.version(c, o, ch, source, nil)
 		if e = s.o.Repo.InsertVersion(tx, o, ver); e != nil {
 			return nil, e
 		}
@@ -99,6 +135,8 @@ func (s *Service) saveChapter(ctx context.Context, o Owner, ch *d.ChapterRecord)
 }
 
 type chapterExtrasPatch struct {
+	Title          string
+	ExpectedHash   string
 	OutlineSummary *string
 	ChapterSummary *string
 	StoryTime      *string
@@ -116,18 +154,19 @@ func (s *Service) SaveBody(ctx context.Context, c Command, id string, r d.SaveBo
 	bind(&c, "PUT", "/v1/content/chapters/"+id+"/body", r)
 	return s.writeBody(ctx, c, id, r.ExpectedRevision, "save", r.Body, nil, nil)
 }
-func (s *Service) SaveAgentDraft(ctx context.Context, c Command, id string, expectedRev int64, body string, chapterSummary, outlineSummary, storyTime *string) (idempotency.Result, error) {
+func (s *Service) SaveAgentDraft(ctx context.Context, c Command, id string, meta d.UpdateChapter, expectedHash, body string) (idempotency.Result, error) {
+	if len(expectedHash) != 64 {
+		return idempotency.Result{}, invalid()
+	}
 	bind(&c, "PUT", "/v1/content/chapters/"+id+"/agent-draft", map[string]any{
-		"expected_revision": expectedRev,
-		"body":              body,
-		"chapter_summary":   chapterSummary,
-		"outline_summary":   outlineSummary,
-		"story_time":        storyTime,
+		"metadata": meta, "expected_hash": expectedHash, "body": body,
 	})
-	return s.writeBody(ctx, c, id, expectedRev, "agent", body, nil, &chapterExtrasPatch{
-		OutlineSummary: outlineSummary,
-		ChapterSummary: chapterSummary,
-		StoryTime:      storyTime,
+	return s.writeBody(ctx, c, id, meta.ExpectedRevision, "agent", body, nil, &chapterExtrasPatch{
+		Title:          meta.Title,
+		ExpectedHash:   expectedHash,
+		OutlineSummary: meta.OutlineSummary,
+		ChapterSummary: meta.ChapterSummary,
+		StoryTime:      meta.StoryTime,
 	})
 }
 func (s *Service) RollbackChapter(ctx context.Context, c Command, id string, r d.Rollback) (idempotency.Result, error) {
@@ -154,6 +193,15 @@ func (s *Service) writeBody(ctx context.Context, c Command, id string, revision 
 			return nil, e
 		}
 		if extras != nil {
+			if extras.ExpectedHash != "" && ch.ContentHash != extras.ExpectedHash {
+				return nil, &d.RuleError{Code: "content.version_conflict", CurrentRevision: ch.Revision}
+			}
+			if extras.Title != "" {
+				if e = d.Metadata(extras.Title, "", "", 0); e != nil {
+					return nil, e
+				}
+				ch.Title = extras.Title
+			}
 			if extras.OutlineSummary != nil {
 				ch.OutlineSummary = strings.TrimSpace(*extras.OutlineSummary)
 			}

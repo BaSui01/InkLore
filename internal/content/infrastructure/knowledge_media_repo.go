@@ -124,14 +124,8 @@ func (r *KnowledgeMediaRepository) ListKnowledgeDocs(
 	q := db.Table("novel_knowledge_docs").
 		Select(knowledgeDocSelect).
 		Where("tenant_id = ? AND owner_user_id = ? AND deleted_at IS NULL", tenantID, ownerUserID)
-	switch {
-	case scopeOnlyNovel && novelID != nil:
-		q = q.Where("novel_id = ?", *novelID)
-	case novelID != nil:
-		q = q.Where("(novel_id IS NULL OR novel_id = ?)", *novelID)
-	default:
-		q = q.Where("novel_id IS NULL")
-	}
+	cond, args := knowledgeScopeFilter(d.KnowledgeScope{NovelID: novelID, OnlyNovel: scopeOnlyNovel})
+	q = q.Where(cond, args...)
 	if category != "" {
 		q = q.Where("category = ?", category)
 	}
@@ -157,16 +151,18 @@ func (r *KnowledgeMediaRepository) ListKnowledgeDocs(
 	return out, nil
 }
 
-func (r *KnowledgeMediaRepository) GetKnowledgeDoc(ctx context.Context, tenantID, ownerUserID, docID string) (d.KnowledgeDoc, error) {
+func (r *KnowledgeMediaRepository) GetKnowledgeDoc(ctx context.Context, tenantID, ownerUserID, docID string, access *d.KnowledgeScope) (d.KnowledgeDoc, error) {
 	db, err := r.db(ctx, false)
 	if err != nil {
 		return d.KnowledgeDoc{}, err
 	}
-	row, err := one[knowledgeDocRow](
-		db.Table("novel_knowledge_docs").
-			Select(knowledgeDocSelect).
-			Where("tenant_id = ? AND owner_user_id = ? AND id = ? AND deleted_at IS NULL", tenantID, ownerUserID, docID),
-	)
+	query := db.Table("novel_knowledge_docs").Select(knowledgeDocSelect).
+		Where("tenant_id = ? AND owner_user_id = ? AND id = ? AND deleted_at IS NULL", tenantID, ownerUserID, docID)
+	if access != nil {
+		cond, args := knowledgeScopeFilter(*access)
+		query = query.Where(cond, args...)
+	}
+	row, err := one[knowledgeDocRow](query)
 	if err != nil {
 		return d.KnowledgeDoc{}, err
 	}
@@ -214,7 +210,7 @@ func (r *KnowledgeMediaRepository) UpdateKnowledgeDoc(ctx context.Context, doc d
 		tags = StringArray{}
 	}
 	res := db.Table("novel_knowledge_docs").
-		Where("tenant_id = ? AND owner_user_id = ? AND id = ? AND deleted_at IS NULL AND revision = ?", doc.TenantID, doc.OwnerUserID, doc.ID, expectedRevision).
+		Where("tenant_id = ? AND owner_user_id = ? AND id = ? AND deleted_at IS NULL AND revision = ? AND novel_id IS NOT DISTINCT FROM ?::uuid", doc.TenantID, doc.OwnerUserID, doc.ID, expectedRevision, doc.NovelID).
 		Updates(map[string]any{
 			"category":   doc.Category,
 			"title":      doc.Title,
@@ -253,7 +249,7 @@ func (r *KnowledgeMediaRepository) SoftDeleteKnowledgeDoc(ctx context.Context, t
 		return res.Error
 	}
 	if res.RowsAffected != 1 {
-		existing, getErr := r.GetKnowledgeDoc(ctx, tenantID, ownerUserID, docID)
+		existing, getErr := r.GetKnowledgeDoc(ctx, tenantID, ownerUserID, docID, nil)
 		if getErr != nil {
 			return d.Missing()
 		}
@@ -297,7 +293,21 @@ func insertKnowledgeChunks(db *gorm.DB, chunks []d.KnowledgeChunk, now time.Time
 	return nil
 }
 
+func knowledgeScopeFilter(access d.KnowledgeScope) (string, []any) {
+	switch {
+	case access.OnlyNovel && access.NovelID == nil:
+		return "FALSE", nil
+	case access.OnlyNovel:
+		return "novel_id = ?", []any{*access.NovelID}
+	case access.NovelID != nil:
+		return "(novel_id IS NULL OR novel_id = ?)", []any{*access.NovelID}
+	default:
+		return "novel_id IS NULL", nil
+	}
+}
+
 type knowledgeSearchRow struct {
+	Revision   int64   `gorm:"column:revision"`
 	DocID      string  `gorm:"column:doc_id"`
 	NovelID    *string `gorm:"column:novel_id"`
 	Category   string  `gorm:"column:category"`
@@ -308,17 +318,14 @@ type knowledgeSearchRow struct {
 	Score      float64 `gorm:"column:score"`
 }
 
-func buildKnowledgeSearchFilters(tenantID, ownerUserID string, novelID *string, category string, pinnedOnly bool) (string, []any) {
+func buildKnowledgeSearchFilters(tenantID, ownerUserID string, access d.KnowledgeScope, category string, pinnedOnly bool) (string, []any) {
 	var conds []string
 	var args []any
 	conds = append(conds, "d.tenant_id = ?", "d.owner_user_id = ?", "d.deleted_at IS NULL")
 	args = append(args, tenantID, ownerUserID)
-	if novelID != nil {
-		conds = append(conds, "(d.novel_id IS NULL OR d.novel_id = ?)")
-		args = append(args, *novelID)
-	} else {
-		conds = append(conds, "d.novel_id IS NULL")
-	}
+	cond, scopeArgs := knowledgeScopeFilter(access)
+	conds = append(conds, strings.ReplaceAll(cond, "novel_id", "d.novel_id"))
+	args = append(args, scopeArgs...)
 	if category != "" {
 		conds = append(conds, "d.category = ?")
 		args = append(args, category)
@@ -332,7 +339,7 @@ func buildKnowledgeSearchFilters(tenantID, ownerUserID string, novelID *string, 
 func (r *KnowledgeMediaRepository) SearchKnowledgeLexical(
 	ctx context.Context,
 	tenantID, ownerUserID string,
-	novelID *string,
+	access d.KnowledgeScope,
 	category string,
 	pinnedOnly bool,
 	query string,
@@ -342,11 +349,12 @@ func (r *KnowledgeMediaRepository) SearchKnowledgeLexical(
 	if err != nil {
 		return nil, err
 	}
-	whereClause, whereArgs := buildKnowledgeSearchFilters(tenantID, ownerUserID, novelID, category, pinnedOnly)
+	whereClause, whereArgs := buildKnowledgeSearchFilters(tenantID, ownerUserID, access, category, pinnedOnly)
 	pat := escapeLikePattern(query)
 	sql := `
 SELECT
   c.doc_id,
+  d.revision,
   d.novel_id,
   d.category,
   d.title,
@@ -359,7 +367,7 @@ SELECT
     + CASE WHEN c.content ILIKE ? ESCAPE '\' OR d.title ILIKE ? ESCAPE '\' OR array_to_string(d.tags, ',') ILIKE ? ESCAPE '\' THEN 1.0 ELSE 0.0 END
   )::float8 AS score
 FROM novel_knowledge_chunks c
-JOIN novel_knowledge_docs d ON d.id = c.doc_id
+JOIN novel_knowledge_docs d ON d.id = c.doc_id AND d.tenant_id = c.tenant_id AND d.novel_id IS NOT DISTINCT FROM c.novel_id
 WHERE ` + whereClause + `
 ORDER BY score DESC, d.pinned DESC, d.updated_at DESC, c.chunk_index ASC
 LIMIT ?`
@@ -377,6 +385,7 @@ LIMIT ?`
 	for _, row := range rows {
 		hits = append(hits, d.KnowledgeSearchHit{
 			DocID:      row.DocID,
+			Revision:   row.Revision,
 			NovelID:    row.NovelID,
 			Category:   row.Category,
 			Title:      row.Title,
@@ -393,7 +402,7 @@ LIMIT ?`
 func (r *KnowledgeMediaRepository) SearchKnowledgeVector(
 	ctx context.Context,
 	tenantID, ownerUserID string,
-	novelID *string,
+	access d.KnowledgeScope,
 	category string,
 	pinnedOnly bool,
 	queryVec []float32,
@@ -408,10 +417,11 @@ func (r *KnowledgeMediaRepository) SearchKnowledgeVector(
 	}
 	vecStr := formatPGVector(queryVec)
 	dims := len(queryVec)
-	whereClause, whereArgs := buildKnowledgeSearchFilters(tenantID, ownerUserID, novelID, category, pinnedOnly)
+	whereClause, whereArgs := buildKnowledgeSearchFilters(tenantID, ownerUserID, access, category, pinnedOnly)
 	sql := `
 SELECT
   c.doc_id,
+  d.revision,
   d.novel_id,
   d.category,
   d.title,
@@ -420,7 +430,7 @@ SELECT
   c.content AS snippet,
   (1.0 / (1.0 + (c.embedding <=> ?::vector)))::float8 AS score
 FROM novel_knowledge_chunks c
-JOIN novel_knowledge_docs d ON d.id = c.doc_id
+JOIN novel_knowledge_docs d ON d.id = c.doc_id AND d.tenant_id = c.tenant_id AND d.novel_id IS NOT DISTINCT FROM c.novel_id
 WHERE ` + whereClause + ` AND c.embedding IS NOT NULL AND vector_dims(c.embedding) = ?
 ORDER BY c.embedding <=> ?::vector ASC, d.pinned DESC, c.chunk_index ASC
 LIMIT ?`
@@ -438,6 +448,7 @@ LIMIT ?`
 	for _, row := range rows {
 		hits = append(hits, d.KnowledgeSearchHit{
 			DocID:      row.DocID,
+			Revision:   row.Revision,
 			NovelID:    row.NovelID,
 			Category:   row.Category,
 			Title:      row.Title,

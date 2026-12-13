@@ -12,6 +12,20 @@ import (
 	"github.com/google/uuid"
 )
 
+// ListAdoptedCards returns only the author's current, unrevoked novel memory.
+func (s *Service) ListAdoptedCards(ctx context.Context, p scope.Principal, novelID string, limit int) ([]d.Card, error) {
+	if !scope.ValidID(novelID) || limit < 1 || limit > 100 {
+		return nil, validationFailed("novel_id")
+	}
+	if s.o.Scope == nil {
+		return nil, missing()
+	}
+	if _, err := s.o.Scope.Assert(ctx, p, scope.Resource{Kind: "novel", ID: novelID}, scope.Read); err != nil {
+		return nil, err
+	}
+	return s.o.Repository.ListAdoptedCards(ctx, p.TenantID, p.ActorID, novelID, limit)
+}
+
 func (s *Service) RecordAdoption(ctx context.Context, p scope.Principal, cardID string, in d.AdoptionCreate) (d.Adoption, error) {
 	var out d.Adoption
 	if !scope.ValidID(cardID) {

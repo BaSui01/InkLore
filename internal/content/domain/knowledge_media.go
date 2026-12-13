@@ -113,7 +113,15 @@ type KnowledgeDocPage struct {
 	NextCursor *string        `json:"next_cursor"`
 }
 
+// KnowledgeScope constrains a delegated operation. An empty scope allows
+// only global documents. OnlyNovel excludes globals before retrieval.
+type KnowledgeScope struct {
+	NovelID   *string
+	OnlyNovel bool
+}
+
 type KnowledgeSearchRequest struct {
+	OnlyNovel  bool    `json:"-"`
 	NovelID    *string `json:"novel_id"`
 	Query      string  `json:"query"`
 	Category   string  `json:"category"`
@@ -122,6 +130,7 @@ type KnowledgeSearchRequest struct {
 }
 
 type KnowledgeSearchHit struct {
+	Revision   int64   `json:"-"`
 	DocID      string  `json:"doc_id"`
 	NovelID    *string `json:"novel_id"`
 	Category   string  `json:"category"`

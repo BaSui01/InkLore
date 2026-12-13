@@ -308,7 +308,7 @@ func (s *KnowledgeMediaService) ListKnowledgeDocs(ctx context.Context, p identit
 	}, nil
 }
 
-func (s *KnowledgeMediaService) GetKnowledgeDoc(ctx context.Context, p identity.Principal, docID string) (d.KnowledgeDoc, error) {
+func (s *KnowledgeMediaService) GetKnowledgeDoc(ctx context.Context, p identity.Principal, docID string, access *d.KnowledgeScope) (d.KnowledgeDoc, error) {
 	if !scope.ValidID(docID) {
 		return d.KnowledgeDoc{}, invalid()
 	}
@@ -318,7 +318,7 @@ func (s *KnowledgeMediaService) GetKnowledgeDoc(ctx context.Context, p identity.
 		if err != nil {
 			return err
 		}
-		doc, err = s.repo.GetKnowledgeDoc(tx, current.TenantID, current.UserID, docID)
+		doc, err = s.repo.GetKnowledgeDoc(tx, current.TenantID, current.UserID, docID, access)
 		return err
 	})
 	if err != nil {
@@ -438,7 +438,7 @@ func (s *KnowledgeMediaService) CreateKnowledgeDoc(ctx context.Context, p identi
 	return doc, nil
 }
 
-func (s *KnowledgeMediaService) UpdateKnowledgeDoc(ctx context.Context, p identity.Principal, docID string, req d.UpdateKnowledgeDoc) (d.KnowledgeDoc, error) {
+func (s *KnowledgeMediaService) UpdateKnowledgeDoc(ctx context.Context, p identity.Principal, docID string, req d.UpdateKnowledgeDoc, access *d.KnowledgeScope) (d.KnowledgeDoc, error) {
 	if !scope.ValidID(docID) {
 		return d.KnowledgeDoc{}, invalid()
 	}
@@ -461,7 +461,7 @@ func (s *KnowledgeMediaService) UpdateKnowledgeDoc(ctx context.Context, p identi
 			return err
 		}
 		actorUserID = current.UserID
-		existing, err = s.repo.GetKnowledgeDoc(tx, current.TenantID, current.UserID, docID)
+		existing, err = s.repo.GetKnowledgeDoc(tx, current.TenantID, current.UserID, docID, access)
 		if err != nil {
 			return err
 		}
@@ -482,7 +482,7 @@ func (s *KnowledgeMediaService) UpdateKnowledgeDoc(ctx context.Context, p identi
 		if err != nil {
 			return err
 		}
-		curDoc, err := s.repo.GetKnowledgeDoc(tx, current.TenantID, current.UserID, docID)
+		curDoc, err := s.repo.GetKnowledgeDoc(tx, current.TenantID, current.UserID, docID, access)
 		if err != nil {
 			return err
 		}
@@ -521,7 +521,7 @@ func (s *KnowledgeMediaService) DeleteKnowledgeDoc(ctx context.Context, p identi
 		if err != nil {
 			return err
 		}
-		existing, err := s.repo.GetKnowledgeDoc(tx, current.TenantID, current.UserID, docID)
+		existing, err := s.repo.GetKnowledgeDoc(tx, current.TenantID, current.UserID, docID, nil)
 		if err != nil {
 			return err
 		}
@@ -555,6 +555,10 @@ func (s *KnowledgeMediaService) SearchKnowledge(ctx context.Context, p identity.
 	}
 
 	var current identity.Principal
+	if req.OnlyNovel && normNovelID == nil {
+		return d.KnowledgeSearchResult{}, invalid()
+	}
+	access := d.KnowledgeScope{NovelID: normNovelID, OnlyNovel: req.OnlyNovel}
 	var lexicalHits []d.KnowledgeSearchHit
 	err = s.uow.Within(ctx, func(tx context.Context) error {
 		var authErr error
@@ -572,7 +576,7 @@ func (s *KnowledgeMediaService) SearchKnowledge(ctx context.Context, p identity.
 			}
 		}
 		var lexErr error
-		lexicalHits, lexErr = s.repo.SearchKnowledgeLexical(tx, current.TenantID, current.UserID, normNovelID, category, req.PinnedOnly, query, candidateLimit)
+		lexicalHits, lexErr = s.repo.SearchKnowledgeLexical(tx, current.TenantID, current.UserID, access, category, req.PinnedOnly, query, candidateLimit)
 		return lexErr
 	})
 	if err != nil {
@@ -592,7 +596,7 @@ func (s *KnowledgeMediaService) SearchKnowledge(ctx context.Context, p identity.
 			var vecResults []d.KnowledgeSearchHit
 			vecErr := s.uow.Within(ctx, func(tx context.Context) error {
 				var qErr error
-				vecResults, qErr = s.repo.SearchKnowledgeVector(tx, current.TenantID, current.UserID, normNovelID, category, req.PinnedOnly, vecs[0], candidateLimit)
+				vecResults, qErr = s.repo.SearchKnowledgeVector(tx, current.TenantID, current.UserID, access, category, req.PinnedOnly, vecs[0], candidateLimit)
 				return qErr
 			})
 			if vecErr != nil {

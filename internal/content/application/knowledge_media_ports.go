@@ -12,12 +12,12 @@ type MediaKnowledgeRepository interface {
 	CreateMedia(ctx context.Context, asset d.MediaAsset) error
 	SoftDeleteMedia(ctx context.Context, tenantID, ownerUserID, novelID, assetID string, now time.Time) error
 	ListKnowledgeDocs(ctx context.Context, tenantID, ownerUserID string, novelID *string, scopeOnlyNovel bool, category string, pinnedOnly *bool, keyword string, limit int) ([]d.KnowledgeDoc, error)
-	GetKnowledgeDoc(ctx context.Context, tenantID, ownerUserID, docID string) (d.KnowledgeDoc, error)
+	GetKnowledgeDoc(ctx context.Context, tenantID, ownerUserID, docID string, access *d.KnowledgeScope) (d.KnowledgeDoc, error)
 	CreateKnowledgeDoc(ctx context.Context, doc d.KnowledgeDoc, chunks []d.KnowledgeChunk) error
 	UpdateKnowledgeDoc(ctx context.Context, doc d.KnowledgeDoc, expectedRevision int64, chunks []d.KnowledgeChunk) error
 	SoftDeleteKnowledgeDoc(ctx context.Context, tenantID, ownerUserID, docID string, expectedRevision int64, now time.Time) error
-	SearchKnowledgeLexical(ctx context.Context, tenantID, ownerUserID string, novelID *string, category string, pinnedOnly bool, query string, limit int) ([]d.KnowledgeSearchHit, error)
-	SearchKnowledgeVector(ctx context.Context, tenantID, ownerUserID string, novelID *string, category string, pinnedOnly bool, queryVec []float32, limit int) ([]d.KnowledgeSearchHit, error)
+	SearchKnowledgeLexical(ctx context.Context, tenantID, ownerUserID string, access d.KnowledgeScope, category string, pinnedOnly bool, query string, limit int) ([]d.KnowledgeSearchHit, error)
+	SearchKnowledgeVector(ctx context.Context, tenantID, ownerUserID string, access d.KnowledgeScope, category string, pinnedOnly bool, queryVec []float32, limit int) ([]d.KnowledgeSearchHit, error)
 }
 
 type KnowledgeEmbeddingPort interface {

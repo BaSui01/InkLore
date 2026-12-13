@@ -48,6 +48,7 @@ type Repository interface {
 	GetCard(ctx context.Context, tenantID, id string, includeDeleted bool) (Card, error)
 	CheckCardDuplicate(ctx context.Context, tenantID, ownerUserID string, novelID *string, fingerprint string, excludeID string) (*string, error)
 	ListCards(ctx context.Context, tenantID, ownerUserID string, novelID *string, category *string, state *string, limit int, cursorTime *time.Time, cursorID string, includeDeleted bool) ([]Card, bool, error)
+	ListAdoptedCards(ctx context.Context, tenantID, ownerUserID, novelID string, limit int) ([]Card, error)
 
 	// Adoption operations
 	CreateAdoption(ctx context.Context, a Adoption, cardExpectedRevision int64) error
