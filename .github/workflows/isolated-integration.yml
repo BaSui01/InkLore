@@ -456,7 +456,7 @@ jobs:
           fi
       - name: Upload sanitized API test reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: postman-api-reports
           path: tmp/postman-reports/
