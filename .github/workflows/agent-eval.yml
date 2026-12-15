@@ -34,7 +34,7 @@ jobs:
           --health-interval 5s --health-timeout 5s --health-retries 24
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache: true
