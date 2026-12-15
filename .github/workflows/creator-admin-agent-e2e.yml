@@ -173,7 +173,7 @@ jobs:
           fi
       - name: Upload writing progress evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: writing-progress-evidence
           path: /tmp/inklore-writing-evidence
@@ -181,7 +181,7 @@ jobs:
           retention-days: 7
       - name: Upload redacted Agent UI evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: agent-question-ui-evidence
           path: /tmp/inklore-agent-ui-evidence
@@ -189,7 +189,7 @@ jobs:
           retention-days: 7
       - name: Upload content acceptance evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: content-delivery-evidence
           path: /tmp/inklore-content-evidence
@@ -197,7 +197,7 @@ jobs:
           retention-days: 7
       - name: Upload redacted mail settings browser evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: mail-settings-browser-evidence
           path: /tmp/inklore-mail-ui-evidence
